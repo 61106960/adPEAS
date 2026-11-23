@@ -12,8 +12,8 @@ function Test-EKUPresent {
     1.3.6.1.5.5.7.3.2 is Client Authentication; 1.3.6.1.5.5.7.3.21 and .22 are the
     registered SSH client and server usages, and a plain substring test reads both of them
     as Client Authentication. Every enrollment-driven ESC in this check keys off that flag
-    - ESC1, ESC2, ESC3-TARGET and ESC9 - so a template that can only be used for SSH was
-    enough to raise one.
+    - ESC1, ESC2, ESC3-TARGET and ESC9 - so a template usable only for SSH must not raise
+    one.
 
     The guard is a digit-or-dot boundary on both sides, which leaves the parenthesised form
     matching because '(' and ')' are neither.
@@ -125,38 +125,30 @@ function Get-ADCSTemplate {
 
     process {
         try {
-            # Build connection parameters (only pass Domain/Server/Credential to Ensure-LDAPConnection)
+            # Ensure-LDAPConnection takes only Domain/Server/Credential
             $ConnectionParams = @{}
             if ($Domain) { $ConnectionParams['Domain'] = $Domain }
             if ($Server) { $ConnectionParams['Server'] = $Server }
             if ($Credential) { $ConnectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @ConnectionParams)) {
-                # Return without output to avoid redundant error display
                 return
             }
 
-        # Get templates from Core module (with converted values)
-        # Use @PSBoundParameters to pass all parameters directly (simple module, no inner functions)
-        # Core module handles all LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
+        # Get-CertificateTemplate takes every parameter of this function and does the
+        # LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
         $templateResults = @(Get-CertificateTemplate @PSBoundParameters)
 
-        # Check if query failed (auth error, network issue, etc.)
         $queryError = $templateResults | Where-Object { $_._QueryError -eq $true }
         if ($queryError) {
             Write-Log "[Get-ADCSTemplate] Get-CertificateTemplate returned error: $($queryError.ErrorMessage)"
-            # Pass through the error marker so caller can handle it
+            # Passed through so the caller can handle it
             return $queryError
         }
 
-        # Filter out any error markers (should be none at this point)
-        # Drop nulls before anything else. Get-CertificateTemplate returns $null when the
-        # domain has no AD CS at all, and @($null) is a ONE-element array holding $null,
-        # which the _QueryError filter happily keeps. The empty guard below then never
-        # fired and an all-null placeholder was analysed as a real template - with no EKU
-        # it reads as Any Purpose and Client Authentication, so a domain without AD CS
-        # produced a phantom vulnerable template.
+        # Nulls dropped too: without AD CS Get-CertificateTemplate returns $null, and
+        # @($null) is a one-element array. An all-null placeholder has no EKU, which
+        # reads as Any Purpose and Client Authentication.
         $templates = @($templateResults | Where-Object { $null -ne $_ -and $_._QueryError -ne $true })
 
         if (@($templates).Count -eq 0) {
@@ -171,48 +163,39 @@ function Get-ADCSTemplate {
         foreach ($coreTemplate in $templates) {
             $currentIndex++
             if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing certificate templates" -Current $currentIndex -Total $totalTemplates -ObjectName $coreTemplate.displayName }
-            # Build enhanced template object with security-relevant properties
-            # Core module already converted all values - we just restructure and add computed properties
+            # Core already converted all values; this restructures them and adds computed
+            # properties.
             $template = [PSCustomObject]@{
-                # Basic identification (from Core)
                 Name = $coreTemplate.cn
                 DisplayName = $coreTemplate.displayName
                 DistinguishedName = $coreTemplate.distinguishedName
 
-                # CA publishing info: which CAs have this template enabled (from Core)
+                # Which CAs have this template enabled
                 PublishedOn = if ($coreTemplate.PublishedOn) { @($coreTemplate.PublishedOn) } else { @() }
 
-                # And whether that list means anything: Get-CertificateTemplate falls back
-                # to every template when the CA query fails, which drops the publication
-                # gate without a word. Carried through here because the analysis reads its
-                # templates from this function, not from Core.
+                # Whether that list means anything: Get-CertificateTemplate falls back to
+                # every template when the CA query fails. Carried through because the
+                # analysis reads its templates from this function, not from Core.
                 PublicationUnknown = [bool]$coreTemplate.PublicationUnknown
 
-                # Schema Version (from Core).
-                #
-                # $null when the attribute did not arrive, not 1. A template whose version
-                # could not be read was taken for version 1, which is the worse of the two
-                # readings: ESC15 exists only for v1, and the ESC2 Any-Purpose gate is
-                # stricter there. The result was an ESC15 hint produced by a missing
-                # attribute - the second place in this module where absent data was read as
-                # the worst case.
+                # $null when the attribute did not arrive, not 1: version 1 is the worse
+                # reading - ESC15 exists only for v1, and the ESC2 Any-Purpose gate is
+                # stricter there.
                 SchemaVersion = if ($null -ne $coreTemplate.'msPKI-Template-Schema-Version' -and
                                     ([string]$coreTemplate.'msPKI-Template-Schema-Version') -ne '') {
                     [int]$coreTemplate.'msPKI-Template-Schema-Version'
                 } else { $null }
 
-                # Flags for security analysis - Core converts to string arrays like @('ENROLLEE_SUPPLIES_SUBJECT')
-                # We keep original values for display AND extract raw integers for bitwise operations
+                # Core converts these to string arrays like @('ENROLLEE_SUPPLIES_SUBJECT')
                 CertificateNameFlagDisplay = $coreTemplate.'msPKI-Certificate-Name-Flag'
                 EnrollmentFlagDisplay = $coreTemplate.'msPKI-Enrollment-Flag'
                 PrivateKeyFlagDisplay = $coreTemplate.'msPKI-Private-Key-Flag'
 
                 # The plain "flags" attribute. ConvertFrom-LDAPAttribute has an arm for
                 # each msPKI-*-Flag and none for this one, so it arrives as the raw LDAP
-                # value - the same idiom Get-CertificateAuthority and Get-DomainGPO use.
+                # value.
                 TemplateFlags = if ($coreTemplate.flags) { [int]$coreTemplate.flags } else { 0 }
 
-                # Signatures required (from Core)
                 RASignatureCount = if ($coreTemplate.'msPKI-RA-Signature') {
                     [int]$coreTemplate.'msPKI-RA-Signature'
                 } else { 0 }
@@ -226,7 +209,7 @@ function Get-ADCSTemplate {
                 # ConvertFrom-RAApplicationPolicy.
                 TemplateKeySettings = $coreTemplate.TemplateKeySettings
 
-                # EKUs (from Core - may include friendly names like "Client Authentication (1.3.6.1.5.5.7.3.2)")
+                # May include friendly names like "Client Authentication (1.3.6.1.5.5.7.3.2)"
                 ExtendedKeyUsage = if ($coreTemplate.pKIExtendedKeyUsage) {
                     @($coreTemplate.pKIExtendedKeyUsage)
                 } else { @() }
@@ -234,54 +217,47 @@ function Get-ADCSTemplate {
                     @($coreTemplate.'msPKI-Certificate-Application-Policy')
                 } else { @() }
 
-                # Key settings (from Core)
                 MinimalKeySize = if ($coreTemplate.'msPKI-Minimal-Key-Size') {
                     [int]$coreTemplate.'msPKI-Minimal-Key-Size'
                 } else { 0 }
 
-                # Validity Period (already converted by Core to "2 year(s)", "90 day(s)", etc.)
+                # Already converted by Core to "2 year(s)", "90 day(s)", etc.
                 ValidityPeriod = if ($coreTemplate.pKIExpirationPeriod) {
                     $coreTemplate.pKIExpirationPeriod
                 } else { "Unknown" }
 
-                # Certificate Policies (issuance policy OIDs - needed for ESC13 detection)
+                # Issuance policy OIDs, for ESC13
                 CertificatePolicies = if ($coreTemplate.'msPKI-Certificate-Policy') {
                     @($coreTemplate.'msPKI-Certificate-Policy')
                 } else { @() }
 
-                # Security Descriptor (from Core - for enrollment permissions parsing)
                 SecurityDescriptor = $coreTemplate.nTSecurityDescriptor
             }
 
-            # ===== Computed Security Properties (Check module logic) =====
-            # Parse flags from converted string arrays (e.g., @('ENROLLEE_SUPPLIES_SUBJECT', 'SUBJECT_ALT_REQUIRE_UPN'))
+            # ===== Computed Security Properties =====
             $certNameFlags = $template.CertificateNameFlagDisplay
             $enrollFlags = $template.EnrollmentFlagDisplay
             $privKeyFlags = $template.PrivateKeyFlagDisplay
 
-            # EnrolleeSuppliesSubject (CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
+            # CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT
             $template | Add-Member -NotePropertyName 'EnrolleeSuppliesSubject' -NotePropertyValue (
                 ($certNameFlags -contains 'ENROLLEE_SUPPLIES_SUBJECT') -or
                 ($certNameFlags -match 'ENROLLEE_SUPPLIES_SUBJECT')
             )
 
-            # NoSecurityExtension (CT_FLAG_NO_SECURITY_EXTENSION)
+            # CT_FLAG_NO_SECURITY_EXTENSION
             $template | Add-Member -NotePropertyName 'NoSecurityExtension' -NotePropertyValue (
                 ($enrollFlags -contains 'NO_SECURITY_EXTENSION') -or
                 ($enrollFlags -match 'NO_SECURITY_EXTENSION')
             )
 
-            # Combine EKUs for analysis (Core may add friendly names, so match on OID)
+            # Core may add friendly names, so match on OID
             $allEKUs = @($template.ExtendedKeyUsage) + @($template.ApplicationPolicies) | Where-Object { $_ } | Select-Object -Unique
 
-            # ClientAuthentication - can be used for Kerberos auth.
-            #
-            # These four OIDs are the authentication EKUs the ESC1 precondition names, and
-            # every enrollment-driven ESC in this check keys off this flag: ESC1, ESC2,
-            # ESC3-TARGET, ESC9 and ESC13. PKINIT Client Authentication was missing, so a template
-            # carrying only that OID authenticated in the domain while adPEAS reported
-            # nothing about it - it is the OID used for smart-card and certificate logon in
-            # environments that do not also set the Microsoft-specific one.
+            # Usable for Kerberos auth. These four OIDs are the authentication EKUs the ESC1
+            # precondition names; ESC1, ESC2, ESC3-TARGET, ESC9 and ESC13 key off this flag.
+            # PKINIT Client Authentication alone suffices for certificate logon where the
+            # Microsoft-specific Smart Card Logon OID is not set.
             $template | Add-Member -NotePropertyName 'ClientAuthentication' -NotePropertyValue (
                 (Test-EKUPresent -Eku $allEKUs -Oid '1.3.6.1.5.5.7.3.2') -or       # Client Authentication
                 (Test-EKUPresent -Eku $allEKUs -Oid '1.3.6.1.4.1.311.20.2.2') -or # Smart Card Logon
@@ -290,86 +266,63 @@ function Get-ADCSTemplate {
                 ($allEKUs.Count -eq 0)                                    # No EKUs = Any Purpose
             )
 
-            # AnyPurpose EKU
             $template | Add-Member -NotePropertyName 'AnyPurpose' -NotePropertyValue (
                 (Test-EKUPresent -Eku $allEKUs -Oid '2.5.29.37.0') -or ($allEKUs.Count -eq 0)
             )
 
-            # IsCA (CT_FLAG_IS_CA, bit 0x80 of "flags" - MS-CRTD 2.4)
-            # A certificate issued from a template carrying this flag is a CA
-            # certificate: its holder signs certificates for anybody. ESC2's write-up has
-            # named this case since it was written - the title says "Any Purpose or SubCA
-            # Certificate Template", one of its remediation commands reads this exact
-            # bit, and the CertificateTemplate ObjectType lists it under WhatWeCheck
-            # - and nothing anywhere evaluated it.
+            # CT_FLAG_IS_CA, bit 0x80 of "flags" (MS-CRTD 2.4). A certificate issued from
+            # such a template is a CA certificate: its holder signs certificates for
+            # anybody - the SubCA case of ESC2.
             $template | Add-Member -NotePropertyName 'IsCA' -NotePropertyValue (
                 ($template.TemplateFlags -band 0x80) -ne 0
             )
 
-            # EnrollmentAgent (Certificate Request Agent EKU)
-            # ESC3 condition 1: the certificate issued FROM this template is an enrollment agent
-            # certificate and can be used to co-sign requests on behalf of other principals.
+            # Certificate Request Agent EKU - ESC3 condition 1: the certificate issued FROM
+            # this template co-signs requests on behalf of other principals.
             $template | Add-Member -NotePropertyName 'EnrollmentAgent' -NotePropertyValue (
                 Test-EKUPresent -Eku $allEKUs -Oid '1.3.6.1.4.1.311.20.2.1'
             )
 
-            # EnrollmentAgentSignatureRequired (ESC3 condition 2)
-            # The inverse of EnrollmentAgent: this template can only be issued when the request is
-            # co-signed by a certificate carrying the Certificate Request Agent application policy.
-            # Such a template is the TARGET of an "enroll on behalf of" attack - the agent picks the
-            # subject, so client-auth templates of this kind are a full impersonation primitive.
-            # RAApplicationPolicies carries friendly names ("Certificate Request Agent (Enrollment
-            # Agent) (1.3.6.1.4.1.311.20.2.1)"), so match on the OID rather than on the name.
+            # ESC3 condition 2, the inverse: this template is issued only when the request is
+            # co-signed by a certificate carrying the Certificate Request Agent application
+            # policy. The agent picks the subject, so a client-auth template of this kind is
+            # a full impersonation primitive. RAApplicationPolicies carries friendly names,
+            # so match on the OID.
             $template | Add-Member -NotePropertyName 'EnrollmentAgentSignatureRequired' -NotePropertyValue (
                 ($template.RASignatureCount -ge 1) -and (Test-EKUPresent -Eku $template.RAApplicationPolicies -Oid '1.3.6.1.4.1.311.20.2.1')
             )
 
-            # ManagerApprovalRequired (PEND_ALL_REQUESTS)
+            # PEND_ALL_REQUESTS
             $template | Add-Member -NotePropertyName 'ManagerApprovalRequired' -NotePropertyValue (
                 ($enrollFlags -contains 'PEND_ALL_REQUESTS') -or
                 ($enrollFlags -match 'PEND_ALL_REQUESTS')
             )
 
-            # ExportableKey (CT_FLAG_EXPORTABLE_KEY)
+            # CT_FLAG_EXPORTABLE_KEY
             $template | Add-Member -NotePropertyName 'ExportableKey' -NotePropertyValue (
                 ($privKeyFlags -contains 'EXPORTABLE_KEY') -or
                 ($privKeyFlags -match 'EXPORTABLE_KEY')
             )
 
-            # Parse enrollment permissions from Security Descriptor
-            # nTSecurityDescriptor is now a unified object with ACEs array
             $enrollmentPrincipals = @()
             $enrollmentPrincipalSIDs = @()
 
-            # Access ACEs from the unified nTSecurityDescriptor structure
             $sdACEs = if ($coreTemplate.nTSecurityDescriptor -and $coreTemplate.nTSecurityDescriptor.ACEs) {
                 $coreTemplate.nTSecurityDescriptor.ACEs
             } else {
                 @()
             }
 
-            # Who may enrol, read in the order the access check reads the DACL:
+            # Who may enrol, read in the order the access check reads the DACL: explicit
+            # Denies first (a Deny written on the template wins over every Allow), then
+            # explicit Allows, then the inherited ACEs in DACL order - the nearest parent's
+            # first. An inherited Deny therefore does not stop an Allow written on the
+            # template. The first ACE that decides for a trustee counts; which ACEs cover
+            # enrollment at all - scope, inherit-only - says Get-TemplateEnrollmentRight.
             #
-            # - The explicit Denies first. A Deny written on the template wins over every
-            #   Allow, wherever it stands among the explicit ACEs. Only Allow ACEs were read
-            #   at first, so the common hardening - Allow Enroll inherited from the
-            #   container, Deny Enroll on the template - kept reporting ESC1, ESC2, ESC3,
-            #   ESC9, ESC13 and ESC15 for principals that cannot enrol at all, and those are
-            #   precisely the templates a customer considers dealt with.
-            # - Then the explicit Allows, and only then the inherited ACEs, in the order the
-            #   DACL holds them - the nearest parent's first. An inherited Deny therefore
-            #   does not stop an Allow written on the template. Every Deny used to win, which
-            #   dropped the principal, and with it the ESC findings, from a template the
-            #   principal can in fact enrol from.
-            #
-            # The first ACE that decides for a trustee is the one that counts. Which ACEs
-            # cover enrollment at all - their scope, inherit-only - says
-            # Get-TemplateEnrollmentRight.
-            #
-            # Only a Deny for the same trustee is acted on. A Deny that reaches the
-            # principal through a group it belongs to is not resolved here - that needs the
-            # membership of every trustee - so such a Deny is reported as its own row and
-            # left for the reader to apply.
+            # Only a Deny for the same trustee is acted on. One that reaches the principal
+            # through a group would need the membership of every trustee, so it is reported
+            # as its own row for the reader to apply.
             $enrollmentDenied = @()
             $explicitDenies = @()
             $explicitAllows = @()
@@ -421,14 +374,9 @@ function Get-ADCSTemplate {
                     if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
                 } elseif ($aceName -and $enrollmentPrincipals -notcontains $aceName) {
                     $enrollmentPrincipals += $aceName
-                    # Append unconditionally, even when the ACE carries no SID. The
-                    # consumer pairs the two lists by index, and appending only the
-                    # SIDs that exist shifted every later entry by one: a principal
-                    # was then judged against another principal's SID. That can rate
-                    # an unprivileged group as privileged and silently suppress the
-                    # ESC1, ESC2 and ESC3 findings for the whole template. A $null
-                    # here makes the consumer fall back to the name, which is the
-                    # documented behaviour for a principal without a SID.
+                    # Appended even without a SID: the consumer pairs the two lists by
+                    # index, and a gap would judge every later principal against another
+                    # one's SID. A $null makes the consumer fall back to the name.
                     $enrollmentPrincipalSIDs += $ace.SID
                 }
 
@@ -439,23 +387,19 @@ function Get-ADCSTemplate {
             $template | Add-Member -NotePropertyName 'EnrollmentPrincipalSIDs' -NotePropertyValue $enrollmentPrincipalSIDs
 
             # Shown, not only applied: a Deny that reaches a principal through a group is
-            # not resolved here, so the reader needs to see which Deny ACEs exist to judge
-            # the enrollment list for themselves.
+            # not resolved here, so the reader judges the enrollment list with it.
             if (@($enrollmentDenied).Count -gt 0) {
                 $template | Add-Member -NotePropertyName 'enrollmentDeniedPrincipals' -NotePropertyValue @($enrollmentDenied) -Force
             }
 
-            # Whether the security descriptor was there to read, which is a different
-            # statement from "no principal holds Certificate-Enrollment". A template that
-            # withdraws Read-Control from Authenticated Users arrives without
-            # nTSecurityDescriptor, the SD conversion can fail, and in both cases the
-            # enrollment list comes out empty - the same shape as a template that really
-            # grants enrollment to nobody. Get-ADCSVulnerabilities needs to tell them
-            # apart: one is an unknown, the other is a template nobody can enroll from.
+            # Whether the security descriptor was there to read - not the same as "no
+            # principal holds Certificate-Enrollment". A template that withdraws
+            # Read-Control from Authenticated Users arrives without nTSecurityDescriptor,
+            # and the enrollment list then looks like that of a template nobody can enrol
+            # from. Get-ADCSVulnerabilities tells the two apart.
             $template | Add-Member -NotePropertyName 'EnrollmentRightsRead' -NotePropertyValue (@($sdACEs).Count -gt 0)
 
-            # Parse write/modify permissions from Security Descriptor (for informational display)
-            # These rights allow modifying the template itself (relevant for ESC4 context)
+            # Rights that modify the template itself (ESC4 context), for display
             $templateACL = @()
             $writeRights = @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner')
 
@@ -471,7 +415,6 @@ function Get-ADCSTemplate {
                     # is no control over the template.
                     if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
 
-                    # Check for write/modify rights
                     $hasWriteRight = $false
                     $matchedRight = ""
 
@@ -495,7 +438,6 @@ function Get-ADCSTemplate {
 
                     if (-not $hasWriteRight) { continue }
 
-                    # Deduplicate by SID+right combination
                     $dedupeKey = "$($ace.SID)|$matchedRight"
                     if ($seenSIDs.ContainsKey($dedupeKey)) { continue }
                     $seenSIDs[$dedupeKey] = $true
@@ -508,7 +450,7 @@ function Get-ADCSTemplate {
                 }
             }
 
-            # Add owner as well if not already covered by a write ACE
+            # The owner holds WRITE_DAC implicitly
             if ($coreTemplate.nTSecurityDescriptor -and $coreTemplate.nTSecurityDescriptor.Owner) {
                 $ownerSID  = $coreTemplate.nTSecurityDescriptor.Owner.SID
                 $ownerName = $coreTemplate.nTSecurityDescriptor.Owner.Name

@@ -49,17 +49,10 @@ function Get-GPOPermissions {
     begin {
         Write-Log "[Get-GPOPermissions] Starting check"
 
-        # Dangerous ACE Types for GPOs
-        # Must cover everything Get-ObjectACL -DangerousOnly hands over, otherwise a
-        # matching ACE is reported with an empty label and the console line reads
-        # "CONTOSO\helpdesk ()". Deleting a linked GPO is a denial of service, so those
-        # rights belong in the list rather than being silently unnamed.
-        # Ordered by what the right actually gives its holder, not alphabetically. The
-        # order used to put WriteProperty ahead of WriteDacl and WriteOwner, and the loop
-        # below stopped at the first match: an ACE carrying "WriteProperty, WriteDacl,
-        # WriteOwner" was rendered as "(WriteProperty)" and the right that lets its holder
-        # grant themselves everything else appeared nowhere. All matches are collected
-        # now, so the order only decides how they are listed.
+        # Must cover everything Get-ObjectACL -DangerousOnly hands over, or a matching ACE
+        # is reported with an empty label. Deleting a linked GPO is a denial of service, so
+        # the delete rights belong here. Ordered by what the right gives its holder; every
+        # match is collected, so the order only decides how they are listed.
         $Script:DangerousGPOAccessRights = @(
             'GenericAll',
             'WriteDacl',
@@ -76,9 +69,7 @@ function Get-GPOPermissions {
 
         # The four attributes of a groupPolicyContainer that hand over the policy content.
         # A WriteProperty ACE restricted to one of them is as good as full control of the
-        # GPO; one restricted to any other attribute is not, and used to get the same
-        # finding card - which states that "gPCFileSysPath can be redirected to an
-        # attacker-controlled UNC path" even when the ACE only allows gPCWQLFilter.
+        # GPO; one restricted to any other attribute (e.g. gPCWQLFilter) is not.
         $Script:CriticalGPOAttributes = @(
             'gPCFileSysPath',
             'gPCMachineExtensionNames',
@@ -104,13 +95,12 @@ function Get-GPOPermissions {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged which is not a connection parameter)
+            # Not $PSBoundParameters: IncludePrivileged is no connection parameter.
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -122,8 +112,6 @@ function Get-GPOPermissions {
 
             $allGPOs = @(Get-DomainGPO @connectionParams)
 
-            # Indexed once for the whole check: every finding below reports the state of its
-            # policy as GPOStatus, the way the other GPO checks do.
             $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
 
             if (-not $allGPOs -or @($allGPOs).Count -eq 0) {
@@ -131,12 +119,9 @@ function Get-GPOPermissions {
                 return
             }
 
-            # Every GPO's security descriptor in one query, because the loop below needs all
-            # of them and Get-ObjectACL reads exactly one object per call - which cost one
-            # LDAP round trip per GPO, a domain with 400 policies paying 400 of them for
-            # data a single search returns. -Raw keeps nTSecurityDescriptor as the bytes
-            # Get-ObjectACL parses, so the analysis below is unchanged: it is handed the
-            # same descriptor it used to fetch for itself.
+            # Every GPO's security descriptor in one query: Get-ObjectACL reads one object
+            # per call, one LDAP round trip per GPO. -Raw keeps nTSecurityDescriptor as the
+            # bytes Get-ObjectACL parses.
             $descriptorLookup = @{}
             try {
                 $rawGPOs = @(Get-DomainObject -LDAPFilter '(objectClass=groupPolicyContainer)' `
@@ -150,16 +135,13 @@ function Get-GPOPermissions {
                 Write-Log "[Get-GPOPermissions] Prefetched $($descriptorLookup.Count) security descriptor(s) in one query"
             }
             catch {
-                # A failed prefetch is not fatal: the loop falls back to reading each
-                # descriptor itself, which is what it did before.
+                # Not fatal: the loop falls back to reading each descriptor itself.
                 Write-Log "[Get-GPOPermissions] Descriptor prefetch failed, falling back to one read per GPO: $_" -Level Warning
             }
 
             # ===== Step 2: Enumerate Computers for Impact Analysis =====
-            # Include ALL computers (workstations, servers, AND domain controllers) for accurate impact analysis
-            # GPOs affecting DCs are often more critical than those affecting workstations
-            # objectSid and primaryGroupID for a policy's security filtering, which decides
-            # by the computer's token - see Test-GPOFilterCoversComputer.
+            # Domain controllers included. objectSid and primaryGroupID for the security
+            # filtering, which decides by the computer's token - see Test-GPOFilterCoversComputer.
             $allComputers = @(Get-DomainComputer -Properties "name","distinguishedName","objectSid","primaryGroupID" @connectionParams)
             # The containers above each computer, worked out once for every policy below.
             $computerChainCache = @{}
@@ -174,20 +156,17 @@ function Get-GPOPermissions {
             # ===== Step 4: Analyze GPO Permissions =====
             $vulnerableGPOsHash = @{}
 
-            # Coverage item B20: the broad groups that may change a policy, per GUID, for the
-            # oneLinkAway row once both halves are read. Change means rewrite what the
-            # policy applies - not delete it, nor a write that cannot reach its content.
+            # The broad groups that may change a policy, per GUID, for the oneLinkAway row.
+            # Change means rewrite what the policy applies - not delete it, nor a write that
+            # cannot reach its content.
             $broadWritersByGUID = @{}
             $contentChangeRights = @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty')
 
-            # GPOs whose security descriptor could not be read or parsed. They used to be
-            # counted as analyzed and clean by the Secure line below, which is the one
-            # statement a failed read cannot support.
+            # GPOs whose security descriptor could not be read or parsed - not clean, unknown.
             $unreadGPOs = @()
 
             # GPOs with no dangerous ACE but a non-default owner. The owner holds WRITE_DAC
-            # implicitly, so it is a finding on its own and must not fall through the
-            # "no dangerous ACEs" branch unreported.
+            # implicitly, so it is a finding on its own.
             $ownerOnlyGPOs = @{}
 
             $totalGPOs = @($allGPOs).Count
@@ -202,38 +181,16 @@ function Get-GPOPermissions {
                 Write-Log "[Get-GPOPermissions] Analyzing GPO: $gpoDisplayName ($gpoGUID)"
 
                 try {
-                    # Use Get-ObjectACL for ACL analysis (handles credentials automatically)
-                    # Get-ObjectACL returns a wrapper object with .ACEs property containing actual ACE array.
-                    # The descriptor comes from the single prefetch above where it is
-                    # present, so the same parsing and the same -DangerousOnly filtering run
-                    # either way - only the read is gone.
-                    #
-                    # -AllowOnly and -ExplicitOnly used to be passed as well, and each of
-                    # them hid a class of finding.
-                    #
-                    # -ExplicitOnly dropped every inherited ACE, and a delegation set on
-                    # CN=Policies,CN=System is inherited by every GPO in the domain - so
-                    # the single most effective GPO delegation mistake there is, one
-                    # GenericAll for a helpdesk group at the Policies container, produced
-                    # no finding anywhere. Inheritance is carried on the finding instead,
-                    # because the remediation differs: an inherited ACE has to be removed
-                    # at the parent.
-                    #
-                    # -AllowOnly dropped the Deny ACEs, and Deny wins the access check. A
-                    # deliberately hardened delegation - Allow GenericAll for a group plus
-                    # Deny WriteDacl and WriteProperty for the same group - was reported as
-                    # full control, which is a finding the customer cannot reproduce. They
-                    # are read now and netted out per trustee below.
+                    # Inherited ACEs count: a delegation on CN=Policies,CN=System reaches
+                    # every GPO by inheritance. Deny ACEs are read too - Deny wins the access
+                    # check, so they are netted out per trustee below.
                     $aclParams = @{ DistinguishedName = $gpoDN; DangerousOnly = $true }
                     if ($descriptorLookup.ContainsKey([string]$gpoDN)) {
                         $aclParams['SecurityDescriptor'] = $descriptorLookup[[string]$gpoDN]
                     }
                     $aclResult = Get-ObjectACL @aclParams @connectionParams
 
-                    # Three states, and two of them used to share this branch under the log
-                    # line "No dangerous ACEs found": Get-ObjectACL answers $null both when
-                    # the descriptor could not be read and when it could not be parsed, and
-                    # the GPO then counted as analyzed and clean in the Secure line below.
+                    # $null means unread or unparsed, not "no dangerous ACEs".
                     if (-not $aclResult) {
                         Write-Log "[Get-GPOPermissions] Security descriptor of GPO '$gpoDisplayName' could not be read or parsed - its permissions are unknown" -Level Warning
                         $unreadGPOs += $gpoDisplayName
@@ -242,9 +199,7 @@ function Get-GPOPermissions {
 
                     # The owner holds READ_CONTROL and WRITE_DAC implicitly - it can grant
                     # itself every right without an ACE in the DACL - so a GPO owned by an
-                    # ordinary account is under that account's control. Neither Owner nor
-                    # OwnerSID was ever read here, although Get-ObjectACL supplies both and
-                    # the project has Test-IsDefaultOwner for exactly this question.
+                    # ordinary account is under that account's control.
                     $ownerFinding = $null
                     if ($aclResult.OwnerSID -and -not (Test-IsDefaultOwner -SID $aclResult.OwnerSID)) {
                         $ownerFinding = [PSCustomObject]@{
@@ -260,16 +215,12 @@ function Get-GPOPermissions {
                         continue
                     }
 
-                    # Deny first, so the Allow ACEs below can be netted against it. Keyed
-                    # by trustee: a Deny on one trustee says nothing about another. Each
-                    # Deny keeps its scope and whether it is inherited, because both decide
-                    # which Allow it takes something from - see below.
+                    # Deny first, keyed by trustee, so the Allow ACEs below can be netted
+                    # against it. Scope and inheritance decide which Allow a Deny reduces.
                     $deniedRights = @{}
                     foreach ($ace in @($aclResult.ACEs)) {
                         if ($ace.AccessControlType -ne 'Deny') { continue }
-                        # A Deny that reaches only the descendants takes nothing away from
-                        # the trustee's rights on the GPO object, so it must not net out an
-                        # Allow that does apply to it.
+                        # A descendants-only Deny takes nothing from the rights on the GPO.
                         if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
                         $denySID = [string]$ace.TrusteeSID
                         if (-not $denySID) { continue }
@@ -286,37 +237,31 @@ function Get-GPOPermissions {
                     $vulnerableIdentities = @()
 
                     foreach ($ace in $dangerousAces) {
-                        # Get-ObjectACL returns ACEs with: TrusteeSID, Trustee, Rights, RightsRaw
                         $aceSID = $ace.TrusteeSID
                         $aceRights = $ace.Rights  # String like "GenericAll, WriteProperty"
                         $aceRightsRaw = $ace.RightsRaw  # Array for matching
 
-                        # Skip ACEs with empty SID (can occur with orphaned/deleted principals)
+                        # Can occur with orphaned/deleted principals
                         if ([string]::IsNullOrEmpty($aceSID)) {
                             Write-Log "[Get-GPOPermissions] Skipping ACE with empty SID on GPO $gpoDisplayName (ACE object type: $($ace.GetType().FullName))"
                             continue
                         }
 
                         # A groupPolicyContainer has children - CN=Machine and CN=User - so an
-                        # InheritOnly ACE on it is possible and grants nothing on the GPO
-                        # itself. Reported as GPO control it was a false positive: the policy
-                        # settings live in SYSVOL and the link lives on the OU, so a right over
-                        # those two sub-containers is not a path to modifying the GPO.
+                        # InheritOnly ACE on it grants nothing on the GPO itself. The settings
+                        # live in SYSVOL and the link on the OU, so a right over those two
+                        # sub-containers is no path to modifying the GPO.
                         if (-not (Test-ACEAppliesToSelf -ACE $ace)) {
                             Write-Log "[Get-GPOPermissions] Skipping descendants-only ACE on GPO $gpoDisplayName : $($ace.Trustee), PropagationFlags=$($ace.PropagationFlags)"
                             continue
                         }
 
-                        # Every dangerous right of the ACE, not the first one, and minus
-                        # what a Deny ACE takes away from the same trustee.
-                        #
-                        # Only a Deny that covers what this ACE grants: one for the whole
-                        # object, or one scoped to the same attribute. A Deny of one
-                        # attribute took the right away by its name, so a trustee allowed to
-                        # write every property and denied gPCWQLFilter lost the write of
-                        # gPCFileSysPath with it. And an inherited Deny is evaluated after
-                        # every explicit ACE, so it takes nothing from an Allow written on
-                        # the GPO.
+                        # Every dangerous right of the ACE, minus what a Deny takes away from
+                        # the same trustee. Only a Deny that covers what this ACE grants
+                        # counts: one for the whole object, or one scoped to the same
+                        # attribute - a Deny of gPCWQLFilter leaves the write of
+                        # gPCFileSysPath. An inherited Deny is evaluated after every explicit
+                        # ACE, so it takes nothing from an Allow written on the GPO.
                         $aceScope = [string]$ace.ObjectType
                         $deniedForTrustee = @()
                         if ($deniedRights.ContainsKey([string]$aceSID)) {
@@ -337,49 +282,30 @@ function Get-GPOPermissions {
                             $matchedRights += $dangerousRight
                         }
 
-                        # -DangerousOnly also hands over an ACE whose resolved extended
-                        # right name matches DS-Replication, Force-Change-Password or
-                        # All-Extended-Rights, and ConvertTo-ADRightsList replaces the
-                        # generic "ExtendedRight" label with that name - so no entry of the
-                        # list above matched, the label stayed empty and the console read
-                        # "CONTOSO\helpdesk ()": a red line with no right named, no finding
-                        # id and therefore no remediation. The ACE's own rights are the
-                        # fallback.
-                        #
-                        # Minus whatever a Deny takes away, though. Without that
-                        # subtraction this line undid the netting above: when the Deny
-                        # covered every dangerous right the ACE granted, $matchedRights was
-                        # empty for that reason and the ACE's full right string came
-                        # straight back, so the Deny had no effect on the report at all.
+                        # -DangerousOnly also hands over an ACE whose extended right resolves
+                        # to DS-Replication, Force-Change-Password or All-Extended-Rights, and
+                        # ConvertTo-ADRightsList names it instead of "ExtendedRight" - no
+                        # entry of the list above matches. The ACE's own rights are the
+                        # fallback, minus what a Deny takes away: an empty $matchedRights may
+                        # also mean the Deny covered everything.
                         if (@($matchedRights).Count -eq 0 -and $aceRights) {
                             $remainingRaw = @(@($aceRightsRaw) | Where-Object { $deniedForTrustee -notcontains $_ })
                             if (@($aceRightsRaw).Count -eq 0) {
-                                # No decomposed rights to subtract from - nothing was denied
-                                # either, so the string stands as it did.
+                                # No decomposed rights to subtract from, so nothing was denied.
                                 $matchedRights = @([string]$aceRights)
                             } elseif (@($remainingRaw).Count -gt 0) {
                                 $matchedRights = @(($remainingRaw -join ', '))
                             }
                         }
 
-                        # Nothing left after the Deny ACEs were netted out.
                         if (@($matchedRights).Count -eq 0) { continue }
 
                         # What the ACE is scoped to, and whether that scope still reaches
-                        # the policy content.
-                        #
-                        # An ACE on a GPO almost always names an ObjectType GUID, and
-                        # Get-ObjectACL resolves one only when it is an extended right - an
-                        # attribute GUID came back as $null, so every attribute-scoped
-                        # WriteProperty ACE looked exactly like an unrestricted one and got
-                        # the card that describes a gPCFileSysPath redirect.
-                        # Resolve-ObjectTypeGUID knows the attribute GUIDs as well, which is
-                        # what makes the distinction below possible.
-                        #
-                        # A GUID that resolves to nothing deliberately keeps the full
-                        # finding: nothing rules out that the attribute behind it is
-                        # gPCFileSysPath. It is labelled with the raw GUID so the reader can
-                        # look it up.
+                        # the policy content. Get-ObjectACL resolves an ObjectType only when
+                        # it is an extended right; Resolve-ObjectTypeGUID knows the attribute
+                        # GUIDs as well. A GUID that resolves to nothing keeps the full
+                        # finding - nothing rules out gPCFileSysPath - and is labelled with
+                        # the raw GUID.
                         $aceObjectType = [string]$ace.ObjectType
                         $scopeLabel = ''
                         $scopeReachesPolicy = $true
@@ -388,10 +314,7 @@ function Get-GPOPermissions {
                             # An object ACE grants its whole mask on the node its GUID names
                             # and nowhere else (MS-ADTS 5.1.3.3.3) - GenericAll and WriteDacl
                             # included. A right over the whole GPO is checked at the root of
-                            # the object type tree, which such an ACE never reaches. This
-                            # used to read the other way round, "an ObjectType narrows the
-                            # attribute-scoped bits only", and reported a write of one
-                            # attribute as full control of the GPO.
+                            # the object type tree, which such an ACE never reaches.
                             $resolvedScope = Resolve-ObjectTypeGUID -GUID $aceObjectType
                             if ($resolvedScope -and $resolvedScope.Type -eq 'SchemaClass') {
                                 # Scoped to a child class: creates and deletes objects of that
@@ -432,21 +355,18 @@ function Get-GPOPermissions {
                             }
                         }
 
-                        # Check if SID is expected (Creator Owner, SELF, etc.) using GPO context
+                        # Creator Owner, SELF etc.
                         $expectedCheck = Test-IsExpectedACLIdentity -SID $aceSID -Context 'GPO'
                         if ($expectedCheck.Skip) {
                             Write-Log "[Get-GPOPermissions] Skipping expected identity $aceSID on GPO $gpoDisplayName : $($expectedCheck.Reason)"
                             continue
                         }
 
-                        # Resolve identity name for display
                         $identityName = if ($ace.Trustee) { $ace.Trustee } else { ConvertFrom-SID -SID $aceSID }
 
-                        # Determine severity
                         $severity = 'Finding'
 
                         if (-not $IncludePrivileged) {
-                            # Use scope-based check for GPO permissions
                             $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'GPO' -ReturnDetails
 
                             if ($scopeResult.Severity -eq 'Expected') {
@@ -461,16 +381,14 @@ function Get-GPOPermissions {
 
                             $severity = $scopeResult.Severity
                         } else {
-                            # -IncludePrivileged: Show ALL accounts, but mark privileged ones for yellow display
+                            # All accounts; privileged ones are rendered yellow
                             $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'GPO' -ReturnDetails
                             $severity = $scopeResult.Severity
                             Write-Log "[Get-GPOPermissions] IncludePrivileged: Including $identityName ($aceSID) with severity $severity on GPO $gpoDisplayName"
                         }
 
-                        # A write that cannot reach the policy content is not the takeover
-                        # the unrestricted right would be, and the colour follows the card.
-                        # Only downgraded, never upgraded: a trustee the scope check already
-                        # called Expected or Attention keeps that verdict.
+                        # A write that cannot reach the policy content is no takeover. Only
+                        # downgraded: Expected or Attention from the scope check stays.
                         if (-not $scopeReachesPolicy -and @('Expected', 'Attention') -notcontains $severity) {
                             $severity = 'Hint'
                         }
@@ -493,13 +411,10 @@ function Get-GPOPermissions {
                     } | ForEach-Object { [string]$_.Identity })
                     if ($broadNames.Count -gt 0) { $broadWritersByGUID[$gpoGUID] = $broadNames }
 
-                    # If we found vulnerable identities for this GPO, add to results
                     if (@($vulnerableIdentities).Count -gt 0) {
-                        # Get GPO Linkage for this GPO. Three-valued: $null when the map could
-                        # not be built, @() when the map is fine but holds no entry - the
-                        # second means "linked nowhere", which is knowledge and not the same
-                        # thing. A bare index on a $null map also emits a "Cannot index into a
-                        # null array" error record into the host.
+                        # Three-valued: $null when the linkage map could not be built, @() when
+                        # the GPO is linked nowhere. A bare index on a $null map would also
+                        # emit a "Cannot index into a null array" error record.
                         $links = $null
                         if ($null -ne $gpoLinkage) {
                             $links = @()
@@ -523,14 +438,10 @@ function Get-GPOPermissions {
 
                         # A link on a container reaches the computers below it, unless a
                         # container between them blocks inheritance and the link is not
-                        # enforced (coverage item A11) - the rule the reachesDomainControllers
-                        # row and the signing contest go by. The domain root is a link like any
-                        # other here: a policy linked there reaches no computer below an OU that
-                        # blocks inheritance unless the link is enforced, and the count used to
-                        # take every computer of the domain. A site link matches no container of
-                        # the domain, so it is counted nowhere here - see below. Without the
-                        # blocking containers (the context could not be read) no link counts as
-                        # blocked, as before.
+                        # enforced - the rule the reachesDomainControllers row and the signing
+                        # contest go by. The domain root is a link like any other. A site link
+                        # matches no container of the domain - see below. Without the blocking
+                        # containers (context unreadable) no link counts as blocked.
                         $containerLinks = @($activeLinks)
                         $blockedContainers = $null
                         $blockedOutComputers = 0
@@ -572,11 +483,10 @@ function Get-GPOPermissions {
                             $blockNote = "$blockedOutComputers computer(s) below its links are not counted: inheritance is blocked on the way and none of those links is enforced"
                         }
 
-                        # Security filtering (coverage item A10): a computer in scope applies
-                        # the policy only if its token holds a principal granted Apply Group
-                        # Policy and none denied it. The count used to take every computer
-                        # below a link. Where the filtering is not known, or lets every
-                        # computer apply the policy, the count stands as it was.
+                        # Security filtering: a computer in scope applies the policy only if
+                        # its token holds a principal granted Apply Group Policy and none
+                        # denied it. Where the filtering is unknown, or lets every computer
+                        # apply the policy, the link count stands.
                         $securityFilterNote = $null
                         $securityFilter = Get-GPOSecurityFilter -GPOGUID $gpoGUID
                         if ($null -ne $securityFilter -and -not ($securityFilter.Everyone -and @($securityFilter.DenySIDs).Count -eq 0)) {
@@ -596,11 +506,9 @@ function Get-GPOPermissions {
 
                         # A site link applies to whichever computers sit in that site, and
                         # site membership follows the IP subnet a computer is in when it
-                        # starts - nothing the directory records per computer. The OU walk
-                        # above therefore never counts one, and "0" next to a site link read
-                        # as "affects nothing". Unknown when the site is all there is; with
-                        # OU links beside it the count stands as what it is, a lower bound,
-                        # and the row next to it says so.
+                        # starts - nothing the directory records per computer. Unknown when
+                        # the site is all there is; with OU links beside it the count is a
+                        # lower bound, and the note says so.
                         $affectedComputersNote = $null
                         $hasSiteLink = @($activeLinks | Where-Object { $_.Scope -eq 'Site' }).Count -gt 0
                         if ($hasSiteLink -and -not $isDomainWide) {
@@ -616,25 +524,18 @@ function Get-GPOPermissions {
                             else { $affectedComputersNote = $extraNote }
                         }
 
-                        # Where the policy applies. The full link records, disabled ones
-                        # included - the LinkedOUs transformer marks those and renders an
-                        # empty list as "Not linked". Handed over as an array rather than a
-                        # newline-joined string, so each link is its own row and can carry
-                        # its own colour.
-                        # Only the unresolved case needs a string: "Not linked" would be a
-                        # claim the failed lookup cannot support.
+                        # The full link records, disabled ones included - the LinkedOUs
+                        # transformer marks those, renders an empty list as "Not linked" and
+                        # gives each link its own row. Only the unresolved case needs a
+                        # string: "Not linked" would be a claim the failed lookup cannot support.
                         $linkedOUsDisplay = $links
                         if ($null -eq $links) {
                             $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
                         }
 
-                        # Format vulnerable identities for display.
-                        #
                         # Inheritance is named because the remediation differs: an inherited
-                        # ACE cannot be removed on the GPO, it has to be removed at the
-                        # container it comes from - otherwise the reader deletes it in the
-                        # GPO's delegation tab, sees it reappear, and has no idea why.
-                        # Outside the parentheses, so it stays clear of the rights the
+                        # ACE has to be removed at the container it comes from. Outside the
+                        # parentheses, so it stays clear of the rights the
                         # DangerousPermissions triggers read.
                         $identityDisplay = ($vulnerableIdentities | ForEach-Object {
                             $row = "$($_.Identity) ($($_.DangerousRight))"
@@ -644,28 +545,13 @@ function Get-GPOPermissions {
                             $row
                         }) -join "`n"
 
-                        # What colour the DangerousPermissions block renders in.
-                        #
-                        # DANGEROUS_RIGHTS_CONTEXT decides severity for this attribute family
-                        # from the source object's dangerousRightsSeverity: Expected,
-                        # Attention or Hint downgrade the block to yellow, anything else -
-                        # including the property being absent - leaves it red. This check
-                        # never set it, so a -IncludePrivileged run, whose whole purpose is to
-                        # show privileged trustees as expected rather than as findings,
-                        # rendered them in the same red as a genuine one.
-                        #
-                        # One value for the whole block, because that is the granularity this
-                        # check has: one object per GPO, every vulnerable trustee joined into
-                        # one attribute. Yellow only when every reported trustee is an
-                        # expected one - a single genuine finding in the list makes the block
-                        # a finding, and colouring it yellow because a privileged trustee sits
-                        # next to it would understate it. Without -IncludePrivileged the
-                        # expected ones never reach this list at all, so the aggregate is
-                        # always Finding there and nothing changes.
-                        # 'Hint' is in the list because an attribute-scoped write that
-                        # cannot reach the policy content sets it above, for the same
-                        # reason: a block that holds nothing worse than that is not a
-                        # finding either.
+                        # dangerousRightsSeverity colours the DangerousPermissions block
+                        # (DANGEROUS_RIGHTS_CONTEXT): Expected, Attention or Hint render it
+                        # yellow, anything else - or no value - red. One value for the whole
+                        # block, since every trustee is joined into one attribute: yellow
+                        # only when no trustee is worse than expected, privileged
+                        # (-IncludePrivileged) or a write that cannot reach the policy
+                        # content (Hint).
                         $unexpectedIdentities = @($vulnerableIdentities |
                             Where-Object { $_.Severity -notin @('Expected', 'Attention', 'Hint') })
                         $blockSeverity = if ($unexpectedIdentities.Count -eq 0) { 'Hint' } else { 'Finding' }
@@ -675,28 +561,23 @@ function Get-GPOPermissions {
                         $enrichedGPO | Add-Member -NotePropertyName "dangerousRightsSeverity" -NotePropertyValue $blockSeverity -Force
 
                         # GPOOwner, not Owner: the generic 'Owner' attribute carries
-                        # NON_DEFAULT_OWNER, a Hint, for every object type there is. An
-                        # owner of a GPO can grant itself full control over code that runs
-                        # on every machine the policy reaches, which is not the same
-                        # finding, and a trigger cannot tell the object types apart.
+                        # NON_DEFAULT_OWNER, a Hint, for every object type. An owner of a GPO
+                        # controls code that runs on every machine the policy reaches, and a
+                        # trigger cannot tell the object types apart.
                         if ($ownerFinding) {
                             $enrichedGPO | Add-Member -NotePropertyName "GPOOwner" -NotePropertyValue $ownerFinding.Owner -Force
                         }
                         $enrichedGPO | Add-Member -NotePropertyName "LinkedOUs" -NotePropertyValue $linkedOUsDisplay -Force
-                        # Which of those links put a domain controller in the policy's scope -
-                        # whoever can edit this policy then runs code there. Marked on
-                        # LinkedOUs, no verdict.
+                        # Which links put a domain controller in scope - whoever can edit this
+                        # policy then runs code there. Marked on LinkedOUs, no verdict.
                         Add-GPODomainControllerReach -Object $enrichedGPO -Reach (Get-GPODomainControllerReachDetail -Link $links -GPOGUID $gpoGUID)
                         Add-GPOConditionRow -Object $enrichedGPO -GPOGUID $gpoGUID
 
-                        # The object is a copy of the GPO and already carries GPOStatus from
-                        # Get-DomainGPO; the transformer hides it when it says "Enabled".
-                        # This only adds what that attribute cannot know: links that exist
-                        # and are switched off to the last one. Scope 'Any' - a permission on
-                        # the GPO object belongs to neither half of the policy.
-                        # $links, not $linkedOUsDisplay: the display value may be the Unknown
-                        # string, and Get-GPOEffectiveStatus needs the $null that makes it
-                        # decline to judge rather than a one-element array of text.
+                        # The copy already carries GPOStatus from Get-DomainGPO; this adds what
+                        # that attribute cannot know: links that exist and are all disabled.
+                        # Scope 'Any' - a permission on the GPO object belongs to neither half
+                        # of the policy. $links, not $linkedOUsDisplay: Get-GPOEffectiveStatus
+                        # needs the $null that makes it decline to judge.
                         $gpoStatus = Get-GPOEffectiveStatus -StatusEntry $gpoStatusMap[$gpoGUID] `
                             -Scope 'Any' -Link $links
                         if ($gpoStatus) {
@@ -719,23 +600,19 @@ function Get-GPOPermissions {
 
             # ===== Step 5: The other half of each policy - the SYSVOL folder =====
             #
-            # A GPO is a directory object and a folder, and everything above reads the
-            # object. The folder under \\<domain>\SYSVOL\<domain>\Policies\{GUID}\ is where
-            # the policy's content actually lives: Registry.pol, GptTmpl.inf, the Scripts
-            # folder, ScheduledTasks.xml, GPT.ini. Write access there rewrites what every
-            # machine in scope applies, and needs no permission on the directory object at
-            # all - which is the standard outcome of somebody once setting "Everyone:
-            # Modify" on a policy folder, or rebuilding SYSVOL inheritance by hand.
+            # The folder under \\<domain>\SYSVOL\<domain>\Policies\{GUID}\ holds the policy
+            # content: Registry.pol, GptTmpl.inf, Scripts, ScheduledTasks.xml, GPT.ini.
+            # Write access there rewrites what every machine in scope applies and needs no
+            # permission on the directory object at all.
             #
             # Script-scoped, because the scriptblock Invoke-SMBAccess invokes runs in a
             # child scope: a plain assignment inside it would be discarded. Cleared in
-            # Clear-SessionState with everything else.
+            # Clear-SessionState.
             $Script:_gpoSysvolRows = @{}
             $Script:_gpoSysvolUnread = @()
             $Script:_gpoSysvolScanned = $false
-            # Coverage item B19: a policy whose folder or gpt.ini is not there, and a folder
-            # named for no policy object, are facts of their own - neither is a folder that
-            # could not be read, which is how the first used to be reported.
+            # A policy whose folder or gpt.ini is not there, and a folder named for no
+            # policy object, are facts of their own - neither is an unreadable folder.
             $Script:_gpoSysvolMissing = @()
             $Script:_gpoSysvolOrphans = @()
             $Script:_gpoSysvolBroadWriters = @{}
@@ -793,11 +670,10 @@ function Get-GPOPermissions {
                     if (-not $sysvolGUID) { continue }
 
                     # Built from the GUID rather than taken from gPCFileSysPath. That
-                    # attribute holds the domain DFS namespace path, which is a different
-                    # SMB target than the DC hostname Invoke-SMBAccess authenticated
-                    # against - a client that reaches one may not reach the other, and the
-                    # mismatch fails silently. A gPCFileSysPath pointing somewhere else
-                    # entirely is its own finding on the directory object above.
+                    # attribute holds the domain DFS namespace path, a different SMB target
+                    # than the DC hostname Invoke-SMBAccess authenticated against - a client
+                    # that reaches one may not reach the other, and the mismatch fails
+                    # silently.
                     $gpoFolder = Join-Path $policiesPath $sysvolGUID
 
                     # Only a policy whose gPCFileSysPath names this folder - or none - is
@@ -812,18 +688,13 @@ function Get-GPOPermissions {
 
                     $rules = Get-DirectoryAccessRules -Path $gpoFolder
 
-                    # $null means the folder could not be read, which is not the same as
-                    # "nobody has write access to it".
+                    # $null means unreadable, not "nobody may write it".
                     if ($null -eq $rules) {
                         $Script:_gpoSysvolUnread += ([string]$sysvolGPO.DisplayName)
                         continue
                     }
 
-                    # Deny netting, the write mask and the two identity gates the directory
-                    # half uses - see Select-NTFSWriteAccess, which Get-GPOScheduledTasks
-                    # shares for the program a SYSTEM or privileged task starts from a share.
-                    #
-                    # Inherit-only rules count here. The children of a policy folder are
+                    # Inherit-only rules count here: the children of a policy folder are
                     # the policy, so a Modify that reaches only them still rewrites it.
                     $folderWriters = @(Select-NTFSWriteAccess -Rules $rules -Target $gpoFolder `
                         -Caller 'Get-GPOPermissions' -IncludePrivileged:$IncludePrivileged)
@@ -846,7 +717,7 @@ function Get-GPOPermissions {
 
                 # Folders named like a policy GUID that no policy object read above has. Left
                 # over from a deleted policy as a rule - or the folder of a policy this account
-                # may not read, which security filtering can hide; the line says both.
+                # may not read, which security filtering can hide.
                 if ($null -ne $policyFolders) {
                     $knownGUIDs = @{}
                     foreach ($knownGPO in $allGPOs) { if ($knownGPO.Name) { $knownGUIDs[[string]$knownGPO.Name] = $true } }
@@ -865,9 +736,7 @@ function Get-GPOPermissions {
 
             $vulnerableGPOs = @($vulnerableGPOsHash.Values)
 
-            # The SYSVOL rows join the card the directory half already built, so one
-            # policy is one card with both halves on it rather than two cards that look
-            # like two findings.
+            # The SYSVOL rows join the card the directory half built: one policy, one card.
             foreach ($sysvolGUID in @($Script:_gpoSysvolRows.Keys)) {
                 if (-not $vulnerableGPOsHash.ContainsKey($sysvolGUID)) { continue }
                 $vulnerableGPOsHash[$sysvolGUID] | Add-Member -NotePropertyName 'SysvolPermissions' `
@@ -876,8 +745,6 @@ function Get-GPOPermissions {
 
             # A policy whose DACL holds nothing dangerous but which needs a card anyway:
             # its owner is not a default one, or its SYSVOL folder is writable, or both.
-            # Both used to fall through the "no dangerous ACEs" branch - the owner because
-            # it was never read, the folder because nothing in the project looked at it.
             $gpoByGUID = @{}
             foreach ($indexedGPO in $allGPOs) {
                 if ($indexedGPO.Name) { $gpoByGUID[[string]$indexedGPO.Name] = $indexedGPO }
@@ -926,11 +793,10 @@ function Get-GPOPermissions {
                 $vulnerableGPOs += $extraCard
             }
 
-            # Coverage item B20: a policy that applies nowhere is not harmless when a broad
-            # group may change it. Whatever a member writes into it waits there, and the
-            # policy applies it the moment anyone links it - an administrator reviving an old
-            # policy, or whoever may write gPLink on an OU, a site or the domain. Only where
-            # the links are known: unresolved links say nothing either way.
+            # A policy that applies nowhere is not harmless when a broad group may change
+            # it: whatever a member writes into it applies the moment anyone links it - an
+            # administrator reviving an old policy, or whoever may write gPLink on an OU, a
+            # site or the domain. Only where the links are known.
             if ($null -ne $gpoLinkage) {
                 foreach ($card in @($vulnerableGPOs)) {
                     $cardGUID = [string]$card.Name
@@ -951,17 +817,14 @@ function Get-GPOPermissions {
                 }
             }
 
-            # Same coverage contract as the OU permission checks: the note names how many
-            # objects were not readable and lists them, and a clean conclusion drops from
-            # Secure to Note when it does not cover everything.
+            # Same coverage contract as the OU permission checks: a clean conclusion drops
+            # from Secure to Note when it does not cover everything.
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadGPOs -TotalOUs @($allGPOs).Count
 
             # The SYSVOL half has its own coverage question: a folder that could not be
             # read says nothing about who may write it.
             $sysvolCoverageIncomplete = $false
             if (-not $Script:_gpoSysvolScanned) {
-                # What write access in SYSVOL buys an attacker is on the card. The console
-                # says what was not examined.
                 Show-Line "SYSVOL was not reachable - the NTFS permissions of the policy folders were not examined" -Class Finding
                 $sysvolCoverageIncomplete = $true
             }
@@ -1032,12 +895,10 @@ function Get-GPOPermissions {
                 foreach ($gpo in $vulnerableGPOs) {
                     $gpo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
 
-                    # The class the policy is filed under - the console ignores it, the JSON
-                    # export and the report diff do not. A finding, unless all the policy is
-                    # listed for is an ACE block this check rated a hint above: privileged
-                    # trustees under -IncludePrivileged, or a write that cannot reach the
-                    # policy content. A non-default owner or a writable policy folder is a
-                    # finding of its own.
+                    # The class the JSON export and the report diff file the policy under
+                    # (the console ignores it). A finding, unless all the policy is listed for
+                    # is an ACE block rated Hint above. A non-default owner or a writable
+                    # policy folder is a finding of its own.
                     $gpoClass = 'Finding'
                     if ([string]$gpo.dangerousRightsSeverity -eq 'Hint' -and
                         -not $gpo.PSObject.Properties['GPOOwner'] -and
@@ -1048,10 +909,7 @@ function Get-GPOPermissions {
                 }
             }
             else {
-                # This line used to count every GPO as analyzed, unreadable descriptors
-                # included, and to say "No dangerous GPO permissions" - which a reader
-                # takes to cover the whole policy while only the directory object had been
-                # looked at. Both halves are read now, and the sentence names them.
+                # Counts only the readable descriptors and names both halves of the policy.
                 $readCount = @($allGPOs).Count - @($unreadGPOs).Count
                 $conclusionClass = 'Secure'
                 if ($coverageIncomplete -or $sysvolCoverageIncomplete) { $conclusionClass = 'Note' }

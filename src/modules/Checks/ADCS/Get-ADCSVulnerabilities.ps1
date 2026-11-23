@@ -67,24 +67,14 @@ function Get-ADCSVulnerabilities {
     )
 
     begin {
-        # Helper function: which principals can enroll, as one of four states.
-        # Uses central Test-IsPrivileged function from adPEAS-SIDs.ps1
-        # "Truly privileged" = Category 'Privileged' (NOT Operator, NOT BroadGroup)
-        # Uses SIDs when available (more reliable), falls back to names
-        #
-        # This used to return a boolean, and $false - "not all privileged", which opens
-        # every enrollment-driven ESC condition below - was also the answer for an empty
-        # principal list, under the comment "no enrollment principals = everyone can
-        # enroll". That reading is backwards: without a Certificate-Enrollment ACE nobody
-        # can enroll. There are three ways into an empty list - a hardened template that
-        # withdraws Read-Control so nTSecurityDescriptor never arrives, an enrollment ACE
-        # written as GENERIC_ALL, and a failed SD conversion - and each of them made the
-        # template report ESC1 at 90 points, ESC2, ESC3, ESC9, ESC13 and ESC15, with no
-        # EnrollmentPrincipals row to say who could exploit any of it. The template
-        # somebody had deliberately sealed was the one that came out worst.
-        #
-        # The enumeration path next to it had it right all along: $hasNonPrivilegedEnrollment
-        # requires Count -gt 0.
+        # Which principals can enroll, as one of four states. "Truly privileged" is
+        # Test-IsPrivileged Category 'Privileged' (not Operator, not BroadGroup); the SID
+        # is used when available, the name otherwise.
+        # An empty principal list does not mean "everyone can enroll": without a
+        # Certificate-Enrollment ACE nobody can. It also comes from a hardened template
+        # that withdraws Read-Control (nTSecurityDescriptor never arrives), an enrollment
+        # ACE written as GENERIC_ALL, or a failed SD conversion - none of which may open
+        # the enrollment-driven ESC conditions.
         #
         #   'Privileged'    - every principal that can enroll is truly privileged; the
         #                     enrollment-driven ESCs are not reachable
@@ -104,7 +94,7 @@ function Get-ADCSVulnerabilities {
                 return 'Unknown'
             }
 
-            # Check each principal - use SID if available at same index, otherwise use name
+            # The SID list runs parallel to the name list, index by index
             for ($i = 0; $i -lt $EnrollmentPrincipals.Count; $i++) {
                 $principalName = $EnrollmentPrincipals[$i]
                 $principalSID = if ($EnrollmentPrincipalSIDs -and $i -lt $EnrollmentPrincipalSIDs.Count) {
@@ -113,16 +103,13 @@ function Get-ADCSVulnerabilities {
                     $null
                 }
 
-                # Use SID if available (more reliable), otherwise use name
                 $identity = if ($principalSID) { $principalSID } else { $principalName }
 
                 Write-Log "[Get-EnrollmentPrivilegeState] Checking: $principalName (SID: $principalSID, using: $identity)"
 
-                # Use central Test-IsPrivileged function
                 $result = Test-IsPrivileged -Identity $identity
 
-                # Only Category 'Privileged' counts as truly privileged
-                # Operators, BroadGroups, Standard, and Unknown are NOT privileged for enrollment purposes
+                # Operators, BroadGroups, Standard and Unknown are not privileged for enrollment
                 if ($result.Category -ne 'Privileged') {
                     Write-Log "[Get-EnrollmentPrivilegeState] Found non-privileged: $principalName (Category: $($result.Category), Reason: $($result.Reason))"
                     return 'NonPrivileged'
@@ -131,31 +118,28 @@ function Get-ADCSVulnerabilities {
                 Write-Log "[Get-EnrollmentPrivilegeState] Privileged: $principalName (Category: $($result.Category))"
             }
 
-            # All principals are truly privileged
             Write-Log "[Get-EnrollmentPrivilegeState] All enrollment principals are truly privileged"
             return 'Privileged'
         }
     }
 
     process {
-        # Build credential parameters for inner functions and DirectoryEntry calls (Pattern B)
-        # MUST be defined BEFORE Ensure-LDAPConnection call!
+        # Not $PSBoundParameters: IncludePrivileged is no parameter of Ensure-LDAPConnection.
+        # The same hashtable is passed on to the inner calls.
         $CredParams = @{}
         if ($PSBoundParameters.ContainsKey('Domain')) { $CredParams['Domain'] = $Domain }
         if ($PSBoundParameters.ContainsKey('Server')) { $CredParams['Server'] = $Server }
         if ($PSBoundParameters.ContainsKey('Credential')) { $CredParams['Credential'] = $Credential }
 
-        # Ensure LDAP connection (displays error if needed)
         if (-not (Ensure-LDAPConnection @CredParams)) {
-            # Return without output to avoid redundant error display
+            # Ensure-LDAPConnection has already shown the error
             return
         }
 
         try {
-            # The Certificate Authorities, read once for two consumers: the NTAuth verdict in
-            # step 0 and the CA analysis of step 1. For the first, $null when the query
-            # failed - step 1 reports that failure, and an NTAuth row then says Unknown rather
-            # than "no Enterprise CA holds this certificate".
+            # Read once for the NTAuth verdict (step 0) and the CA analysis (step 1).
+            # $enterpriseCAs stays $null when the query failed, so an NTAuth row says Unknown
+            # rather than "no Enterprise CA holds this certificate"; step 1 reports the failure.
             $caResults = @(Get-CertificateAuthority @CredParams)
             $enterpriseCAs = $null
             if (-not ($caResults | Where-Object { $_._QueryError -eq $true })) {
@@ -226,12 +210,10 @@ function Get-ADCSVulnerabilities {
                         Show-Line "NTAuth Store contains $(@($certList).Count) certificate(s) trusted for domain authentication (PKINIT)" -Class Note
 
                         # Every issuer in this store may issue a certificate that logs on as
-                        # any account, and the store used to be listed without a word on any
-                        # of them (review ADCS 4). Judged per entry: does an Enterprise CA of
-                        # this forest hold it - an Enterprise CA publishes its own certificate
-                        # here, so anything else was added by some other means - has it
-                        # expired, is it signed with a weak hash. The rows are built first so
-                        # the lines that sum them up can come before them.
+                        # any account. Judged per entry: does an Enterprise CA of this forest
+                        # hold it (an Enterprise CA publishes its own certificate here, anything
+                        # else was added by other means), has it expired, is the hash weak.
+                        # Rows are built first so the summary lines can come before them.
                         $ntAuthRows = @()
                         $ntAuthIssuers = @{}
                         $foreignCount = 0
@@ -349,7 +331,6 @@ function Get-ADCSVulnerabilities {
             # Step 1: Enumerate Certificate Authorities (Infrastructure)
             Show-SubHeader "Searching for AD CS Infrastructure..." -ObjectType "CertificateAuthority"
 
-            # Check if query failed (auth error, network issue, etc.)
             $queryError = $caResults | Where-Object { $_._QueryError -eq $true }
             if ($queryError) {
                 Write-Log "[Get-ADCSVulnerabilities] CA query failed: $($queryError.ErrorMessage)"
@@ -365,27 +346,21 @@ function Get-ADCSVulnerabilities {
                 return
             }
 
-            # Display CA count immediately after search
             Show-Line "Found $($cas.Count) Certificate Authority(s)" -Class Hint
 
-            # Track CA vulnerabilities for summary
             $caVulnerabilityCount = 0
 
-            # Display CA details
             foreach ($ca in $cas) {
                 # ===== Web Enrollment Detection (ESC8 Infrastructure Check) =====
-                # Check HTTP/HTTPS availability and authentication methods
-                # This does NOT determine ESC8 vulnerability itself (requires manual verification)
-                # but provides useful infrastructure information for the tester
+                # HTTP/HTTPS availability and authentication methods. This does not decide
+                # ESC8 by itself (needs manual verification); it is information for the tester.
                 $webEnrollmentResult = $null
 
                 if ($ca.DNSHostName) {
-                    # Get the CA computer object to check activity
-                    # Escape for LDAP filter to prevent injection (RFC 4515)
                     $escapedDnsHostName = Escape-LDAPFilterValue -Value $ca.DNSHostName
                     $caComputer = @(Get-DomainComputer -LDAPFilter "(dNSHostName=$escapedDnsHostName)" @CredParams)[0]
 
-                    # Determine if CA server is inactive (skip HTTP check for inactive servers)
+                    # An inactive CA server gets no HTTP check
                     $skipHttpCheck = $false
                     if ($caComputer) {
                         $isInactive = $null -ne ($caComputer | Test-AccountActivity -IsInactive)
@@ -400,8 +375,7 @@ function Get-ADCSVulnerabilities {
                         Write-Log "[Get-ADCSVulnerabilities] Checking web enrollment for $($ca.DNSHostName) (CA: $($ca.Name))..."
 
                         try {
-                            # Pass CA name for CES endpoint detection
-                            # The CES URL pattern is: https://<hostname>/<CAName>_CES_<AuthType>/service.svc
+                            # CAName for the CES URL: https://<hostname>/<CAName>_CES_<AuthType>/service.svc
                             # -UseSession: the EPA probe logs on as the session's account; the CA comes
                             # from the session's own AD, so the logon stays inside the scanned scope
                             $webEnrollmentResult = Invoke-HTTPRequest -ScanADCS -Uri $ca.DNSHostName -CAName $ca.Name -TestEPA -UseSession
@@ -418,24 +392,16 @@ function Get-ADCSVulnerabilities {
                     }
                 }
 
-                # ===== ESC7: NOT IMPLEMENTED VIA LDAP =====
-                # IMPORTANT: ESC7 (ManageCA/ManageCertificates permissions) CANNOT be detected via LDAP!
-                # The CA security permissions are stored in the CA's registry, not in Active Directory.
-                # The AD object (pKIEnrollmentService) only contains Enrollment permissions.
-                #
-                # To check ESC7, you need:
-                # - Direct access to the CA server (ICertAdmin2 COM interface)
-                # - Or use tools like Certify.exe, Certipy, or certsrv.msc
-                #
-                # What we CAN check via LDAP on the AD object:
-                # - GenericAll, WriteDacl, WriteOwner on the pKIEnrollmentService object (allows modifying CA enrollment settings)
-                # - These are NOT the same as ManageCA/ManageCertificates!
+                # ===== ESC7: not detectable via LDAP =====
+                # ManageCA/ManageCertificates live in the CA's registry, not in AD; reading them
+                # needs the CA server (ICertAdmin2). What LDAP shows is the ACL of the
+                # pKIEnrollmentService object - write rights there change the CA's enrollment
+                # configuration in AD, which is not the same as ManageCA.
 
                 $dangerousACEs = @()
                 try {
-                    # CA objects live in the Configuration partition - use Invoke-LDAPSearch with
-                    # the CA's own DN as SearchBase and Base scope. Get-DomainObject searches the
-                    # domain partition and returns 0 results for Configuration partition DNs.
+                    # Base search on the CA's own DN: Get-DomainObject searches the domain
+                    # partition and finds nothing for a Configuration partition DN.
                     $caSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $ca.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
                     $securityDescriptor = $null
                     if ($caSDObj -and $caSDObj.nTSecurityDescriptor) {
@@ -446,32 +412,25 @@ function Get-ADCSVulnerabilities {
                     if ($securityDescriptor) {
                         $dacl = $securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
-                        # Only check for dangerous AD object permissions (NOT CA permissions!)
-                        # These allow modifying the CA's AD enrollment configuration
-                        # Uses central $Script:GenericDangerousRights from adPEAS-GUIDs.ps1
-
                         foreach ($ace in $dacl) {
                             if ($ace.AccessControlType -ne 'Allow') { continue }
 
-                            # The two readings of the ESC4 block: an inherit-only ACE does
-                            # not apply to the CA object, and an object ACE grants its mask
-                            # on the node its GUID names only, so a scoped GenericAll is no
-                            # WriteDacl or WriteOwner here.
+                            # As in the ESC4 block: an inherit-only ACE does not apply to the
+                            # CA object, and an object ACE grants its mask only on what its
+                            # GUID names, so a scoped GenericAll is no WriteDacl or WriteOwner.
                             if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
                             $caObjectTypeGuid = $ace.ObjectType
                             $caAceIsScoped = ($null -ne $caObjectTypeGuid -and $caObjectTypeGuid -ne [Guid]::Empty)
 
                             $aceSID = $ace.IdentityReference.Value
 
-                            # See the ESC4 block: ToString() cannot render the SDDL
-                            # generic bits, so a GENERIC_ALL ACE on the CA's AD object
-                            # matched nothing here.
+                            # ToString() cannot render the SDDL generic bits (see the ESC4
+                            # block); a GENERIC_ALL ACE would match nothing.
                             $aceRights = ConvertTo-ExpandedADRightsName -Rights $ace.ActiveDirectoryRights
 
                             $hasDangerousRight = $false
                             $matchedRight = ""
 
-                            # Check generic dangerous rights on the AD object
                             if (-not $caAceIsScoped) {
                                 foreach ($right in $Script:GenericDangerousRights) {
                                     if ($aceRights -match $right) {
@@ -482,18 +441,15 @@ function Get-ADCSVulnerabilities {
                                 }
                             }
 
-                            # And WriteProperty, which only the generic rights covered so
-                            # far. The attributes of a pKIEnrollmentService object are the
-                            # CA's enrollment configuration: whoever may write
-                            # certificateTemplates publishes any template - including one
-                            # they built themselves - on this CA, which is the direct
-                            # continuation of ESC4 and ESC5. The attribute is named on the
-                            # row, so a reader can judge a delegation that names a harmless
-                            # one. A scoped GenericAll or GenericWrite writes the attribute
-                            # it names as well. Scoped to a child class it writes no
-                            # attribute at all - the class is the one kind of GUID that
-                            # can never also name a property, which a GUID resolved as an
-                            # extended right can (DNS-Host-Name-Attributes is both).
+                            # WriteProperty: the attributes of a pKIEnrollmentService object are
+                            # the CA's enrollment configuration. Whoever may write
+                            # certificateTemplates publishes any template on this CA, one of
+                            # their own included - the continuation of ESC4 and ESC5. The
+                            # attribute is named on the row, so a harmless delegation can be
+                            # judged. A scoped GenericAll or GenericWrite writes the attribute
+                            # it names as well. Scoped to a child class it writes no attribute:
+                            # a class GUID can never also name a property, while a GUID resolved
+                            # as an extended right can (DNS-Host-Name-Attributes is both).
                             if (-not $hasDangerousRight -and $aceRights -match 'WriteProperty|GenericAll|GenericWrite') {
                                 if (-not $caAceIsScoped) {
                                     $hasDangerousRight = $true
@@ -511,15 +467,13 @@ function Get-ADCSVulnerabilities {
                                 }
                             }
 
-                            # Note: ExtendedRight with GUID 0e10c968-... is Certificate-Enrollment, NOT ManageCA!
-                            # ManageCA/ManageCertificates are CA-level permissions stored in registry, not AD.
-                            # We skip ExtendedRights here as Enroll is expected for most principals.
+                            # ExtendedRights are not counted: 0e10c968-... is Certificate-Enrollment
+                            # (not ManageCA), which most principals are expected to hold.
 
                             if (-not $hasDangerousRight) { continue }
 
                             $identityName = ConvertFrom-SID -SID $aceSID
 
-                            # Use scope-based check for ADCS enrollment permissions
                             $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'ADCSEnroll' -ReturnDetails
 
                             if ($scopeResult.Severity -eq 'Expected') {
@@ -527,16 +481,14 @@ function Get-ADCSVulnerabilities {
                                 continue
                             }
 
-                            # Check if identity is privileged (includes Domain Controllers via group membership)
-                            # Test-IsPrivileged checks static SIDs, RID suffixes, AND recursive group membership
+                            # Static SIDs, RID suffixes and recursive membership (Domain Controllers included)
                             $privCheck = Test-IsPrivileged -Identity $aceSID
                             if ($privCheck.IsPrivileged -eq $true) {
                                 Write-Log "[Get-ADCSVulnerabilities] Privileged identity $identityName ($($privCheck.Category): $($privCheck.Reason)) has $aceRights on CA $($ca.Name) - expected"
                                 continue
                             }
 
-                            # Additional check: Is this the CA server itself? (CA computer account has rights on its own AD object)
-                            # This is expected behavior - the CA needs to manage its own configuration
+                            # The CA's computer account holds rights on its own AD object by design
                             if ($identityName -and $ca.DNSHostName) {
                                 $caComputerName = ($ca.DNSHostName -split '\.')[0]
                                 if ($identityName -match "\\$caComputerName`$" -or $identityName -eq "$caComputerName`$") {
@@ -560,38 +512,32 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== Display: CA info =====
-                # Note: We can only detect dangerous AD object permissions, not ESC7 (ManageCA/ManageCertificates)
                 $hasDangerousADPermissions = @($dangerousACEs).Count -gt 0
                 if ($hasDangerousADPermissions) {
                     $caVulnerabilityCount++
                 }
 
-                # CA Server info - add dangerousRights and web enrollment attributes
                 if ($ca.DNSHostName) {
-                    # Use the already retrieved $caComputer from web enrollment check, or fetch if not available
+                    # Usually already read for the web enrollment check
                     if (-not $caComputer) {
-                        # Escape for LDAP filter to prevent injection (RFC 4515)
                         $escapedDnsHostName2 = Escape-LDAPFilterValue -Value $ca.DNSHostName
                         $caComputer = @(Get-DomainComputer -LDAPFilter "(dNSHostName=$escapedDnsHostName2)" @CredParams)[0]
                     }
 
                     if ($caComputer) {
-                        # Add CA common name (from pKIEnrollmentService.cn) as a dedicated attribute -
-                        # using 'displayName' would overwrite the underlying computer's actual displayName.
+                        # pKIEnrollmentService.cn as its own attribute - 'displayName' would
+                        # overwrite the computer's actual displayName.
                         $caComputer | Add-Member -NotePropertyName 'caName' -NotePropertyValue $ca.Name -Force
 
-                        # Add dangerous AD object permissions as dangerousRights attribute
                         if ($hasDangerousADPermissions) {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $caComputer | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                         }
 
-                        # Add web enrollment attributes if check was successful
                         if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
                             $caComputer | Add-Member -NotePropertyName 'HttpAvailable' -NotePropertyValue $webEnrollmentResult.HttpAvailable -Force
                             $caComputer | Add-Member -NotePropertyName 'HttpsAvailable' -NotePropertyValue $webEnrollmentResult.HttpsAvailable -Force
 
-                            # Build active endpoints list with auth methods (new structure: Endpoints.<Name>.Available, Endpoints.<Name>.AuthMethods)
                             $activeEndpoints = @()
                             $endpointAuthMethods = @{}
 
@@ -621,45 +567,36 @@ function Get-ADCSVulnerabilities {
                             }
 
                             if (@($activeEndpoints).Count -gt 0) {
-                                # Build array of endpoints with protocol, auth methods, and EPA status (multi-value, one per line)
-                                # Show EACH available protocol separately (HTTP and HTTPS can both be available)
-                                # EPA is only relevant for HTTPS - show it only on HTTPS lines
-                                # ESC8 severity classification, as the triggers in
-                                # adPEAS-FindingDefinitions.ps1 actually apply it:
+                                # One line per endpoint and protocol (HTTP and HTTPS can both be
+                                # available). ESC8 classification, as the triggers in
+                                # adPEAS-FindingDefinitions.ps1 apply it:
                                 # - any HTTP line           = Finding (unencrypted enrollment; ADCS_HTTP_AVAILABLE carries its own card)
                                 #   unless it reads [EPA: Service binding] - then a Hint
                                 # - HTTPS + NTLM + EPA off  = Finding (ESC8_WEB_ENROLLMENT)
                                 # - HTTPS + NTLM + EPA on   = Secure
                                 # - NTLM + Accept or Service binding = Hint (WEB_ENDPOINT_EPA_ACCEPT,
                                 #   WEB_ENDPOINT_EPA_SERVICE_BINDING), not ESC8
-                                # - HTTPS, no NTLM offered  = no ESC8 finding
-                                #
-                                # The last line was the defect: the finding trigger asked only
-                                # whether "[EPA: Enabled]" was absent from the string, and EPA
-                                # is tested only where NTLM is offered - so a Negotiate-only
-                                # HTTPS endpoint, which is the configuration Microsoft
-                                # recommends, carried no EPA marker at all and was reported as
-                                # an NTLM relay path. The untested case says so now, and the
-                                # trigger requires NTLM.
+                                # - HTTPS, no NTLM offered  = no ESC8 finding. EPA is tested only
+                                #   where NTLM is offered, so a Negotiate-only endpoint (the
+                                #   configuration Microsoft recommends) reads Untested, and the
+                                #   finding trigger requires NTLM.
                                 $endpointsWithAuth = @()
 
                                 foreach ($ep in $activeEndpoints) {
                                     $authMethods = $endpointAuthMethods[$ep]
                                     $epData = $webEnrollmentResult.Endpoints.$ep
 
-                                    # Render each endpoint by ITS OWN transport (not the global
-                                    # protocol flags) so HTTPS-only endpoints like CEP/CES are not
-                                    # dropped when CertSrv happens to be HTTP-only (and vice versa).
-                                    # Show HTTP line if reachable via HTTP (no EPA - not applicable for HTTP)
+                                    # Each endpoint by ITS OWN transport, not the global protocol
+                                    # flags: HTTPS-only CEP/CES must not drop out when CertSrv is
+                                    # HTTP-only (and vice versa).
                                     if ($epData.AvailableHttp) {
                                         $epString = "$ep via HTTP"
                                         if ($authMethods) {
                                             $epString += " ($authMethods)"
                                         }
-                                        # Plain HTTP has no channel to bind; only service
-                                        # binding can protect it, probed on its own. The
-                                        # marker appears only where that probe ran, so an
-                                        # HTTP line nobody asked about stays as it was.
+                                        # Plain HTTP has no channel to bind; only service binding
+                                        # can protect it, probed on its own. The marker appears
+                                        # only where that probe ran.
                                         if ($null -ne $epData.EPAHttpConfidence) {
                                             $httpEpaStatus = Get-EPAStatusLabel -EPAEnabled $epData.EPAHttpEnabled -EPAConfidence $epData.EPAHttpConfidence -EPAMode $epData.EPAHttpMode
                                             $epString += " [EPA: $httpEpaStatus]"
@@ -667,17 +604,14 @@ function Get-ADCSVulnerabilities {
                                         $endpointsWithAuth += $epString
                                     }
 
-                                    # Show HTTPS line if reachable via HTTPS (with EPA status if tested)
                                     if ($epData.AvailableHttps) {
                                         $epString = "$ep via HTTPS"
                                         if ($authMethods) {
                                             $epString += " ($authMethods)"
                                         }
-                                        # Add EPA status only for HTTPS (EPA is TLS-based).
-                                        # "Untested" is its own answer: EPA is probed only
-                                        # where NTLM is on offer, and a missing marker read
-                                        # exactly like a disabled one. "Undetermined" is the
-                                        # answer of a probe that could not tell.
+                                        # Always a marker on HTTPS: "Untested" (no NTLM on offer,
+                                        # so no probe) must not read like a disabled EPA.
+                                        # "Undetermined" is a probe that could not tell.
                                         $epaStatus = Get-EPAStatusLabel -EPAEnabled $epData.EPAEnabled -EPAConfidence $epData.EPAConfidence -EPAMode $epData.EPAMode
                                         $epString += " [EPA: $epaStatus]"
                                         $endpointsWithAuth += $epString
@@ -686,8 +620,7 @@ function Get-ADCSVulnerabilities {
                                 $caComputer | Add-Member -NotePropertyName 'WebEnrollmentEndpoints' -NotePropertyValue $endpointsWithAuth -Force
                             }
 
-                            # Add legacy EPA properties (backward compatibility - first endpoint with NTLM)
-                            # EPA protects against NTLM relay attacks over HTTPS (ESC8 mitigation)
+                            # Top-level EPA properties (first endpoint with NTLM), kept for compatibility
                             if ($null -ne $webEnrollmentResult.EPAEnabled) {
                                 $caComputer | Add-Member -NotePropertyName 'EPAEnabled' -NotePropertyValue $webEnrollmentResult.EPAEnabled -Force
                                 $caComputer | Add-Member -NotePropertyName 'EPAConfidence' -NotePropertyValue $webEnrollmentResult.EPAConfidence -Force
@@ -695,11 +628,10 @@ function Get-ADCSVulnerabilities {
                         }
 
                         # ===== CA Certificate Analysis =====
-                        # Parse CA certificate properties for security assessment
                         $caCert = $ca.CACertificate
                         if ($caCert -and $caCert -isnot [string]) {
-                            # Invoke-LDAPSearch already converted to PSCustomObject via Convert-CertificateToInfo
-                            # Handle array (multi-valued) - use first certificate
+                            # Already converted by Invoke-LDAPSearch (Convert-CertificateToInfo);
+                            # multi-valued: the first certificate
                             if ($caCert -is [array]) { $caCert = $caCert[0] }
 
                             if ($caCert.Subject) {
@@ -718,21 +650,18 @@ function Get-ADCSVulnerabilities {
                                 $caComputer | Add-Member -NotePropertyName 'CACertKeySize' -NotePropertyValue "$($caCert.PublicKeyLength) bit" -Force
                             }
 
-                            # Flag weak signature algorithms
                             if ($caCert.SignatureAlgorithm -and $caCert.SignatureAlgorithm -match 'sha1|md5|md2') {
                                 $caComputer | Add-Member -NotePropertyName 'CACertWeakSignature' -NotePropertyValue "Weak signature algorithm: $($caCert.SignatureAlgorithm)" -Force
                                 $caVulnerabilityCount++
                                 Write-Log "[Get-ADCSVulnerabilities] CA '$($ca.Name)' uses weak signature algorithm: $($caCert.SignatureAlgorithm)"
                             }
 
-                            # Flag short key length
                             if ($caCert.PublicKeyLength -gt 0 -and $caCert.PublicKeyLength -lt 2048) {
                                 $caComputer | Add-Member -NotePropertyName 'CACertShortKey' -NotePropertyValue "Insufficient key length: $($caCert.PublicKeyLength) bit (minimum 2048 recommended)" -Force
                                 $caVulnerabilityCount++
                                 Write-Log "[Get-ADCSVulnerabilities] CA '$($ca.Name)' uses short key: $($caCert.PublicKeyLength) bit"
                             }
 
-                            # Flag expired certificates
                             if ($caCert.Status -eq 'EXPIRED') {
                                 $caComputer | Add-Member -NotePropertyName 'CACertExpired' -NotePropertyValue "CA certificate expired on $(Format-adPEASTime $caCert.NotAfter -Precision Minutes)" -Force
                                 $caVulnerabilityCount++
@@ -740,15 +669,10 @@ function Get-ADCSVulnerabilities {
                             }
                         }
 
-                        # Add enrollment service properties from Configuration Partition
-                        # (may differ from or supplement what's on the computer object)
-                        # Kept as the list it is rather than joined into one line. A CA
-                        # publishes a dozen templates and more, and a single comma-separated
-                        # run is the hardest form to read the one name you are looking for
-                        # out of. The renderer lays a multi-valued attribute out one value
-                        # per line, the way memberOf and WebEnrollmentEndpoints already are.
-                        # Order is left as the directory returns it, which is the order the
-                        # CA publishes them in.
+                        # Enrollment service data from the Configuration partition.
+                        # certificateTemplates stays a list - rendered one value per line, not
+                        # one comma-separated run a name is hard to find in - in the order the
+                        # CA publishes them.
                         if ($ca.CertificateTemplates -and @($ca.CertificateTemplates).Count -gt 0) {
                             $caComputer | Add-Member -NotePropertyName 'certificateTemplates' -NotePropertyValue @($ca.CertificateTemplates) -Force
                         }
@@ -756,18 +680,15 @@ function Get-ADCSVulnerabilities {
                             $caComputer | Add-Member -NotePropertyName 'CALastModified' -NotePropertyValue (Format-adPEASTime $ca.Modified) -Force
                         }
 
-                        # Add type marker for HTML report
                         $caComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateAuthority' -Force
 
                         Show-Object $caComputer -Class Hint
                     } else {
-                        # Computer object not found in current domain partition
-                        # (e.g., CA server is in root domain but we query from sub-domain)
-                        # Build a synthetic object from CA enrollment service data (Configuration Partition)
+                        # CA computer not in this domain (e.g. a root-domain CA seen from a child
+                        # domain): a synthetic object from the Configuration partition
                         Write-Log "[Get-ADCSVulnerabilities] CA computer '$($ca.DNSHostName)' not found in current domain - using Configuration Partition data"
                         # Assigned as a statement, not inside the literal below: an "if" used
-                        # as an expression unrolls a one-element array to a scalar, so a CA
-                        # publishing a single template would arrive as a string here and the
+                        # as an expression unrolls a one-element array to a scalar, and the
                         # attribute would change shape with the number of templates.
                         $syntheticTemplates = $null
                         if ($ca.CertificateTemplates) { $syntheticTemplates = @($ca.CertificateTemplates) }
@@ -780,13 +701,12 @@ function Get-ADCSVulnerabilities {
                             CALastModified       = if ($ca.Modified) { (Format-adPEASTime $ca.Modified) } else { $null }
                         }
 
-                        # Add dangerous AD object permissions
                         if ($hasDangerousADPermissions) {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                         }
 
-                        # Add web enrollment attributes if check was successful (same logic as caComputer path)
+                        # Same logic as the caComputer path above
                         if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
                             $syntheticCA | Add-Member -NotePropertyName 'HttpAvailable' -NotePropertyValue $webEnrollmentResult.HttpAvailable -Force
                             $syntheticCA | Add-Member -NotePropertyName 'HttpsAvailable' -NotePropertyValue $webEnrollmentResult.HttpsAvailable -Force
@@ -873,12 +793,10 @@ function Get-ADCSVulnerabilities {
                         Show-Object $syntheticCA -Class Hint
                     }
 
-                    # The web enrollment attributes (HttpAvailable / WebEnrollmentEndpoints,
-                    # i.e. the ESC8 surface) are only added when the HTTP/HTTPS probe reached
-                    # the CA. If the server was active and the probe was attempted but did not
-                    # succeed (endpoint blocked or filtered), note it explicitly so a missing
-                    # WebEnrollmentEndpoints row is not misread as "the CA has no web enrollment".
-                    # Skipped-for-inactivity is deliberately silent (the INACTIVE marker covers it).
+                    # The web enrollment attributes (the ESC8 surface) appear only when the probe
+                    # reached the CA. A probe that ran and failed (blocked or filtered) is said
+                    # explicitly, so a missing WebEnrollmentEndpoints row is not read as "no web
+                    # enrollment". Skipped for inactivity stays silent - INACTIVE covers it.
                     if (-not $skipHttpCheck) {
                         Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
                     }
@@ -893,21 +811,18 @@ function Get-ADCSVulnerabilities {
                 }
             }
 
-            # The templates are read before the PKI object permissions, though they are shown
-            # after them. ESC5 needs them for the issuance policies: write access to a policy
-            # is a single step to ESC13 only where a template that logs on carries it, and the
-            # templates in turn name the accounts that may write their policy. Nothing here
-            # prints - the template section reports a failed query where it always did.
+            # Templates are read before the PKI object permissions but shown after them: ESC5
+            # needs them for the issuance policies. Write access to a policy is one step to
+            # ESC13 only where a logon template carries it, and the templates name who may
+            # write their policy. Nothing prints here; the template section reports a failed query.
             $templateResults = @(Get-ADCSTemplate @CredParams)
             $templateQueryError = $templateResults | Where-Object { $_._QueryError -eq $true }
             $templates = @($templateResults | Where-Object { $_._QueryError -ne $true })
 
-            # Pre-pass: resolve enrollment privilege for every template once, and record which
-            # templates hand out enrollment agent certificates to non-privileged principals.
-            # ESC3 needs both halves of the chain and they can appear in any order in the result
-            # set, so the answer must be known before the first template is judged.
-            # The cache is keyed by DistinguishedName and reused in the main loop, so
-            # Get-EnrollmentPrivilegeState still runs exactly once per template.
+            # Pre-pass: enrollment privilege once per template (cached by DN for the main loop),
+            # and which templates hand out enrollment agent certificates to non-privileged
+            # principals. ESC3 needs both halves of the chain, which can come in any order, so
+            # the answer must be known before the first template is judged.
             $enrollStateCache = @{}
             $agentTemplateNames = @()
             foreach ($preTemplate in $templates) {
@@ -930,12 +845,10 @@ function Get-ADCSVulnerabilities {
                 Write-Log "[Get-ADCSVulnerabilities] ESC3 chain: $(@($agentTemplateNames).Count) enrollment agent template(s) enrollable by non-privileged principals: $($agentTemplateNames -join ', ')"
             }
 
-            # The templates a group link written to a policy would take effect through, by
-            # policy OID: published (the list holds published templates only), able to log on,
-            # and open to enrollment by somebody unprivileged - or not known to be closed,
-            # which is the undamped reading here as everywhere else in this check. The same
-            # predicate decides ESC13 on a template, so the policy row and the template row
-            # cannot disagree.
+            # By policy OID, the templates a group link on that policy would take effect
+            # through: published (the list holds published templates only), able to log on,
+            # and open to unprivileged enrollment or not known to be closed. The same predicate
+            # decides ESC13 on a template, so the policy row and the template row cannot disagree.
             $logonTemplatesByPolicy = @{}
             foreach ($candidate in $templates) {
                 if (-not $candidate.ClientAuthentication) { continue }
@@ -953,12 +866,8 @@ function Get-ADCSVulnerabilities {
             $policyWritersByOID = @{}
 
             # --- ESC5: Vulnerable PKI Object Access Control ---
-            # Check for dangerous permissions on PKI container objects
-            # If unprivileged users can write to these containers, they can:
-            # - Create new vulnerable templates (ESC1-4)
-            # - Modify existing templates
-            # - Add themselves to enrollment permissions
-            # - Manipulate NTAuth store
+            # Write access to these containers creates or modifies templates (ESC1-4),
+            # grants enrollment, or changes the NTAuth store.
             try {
                 Show-SubHeader "Checking PKI container permissions..." -ObjectType "PKIContainer"
 
@@ -1007,8 +916,7 @@ function Get-ADCSVulnerabilities {
                     @{
                         # Key Recovery Agents. A KRA certificate recovers the archived
                         # private key of anybody whose template archives keys, so write
-                        # access here belongs in the same list as AIA and CDP - it was the
-                        # one Enterprise PKI container missing from it.
+                        # access here weighs like AIA and CDP.
                         DN = "CN=KRA,CN=Public Key Services,CN=Services,$configNC"
                         Name = "KRA Container"
                         Description = "Controls the key recovery agents that can recover archived private keys"
@@ -1017,23 +925,17 @@ function Get-ADCSVulnerabilities {
 
                 # Each issuance policy on its own, beside the containers. Write access to one
                 # lets its holder set msDS-OIDToGroupLink, and every certificate of a template
-                # that carries the policy then logs on with the SID of the group it names
-                # (ESC13). Active Directory accepts any empty universal group there - Schema
-                # Admins and Enterprise Key Admins are empty in many forests. The ACL of the
-                # OID container does not show this: an ACE on a single policy, an inherit-only
-                # ACE on the container that reaches the policies only, and the owner of a
-                # policy - by default the account that created it - all sit on the policy
-                # objects.
+                # that carries the policy then logs on with the SID of the linked group (ESC13).
+                # AD accepts any empty universal group there - Schema Admins and Enterprise Key
+                # Admins are empty in many forests. The OID container's ACL does not show this:
+                # an ACE on a single policy, an inherit-only ACE on the container, and a
+                # policy's owner (by default its creator) all sit on the policy objects.
                 #
-                # Which OID objects are issuance policies: flags 2 marks one (1 is a template
-                # OID, 3 an application policy). Measured in a forest with an Enterprise CA
-                # (2026-11-22): Low, Medium and High Assurance carry 2, the twelve template
-                # OIDs 1. No published specification at hand states the value, so the
-                # selection does not rest on it alone: an object that already carries a
-                # group link counts, and so does every object whose OID a template carries
-                # as its issuance policy - the case in which a single write to the policy
-                # is enough. The descriptors come with the one query, so no policy is read
-                # twice. One level only: CN=OID itself is of the same class.
+                # flags 2 marks an issuance policy (1 = template OID, 3 = application policy;
+                # measured, no published spec at hand). The selection does not rest on it
+                # alone: an object with a group link counts too, and so does every OID a
+                # template carries as issuance policy - where a single write is enough. One
+                # level only: CN=OID itself is of the same class.
                 try {
                     $templatePolicyOIDs = @()
                     foreach ($policyTemplate in $templates) {
@@ -1062,7 +964,7 @@ function Get-ADCSVulnerabilities {
                         # template that logs on and is open to an unprivileged enrollee, the
                         # write is half of a path: the other half is write access to a
                         # template, which ESC4 reports on its own - so the row is a hint.
-                        # Unread templates leave it undecided, and undamped.
+                        # Unread templates leave it undecided, and not downgraded.
                         $policyReach = ''
                         $policyReachable = $true
                         if ($templateQueryError) {
@@ -1091,17 +993,15 @@ function Get-ADCSVulnerabilities {
                     Write-Log "[Get-ADCSVulnerabilities] ESC5: Issuance policy objects could not be read: $_" -Level Warning
                 }
 
-                # Collect findings per container
                 $allFindings = @()
 
                 foreach ($container in $pkiContainers) {
                     Write-Log "[Get-ADCSVulnerabilities] ESC5: Checking $($container.Name)..."
 
                     try {
-                        # Get ACL for container - use Invoke-LDAPSearch with explicit SearchBase and -Raw
-                        # (Configuration partition DNs require SearchBase to be set to configNC)
-                        # -Raw is required to get nTSecurityDescriptor as byte[] instead of converted object
-                        # An issuance policy brought its descriptor along from the query above.
+                        # Configuration partition DNs need SearchBase configNC; -Raw returns
+                        # nTSecurityDescriptor as byte[]. An issuance policy brought its
+                        # descriptor along from the query above.
                         $containerDescriptor = $null
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
@@ -1116,20 +1016,18 @@ function Get-ADCSVulnerabilities {
                             $secDescriptor.SetSecurityDescriptorBinaryForm($containerDescriptor)
                             $dacl = $secDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
-                            # Convert to PSCustomObject format
                             foreach ($ace in $dacl) {
                                 $containerRights = ConvertTo-ExpandedADRightsName -Rights $ace.ActiveDirectoryRights
 
                                 # What the ACE grants on the container itself. An
                                 # inherit-only ACE grants nothing here - it exists for the
                                 # objects below, which ESC4 reads on every template. An
-                                # object ACE grants its mask on the node its GUID names
-                                # only (MS-DTYP 2.5.3.2): scoped to a child class it creates
+                                # object ACE grants its mask only on what its GUID names
+                                # (MS-DTYP 2.5.3.2): scoped to a child class it creates
                                 # objects of that class, scoped to an attribute it writes
                                 # that attribute, and in neither case is it GenericAll,
-                                # WriteDacl or WriteOwner on the container - which is what
-                                # the bare right name said. The scope is named, so the row
-                                # says which class or attribute it is.
+                                # WriteDacl or WriteOwner on the container. The row names
+                                # the class or attribute.
                                 if (-not (Test-ACEAppliesToSelf -ACE $ace)) {
                                     $containerRights = ''
                                 } elseif ($null -ne $ace.ObjectType -and $ace.ObjectType -ne [Guid]::Empty) {
@@ -1166,14 +1064,10 @@ function Get-ADCSVulnerabilities {
                                     IdentityReference = $ace.IdentityReference
                                     ActiveDirectoryRights = $ace.ActiveDirectoryRights
 
-                                    # The name the filter below matches on. Carried on the
-                                    # object rather than computed in the filter so that the
-                                    # finding prints the same text the decision was made
-                                    # on. ToString() cannot render the SDDL generic bits,
-                                    # so a GENERIC_ALL ACE on a PKI container was dropped
-                                    # by the filter and the check went on to report "PKI
-                                    # container permissions are properly restricted" -
-                                    # ESC5, green, on a domain compromise path.
+                                    # The name the filter below matches on, carried on the
+                                    # object so the finding prints the text the decision was
+                                    # made on. Not ToString(): it cannot render the SDDL
+                                    # generic bits, and a GENERIC_ALL ACE would not match.
                                     ExpandedRights = $containerRights
                                     IsInherited = [bool]$ace.IsInherited
                                 }
@@ -1181,24 +1075,17 @@ function Get-ADCSVulnerabilities {
                         }
 
                         if ($containerACL) {
-                            # Filter for dangerous permissions.
-                            #
-                            # CreateChild and WriteProperty belong here, and were missing:
-                            # they are what ESC5 is. CreateChild on the Certificate
-                            # Templates container publishes an attacker's own template;
-                            # CreateChild on Enrollment Services registers a CA;
-                            # WriteProperty on NTAuthCertificates adds a CA certificate
-                            # that the whole forest then trusts for authentication. The
-                            # four rights that were here are the generic ones, which cover
-                            # the same ground only when somebody took the broad grant
-                            # rather than the precise one.
+                            # Beside the generic rights, CreateChild and WriteProperty are
+                            # what ESC5 is: CreateChild on Certificate Templates publishes an
+                            # attacker's own template, CreateChild on Enrollment Services
+                            # registers a CA, WriteProperty on NTAuthCertificates adds a CA
+                            # certificate the whole forest trusts for authentication.
                             $dangerousACEs = $containerACL | Where-Object {
                                 $_.ExpandedRights -match 'GenericAll|WriteDacl|WriteOwner|GenericWrite|CreateChild|WriteProperty' -and
                                 $_.AccessControlType -eq 'Allow'
                             }
 
                             if ($dangerousACEs) {
-                                # Analyze each ACE
                                 foreach ($ace in $dangerousACEs) {
                                     $aceSID = $ace.IdentityReference.Value
                                     $aceRights = $ace.ExpandedRights
@@ -1214,11 +1101,9 @@ function Get-ADCSVulnerabilities {
                                         continue
                                     }
 
-                                    # Determine severity
                                     $severity = 'Finding'
 
                                     if (-not $IncludePrivileged) {
-                                        # Use scope-based check for PKI container permissions
                                         $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'PKIContainer' -ReturnDetails
 
                                         if ($scopeResult.Severity -eq 'Expected') {
@@ -1244,7 +1129,6 @@ function Get-ADCSVulnerabilities {
                                         $severity = 'Hint'
                                     }
 
-                                    # Add to findings
                                     $allFindings += [PSCustomObject]@{
                                         SID = $aceSID
                                         Rights = $aceRights
@@ -1258,14 +1142,9 @@ function Get-ADCSVulnerabilities {
                                 }
                             }
 
-                            # The owner of the container, which no ACE has to name. An owner
-                            # holds WriteDacl implicitly: it writes itself whatever right it
-                            # wants and takes the grant away afterwards. Only GetAccessRules
-                            # was read here, so a container whose owner had been reassigned
-                            # produced the green line of this section - "PKI container
-                            # permissions are properly restricted" - on a path that ends in
-                            # a template of the attacker's making or a CA certificate in the
-                            # NTAuth store.
+                            # The owner, which no ACE has to name and GetAccessRules does not
+                            # return. An owner holds WriteDacl implicitly: it grants itself
+                            # whatever right it wants and takes the grant away afterwards.
                             $containerOwnerSID = ''
                             try {
                                 $containerOwnerSID = [string]$secDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
@@ -1306,8 +1185,8 @@ function Get-ADCSVulnerabilities {
                 # ===== Output findings with full AD objects =====
                 if (@($allFindings).Count -gt 0) {
                     $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
-                    # Red as before, unless every entry is a hint - which only a policy no
-                    # template that logs on carries produces.
+                    # Red unless every entry is a hint - which only a policy that no logon
+                    # template carries produces.
                     $headlineClass = 'Finding'
                     if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0 -and
                         @($allFindings | Where-Object { $_.Severity -eq 'Hint' }).Count -gt 0) {
@@ -1326,7 +1205,6 @@ function Get-ADCSVulnerabilities {
                         $policyWritersByOID[$writerKey] += "$($policyFinding.ContainerName): $writerName ($($policyFinding.Rights))"
                     }
 
-                    # Group by SID to consolidate multiple containers per principal
                     $groupedFindings = $allFindings | Group-Object -Property SID
 
                     foreach ($group in $groupedFindings) {
@@ -1350,7 +1228,6 @@ function Get-ADCSVulnerabilities {
                         $severity = ($findings | Select-Object -First 1).Severity
                         if (@($findings | Where-Object { $_.Severity -eq 'Finding' }).Count -gt 0) { $severity = 'Finding' }
 
-                        # Try to resolve the SID to a full AD object
                         $sidHex = ConvertTo-LDAPSIDHex -SID $sid
                         $adObject = $null
 
@@ -1389,10 +1266,9 @@ function Get-ADCSVulnerabilities {
             }
 
             # Step 2: Enumerate Certificate Templates (only enabled/published ones)
-            # Read before ESC5; reported here, where the section has always reported it.
+            # Read before ESC5, which needs them; reported here.
             Show-SubHeader "Searching for certificate templates..." -ObjectType "CertificateTemplate"
 
-            # Check if query failed (auth error, network issue, etc.)
             if ($templateQueryError) {
                 Write-Log "[Get-ADCSVulnerabilities] Template query failed: $($templateQueryError.ErrorMessage)"
                 Show-Line "Failed to query certificate templates - LDAP query failed (authentication/network issue)" -Class Finding
@@ -1404,12 +1280,10 @@ function Get-ADCSVulnerabilities {
                 return
             }
 
-            # Track total vulnerabilities and interesting templates for summary
             $totalVulnerabilities = 0
             $interestingTemplates = @()
 
-            # Pre-load issuance policy OID-to-group-link cache for ESC13 detection
-            # Query once before template loop for performance
+            # Issuance policy OID -> group link, read once for ESC13
             $oidToGroupLink = @{}
             try {
                 $oidSearchBase = "CN=OID,CN=Public Key Services,CN=Services,$configNC"
@@ -1427,7 +1301,6 @@ function Get-ADCSVulnerabilities {
                     if (-not $groupLinkDN) { continue }
                     if ($groupLinkDN -is [array]) { $groupLinkDN = $groupLinkDN[0] }
 
-                    # Store group link DN and display name
                     $policyDisplayName = if ($oidObj.displayName) { $oidObj.displayName } else { $oidObj.cn }
                     if ($policyDisplayName -is [array]) { $policyDisplayName = $policyDisplayName[0] }
 
@@ -1452,14 +1325,9 @@ function Get-ADCSVulnerabilities {
                 Show-Line "Which templates are published to a CA could not be determined - disabled templates may appear below" -Class "Note"
             }
 
-            # The enrollment pre-pass ran before ESC5, which needs its answers as well.
-
-            # Every template's security descriptor in one query. The ESC4 analysis below
-            # needs the raw bytes, which Get-ADCSTemplate does not hand on - it returns the
-            # converted form - so each template used to be read again individually, one
-            # LDAP round trip per template. A subtree search over the container returns all
-            # of them at once; the per-template read stays as the fallback for a template
-            # the prefetch did not cover.
+            # Every template's security descriptor in one query: ESC4 needs the raw bytes,
+            # and Get-ADCSTemplate returns only the converted form. The per-template read
+            # below is the fallback for a template the prefetch did not cover.
             $templateDescriptors = @{}
             try {
                 $templateContainerDN = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$configNC"
@@ -1486,19 +1354,13 @@ function Get-ADCSVulnerabilities {
 
                 $templateVulns = @()
 
-                # Pre-check: Are ALL enrollment principals truly privileged?
-                # If yes, ESC1/2/3/9/15 are NOT real vulnerabilities (only admins can enroll)
-                # ESC4 (template permissions) is still checked regardless
                 $enrollmentState = $enrollStateCache[[string]$template.DistinguishedName]
 
-                # The gate the ESC conditions below read. Two of the four states close it:
-                # nobody unprivileged can enroll, either because every principal that can
-                # is privileged or because no principal holds the right at all.
-                #
-                # 'Unknown' deliberately does NOT close it. The rights could not be read,
-                # and suppressing the finding on that basis would be the same mistake in
-                # the other direction - reporting what was never checked as clean. It is
-                # reported, damped, and says in so many words that the rights are unread.
+                # The gate for the enrollment-driven ESCs (ESC4 is checked regardless). Two
+                # states close it: every principal that can enroll is privileged, or none
+                # holds the right at all. 'Unknown' does NOT close it - suppressing on unread
+                # rights would report what was never checked as clean. It is reported,
+                # damped, and says that the rights are unread.
                 $allEnrollmentPrivileged = ($enrollmentState -eq 'Privileged' -or $enrollmentState -eq 'NotEnrollable')
                 $enrollmentRightsUnknown = ($enrollmentState -eq 'Unknown')
 
@@ -1517,7 +1379,6 @@ function Get-ADCSVulnerabilities {
                 $requiresRASignature = $template.RASignatureCount -ge 1
 
                 # ===== ESC1: Client Authentication + Enrollee-Supplied Subject =====
-                # Only flag if non-privileged users can enroll
                 if ($template.EnrolleeSuppliesSubject -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC1"
@@ -1530,19 +1391,15 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC2: Any Purpose EKU or SubCA (CT_FLAG_IS_CA) =====
-                # Only flag if non-privileged users can enroll
                 if (($template.AnyPurpose -or $template.IsCA) -and -not $allEnrollmentPrivileged) {
-                    # Check if it's the dangerous variant (schema v1 needs client auth to matter)
-                    # A required RA co-signature no longer suppresses the finding here: it is a
-                    # barrier, not a fix, and is accounted for centrally by the ra_signature_gated
-                    # trigger so that ESC1/2/3/9/13/15 all treat it the same way.
+                    # Schema v1 Any Purpose needs client auth to matter. A required RA
+                    # co-signature does not suppress the finding: it is a barrier, not a fix,
+                    # handled centrally by the ra_signature_gated trigger for ESC1/2/3/9/13/15.
                     $isDangerous = $false
                     if ($template.IsCA) {
-                        # CT_FLAG_IS_CA does not depend on an EKU at all: the certificate
-                        # issued from the template signs other certificates, so neither the
-                        # schema version nor the client-authentication EKU is relevant.
-                        # Gating this on ClientAuthentication the way the Any Purpose branch
-                        # has to would drop every V1 SubCA template, which is most of them.
+                        # CT_FLAG_IS_CA depends on no EKU: the issued certificate signs other
+                        # certificates. Gating it on ClientAuthentication like the Any Purpose
+                        # branch would drop every V1 SubCA template, which is most of them.
                         $isDangerous = $true
                     } elseif ($template.SchemaVersion -eq 1) {
                         $isDangerous = [bool]$template.ClientAuthentication
@@ -1571,7 +1428,6 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC3: Certificate Request Agent EKU =====
-                # Only flag if non-privileged users can enroll
                 if ($template.EnrollmentAgent -and -not $allEnrollmentPrivileged) {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC3"
@@ -1584,13 +1440,12 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC3 (condition 2): Enrollment Agent Target Template =====
-                # The mirror image of the check above. This template does not hand out agent
-                # certificates - it is what an agent certificate is spent on. msPKI-RA-Signature >= 1
-                # combined with a Certificate Request Agent application policy means the CA issues it
-                # for whatever subject the co-signing agent names, so a client-auth template of this
-                # kind is a direct impersonation primitive for anyone holding an agent certificate.
-                # Note this is invisible to the condition 1 check: the Certificate Request Agent OID
-                # sits in msPKI-RA-Application-Policies here, not in the template's own EKUs.
+                # The mirror image of condition 1: the template an agent certificate is spent on.
+                # msPKI-RA-Signature >= 1 with a Certificate Request Agent application policy means
+                # the CA issues it for whatever subject the co-signing agent names - with client
+                # auth, a direct impersonation primitive for anyone holding an agent certificate.
+                # Condition 1 cannot see it: the OID sits in msPKI-RA-Application-Policies here,
+                # not in the template's own EKUs.
                 if ($template.EnrollmentAgentSignatureRequired -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
                     $chainNote = if (@($agentTemplateNames).Count -gt 0) {
                         "At least one Certificate Request Agent template in this domain is enrollable by non-privileged principals, so the complete ESC3 chain is reachable without any pre-existing agent certificate - see the ESC3 findings in this section."
@@ -1609,12 +1464,9 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC4: Dangerous Template Permissions =====
-                # Check if non-privileged users have dangerous permissions on this template
                 try {
-                    # The descriptor comes from the single prefetch above. Templates live in
-                    # the Configuration partition, so the fallback below reads this one
-                    # template with its own DN as SearchBase and Base scope, and -Raw either
-                    # way because the parsing needs nTSecurityDescriptor as byte[].
+                    # From the prefetch above; the fallback is a Base search on the template's
+                    # own DN (Configuration partition), -Raw for the descriptor as byte[].
                     $rawDescriptor = $templateDescriptors[[string]$template.DistinguishedName]
                     if (-not $rawDescriptor) {
                         $templateSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
@@ -1628,24 +1480,15 @@ function Get-ADCSVulnerabilities {
                     }
 
                     if ($securityDescriptor) {
-                        # Inherited ACEs are included on purpose. A grant that reaches the
-                        # template from the Certificate Templates container is exactly as
-                        # exploitable as one written on the template itself - the attacker
-                        # does not care where the permission was authored. Excluding them
-                        # hid whole ESC4 findings in domains that delegate at the container.
-                        # Every other read path in adPEAS reads inherited ACEs too; only the
-                        # two GPO write paths look at explicit ACEs alone, which is correct
-                        # there because they modify what is written on the object.
+                        # Inherited ACEs count: a grant that reaches the template from the
+                        # Certificate Templates container is exactly as exploitable as one
+                        # written on the template itself, and domains delegate at the container.
                         $dacl = $securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
                         $dangerousACEs = @()
-                        # The blanket rights. WriteProperty is judged below, where the
-                        # attribute it names decides - the note that used to stand here
-                        # said property-specific WriteProperty was not ESC4, which is the
-                        # usual reading and wrong on a certificate template.
+                        # The blanket rights. WriteProperty is judged below, by the attribute
+                        # it names.
                         $dangerousRights = @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner')
-
-                        # Uses central privileged SID definitions from ConvertFrom-SID.ps1
 
                         foreach ($ace in $dacl) {
                             if ($ace.AccessControlType -ne 'Allow') { continue }
@@ -1658,26 +1501,22 @@ function Get-ADCSVulnerabilities {
 
                             # ConvertTo-ExpandedADRightsName, not ToString(): the SDDL
                             # generic bits have no named value in the enum, so an ACE
-                            # written as "(A;;GA;;;<sid>)" rendered as the bare number
-                            # 268435456 and matched none of the names below. That is the
-                            # form impacket and Certipy write, so a template an attacker
-                            # had already taken over looked untouched here.
+                            # written as "(A;;GA;;;<sid>)" - the form impacket and Certipy
+                            # write - renders as the bare number 268435456 and matches
+                            # none of the names below.
                             $aceRights = ConvertTo-ExpandedADRightsName -Rights $ace.ActiveDirectoryRights
 
                             # An object ACE grants its mask on the node its GUID names and
                             # nowhere else (MS-DTYP 2.5.3.2). GenericAll scoped to an
                             # attribute writes that attribute; scoped to a child class it
                             # creates and deletes children of that class. Neither is
-                            # WriteDacl or WriteOwner on the template, and both used to be
-                            # reported as GenericAll.
+                            # WriteDacl or WriteOwner on the template.
                             $objectTypeGuid = $ace.ObjectType
                             $aceIsScoped = ($null -ne $objectTypeGuid -and $objectTypeGuid -ne [Guid]::Empty)
 
-                            # Check if ACE has dangerous rights
                             $hasDangerousRight = $false
                             $matchedRight = ""
 
-                            # First check the always-dangerous rights
                             if (-not $aceIsScoped) {
                                 foreach ($right in $dangerousRights) {
                                     if ($aceRights -match $right) {
@@ -1688,22 +1527,13 @@ function Get-ADCSVulnerabilities {
                                 }
                             }
 
-                            # WriteProperty, either on every property or on one of the six
-                            # that are an ESC4 path by themselves.
-                            #
-                            # This used to end at "property-specific WriteProperty is NOT
-                            # dangerous", which is the usual reading and wrong on a
-                            # certificate template: a write to msPKI-Certificate-Name-Flag
-                            # alone sets ENROLLEE_SUPPLIES_SUBJECT, a write to
-                            # msPKI-Enrollment-Flag alone drops manager approval, and a
-                            # write to nTSecurityDescriptor alone grants the attacker
-                            # enrollment. Each is one modification away from ESC1, and each
-                            # was discarded here as harmless - a silent false negative on
-                            # the most precise form the delegation can take.
-                            #
+                            # WriteProperty, on every property or on one of the six that are
+                            # an ESC4 path by themselves: a write to msPKI-Certificate-Name-Flag
+                            # alone sets ENROLLEE_SUPPLIES_SUBJECT, to msPKI-Enrollment-Flag
+                            # drops manager approval, to nTSecurityDescriptor grants
+                            # enrollment - each one modification away from ESC1.
                             # A scoped GenericAll or GenericWrite carries the WriteProperty
-                            # bit, so it writes the attribute it names just as a scoped
-                            # WriteProperty does.
+                            # bit, so it writes the attribute it names as well.
                             if (-not $hasDangerousRight -and $aceRights -match 'WriteProperty|GenericAll|GenericWrite') {
                                 # Empty GUID or all-zeros means "all properties" = dangerous
                                 if (-not $aceIsScoped) {
@@ -1720,21 +1550,17 @@ function Get-ADCSVulnerabilities {
 
                             if (-not $hasDangerousRight) { continue }
 
-                            # Resolve identity name for display
                             $identityName = ConvertFrom-SID -SID $aceSID
 
-                            # Determine severity for this identity
                             $severity = 'Finding'
 
                             if (-not $IncludePrivileged) {
-                                # ADCSTemplateWrite, not ADCSEnroll. The two scopes answer
-                                # different questions: ADCSEnroll parks Authenticated Users
-                                # in AttentionBroadGroups because enrolling is what that
-                                # group is there for, and the skip below then dropped every
-                                # template where Authenticated Users held GenericAll or
-                                # WriteDacl - ESC4 in its worst form, where any domain user
-                                # can rewrite the template into an ESC1 and enrol as a
-                                # domain admin. Writing a template is nobody's normal state.
+                                # ADCSTemplateWrite, not ADCSEnroll: ADCSEnroll parks
+                                # Authenticated Users in AttentionBroadGroups because enrolling
+                                # is what that group is there for, and the skip below would
+                                # drop Authenticated Users holding GenericAll or WriteDacl -
+                                # ESC4 in its worst form. Writing a template is nobody's
+                                # normal state.
                                 $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'ADCSTemplateWrite' -ReturnDetails
 
                                 # Skip Expected (direct match like Domain Admins group)
@@ -1751,15 +1577,13 @@ function Get-ADCSVulnerabilities {
 
                                 $severity = $scopeResult.Severity
                             } else {
-                                # -IncludePrivileged: Show ALL accounts, but mark privileged ones for yellow display
+                                # -IncludePrivileged: all accounts; Expected or Attention show
+                                # yellow (Hint), Finding red
                                 $scopeResult = Test-IsExpectedInScope -Identity $aceSID -Scope 'ADCSTemplateWrite' -ReturnDetails
-                                # Expected or Attention -> will be shown in yellow (Hint)
-                                # Finding -> will be shown in red
                                 $severity = $scopeResult.Severity
                                 Write-Log "[Get-ADCSVulnerabilities] IncludePrivileged: Including $identityName ($aceSID) with severity $severity"
                             }
 
-                            # Account with dangerous rights - ESC4
                             $dangerousACEs += [PSCustomObject]@{
                                 Identity = $identityName
                                 IdentitySID = $aceSID
@@ -1769,13 +1593,11 @@ function Get-ADCSVulnerabilities {
                             }
                         }
 
-                        # And the owner of the template, for the same reason as on the PKI
-                        # containers: it may rewrite the DACL and grant itself every right
-                        # in the list above. ESC4 read GetAccessRules alone, so a template
-                        # owned by an ordinary account was not an ESC4 finding - and because
-                        # only a finding or non-privileged enrollment makes a template
-                        # "interesting", a template with privileged-only enrollment and an
-                        # unprivileged owner was not displayed at all.
+                        # The owner, as on the PKI containers: it may rewrite the DACL and
+                        # grant itself every right above. GetAccessRules does not return it,
+                        # and only a finding or non-privileged enrollment makes a template
+                        # "interesting" - without this row, a privileged-only template with
+                        # an unprivileged owner would not be displayed at all.
                         $templateOwnerSID = ''
                         try {
                             $templateOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
@@ -1823,7 +1645,6 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC9: No Security Extension + Client Auth =====
-                # Only flag if non-privileged users can enroll
                 if ($template.NoSecurityExtension -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC9"
@@ -1836,16 +1657,13 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC13: Issuance Policy Linked to Group =====
-                # Only flag if non-privileged users can enroll, and only on a template whose
-                # certificate can log on. The group SID reaches a ticket through a PKINIT
-                # logon with the certificate, and the KDC takes a certificate for that only
-                # with one of the authentication EKUs ClientAuthentication stands for. A
-                # template for server or code signing certificates that carries a linked
-                # policy was reported as ESC13 although no logon could ever use it.
-                # Measured in a lab forest (2026-11-22), one template per case, both carrying
-                # the same linked policy: the Client Authentication certificate logged on by
-                # PKINIT with the SID of the empty linked group in its token, the Server
-                # Authentication one was refused with KDC_ERR_INCONSISTENT_KEY_PURPOSE (77).
+                # Only on a template whose certificate can log on: the group SID reaches a
+                # ticket through a PKINIT logon with the certificate, and the KDC takes a
+                # certificate for that only with one of the authentication EKUs
+                # ClientAuthentication stands for. Measured with the same linked policy: a
+                # Client Authentication certificate logs on with the linked group's SID in
+                # its token, a Server Authentication one is refused with
+                # KDC_ERR_INCONSISTENT_KEY_PURPOSE (77).
                 if (-not $allEnrollmentPrivileged -and $template.ClientAuthentication -and $oidToGroupLink.Count -gt 0 -and @($template.CertificatePolicies).Count -gt 0) {
                     $linkedPolicies = @()
                     $anyPrivilegedGroupLink = $false
@@ -1855,17 +1673,13 @@ function Get-ADCSVulnerabilities {
                         if ($oidToGroupLink.ContainsKey($policyOID)) {
                             $linkInfo = $oidToGroupLink[$policyOID]
 
-                            # Resolve the group, and ask what it is worth. Every link used
-                            # to read the same: a policy pointing at Domain Admins and one
-                            # pointing at a distribution group produced the same finding at
-                            # the same score, so the one link that ends the engagement sat
-                            # among the ones that do not matter. The group was resolved for
-                            # the display and then never asked about.
+                            # Resolve the group and ask what it is worth: a link to Domain
+                            # Admins and one to a distribution group are not the same finding.
                             #
                             # Escape-LDAPFilterDN rather than Escape-LDAPFilterValue: a DN
                             # from the directory is already RFC 4514 escaped, and escaping
                             # its backslashes a second time produces a filter that matches
-                            # nothing - the group then silently stayed a bare DN.
+                            # nothing.
                             $groupName = $linkInfo.GroupLinkDN
                             $groupPrivileged = $null
                             $groupReason = ''
@@ -1877,11 +1691,10 @@ function Get-ADCSVulnerabilities {
                                 # A link may only name a universal group, and a universal
                                 # group can live in any domain of the forest - the policies
                                 # sit in the Configuration partition, which every domain
-                                # shares. The scanned domain does not hold such a group, so
-                                # it is asked of the Global Catalog, which holds every
-                                # universal group with its SID. Unresolved, a child domain
-                                # scan read a link to the forest root's Schema Admins as
-                                # "not assessed" and coloured it like a harmless one.
+                                # shares. A group the scanned domain does not hold is asked
+                                # of the Global Catalog, which holds every universal group
+                                # with its SID; otherwise a child domain scan would read a
+                                # link to the forest root's Schema Admins as "not assessed".
                                 if (-not $groupObj) {
                                     $scannedDomainDN = [string]$Script:LDAPContext.DomainDN
                                     $linkDN = [string]$linkInfo.GroupLinkDN
@@ -1939,18 +1752,15 @@ function Get-ADCSVulnerabilities {
                             Reference = "https://specterops.io/blog/2024/02/14/adcs-esc13-abuse-technique/"
                         }
 
-                        # Add linked policies info to template for display
                         $template | Add-Member -NotePropertyName 'IssuancePolicyGroupLinks' -NotePropertyValue $linkedPolicies -Force
 
-                        # And the verdict in machine-readable form, for the trigger that
-                        # damps the colour when enrollment buys membership in a group that
-                        # is worth nothing. The finding and its remediation stay either way:
-                        # the link is still a membership nobody applied for.
-                        #
-                        # Three values: $true for a link to a privileged group, $false when
-                        # every linked group was judged and none is, $null when a group could
-                        # not be judged. Only $false damps - a link nobody could assess is not
-                        # a link known to be harmless.
+                        # The verdict in machine-readable form, for the trigger that damps the
+                        # colour when enrollment buys membership in a group that is worth
+                        # nothing. The finding stays either way: the link is still a membership
+                        # nobody applied for.
+                        # $true for a link to a privileged group, $false when every linked group
+                        # was judged and none is, $null when a group could not be judged. Only
+                        # $false damps - a link nobody could assess is not known to be harmless.
                         $linkWorth = $false
                         if ($anyPrivilegedGroupLink) {
                             $linkWorth = $true
@@ -1963,11 +1773,10 @@ function Get-ADCSVulnerabilities {
 
                 # ===== ESC13, one step earlier: the policy is writable =====
                 # A policy of this template that an unprivileged account may write is a link
-                # waiting to be set: the writer points it at an empty universal group - Schema
-                # Admins and Enterprise Key Admins are empty in many forests - and every logon
-                # with a certificate of this template carries that group's SID from then on.
-                # ESC5 found the writers on the policy objects; the template names them, so
-                # the path is visible from both ends. Same gate as the linked case above.
+                # waiting to be set: the writer points it at an empty universal group, and every
+                # logon with a certificate of this template carries that group's SID from then
+                # on. ESC5 found the writers on the policy objects; naming them here shows the
+                # path from both ends. Same gate as the linked case above.
                 if (-not $allEnrollmentPrivileged -and $template.ClientAuthentication -and $policyWritersByOID.Count -gt 0) {
                     $writerRows = @()
                     foreach ($policyOID in @($template.CertificatePolicies)) {
@@ -1991,7 +1800,6 @@ function Get-ADCSVulnerabilities {
                 }
 
                 # ===== ESC15: Schema v1 + Enrollee-Supplied Subject (CVE-2024-49019) =====
-                # Only flag if non-privileged users can enroll
                 if ($template.EnrolleeSuppliesSubject -and $template.SchemaVersion -eq 1 -and -not $allEnrollmentPrivileged) {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC15"
@@ -2003,43 +1811,35 @@ function Get-ADCSVulnerabilities {
                     }
                 }
 
-                # Record whether an enrollment agent certificate is obtainable in this domain.
-                # Deliberately NOT displayed: which template to abuse for that is the tester's
-                # call, and adPEAS already reports every candidate as its own ESC3 finding.
-                # The flag exists solely for the ra_signature_gated trigger - if an agent
-                # certificate is freely obtainable, the co-signature requirement is a formality
-                # and the enrollment-driven ESCs keep their full severity instead of being damped.
+                # Whether an enrollment agent certificate is obtainable in this domain, for the
+                # ra_signature_gated trigger only. Not displayed: every candidate is its own ESC3
+                # finding. With an agent certificate freely obtainable, the co-signature
+                # requirement is a formality and the enrollment-driven ESCs keep full severity.
                 if ($requiresRASignature) {
                     $template | Add-Member -NotePropertyName 'EnrollmentAgentChainReachable' -NotePropertyValue (@($agentTemplateNames).Count -gt 0) -Force
                 }
 
-                # Display findings for this template
-                # Show template if:
-                # 1. It has ESC vulnerabilities (Critical/High findings), OR
-                # 2. It has non-privileged enrollment (interesting for enumeration, like v1)
+                # A template is shown for an ESC finding or for non-privileged enrollment
+                # (interesting for enumeration)
                 $hasVulnerabilities = @($templateVulns).Count -gt 0
-                # This one was right before the state existed: it demands an actual
-                # principal rather than inferring one from an empty list. Phrased against
-                # the state now, so the two paths cannot drift apart again.
+                # An actual principal, never inferred from an empty list
                 $hasNonPrivilegedEnrollment = ($enrollmentState -eq 'NonPrivileged') -and @($template.EnrollmentPrincipals).Count -gt 0
 
                 if ($hasVulnerabilities -or $hasNonPrivilegedEnrollment) {
                     if ($hasVulnerabilities) {
                         $totalVulnerabilities++
 
-                        # Collect ESC list and ESC4 DangerousACEs
                         $escList = $templateVulns | ForEach-Object { $_.ESC }
                         $allESCs = ($escList | Sort-Object -Unique) -join ", "
                         $esc4Vuln = $templateVulns | Where-Object { $_.ESC -eq "ESC4" } | Select-Object -First 1
 
-                        # Enrich template with vulnerability info for Show-Object
                         $template | Add-Member -NotePropertyName 'Vulnerabilities' -NotePropertyValue $allESCs -Force
 
                         # Said out loud rather than left to be inferred from a missing
-                        # EnrollmentPrincipals row. Every ESC below rests on somebody
-                        # unprivileged being able to enroll, and here that could not be
-                        # established - so the finding stands, with its own reason for
-                        # standing, and the predicate on this attribute damps the colour.
+                        # EnrollmentPrincipals row. Every ESC rests on somebody unprivileged
+                        # being able to enroll, which could not be established here - so the
+                        # finding stands with its reason, and a trigger on this attribute
+                        # damps the colour.
                         if ($enrollmentRightsUnknown) {
                             $template | Add-Member -NotePropertyName 'escEnrollmentRightsUnread' -NotePropertyValue (
                                 'The enrollment rights of this template could not be read, so whether an unprivileged principal can enroll is undecided. A template that withdraws Read-Control arrives without a security descriptor, and an enrollment ACE written as GENERIC_ALL reads the same way. The conditions below are the template''s own settings and hold regardless; what is missing is who could use them.'
@@ -2063,19 +1863,16 @@ function Get-ADCSVulnerabilities {
                         }
                     }
 
-                    # Collect for later display
                     $interestingTemplates += $template
                 }
             }
             if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing templates for vulnerabilities" -Completed }
 
-            # Display summary and templates
             $interestingCount = @($interestingTemplates).Count
             if ($interestingCount -gt 0) {
-                # Show informative message about what we found
                 if ($totalVulnerabilities -gt 0) {
                     # Counted apart: a template listed for its non-privileged enrollment
-                    # alone is no finding, and the line used to count it as one.
+                    # alone is no finding.
                     $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities
                     $templateHeadline = "Found $totalVulnerabilities of $($templates.Count) templates with findings"
                     if ($enrollmentOnlyCount -gt 0) {
@@ -2086,16 +1883,13 @@ function Get-ADCSVulnerabilities {
                     Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class Hint
                 }
 
-                # Display all interesting templates
                 foreach ($tmpl in $interestingTemplates) {
-                    # Add type marker for HTML report
                     $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
                     # A template with an ESC finding is a finding; one listed for its
                     # non-privileged enrollment alone is the hint the other headline calls it.
                     Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
                 }
             } else {
-                # No interesting templates found
                 $totalFindings = $totalVulnerabilities + $caVulnerabilityCount
                 if ($totalFindings -eq 0) {
                     Show-Line "No findings in $($templates.Count) analyzed template(s) - all enrollment restricted to privileged users" -Class Secure
