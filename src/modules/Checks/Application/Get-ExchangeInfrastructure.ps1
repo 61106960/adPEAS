@@ -70,7 +70,6 @@ function Get-ExchangeInfrastructure {
             return "Unknown Exchange Version"
         }
 
-        # Helper function to get version severity class
         function Get-ExchangeVersionClass {
             param([string]$BuildNumber)
 
@@ -79,10 +78,9 @@ function Get-ExchangeInfrastructure {
             return Get-ExchangeSeverity -BuildNumber $BuildNumber
         }
 
-        # Collapses repeated lines into one carrying a count, preserving first-seen order.
-        # Two rows of identical text read as a fault in the renderer; the same row with
-        # "(x2)" says what is actually there, which for an ACE list is two grants of the
-        # same rights to the same trustee.
+        # Collapses repeated lines into one with a count, in first-seen order. Two identical
+        # rows look like a renderer fault; "(x2)" says what is there - for an ACE list, two
+        # grants of the same rights to the same trustee.
         function Merge-DuplicateLine {
             param([string[]]$Line)
 
@@ -102,12 +100,10 @@ function Get-ExchangeInfrastructure {
         }
 
         try {
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
                 return
             }
 
-            # Get Configuration DN from context
             $configDN = $Script:LDAPContext.ConfigurationNamingContext
 
             # ===== Step 1: Check for Exchange Organization (internal, no output) =====
@@ -115,7 +111,6 @@ function Get-ExchangeInfrastructure {
             $organizationName = $null
 
             try {
-                # Use Get-DomainObject to check for Exchange Organization container
                 $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @PSBoundParameters
 
                 if ($exchangeOrgs) {
@@ -209,12 +204,10 @@ function Get-ExchangeInfrastructure {
             }
 
             # Every organization has an accepted domain: setup creates the default one, and
-            # Exchange refuses to remove the default. None readable is a configuration this
-            # account may not see, not an empty one. Measured with a domain user against an
-            # Exchange SE organization: the organization, its servers and its address lists
-            # are readable; its accepted domains, connectors, virtual directories, role
-            # assignments and hybrid configuration are not - and the sections below read
-            # "none found" for every one of them.
+            # Exchange refuses to remove it. None readable means this account cannot see the
+            # configuration, not that it is empty. Measured with a domain user on Exchange SE:
+            # the organization, its servers and address lists are readable; accepted domains,
+            # connectors, virtual directories, role assignments and hybrid configuration are not.
             $orgConfigHidden = (@($allAcceptedDomains).Count -eq 0)
 
             # --- Phase 2: Global Organization Card ---
@@ -230,9 +223,8 @@ function Get-ExchangeInfrastructure {
             if ($orgConfigHidden) {
                 $orgObj | Add-Member -NotePropertyName 'ConfigurationVisibility' -NotePropertyValue 'Not readable by this account - no accepted domain is visible, and every organization has one' -Force
 
-                # What came back empty because of it, named once on the card the reason is
-                # on. The hybrid and receive connector sections each said it again in a
-                # line of their own, with no card behind it in the report.
+                # What came back empty because of it, named once, on the card that carries the
+                # reason; Steps 3 and 4 then add no line of their own.
                 $notReadable = @('Accepted domains')
                 if (@($allVDirs).Count -eq 0) { $notReadable += 'Virtual directories' }
                 if (@($allRecvConnectors).Count -eq 0) { $notReadable += 'SMTP receive connectors - their permissions are unknown, not clean' }
@@ -267,7 +259,6 @@ function Get-ExchangeInfrastructure {
             Show-Object $orgObj -Class Hint
 
             # --- Phase 3: Per-Server Config Cards ---
-            #
             # Server name -> build number, for the domain-partition rows further down: a
             # computer object carries no version attribute, and msExchVersion is the object
             # format version rather than the product one.
@@ -286,11 +277,10 @@ function Get-ExchangeInfrastructure {
                 }
 
                 # The version from serialNumber: "Version 15.2 (Build 32562.17)" is build
-                # 15.2.2562.17, see ConvertFrom-ExchangeSerialNumber. The card showed the
-                # value as written, a build no Microsoft list carries. Setup writes it, so it
-                # names the release or cumulative update last installed and not the security
-                # updates since - measured 15.2.2562.17 on a server whose OWA answers with
-                # 15.2.2562.56.
+                # 15.2.2562.17 (ConvertFrom-ExchangeSerialNumber); as written it is a build no
+                # Microsoft list carries. Setup writes it, so it names the release or
+                # cumulative update last installed, not the security updates since - measured
+                # 15.2.2562.17 on a server whose OWA answers with 15.2.2562.56.
                 $sn = $srv.serialNumber
                 $exchBuildNumber = ConvertFrom-ExchangeSerialNumber -SerialNumber ([string]$sn)
                 $exchVersion = if ($exchBuildNumber) {
@@ -437,20 +427,11 @@ function Get-ExchangeInfrastructure {
                     if ($rolesValue -band 32) { $roles += "HubTransport" }
                     if ($rolesValue -band 64) { $roles += "EdgeTransport" }
 
-                    # The version comes from the Configuration partition, where
-                    # serialNumber carries it as "Version 15.2 (Build 1544.4)" - the
-                    # attribute that holds the product version, matched to this computer by
-                    # its own name. A computer object in the domain partition has no version
-                    # attribute at all.
-                    #
-                    # The bit arithmetic that stood here decoded msExchVersion, which is the
-                    # object format version: every build from Exchange 2013 on stores the
-                    # same value (2^50), so the result was empty for all of them, and for
-                    # Exchange 2010 it produced 0.8.23552.0 - a number that is no Microsoft
-                    # build, displayed as the server's build and carrying no EOL verdict, so
-                    # an Exchange 2010 with no reachable HTTPS looked unremarkable.
-                    # Defensive: the Configuration partition may not have been readable at
-                    # all, and then this block still has to run.
+                    # The version comes from serialNumber in the Configuration partition
+                    # (Phase 3), matched to this computer by name: a computer object has no
+                    # version attribute. msExchVersion is the object format version - the
+                    # same 2^50 for every build from Exchange 2013 on - not the product's.
+                    # Defensive: the Configuration partition may not have been readable.
                     if (-not $configVersionByName) { $configVersionByName = @{} }
 
                     $versionString = ''
@@ -551,13 +532,11 @@ function Get-ExchangeInfrastructure {
                                             $httpVersion = Convert-ExchangeBuildToVersion -BuildNumber $httpBuildNumber
                                             Write-Log "[Get-ExchangeInfrastructure] HTTP detection successful: $httpBuildNumber"
 
-                                            # Add ExchangeVersion and ExchangeBuildNumber as properties to the object
                                             if ($httpBuildNumber) {
                                                 $serverObject | Add-Member -NotePropertyName "ExchangeVersion" -NotePropertyValue $httpVersion -Force
                                                 $serverObject | Add-Member -NotePropertyName "ExchangeBuildNumber" -NotePropertyValue $httpBuildNumber -Force
                                             }
 
-                                            # Log EPA detection result
                                             if ($null -ne $httpResult.EPAEnabled) {
                                                 Write-Log "[Get-ExchangeInfrastructure] EPA detection: Enabled=$($httpResult.EPAEnabled), Confidence=$($httpResult.EPAConfidence)"
                                             }
@@ -625,12 +604,12 @@ function Get-ExchangeInfrastructure {
                                         if ($authMethods) {
                                             $epString += " ($authMethods)"
                                         }
-                                        # Add EPA status only for HTTPS (EPA is TLS-based).
+                                        # EPA status only for HTTPS (EPA is TLS-based).
                                         # "Untested" is its own answer: EPA is probed only
-                                        # where NTLM is on offer, so on a Negotiate-only
-                                        # endpoint a missing marker read as "nothing found"
-                                        # instead of "not asked". "Undetermined" is the
-                                        # answer of a probe that could not tell.
+                                        # where NTLM is on offer, and on a Negotiate-only
+                                        # endpoint no marker would read as "nothing found"
+                                        # instead of "not asked". "Undetermined": the probe
+                                        # could not tell.
                                         $epaStatus = Get-EPAStatusLabel -EPAEnabled $epData.EPAEnabled -EPAConfidence $epData.EPAConfidence -EPAMode $epData.EPAMode
                                         $epString += " [EPA: $epaStatus]"
                                         $endpointsWithAuth += $epString
@@ -640,15 +619,10 @@ function Get-ExchangeInfrastructure {
                                 $serverObject | Add-Member -NotePropertyName 'WebEndpoints' -NotePropertyValue $endpointsWithAuth -Force
                             }
 
-                            # MRSProxy deliberately gets no attribute of its own. It is one
-                            # endpoint among the eight above and is reported the same way
-                            # they are - as a WebEndpoints line carrying its own auth
-                            # methods and its own EPA verdict, which is the point: Extended
-                            # Protection is configured per endpoint, so MRSProxy appearing
-                            # there with [EPA: Disabled] is the finding, whatever the EWS
-                            # root it lives in reports. A separate summary row repeated
-                            # that line in other words and singled out one endpoint for
-                            # treatment none of the others get.
+                            # MRSProxy gets no attribute of its own: it is a WebEndpoints line
+                            # like the others, with its own auth methods and EPA verdict.
+                            # Extended Protection is configured per endpoint, so MRSProxy
+                            # with [EPA: Disabled] is the finding, whatever its EWS root reports.
 
                             # Add legacy EPA properties (for quick reference)
                             if ($null -ne $webEnrollmentResult.EPAEnabled) {
@@ -673,7 +647,6 @@ function Get-ExchangeInfrastructure {
                             $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
                         }
 
-                        # Output the enriched server object via Show-Object
                         Show-Object $serverObject -Class Hint
                     } else {
                         # Fallback: show basic info if RawObject not available
@@ -688,27 +661,18 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 3: Hybrid deployment with Exchange Online =====
-            #
             # A hybrid organization shares one service principal between the on-premises
-            # servers and the Exchange Online tenant. That shared trust is what
-            # CVE-2025-53786 abuses: administrative access to an on-premises Exchange
-            # server reaches the cloud tenant through it, and does so without leaving the
-            # kind of trace the tenant's own audit trail would show. Whether the dedicated
-            # hybrid application has been deployed since cannot be read from AD, so what is
-            # reported here is the exposure, not the patch state.
+            # servers and the Exchange Online tenant. CVE-2025-53786 abuses that trust:
+            # administrative access to an on-premises Exchange server reaches the tenant
+            # without the trace the tenant's own audit trail would show. Whether the
+            # dedicated hybrid application has been deployed cannot be read from AD, so this
+            # reports the exposure, not the patch state.
             #
-            # The coexistence relationship object is the only signal, because it is the
-            # only one the Hybrid Configuration Wizard creates. In particular the account
-            # named "Exchange Online-ApplicationAccount" is NOT evidence of hybrid, however
-            # much the name suggests it: Exchange setup creates that account on every
-            # /PrepareAD and every cumulative update, in every organization. Treating it as
-            # a signal reported a purely on-premises organization as hybrid, on an object
-            # that is present in all of them.
-            #
-            # The relationship is read in Phase 1. Where the organization's configuration
-            # is hidden and nothing came back, the organization card names the hybrid
-            # configuration among what this account cannot read, and this section has
-            # nothing to add.
+            # The coexistence relationship (read in Phase 1) is the only signal: only the
+            # Hybrid Configuration Wizard creates it. "Exchange Online-ApplicationAccount" is
+            # NOT one - setup creates that account on every /PrepareAD and cumulative update,
+            # in every organization. With the configuration hidden and nothing read, the
+            # organization card already names the hybrid configuration as not readable.
             $hybridOnOrgCard = ($orgConfigHidden -and -not $hybridQueryFailed -and @($hybridRelationships).Count -eq 0)
             if (-not $hybridOnOrgCard) {
                 Show-SubHeader "Checking for an Exchange hybrid deployment..." -ObjectType "ExchangeHybridConfiguration"
@@ -750,9 +714,8 @@ function Get-ExchangeInfrastructure {
                 Show-Object $hybridObj -Class Hint
             }
             elseif ($hybridQueryFailed) {
-                # Same reasoning as everywhere else in this check: a query that failed
-                # produces the same empty result as a query that found nothing, and only
-                # one of the two justifies the sentence below.
+                # A failed query returns the same empty result as one that found nothing;
+                # only the latter justifies "purely on-premises".
                 Show-Line "Hybrid configuration could not be read - result unknown, not absent" -Class Hint
             }
             elseif (-not $hybridOnOrgCard) {
@@ -760,20 +723,14 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 4: SMTP receive connector permissions =====
-            #
             # The connector object's own DACL decides what an unauthenticated SMTP session
-            # is allowed to do, and it is readable from here. The ms-Exch-SMTP-* extended
-            # rights granted to ANONYMOUS LOGON say whether the connector relays to
-            # arbitrary recipients and whether an anonymous sender may claim an internal
-            # address.
-            #
-            # The msExchSMTPReceive* bitmask attributes describe the same configuration in
-            # a numeric encoding Microsoft does not publish, so every verdict below is
-            # taken from the DACL alone. Guessing a bit value would produce a confidently
-            # worded label that happens to be wrong.
-            #
+            # may do: the ms-Exch-SMTP-* extended rights granted to ANONYMOUS LOGON say
+            # whether it relays to any recipient and whether an anonymous sender may claim
+            # an internal address. The msExchSMTPReceive* bitmask attributes encode the same
+            # configuration in a format Microsoft does not publish, so every verdict comes
+            # from the DACL alone.
             # None readable in a hidden configuration is named on the organization card,
-            # like the hybrid configuration above, and the section is left out.
+            # like the hybrid configuration, and the section is left out.
             $recvConnectorsOnOrgCard = ($orgConfigHidden -and @($allRecvConnectors).Count -eq 0)
             if (-not $recvConnectorsOnOrgCard) {
                 Show-SubHeader "Checking SMTP receive connector permissions..." -ObjectType "ExchangeReceiveConnector"
@@ -858,31 +815,21 @@ function Get-ExchangeInfrastructure {
                     $descriptorBytes = $connectorDescriptors[$connectorDN]
                     if ($descriptorBytes) {
                         try {
-                            # Allow and Deny alike: with -AllowOnly a Deny of relay for
-                            # ANONYMOUS LOGON never reached the verdict, and the connector it
-                            # hardens was reported as an open relay.
+                            # Allow and Deny alike, no -AllowOnly: a Deny of relay for
+                            # ANONYMOUS LOGON hardens the connector.
                             $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @PSBoundParameters
                             if ($connectorACL) {
                                 $descriptorRead = $true
 
                                 # The ms-Exch-SMTP-* rights an ACE holds on the connector.
-                                #
-                                # An ACE with no ObjectType is not scoped to one extended
-                                # right - it grants all of them, and that includes every
-                                # ms-Exch-SMTP-* right the ladder below looks for. This used
-                                # to skip exactly those: "if (-not $ace.ObjectType)
-                                # { continue }". A connector with (A;;GA;;;S-1-1-0) in its
-                                # DACL - Everyone, full control - was then reported as
-                                # "Authenticated senders only" with a Secure class. GenericAll
-                                # and a bare ExtendedRight are both read as the full set;
-                                # RightsRaw is already expanded, so the generic bit (GA)
-                                # arrives as GenericAll.
-                                #
+                                # An ACE with no ObjectType is not scoped to one extended right:
+                                # GenericAll or a bare ExtendedRight grants all of them, so
+                                # (A;;GA;;;S-1-1-0) is an open relay. RightsRaw is already
+                                # expanded, so the generic bit (GA) arrives as GenericAll.
                                 # A scoped ACE grants its right only with the control access
-                                # bit - ExtendedRight, or the right's name where Get-ObjectACL
-                                # resolved it, or GenericAll; the GUID alone was taken for the
-                                # grant, whatever the mask. And an inherit-only ACE grants
-                                # nothing on the connector at all.
+                                # bit - ExtendedRight, the right's name where Get-ObjectACL
+                                # resolved it, or GenericAll - not by its GUID alone. An
+                                # inherit-only ACE grants nothing on the connector.
                                 $smtpRightsOfACE = {
                                     param($ConnectorACE)
                                     if (-not (Test-ACEAppliesToSelf -ACE $ConnectorACE)) { return }
@@ -933,9 +880,8 @@ function Get-ExchangeInfrastructure {
 
                                     foreach ($rightName in $grantedRights) {
                                         $meaning = $smtpRightMeaning[$rightName]
-                                        # Named for what the ACE actually says, so the row
-                                        # is not six separate-looking grants with no
-                                        # explanation of where they come from.
+                                        # An unrestricted ACE yields one row per right; the
+                                        # suffix says they all come from that one grant.
                                         $grant = if ($allRights) {
                                             "$($ace.Trustee): $meaning (through an unrestricted grant on the connector)"
                                         } else {
@@ -949,10 +895,7 @@ function Get-ExchangeInfrastructure {
                                             # Test-IsBroadTrustee, not a -contains against
                                             # $Script:BroadGroupSIDs: that list holds the
                                             # static SIDs only, and Domain Users is domain
-                                            # relative - RID 513, with no entry there. A
-                                            # connector that grants relay to Domain Users
-                                            # fell through both branches and came out as
-                                            # "Authenticated senders only", in green.
+                                            # relative (RID 513).
                                             $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant }
                                         }
                                     }
@@ -989,10 +932,9 @@ function Get-ExchangeInfrastructure {
                         $consoleClass = 'Finding'
                     }
                     elseif ($anonymousRights -contains 'ms-exch-smtp-accept-authentication-flag') {
-                        # The rights above were the only anonymous ones read. Granted to an
-                        # unauthenticated session, this one has Exchange treat its mail as
-                        # authenticated: it reaches distribution groups that accept internal
-                        # senders only, and loses the marking as external.
+                        # Granted to an unauthenticated session, this has Exchange treat its
+                        # mail as authenticated: it reaches distribution groups that accept
+                        # internal senders only, and loses the marking as external.
                         $verdict = 'Unauthenticated mail treated as authenticated - anonymous senders reach recipients that accept internal senders only'
                         $consoleClass = 'Finding'
                     }
@@ -1002,19 +944,15 @@ function Get-ExchangeInfrastructure {
                     }
                     elseif (($broadRights -contains 'ms-exch-smtp-accept-authoritative-domain-sender') -or
                             ($broadRights -contains 'ms-exch-smtp-accept-any-sender')) {
-                        # The sender rights were examined for anonymous grants and not for
-                        # broad ones, so a connector that lets every domain user send as the
-                        # board of directors fell through to "Authenticated senders only" -
-                        # with the evidence row sitting right underneath it.
+                        # A Finding where broad relay is a Hint: every domain user can send as
+                        # anyone in the organization, the board of directors included.
                         $verdict = 'Broad sender spoofing - every authenticated domain principal can claim an internal sender address'
                         $consoleClass = 'Finding'
                     }
                     elseif ($anonymousRights -contains 'ms-exch-bypass-anti-spam') {
-                        # The catch-all below called this "expected on an internet-facing
-                        # connector". Granting an unauthenticated session the right to
-                        # bypass anti-spam means the message skips the filtering that
-                        # exists for exactly this path, and Exchange then handles it like
-                        # internally classified mail - which is the opposite of expected.
+                        # Not the "expected" catch-all below: an unauthenticated session that
+                        # bypasses anti-spam skips the filtering that exists for exactly this
+                        # path, and Exchange handles its mail like internally classified mail.
                         $verdict = 'Anonymous anti-spam bypass - unauthenticated mail skips the spam and malware filters on this connector'
                         $consoleClass = 'Finding'
                     }
@@ -1058,9 +996,8 @@ function Get-ExchangeInfrastructure {
 
                     $allGrants = @($anonymousGrants + $broadGrants | ForEach-Object { $_.Display })
                     if (@($allGrants).Count -gt 0) {
-                        # Named for what it holds: every SMTP right the connector grants to
-                        # an anonymous or a broad principal. Called AnonymousPermissions, it
-                        # labelled a grant to Domain Users as anonymous.
+                        # Every SMTP right the connector grants to an anonymous or a broad
+                        # principal - a grant to Domain Users is not anonymous.
                         $connectorObj | Add-Member -NotePropertyName 'GrantedSMTPRights' -NotePropertyValue $allGrants -Force
                     }
 
@@ -1078,9 +1015,8 @@ function Get-ExchangeInfrastructure {
                     Show-Line "Found $(@($riskyConnectors).Count) of $(@($connectorResults).Count) receive connector(s) granting SMTP rights to unauthenticated senders" -Class Finding
                 }
                 elseif (@($unreadConnectors).Count -gt 0) {
-                    # A connector whose descriptor did not come back was not assessed. The
-                    # secure line below would claim a result for it, which is the one thing
-                    # an unread object must never produce.
+                    # A connector whose descriptor did not come back was not assessed; the
+                    # Secure line below would claim a result for it.
                     Show-Line "$(@($unreadConnectors).Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
                 }
                 else {
@@ -1093,20 +1029,14 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 5: Exchange permissions model on the domain object =====
-            #
-            # In the shared permissions model Exchange setup places an ACE on the domain
-            # object granting Exchange Windows Permissions WriteDACL. A member of that
-            # group can therefore rewrite the domain DACL and give itself the replication
-            # rights DCSync needs - the payoff half of PrivExchange, and the reason the
-            # group's membership matters at all.
-            #
-            # Microsoft's own guidance narrows that ACE by adding the inherit-only flag, so
-            # it no longer applies to the domain object itself, and AD split permissions
-            # removes the model entirely. Both are visible here, which is why this is
-            # reported instead of being filtered away: the generic ACL check classifies
-            # every Exchange group as an expected trustee and drops it unless
-            # -IncludePrivileged is set, on the grounds that Exchange permissions are
-            # by design. For this one ACE that is not true - it is documented as removable.
+            # In the shared permissions model Exchange setup grants Exchange Windows
+            # Permissions WriteDACL on the domain object, so a member can give itself the
+            # replication rights DCSync needs - the payoff half of PrivExchange.
+            # Microsoft's mitigation makes that ACE inherit-only, so it no longer applies to
+            # the domain object, and AD split permissions removes the model. Reported here
+            # because the generic ACL check treats Exchange groups as expected trustees
+            # (by-design permissions) and drops them without -IncludePrivileged; this one
+            # ACE is documented as removable.
             Show-SubHeader "Checking the Exchange permissions model on the domain object..." -ObjectType "ExchangePermissionsModel"
 
             $domainDN = $Script:LDAPContext.DomainDN
@@ -1130,12 +1060,10 @@ function Get-ExchangeInfrastructure {
                 }
             }
 
-            # Not in this domain is not the same as not in this forest. Exchange creates
-            # its groups once, in the forest root domain, and Setup /PrepareDomain grants
-            # them their rights on every other domain object - so in a child domain the
-            # ACEs are there and the groups are not, and the model of every child domain
-            # read as undeterminable. Asked of the Global Catalog, by name, in the OU
-            # Exchange setup creates them in.
+            # Not in this domain is not the same as not in this forest: Exchange creates its
+            # groups once, in the forest root domain, and Setup /PrepareDomain grants them
+            # their rights on every other domain object - a child domain has the ACEs but not
+            # the groups. Asked of the Global Catalog, by name, in the OU setup creates them in.
             $modelGroupsFromRoot = $false
             $forestRootAsked = $false
             $rootWinPerm = $null
@@ -1171,11 +1099,10 @@ function Get-ExchangeInfrastructure {
                 Write-Log "[Get-ExchangeInfrastructure] Microsoft Exchange Protected Groups OU not present: $_"
             }
 
-            # Setup /PrepareAD creates that OU in the forest root only, so in a child domain
-            # it was never found and the row said "Not enabled" for a forest prepared with
-            # split permissions. There the answer is where the forest root keeps Exchange
-            # Windows Permissions: split permissions moves it into the protected OU
-            # (Microsoft, "Split permissions in Exchange Server").
+            # Setup /PrepareAD creates that OU in the forest root only. Where the groups came
+            # from the forest root, the answer is where it keeps Exchange Windows Permissions:
+            # split permissions moves it into the protected OU (Microsoft, "Split permissions
+            # in Exchange Server").
             $splitPermissionsState = if ($protectedGroupsOU) { 'Enabled' } else { 'NotEnabled' }
             if ($modelGroupsFromRoot) {
                 $splitPermissionsState = if (-not $rootWinPerm) {
@@ -1233,11 +1160,9 @@ function Get-ExchangeInfrastructure {
                         # names - a child class, a property, an extended right - and neither
                         # WriteDacl nor WriteOwner on the object (MS-DTYP 2.5.3.2: an object
                         # ACE applies to the node of the object type list its GUID names).
-                        # Exchange setup writes one: Exchange Trusted Subsystem holds
-                        # GenericAll scoped to the msExchDynamicDistributionList class, which
-                        # lets it create and delete such lists. Measured on an Exchange SE
-                        # organization, that ACE alone made the verdict a PrivExchange
-                        # finding. Get-DangerousACLs reads these ACEs the same way.
+                        # Exchange setup writes one (measured, Exchange SE): Exchange Trusted
+                        # Subsystem holds GenericAll scoped to msExchDynamicDistributionList,
+                        # to create and delete such lists. Get-DangerousACLs reads these alike.
                         $aceObjectType = [string]$ace.ObjectType
                         if ($aceObjectType -and $aceObjectType -ne '00000000-0000-0000-0000-000000000000') {
                             Write-Log "[Get-ExchangeInfrastructure] Object-specific ACE grants no DACL rewrite: $($matchedGroup.Name), ObjectType=$aceObjectType"
@@ -1264,10 +1189,7 @@ function Get-ExchangeInfrastructure {
                             }
 
                             # Grouped by trustee and rights, so the classes collect on one
-                            # line instead of repeating the trustee once per class. The
-                            # four rows a stock Exchange organization produces become two,
-                            # and the pattern - which group, which rights, which scope -
-                            # becomes visible instead of having to be reassembled by eye.
+                            # line: a stock Exchange organization's four rows become two.
                             if (-not $inheritOnlyGrants.Contains($grantText)) {
                                 $inheritOnlyGrants[$grantText] = @()
                             }
@@ -1276,9 +1198,8 @@ function Get-ExchangeInfrastructure {
                             }
                         }
                         else {
-                            # No scope clause on either list. InheritOnlyDomainACEs and
-                            # EffectiveDomainACEs already say which is which, and repeating
-                            # it on every row turned the evidence into prose.
+                            # No scope clause on the row: EffectiveDomainACEs and
+                            # InheritOnlyDomainACEs already say which is which.
                             $effectiveACEs += $grantText
                             if ($effectiveHolders -notcontains $matchedGroup.Name) {
                                 $effectiveHolders += $matchedGroup.Name
@@ -1292,12 +1213,9 @@ function Get-ExchangeInfrastructure {
                         $inheritOnlyACEs += "$grantText -> $($classList -join ', ')"
                     }
 
-                    # Two ACEs that survive as the same sentence really are the same grant
-                    # twice. Printing the line once with a count says that, where two
-                    # identical lines just look like a defect in this check.
-                    # Only the effective list needs this. The inherit-only rows are keyed by
-                    # trustee and rights while they are collected, so a repeat lands in the
-                    # class list of an existing row rather than creating a second one.
+                    # Two ACEs that read as the same sentence are the same grant twice. Only
+                    # the effective list needs merging: the inherit-only rows are keyed by
+                    # trustee and rights, so a repeat lands in an existing row's class list.
                     $effectiveACEs = @(Merge-DuplicateLine -Line $effectiveACEs)
 
                     $modelObj = [PSCustomObject]@{
@@ -1305,12 +1223,9 @@ function Get-ExchangeInfrastructure {
                     }
 
                     if (@($effectiveACEs).Count -gt 0) {
-                        # The verdict names the group that actually holds the ACE. "An
-                        # Exchange group" left the reader to work out which of the two rows
-                        # below drove the finding, and the answer is the point: it decides
-                        # whose membership has to be reviewed.
-                        # Names who and what, and stops there. Why rewriting the domain DACL
-                        # matters is the write-up's job, not the row's.
+                        # Names the group that holds the ACE: it decides whose membership
+                        # has to be reviewed. Why rewriting the domain DACL matters is the
+                        # write-up's job, not the row's.
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL (PrivExchange)" -Force
                         $modelConsoleClass = 'Finding'
                     }
@@ -1327,9 +1242,8 @@ function Get-ExchangeInfrastructure {
                         $modelConsoleClass = 'Secure'
                     }
 
-                    # Two attributes, not one list. Mixing them meant the ACE that drives
-                    # the finding sat in the middle of four that do not, in the same
-                    # colour, with nothing saying which was which.
+                    # Two attributes, not one list: the ACE that drives the finding must not
+                    # sit among inherit-only ones that do not.
                     if (@($effectiveACEs).Count -gt 0) {
                         $modelObj | Add-Member -NotePropertyName 'EffectiveDomainACEs' -NotePropertyValue $effectiveACEs -Force
                     }
@@ -1337,17 +1251,13 @@ function Get-ExchangeInfrastructure {
                         $modelObj | Add-Member -NotePropertyName 'InheritOnlyDomainACEs' -NotePropertyValue $inheritOnlyACEs -Force
                     }
 
-                    # Naming the OU said what was observed but not what it means. Exchange
-                    # setup creates that OU only when it is run with
-                    # /ActiveDirectorySplitPermissions:true, and the same run is what strips
-                    # the Exchange Windows Permissions ACEs off the domain object - so its
-                    # presence or absence answers which permissions model this organization
-                    # was prepared with, which is the question a reader actually has.
-                    #
-                    # Prepared with it is not the same as applied here: Setup removes the
-                    # Exchange Windows Permissions ACEs from a child domain object only when
-                    # that domain is prepared again, and "holds no ACEs" was said whether the
-                    # ACE read above found one or not.
+                    # Setup creates the protected OU only with
+                    # /ActiveDirectorySplitPermissions:true, and the same run strips the
+                    # Exchange Windows Permissions ACEs off the domain object - so the row
+                    # states which model the organization was prepared with, not the OU.
+                    # Prepared with it is not applied here: Setup removes those ACEs from a
+                    # child domain object only when that domain is prepared again, so the
+                    # ACE read above has the last word.
                     $splitPermissionsText = if ($splitPermissionsState -eq 'Unknown') {
                         'Unknown - Exchange Windows Permissions was not found in the forest root'
                     } elseif ($splitPermissionsState -ne 'Enabled') {
@@ -1366,34 +1276,26 @@ function Get-ExchangeInfrastructure {
                     }
                     $modelObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangePermissionsModel' -Force
 
-                    # "Found <thing>:" with the severity as colour, the way every other
-                    # check announces its object ("Analyzing password policy..." ->
-                    # "Found password policy:"). The scope stays in the sub-header rather
-                    # than being repeated here.
+                    # "Found <thing>:" with the severity as colour, as other checks announce
+                    # their object; the scope stays in the sub-header.
                     Show-Line "Found Exchange permissions model:" -Class $modelConsoleClass
                     Show-Object $modelObj -Class $modelConsoleClass
                 }
             }
 
-            # ===== Steps 6-8: The Exchange service groups =====
-            #
+            # ===== Steps 6-9: The Exchange service groups =====
             # Exchange Trusted Subsystem and Exchange Windows Permissions are supposed to
             # hold Exchange servers and nothing else. Exchange Windows Permissions carries
             # WriteDACL on the domain object in the shared-permissions model, so an ordinary
             # user in it can write a DCSync ACE for itself; Exchange Trusted Subsystem is a
             # member of it. Organization Management can grant Exchange roles, and through
-            # them mailbox access to every mailbox in the organization.
+            # them access to every mailbox in the organization.
             #
-            # So the question is never "who is in this group" but "who is in it that does
-            # not belong there", and the answer already exists: the member renderer runs
-            # Get-ExchangeGroupMemberClass, which clears Exchange servers, computer accounts,
-            # nested Exchange groups and privileged principals and flags the rest as
-            # EXCHANGE_GROUP_LOW_PRIV_MEMBER.
-            #
-            # It only runs when the object carries _isExchangeGroup, and it is the group
-            # object that has to be shown for it - the check used to resolve every member
-            # with its own LDAP query and show them one by one, which cost a round-trip per
-            # member and lost the judgement on the way.
+            # The question is who is in it that does not belong there. The member renderer
+            # answers it with Get-ExchangeGroupMemberClass - Exchange servers, computer
+            # accounts, nested Exchange groups and privileged principals pass, the rest is
+            # EXCHANGE_GROUP_LOW_PRIV_MEMBER - for the group object, and only when it carries
+            # _isExchangeGroup.
             $exchangeServiceGroups = @(
                 @{ Name       = 'Exchange Trusted Subsystem'
                    ObjectType = 'ExchangeTrustedSubsystem'
@@ -1407,15 +1309,15 @@ function Get-ExchangeInfrastructure {
                    ObjectType = 'ExchangeOrganizationManagement'
                    Title      = 'Checking Organization Management group...' }
 
-                # Step 2 reads it to find the servers and never judged it. It is meant to
-                # hold the Exchange servers' computer accounts and holds their rights on the
+                # Step 2 reads it to find the servers; judged here too. It is meant to hold
+                # the Exchange servers' computer accounts and holds their rights on the
                 # Exchange organization, so a user in it holds them too.
                 @{ Name       = 'Exchange Servers'
                    ObjectType = 'ExchangeServersGroup'
                    Title      = 'Checking Exchange Servers group...' }
             )
 
-            # Asked of the forest root at most once, for all three, and only where a group
+            # Asked of the forest root at most once, for all four, and only where a group
             # is missing from a domain that is not the root.
             $rootServiceGroups = $null
             $rootServiceGroupsAsked = $false
@@ -1427,11 +1329,10 @@ function Get-ExchangeInfrastructure {
                     $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @PSBoundParameters)[0]
 
                     if (-not $groupObject) {
-                        # Exchange creates these groups at install time, so in an
-                        # organization that exists their absence is worth a line rather
-                        # than a silent log entry. In a child domain they are not absent:
-                        # Exchange creates them once, in the forest root, and a scan of
-                        # that domain is where their members are read.
+                        # Exchange creates these groups at install time, so in an existing
+                        # organization their absence is worth a line. In a child domain they
+                        # are not absent: Exchange creates them once, in the forest root, and
+                        # a scan of that domain reads their members.
                         if ($rootNC -and $rootNC -ne $domainDN) {
                             if (-not $rootServiceGroupsAsked) {
                                 $rootServiceGroupsAsked = $true
@@ -1447,8 +1348,7 @@ function Get-ExchangeInfrastructure {
                     }
 
                     # Where-Object is not cosmetic: a group with no member attribute yields
-                    # $null, and @($null) is a one-element array holding $null. Without the
-                    # filter an empty group is announced as "1 member(s)".
+                    # $null, and @($null) is a one-element array - "1 member(s)".
                     $groupMembers = @($groupObject.member | Where-Object { $_ })
 
                     if (@($groupMembers).Count -eq 0) {
@@ -1467,9 +1367,6 @@ function Get-ExchangeInfrastructure {
                     Show-Line "$($serviceGroup.Name) could not be read - result unknown, not empty" -Class Note
                 }
             }
-
-            # ===== Summary & Recommendations =====
-            # No additional summary needed - org info is shown with server count in Step 2
 
         }
         catch {

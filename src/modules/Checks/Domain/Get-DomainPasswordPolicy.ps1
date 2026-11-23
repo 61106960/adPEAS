@@ -32,10 +32,10 @@ function Format-PasswordHistoryLength {
 
 .DESCRIPTION
     Only a length of zero (or the never sentinel, which arrives as $null) is "none". The
-    rows used to be [Math]::Round of the days, which rounds half to even: a fine-grained
-    policy whose passwords expire every 12 hours read "Disabled (Never expires)", and 1.5
-    and 2.5 days both read "2 days". A part of a day stays visible now, and a length under
-    a day is given in hours or minutes.
+    days are not rounded: [Math]::Round rounds half to even, so a fine-grained policy
+    whose passwords expire every 12 hours would read "Disabled (Never expires)", and 1.5
+    and 2.5 days would both read "2 days". A part of a day stays visible, and a length
+    under a day is given in hours or minutes.
 
 .PARAMETER Span
     The interval as ConvertFrom-ADInterval returns it. The caller has already decided that
@@ -229,7 +229,6 @@ function Get-DomainPasswordPolicy {
 
     process {
         try {
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
                 return
             }
@@ -249,7 +248,6 @@ function Get-DomainPasswordPolicy {
             # Get-DomainObject may return single object or array - normalize to single object
             $domainPolicy = if ($domainPolicyResults -is [array]) { $domainPolicyResults[0] } else { $domainPolicyResults }
 
-            # Extract and convert values.
             # NOTE: The interval attributes (minPwdAge, maxPwdAge, lockoutDuration,
             # lockOutObservationWindow) arrive as the RAW negative 100-nanosecond interval
             # string (e.g. "-18000000000"), NOT pre-formatted: ConvertFrom-LDAPAttribute's
@@ -263,14 +261,9 @@ function Get-DomainPasswordPolicy {
             # - minPwdLength, lockoutThreshold: integer as string (e.g., "7")
             # - pwdProperties: flag array (e.g., @("DOMAIN_PASSWORD_COMPLEX", ...))
 
-            # Whether the attribute arrived at all, kept apart from its value - the same
-            # distinction the lockout block below already makes, for the same reason.
-            #
-            # A minPwdLength nobody could read became 0, and 0 renders as "Disabled",
-            # which the lt_12 predicate reads as the worst possible policy. So an
-            # unreadable attribute produced the hardest finding this check has, about a
-            # setting nobody had seen. The other direction of the same mistake is one
-            # screen further down in this file.
+            # Whether the attribute arrived at all, kept apart from its value: as 0 an
+            # unreadable minPwdLength would render "Disabled", which the lt_12 predicate
+            # reads as the worst possible policy.
             $rawMinPwdLength = $domainPolicy.minPwdLength
             $hasMinPwdLength = ($null -ne $rawMinPwdLength) -and
                                (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdLength))
@@ -295,9 +288,8 @@ function Get-DomainPasswordPolicy {
             $maxPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMaxPwdAge
             $maxPwdAge = if ($maxPwdAgeSpan) { $maxPwdAgeSpan.TotalDays } else { 0 }
 
-            # The same split for the lockout threshold. Its 0 carries the no_lockout
-            # verdict, and an absent attribute became that 0 - "Account lockout disabled"
-            # about a threshold nobody had read. "Not set" is a read value and means 0.
+            # The same split for the lockout threshold: its 0 carries the no_lockout
+            # verdict. "Not set" is a read value and means 0.
             $rawLockoutThreshold = $domainPolicy.lockoutThreshold
             $hasLockoutThreshold = ($null -ne $rawLockoutThreshold) -and
                                    (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutThreshold))
@@ -306,20 +298,12 @@ function Get-DomainPasswordPolicy {
                 try { $lockoutThreshold = [int]$rawLockoutThreshold } catch { $hasLockoutThreshold = $false }
             }
 
-            # Three states, and they used to collapse into one. ConvertFrom-ADInterval
-            # answers [TimeSpan]::Zero for a configured 0 and $null for three different
-            # things - an unreadable value, an absent one, and the Int64.MinValue "never"
-            # sentinel - and the display turned every one of them into "Forever (manual
-            # unlock)", which the trigger reads as Secure. So a policy whose lockout
-            # duration nobody could read, and one where no lockout exists at all, were
-            # both reported as a hardening measure. In the second case the report carried
-            # "Account lockout disabled" in red and "lockout duration unlimited - a secure
-            # configuration" in green, one line apart.
-            #
-            # 0 and the sentinel do mean the same thing: the account stays locked until
-            # somebody unlocks it. What separates them from "not readable" is whether the
-            # attribute arrived at all, and what makes the statement a hardening measure
-            # is a lockout existing in the first place.
+            # Three states. ConvertFrom-ADInterval answers [TimeSpan]::Zero for a configured
+            # 0 and $null for an unreadable value, an absent one, and the Int64.MinValue
+            # "never" sentinel. 0 and the sentinel mean the same thing: the account stays
+            # locked until somebody unlocks it. What separates them from "not readable" is
+            # whether the attribute arrived at all, and "Forever (manual unlock)", which the
+            # trigger reads as Secure, needs a lockout to exist in the first place.
             $rawLockoutDuration = $domainPolicy.lockoutDuration
             $hasLockoutDuration = ($null -ne $rawLockoutDuration) -and
                                   (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutDuration))
@@ -345,9 +329,9 @@ function Get-DomainPasswordPolicy {
             $lockoutWindow = if ($lockoutWindowSpan) { $lockoutWindowSpan.TotalMinutes } else { 0 }
 
             # pwdHistoryLength: how many previous passwords may not be set again, 0 to 24.
-            # It was not read at all. 0 lets a user set the password a reset replaced at
-            # once; Microsoft's default domain policy remembers 24, the maximum, and that is
-            # also the best practice ("Enforce password history").
+            # 0 lets a user set the password a reset replaced at once; Microsoft's default
+            # domain policy remembers 24, the maximum, and that is also the best practice
+            # ("Enforce password history").
             $rawPwdHistoryLength = $domainPolicy.pwdHistoryLength
             $hasPwdHistoryLength = ($null -ne $rawPwdHistoryLength) -and
                                    (-not [string]::IsNullOrWhiteSpace([string]$rawPwdHistoryLength))
@@ -377,9 +361,9 @@ function Get-DomainPasswordPolicy {
                 @{ Name = 'DOMAIN_REFUSE_PASSWORD_CHANGE';   Bit = 32; Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
             )
 
-            # And the read/unread split once more: complexity and reversible encryption
-            # come from here, and an absent or unparseable attribute used to become 0 - a
-            # no_complexity finding about flags nobody had read.
+            # The read/unread split once more: complexity and reversible encryption come
+            # from here, and as 0 an absent or unparseable attribute would be a
+            # no_complexity finding.
             $pwdPropsValue = $domainPolicy.pwdProperties
             $hasPwdProperties = ($null -ne $pwdPropsValue) -and
                                 (-not [string]::IsNullOrWhiteSpace([string]$pwdPropsValue))
@@ -403,12 +387,10 @@ function Get-DomainPasswordPolicy {
             $complexityEnabled    = $pwdPropsNames -contains 'DOMAIN_PASSWORD_COMPLEX'
             $reversibleEncryption = $pwdPropsNames -contains 'DOMAIN_PASSWORD_STORE_CLEARTEXT'
 
-            # Create password policy object for consistent display.
-            #
-            # "Unknown" where the attribute never arrived. It is not a hedge: the three
-            # settings below each have a verdict attached to them, and an unreadable
-            # value would otherwise be reported as the verdict for its numeric zero -
-            # "Disabled" for the length, which is the worst state the policy has.
+            # "Unknown" where the attribute never arrived. It is not a hedge: these settings
+            # have verdicts attached to them, and an unreadable value would otherwise be
+            # reported as the verdict for its numeric zero - "Disabled" for the length,
+            # which is the worst state the policy has.
             $passwordPolicyObj = [PSCustomObject]@{
                 minPwdLength = if (-not $hasMinPwdLength) { "Unknown - the value could not be read" }
                                elseif ($minPwdLength -eq 0) { "Disabled" } else { "$minPwdLength characters" }
@@ -428,11 +410,9 @@ function Get-DomainPasswordPolicy {
             }
 
             # The flags that have no row of their own, named and read out, so no bit of the
-            # attribute is lost. Complexity and reversible encryption are rows above, and
-            # in an ordinary domain repeating them was all this row said -
-            # "DOMAIN_PASSWORD_COMPLEX - complexity required" two rows under
-            # "passwordComplexity: Enabled". With none of the others set there is no row.
-            # Only where the attribute arrived; an absent one says nothing about any flag.
+            # attribute is lost; complexity and reversible encryption are rows above. With
+            # none of the others set there is no row. Only where the attribute arrived; an
+            # absent one says nothing about any flag.
             if ($hasPwdProperties) {
                 $pwdPropsOwnRow = @('DOMAIN_PASSWORD_COMPLEX', 'DOMAIN_PASSWORD_STORE_CLEARTEXT')
                 $pwdPropsDisplay = @($pwdPropsSet | Where-Object { $pwdPropsOwnRow -notcontains $_.Name } |
@@ -442,18 +422,14 @@ function Get-DomainPasswordPolicy {
                 }
             }
 
-            # Determine severity based on policy weaknesses
-            # Finding: Short password (<8), no complexity, reversible encryption, no lockout
-            # Hint: Moderate weakness (8-13 chars, high lockout threshold)
-            # Secure: Good policy
+            # Finding: short password (<8), no complexity, reversible encryption, no lockout
+            # Hint: 8-13 chars, lockout threshold above 10, passwords never expire, no history
+            # Note: a value that carries a verdict could not be read
+            # Secure: none of these
             $policyWeaknesses = @()
 
-            # Check for critical weaknesses (Finding).
-            #
-            # Only on values that were read. An unreadable minimum length is not a short
-            # one, and "0 characters" is what an absent attribute looked like here -
-            # which made the hardest verdict this check has the default answer for a
-            # policy nobody had seen. The row says Unknown now, and this list skips it.
+            # Critical weaknesses (Finding), only on values that were read: an unreadable
+            # minimum length is not a short one.
             if ($hasMinPwdLength -and $minPwdLength -lt 8) { $policyWeaknesses += "short_password" }
             if ($hasPwdProperties -and -not $complexityEnabled) { $policyWeaknesses += "no_complexity" }
             if ($reversibleEncryption) { $policyWeaknesses += "reversible_encryption" }
@@ -474,9 +450,9 @@ function Get-DomainPasswordPolicy {
             if ($hasPwdHistoryLength -and $pwdHistoryLength -eq 0) { $moderateWeaknesses += "password_history_disabled" }
 
             # Nothing weak among the values that were read is not a secure policy while a
-            # value that carries a verdict could not be read: the green line vouched for a
-            # lockout threshold or a complexity flag nobody had seen. Unknown, not clean -
-            # the class the other checks give a result they could not complete.
+            # value that carries a verdict could not be read: Secure would vouch for a
+            # setting nobody has seen. Unknown, not clean - Note, the class the other checks
+            # give a result they could not complete.
             $unreadVerdictValues = @()
             if (-not $hasMinPwdLength)     { $unreadVerdictValues += 'minPwdLength' }
             if (-not $hasMaxPwdAge)        { $unreadVerdictValues += 'maxPwdAge' }
@@ -484,7 +460,6 @@ function Get-DomainPasswordPolicy {
             if (-not $hasLockoutThreshold) { $unreadVerdictValues += 'lockoutThreshold' }
             if (-not $hasPwdHistoryLength) { $unreadVerdictValues += 'pwdHistoryLength' }
 
-            # Determine overall severity
             $policySeverity = if (@($policyWeaknesses).Count -gt 0) {
                 "Finding"
             } elseif (@($moderateWeaknesses).Count -gt 0) {
@@ -510,7 +485,6 @@ function Get-DomainPasswordPolicy {
                     $domainFunctionalLevel = [int]$dflValue
                 }
                 elseif ($dflValue -is [string]) {
-                    # Try to parse as integer
                     $parsed = 0
                     if ([int]::TryParse($dflValue, [ref]$parsed)) {
                         $domainFunctionalLevel = $parsed
@@ -520,7 +494,6 @@ function Get-DomainPasswordPolicy {
             Write-Log "[Get-DomainPasswordPolicy] Domain Functional Level: $domainFunctionalLevel"
 
             if ($domainFunctionalLevel -ge 3) {
-                # Query Password Settings Container
                 $psoContainerDN = "CN=Password Settings Container,CN=System,$domainDN"
 
                 # First check if Password Settings Container exists
@@ -555,12 +528,11 @@ function Get-DomainPasswordPolicy {
                         # without one was not read - it was not configured as 0. And by its
                         # default security descriptor only Domain Admins and SYSTEM may read a
                         # policy at all, which makes the absent value the normal case for any
-                        # other account. It printed "Disabled", counted as a weakness, and the
-                        # precedence became 999 - all about settings nobody had seen.
+                        # other account.
                         #
-                        # Returns $null where the value did not arrive or does not parse - it
-                        # used to throw out of [int] and take the whole section with it. A
-                        # typed $true or $false reads as the same TRUE or FALSE.
+                        # Returns $null where the value did not arrive or does not parse,
+                        # rather than throw out of [int] and take the whole section with it.
+                        # A typed $true or $false reads as the same TRUE or FALSE.
                         function Read-PSOSetting {
                             param($Value, [switch]$Boolean)
                             if ($Boolean) {
@@ -599,9 +571,7 @@ function Get-DomainPasswordPolicy {
                             $complexityEnabled    = Read-PSOSetting $pso.'msDS-PasswordComplexityEnabled' -Boolean
                             $reversibleEncryption = Read-PSOSetting $pso.'msDS-PasswordReversibleEncryptionEnabled' -Boolean
                             $lockoutThresholdPSO  = Read-PSOSetting $pso.'msDS-LockoutThreshold'
-                            # Five more mandatory settings, which were not read: a policy that
-                            # lets the passwords of the admin group never expire was silent.
-                            $historyPSO           = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
+                            $historyPSO          = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
                             $maxAgePSO            = Read-PSOInterval $pso.'msDS-MaximumPasswordAge'
                             $minAgePSO            = Read-PSOInterval $pso.'msDS-MinimumPasswordAge'
                             $lockoutDurationPSO   = Read-PSOInterval $pso.'msDS-LockoutDuration'
@@ -626,11 +596,10 @@ function Get-DomainPasswordPolicy {
                             $psoVerdictsRead = ($null -ne $minLength) -and ($null -ne $complexityEnabled) -and
                                                ($null -ne $reversibleEncryption) -and ($null -ne $lockoutThresholdPSO)
 
-                            # A policy assigned to nobody applies to nobody. Counting it as a
-                            # weakness was the same false positive as an unlinked GPO, which
-                            # two other checks in this project state explicitly - so the
-                            # unassigned ones are named separately instead, and so are the ones
-                            # that could not be read: not assessed is not the same as clean.
+                            # A policy assigned to nobody applies to nobody, like an unlinked
+                            # GPO, so the unassigned ones are named separately instead of
+                            # judged, and so are the ones that could not be read: not assessed
+                            # is not the same as clean.
                             $psoState = if (-not $psoRead) {
                                 'Unread'
                             } elseif (@($appliesTo).Count -eq 0) {
@@ -645,12 +614,8 @@ function Get-DomainPasswordPolicy {
                             $psoReadings += [PSCustomObject]@{ Name = "$psoName"; State = $psoState }
 
                             # Who the policy applies to, by name, and whether any of them
-                            # is privileged.
-                            #
-                            # The row used to read "3 user(s)/group(s)" - a count, which
-                            # is the one thing a reader cannot act on. "A weak policy
-                            # applies to Domain Admins" is the reason to look at PSOs at
-                            # all, and msDS-PSOAppliesTo has carried the answer all along.
+                            # is privileged: "a weak policy applies to Domain Admins" is the
+                            # reason to look at PSOs at all, and a count cannot be acted on.
                             $appliesToNames = @()
                             $appliesToPrivileged = @()
                             foreach ($targetDN in $appliesTo) {
@@ -662,8 +627,7 @@ function Get-DomainPasswordPolicy {
                                 if ($psoTargetPriv.IsPrivileged) { $appliesToPrivileged += $targetName }
                             }
 
-                            # Create PSO object for consistent display
-                            $psoObj = [PSCustomObject]@{
+                            $psoObj =[PSCustomObject]@{
                                 psoName = $psoName
                                 precedence = if ($null -eq $precedence) { $unknownValue } else { $precedence }
                                 minPwdLength = if ($null -eq $minLength) { $unknownValue }
@@ -698,9 +662,8 @@ function Get-DomainPasswordPolicy {
                             }
 
                             # The PRIVILEGED prefix is what the WEAK_FGPP trigger answers, so it
-                            # is written for a weak policy only. A strong policy for Domain
-                            # Admins is what Microsoft recommends, and it read as a finding with
-                            # the card "Weaker Than the Domain Default" behind it.
+                            # is written for a weak policy only: a strong policy for Domain
+                            # Admins is what Microsoft recommends.
                             if (@($appliesToPrivileged).Count -gt 0) {
                                 $privilegedTargets = @($appliesToPrivileged) -join ', '
                                 if ($psoState -eq 'Weak') { $privilegedTargets = 'PRIVILEGED - ' + $privilegedTargets }
@@ -726,9 +689,7 @@ function Get-DomainPasswordPolicy {
                         if ($weakPSONames.Count -gt 0) {
                             # Named, not counted: which policy is weak is the whole
                             # answer, and the line carries the write-up so the HTML
-                            # report has an impact and a remediation for it. It had no
-                            # FindingId at all, so it reached the report as a sentence
-                            # with nothing behind it and no contribution to the score.
+                            # report has an impact, a remediation and a score for it.
                             Show-Line "$($weakPSONames.Count) Fine-Grained Password Polic$(if($weakPSONames.Count -eq 1){'y'}else{'ies'}) with a weakness: $($weakPSONames -join ', ')" -Class Finding -FindingId 'WEAK_FGPP'
                         } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
                             Show-Line "Fine-Grained Password Policies are properly configured" -Class Secure
@@ -753,8 +714,7 @@ function Get-DomainPasswordPolicy {
 
                 # No policy came back - and that is what any account outside Domain Admins
                 # gets, whatever the domain holds: by default Authenticated Users may not
-                # read a policy (Microsoft, "AD DS: Fine-Grained Password Policies"). The
-                # line said so and nothing more.
+                # read a policy (Microsoft, "AD DS: Fine-Grained Password Policies").
                 #
                 # The names of the policies are in the listing of the container, who a
                 # policy is assigned to is written on the assigned users and groups, and the

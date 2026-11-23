@@ -8,10 +8,10 @@
 
     The source is the nearest parent with an explicit, inheritable Allow ACE for the same
     trustee that grants at least the rights of the inherited one, for the same object
-    type and the same inheritance class, and that reaches this far down. The match used to
-    be the trustee and an inheritance flag only, so another explicit ACE of the same
-    trustee on a nearer parent was named as the source; and where nothing matched, the
-    domain root was named anyway.
+    type and the same inheritance class, and that reaches this far down. Matching on the
+    trustee and an inheritance flag only would name another explicit ACE of the same
+    trustee on a nearer parent as the source; and where nothing matches, no source is
+    named rather than the domain root.
 
 .PARAMETER DistinguishedName
     The DN of the object with the inherited ACE.
@@ -34,23 +34,19 @@ function Get-ACEInheritanceSource {
     )
 
     try {
-        # Get domain DN from context
         $domainDN = $Script:LDAPContext.DomainDN
 
-        # Parse the DN to get parent containers
-        # Example: OU=Computers,OU=Corp,DC=contoso,DC=com
-        # Parents: OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
+        # Parents up to the domain root, nearest first: OU=Computers,OU=Corp,DC=contoso,DC=com
+        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
 
         $currentDN = $DistinguishedName
         $parents = @()
 
-        # Build list of parent DNs
         while ($currentDN -match '^[^,]+,(.+)$') {
             $parentDN = $Matches[1]
             $parents += $parentDN
             $currentDN = $parentDN
 
-            # Stop at domain root
             if ($parentDN -eq $domainDN) {
                 break
             }
@@ -82,8 +78,6 @@ function Get-ACEInheritanceSource {
             $parentIsImmediate = $isImmediateParent
             $isImmediateParent = $false
             try {
-                # Load parent ACL - use cache to avoid redundant LDAP queries
-                # Parent ACLs are shared by all child OUs, so caching is highly effective
                 $cacheKey = $parentDN.ToLowerInvariant()
                 $parentAccessRules = $null
 
@@ -106,7 +100,6 @@ function Get-ACEInheritanceSource {
 
                 # Look for the explicit ACE on the parent the inherited one is a copy of
                 foreach ($parentACE in $parentAccessRules) {
-                    # Must be explicit (not inherited) and Allow
                     if ($parentACE.IsInherited) { continue }
                     if ($parentACE.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
 
@@ -133,7 +126,7 @@ function Get-ACEInheritanceSource {
                     if ($parentDN -eq $domainDN) {
                         return [PSCustomObject]@{ DN = $parentDN; Display = "Domain Root ($domainDN)" }
                     }
-                    # Extract the first RDN for display (e.g., "OU=Corp" -> "Corp")
+                    # First RDN, then the full DN: "OU=Corp (OU=Corp,DC=...)"
                     $display = $parentDN
                     if ($parentDN -match '^([^=]+)=([^,]+)') {
                         $display = "$($Matches[1])=$($Matches[2]) ($parentDN)"
@@ -148,8 +141,7 @@ function Get-ACEInheritanceSource {
         }
 
         # Not found: a parent ACL that could not be read, or a source outside the chain.
-        # The domain root used to be named here anyway, as "the most common source" - a
-        # guess presented as a fact.
+        # Not the domain root as "the most common source": a guess would read as a fact.
         return [PSCustomObject]@{ DN = $null; Display = 'Unknown - no matching explicit ACE above' }
 
     } catch {
@@ -229,7 +221,7 @@ function Get-ACEInheritanceSource {
 .SYNOPSIS
     Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
 .DESCRIPTION
-    Deny ACEs were skipped rather than counted. In the canonical DACL order a Deny
+    Deny ACEs count, they are not skipped. In the canonical DACL order a Deny
     precedes the Allow entries and wins for the same right and the same trustee, so a
     delegation a Deny neutralises is not access anybody has - and reporting it is the
     finding type that loses an argument with the person who hardened the domain.
@@ -272,7 +264,7 @@ function Test-ACEFullyDenied {
         if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
 
         # An inherited Deny is evaluated after every explicit ACE, so it takes nothing from
-        # an Allow written on this object - it cancelled that delegation all the same.
+        # an Allow written on this object.
         if ($deny.IsInherited -and -not $ACE.IsInherited) { continue }
 
         # ObjectType limits a Deny to one attribute or one extended right. An empty
@@ -337,11 +329,8 @@ function Get-OUPermissions {
     begin {
         Write-Log "[Get-OUPermissions] Analyzing ACL for OU: $DistinguishedName"
 
-        # Use central GUID definitions from adPEAS-GUIDs.ps1
-        # $Script:PropertyGUIDs - Property GUIDs (Name -> GUID)
-        # Get-ExtendedRightGUID - Extended Right lookup (Name -> GUID)
-
-        # Use central PropertyGUIDs directly (already Name -> GUID format)
+        # Central tables from adPEAS-GUIDs.ps1, Name -> GUID; extended rights through
+        # Get-ExtendedRightGUID
         $PropertyGUIDs = $Script:PropertyGUIDs
 
         # Schema Class GUIDs for InheritedObjectType checks
@@ -398,17 +387,14 @@ function Get-OUPermissions {
             # -Raw returns byte[] instead of ConvertFrom-SecurityDescriptor (we need native ACE objects)
             $ouResult = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $DistinguishedName -Scope Base -Properties 'nTSecurityDescriptor' -Raw)[0]
 
-            # Read = $false rather than $null on every failure path. A caller cannot tell
-            # "nothing found" from "nothing read" out of an empty finding list, and all
-            # three callers phrased the first one as a Secure line naming the full OU
-            # count as analyzed: a scan that was denied every descriptor in the domain
-            # read as a clean domain.
+            # Read = $false rather than $null on every failure path: out of an empty
+            # finding list a caller cannot tell "nothing found" from "nothing read", and a
+            # scan denied every descriptor in the domain would read as a clean domain.
             if (-not $ouResult -or -not $ouResult.nTSecurityDescriptor) {
                 Write-Log "[Get-OUPermissions] Failed to read nTSecurityDescriptor for OU: $DistinguishedName"
                 return [PSCustomObject]@{ OU = $DistinguishedName; Findings = $null; Read = $false }
             }
 
-            # Parse nTSecurityDescriptor into AccessRules via shared helper
             $sdParsed = ConvertTo-AccessRules -SecurityDescriptorBytes $ouResult.nTSecurityDescriptor
             if (-not $sdParsed) {
                 Write-Log "[Get-OUPermissions] Failed to parse nTSecurityDescriptor for OU: $DistinguishedName"
@@ -416,19 +402,17 @@ function Get-OUPermissions {
             }
             $AccessRules = $sdParsed.AccessRules
 
-            # The Deny entries of this descriptor, for Test-ACEFullyDenied below. They
-            # were in $AccessRules all along and the loop threw them away, so a
-            # delegation that an explicit Deny cancels was reported as access.
+            # The Deny entries of this descriptor, for Test-ACEFullyDenied below: a
+            # delegation that an explicit Deny cancels is no access.
             $denyACEs = @($AccessRules | Where-Object {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
             $neutralisedByDeny = 0
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
-            # They are assigned per forest, so a table cannot hold them: compared against
-            # one, every delegation Set-LapsADReadPasswordPermission had written went
-            # unrecognised and only blanket reads were reported. An attribute missing here
-            # matches nothing - a lookup of $null never equals an ACE's ObjectType.
+            # They are assigned per forest, so a table cannot hold them. An attribute
+            # missing here matches nothing - a lookup of $null never equals an ACE's
+            # ObjectType.
             #
             # In a try of its own: this sits inside the try that covers every check type,
             # and a failure here must cost the LAPS matches, not the whole OU.
@@ -444,16 +428,9 @@ function Get-OUPermissions {
 
             $Findings = @()
 
-            # The owner, before the ACE loop and once per OU - it is not an ACE, which is
-            # why the loop below never saw it. $sdParsed.OwnerSID was parsed two screens
-            # above and discarded, so an OU owned by somebody who is not a default owner
-            # produced no finding at all. That is the BloodHound Owns path: the owner can
-            # write itself any ACE on the OU and have it inherited down to every object
-            # inside.
-            #
-            # Owner checks existed in the project, but only for user and computer objects
-            # (Get-NonDefaultUserOwners, Get-NonDefaultComputerOwners). OUs, containers and
-            # the domain object had none.
+            # The owner is not an ACE, so it is checked here, once per OU. A non-default
+            # owner is the BloodHound Owns path: it can write itself any ACE on the OU and
+            # have it inherited down to every object inside.
             if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID) {
                 if (-not (Test-IsDefaultOwner -SID $sdParsed.OwnerSID)) {
                     $ownerName = ConvertFrom-SID -SID $sdParsed.OwnerSID
@@ -466,9 +443,9 @@ function Get-OUPermissions {
 
                     $Findings += [PSCustomObject]@{
                         CheckType     = "Ownership"
-                        # Same wording decision as the domain root: a string containing
-                        # "WriteDacl" matches that pattern on dangerousRights and would
-                        # take the wrong card.
+                        # Worded like Get-DangerousACLs' "Owner of the domain object": a
+                        # string containing "WriteDacl" matches that pattern on
+                        # dangerousRights and would take the wrong card.
                         Right         = "Owner of the OU"
                         Principal     = $ownerName
                         SID           = $sdParsed.OwnerSID
@@ -480,25 +457,21 @@ function Get-OUPermissions {
                 }
             }
 
-            # Analyze each ACE
             foreach ($ACE in $AccessRules) {
-                # Skip Deny ACEs (we only care about Allow)
+                # Deny ACEs act only through Test-ACEFullyDenied below
                 if ($ACE.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
                     continue
                 }
 
-                # An Allow a Deny cancels completely grants nothing, so none of the
-                # checks below has anything to report about it. Tested once here
-                # rather than at each of the emit sites: the condition is a property
-                # of the ACE, not of the individual right, and only a Deny covering
-                # the whole mask qualifies.
+                # An Allow a Deny cancels completely grants nothing. Tested once here
+                # rather than at each emit site: only a Deny covering the whole mask
+                # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
                     continue
                 }
 
-                # Skip inherited ACEs if requested
                 if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
@@ -516,20 +489,17 @@ function Get-OUPermissions {
                     continue
                 }
 
-                # Use context-specific filtering for OUs
-                # SELF and Creator Owner are NORMAL on OUs (self-modification) - skip completely
-                # Broad groups (Authenticated Users, Pre-Win2000) have default "All Properties" read - skip only those
+                # OU context: SELF and Creator Owner are normal on OUs and skipped
+                # completely. The broad groups (Authenticated Users, Pre-Windows 2000)
+                # hold a default "All Properties" read, so only those findings are skipped.
                 $expectedCheck = Test-IsExpectedACLIdentity -SID $TrusteeSID -Context 'OU'
                 if ($expectedCheck.Skip) {
-                    # Complete skip - these are expected entries (SELF, Creator Owner)
                     continue
                 }
-                # Track if this identity should only have "All Properties" findings filtered
                 $skipAllPropertiesOnly = $expectedCheck.SkipAllPropertiesOnly
 
-                # Determine severity using central function with recursive group membership check
-                # Create an object with SID and name so Test-IsPrivileged can check Exchange groups by name
-                # Extract just the name part (remove DOMAIN\ prefix if present)
+                # SID plus the bare name without DOMAIN\: Test-IsPrivileged recognises the
+                # Exchange groups by name
                 $nameOnly = $TrusteeName
                 if ($TrusteeName -match '^[^\\]+\\(.+)$') {
                     $nameOnly = $Matches[1]
@@ -540,19 +510,13 @@ function Get-OUPermissions {
                 }
                 $IsPrivileged = (Test-IsPrivileged -Identity $identityObject).IsPrivileged
 
-                # Track inheritance source
-                # Windows ACLs don't provide direct "inherited from" info, but we can determine the source
-                # by examining the ACL inheritance chain. For OUs, inherited permissions typically come from:
-                # 1. Direct parent OU/container
-                # 2. Domain root (most common for domain-wide delegations)
+                # An inherited ACE does not say where it came from: Get-ACEInheritanceSource
+                # walks the parent chain for the explicit ACE it is a copy of.
                 $InheritedFrom = $null
-                # Where the ACE is set: this object for an explicit one, the source found
-                # above for an inherited one, $null where none was found.
+                # Where the ACE is set: this object for an explicit one, the traced source
+                # for an inherited one, $null where none was found.
                 $aceSourceDN = $DistinguishedName
                 if ($ACE.IsInherited) {
-                    # Determine the inheritance source by checking the propagation
-                    # Inherited ACEs on OUs typically come from the domain root or parent OUs
-                    # We'll trace back to find the source
                     $inheritanceSource = Get-ACEInheritanceSource -DistinguishedName $DistinguishedName -ACE $ACE
                     $InheritedFrom = $inheritanceSource.Display
                     $aceSourceDN = $inheritanceSource.DN
@@ -564,14 +528,13 @@ function Get-OUPermissions {
                 $objectType = $ACE.ObjectType
                 $inheritedObjectType = $ACE.InheritedObjectType
 
-                # Pre-calculate common right checks (performance optimization - used by multiple checks)
-                # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands generic access bits (GA/GR/GW/GX)
-                # before testing - a raw "-band" against $ACE.ActiveDirectoryRights would miss a
-                # right granted only via a generic bit, GenericAll included (see its own header).
+                # Used by several checks below. Test-ADRightsMask (adPEAS-GUIDs.ps1) expands
+                # the generic access bits (GA/GR/GW/GX) first - a raw "-band" against
+                # $ACE.ActiveDirectoryRights would miss a right granted only via a generic
+                # bit, GenericAll included.
                 $HasWriteProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteProperty)
-                # Hoisted: the blanket-Self block below runs before the branches that
-                # used to compute this for themselves. They still do, harmlessly - the
-                # call is idempotent and leaving it there keeps each branch readable.
+                # For the blanket-Self block below; the Self branches after it compute the
+                # same value again, which is harmless.
                 $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                 $IsAllProperties = ($objectType -eq [GUID]::Empty) -or (-not $objectType)
 
@@ -585,16 +548,14 @@ function Get-OUPermissions {
 
                 # Inheritance scope. InheritedObjectType above says which object CLASS an
                 # ACE reaches; these two say whether it reaches this object, its children,
-                # or both. Neither was read, so an ACE that grants nothing here was
-                # reported here: a WriteProperty on 'member' with no inheritance flags
-                # applies to this OU's own 'member' attribute, and an organizationalUnit
-                # has none - AD rejects the write and adPEAS called it a group takeover.
+                # or both. An ACE that grants nothing here is not reported here: a
+                # WriteProperty on 'member' with no inheritance flags applies to this OU's
+                # own 'member' attribute, and an organizationalUnit has none - AD rejects
+                # the write.
                 #
                 # The field is InheritanceFlags, not InheritanceType: an
                 # ActiveDirectoryAccessRule has no InheritanceType, so a gate reading it
-                # would be $null -ne "None" and therefore always true - a gate that looks
-                # like one and is not. ContainerInherit -bor ObjectInherit is the same
-                # test Get-ACEInheritanceSource already makes on the parent ACE above.
+                # would be $null -ne "None" and therefore always true.
                 #
                 # Suppressing here loses nothing: Get-DangerousOUPermissions enumerates
                 # every organizationalUnit plus the principal containers, and Windows
@@ -606,13 +567,13 @@ function Get-OUPermissions {
 
                 # A right that is a takeover of the container and of its children alike is
                 # not suppressed, only located: GenericAll with InheritOnly is full control
-                # of every descendant and none of this OU, and used to read as the latter.
+                # of every descendant and none of this OU.
                 #
                 # NoPropagateInherit stops the inheritance one level down: the copy a
                 # direct child receives has its inheritance flags cleared. Such an ACE
-                # reaches this container's direct children and nothing below them, and it
-                # read like a delegation on the whole subtree. Rights on child objects
-                # reach children by definition, so for them only that limit is news.
+                # reaches this container's direct children and nothing below them. Rights
+                # on child objects reach children by definition, so for them only that
+                # limit is news.
                 # Without ContainerInherit or ObjectInherit the flag means nothing, and
                 # GetAccessRules reports it as None there even where the raw descriptor
                 # carries it (measured) - so the flag alone is the test.
@@ -636,7 +597,6 @@ function Get-OUPermissions {
 
                     # Skip broad groups with expected "All Properties" access
                     if (-not $skipAllPropertiesOnly) {
-                        # Determine scope based on InheritedObjectType
                         $scopeInfo = if ($IsAllObjectTypes) {
                             ""
                         } else {
@@ -657,22 +617,17 @@ function Get-OUPermissions {
                 }
 
                 # A Self ACE with no ObjectType grants EVERY validated write at once -
-                # Self-Membership, Validated-SPN, Validated-DNS-Host-Name - and fell
-                # through every gate. The three Self branches further down each require
-                # -not $IsAllProperties because they identify their right by its GUID, and
-                # the blanket-WriteProperty block above requires $HasWriteProperty, which a
-                # mask of 0x8 does not satisfy. So the broadest form of the right produced
-                # nothing while each narrow form produced a finding.
-                #
-                # The common superset is already covered: GenericWrite is 0x00020028 and
-                # carries the Self bit, and its branch requires $IsAllProperties. What was
-                # missing is Self on its own, which is what "all validated writes" in the
-                # delegation wizard writes.
+                # Self-Membership, Validated-SPN, Validated-DNS-Host-Name. The three Self
+                # branches further down identify their right by its GUID and require
+                # -not $IsAllProperties, and the blanket-WriteProperty block above requires
+                # $HasWriteProperty, which a mask of 0x8 does not satisfy. GenericWrite
+                # (0x00020028) carries the Self bit and has a branch of its own; this one is
+                # Self alone, which is what "all validated writes" in the delegation wizard
+                # writes.
                 #
                 # One finding rather than three, for the reason the blanket WriteProperty
-                # gives: emitting one per validated write would report the same delegation
-                # three times. Severity follows the worst of them - joining a privileged
-                # group through Self-Membership.
+                # gives. Severity follows the worst of them - joining a privileged group
+                # through Self-Membership.
                 if ($HasSelf -and $IsAllProperties -and $AppliesToChildren -and
                     ($CheckType -contains 'GroupMembership' -or $CheckType -contains 'SPNModification' -or
                      $CheckType -contains 'DNSHostName')) {
@@ -701,7 +656,6 @@ function Get-OUPermissions {
                     # generic-bit expansion and the exact-match test both live in Test-ADRightsMask.
                     $HasFullGenericAll = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)) -and $IsAllProperties
                     if ($HasFullGenericAll) {
-                        # Determine scope based on InheritedObjectType
                         $scopeInfo = if ($IsAllObjectTypes) {
                             ""  # No suffix for all objects
                         } else {
@@ -752,8 +706,7 @@ function Get-OUPermissions {
                 # (MS-DTYP 2.5.3.2), so the WriteDacl and WriteOwner bits of GenericAll scoped
                 # to a class grant nothing on the object. Exchange setup writes exactly that -
                 # GenericAll on the msExchDynamicDistributionList class for Exchange Trusted
-                # Subsystem, inherited by every OU - and it was reported as WriteDacl and
-                # WriteOwner on all of them.
+                # Subsystem, inherited by every OU.
                 if ($CheckType -contains 'WriteDacl') {
                     $HasWriteDacl = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteDacl)) -and $IsAllProperties
 
@@ -1013,10 +966,9 @@ function Get-OUPermissions {
                 # Note: GUID::Empty is handled by generic "WriteProperty (All Properties)" above
                 # A key the trustee writes into the attribute lets it authenticate as the user
                 # or computer with PKINIT, without the password and across every password
-                # reset. No check asked who may write it: the SHADOW_CREDENTIALS card said the
-                # ACL checks report it, and this is where they now do. Key Admins and Enterprise
-                # Key Admins hold the right on the domain by design and are privileged, so they
-                # come out as Info like every other privileged holder.
+                # reset; the SHADOW_CREDENTIALS card points the reader to this right. Key
+                # Admins and Enterprise Key Admins hold it on the domain by design and are
+                # privileged, so they come out as Info like every other privileged holder.
                 if ($CheckType -contains 'KeyCredentialLink') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['msDS-KeyCredentialLink']) {
@@ -1091,12 +1043,10 @@ function Get-OUPermissions {
 
                     # GenericAll is a composite mask (0xf01ff) that already contains the
                     # ReadProperty and ExtendedRight bits, so a bare overlap test against it
-                    # matches almost any right. Testing for overlap made every harmless Allow
-                    # ACE without an ObjectType - ReadControl, Delete, ListChildren - come back
-                    # as an "All Properties includes LAPS" finding. Test-ADRightsMask requires
-                    # every bit of GenericAll to be present, the same way check 2 tests it - and
+                    # matches almost any right - ReadControl, Delete, ListChildren.
+                    # Test-ADRightsMask requires every bit of GenericAll to be present, and
                     # also expands a GA-granted-via-generic-bit ACE first, which a raw -band on
-                    # $ACE.ActiveDirectoryRights would miss entirely (see its own header).
+                    # $ACE.ActiveDirectoryRights would miss entirely.
                     $HasReadProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadProperty)
                     $HasGenericAll = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)
                     $HasExtendedRight = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight)
@@ -1106,8 +1056,6 @@ function Get-OUPermissions {
                         # 1. Specific property read: ObjectType = LAPS-Property-GUID (most common for delegated LAPS read)
                         # 2. All properties read: ObjectType = Empty GUID (GenericAll or full ReadProperty)
                         # 3. Extended Right for Control Access (Windows LAPS specific)
-                        #
-                        # We need to check all scenarios to catch LAPS read permissions
 
                         # Use different variable name to avoid collision with $IsAllProperties
                         $lapsIsAllProperties = $IsAllProperties
@@ -1118,13 +1066,11 @@ function Get-OUPermissions {
                         # confidential in the schema, and MS-ADTS requires READ_PROPERTY
                         # *and* CONTROL_ACCESS for such an attribute - which is why
                         # Set-AdmPwdReadPasswordPermission writes two ACEs. A bare "read all
-                        # properties" delegation therefore does not reach the password,
-                        # while this check reported every one of them as "LAPS Password
-                        # Read" at finding severity: a helpdesk or monitoring delegation on
-                        # a computer OU came out as "can read every local administrator
-                        # password in this OU". GenericAll contains CONTROL_ACCESS, so it
-                        # defeats the flag on its own. Carried per ACE, the same way the
-                        # Credential Roaming block below does it.
+                        # properties" delegation therefore does not reach the password - a
+                        # helpdesk or monitoring delegation on a computer OU is no LAPS read.
+                        # GenericAll contains CONTROL_ACCESS, so it defeats the flag on its
+                        # own. Carried per ACE, the same way the Credential Roaming block
+                        # below does it.
                         $lapsGrantsControlAccess = ($HasGenericAll -or $HasExtendedRight)
 
                         # Legacy LAPS (ms-Mcs-AdmPwd). Every GUID in this block comes from
@@ -1234,8 +1180,7 @@ function Get-OUPermissions {
 
                             # Name what the ACE carries instead of asserting that it
                             # includes LAPS. Whether it does depends on the confidential
-                            # flag, and that is the caller's question - the text used to
-                            # answer it here with "includes LAPS".
+                            # flag, and that is the caller's question.
                             $lapsAllPropsRight = 'ReadProperty (All Properties)'
                             if ($HasGenericAll) {
                                 $lapsAllPropsRight = 'GenericAll (All Properties)'
@@ -1286,8 +1231,8 @@ function Get-OUPermissions {
                     # usually needs no delegation at all, because the default ACL already
                     # gives every authenticated user a blanket read of all properties. So a
                     # CONTROL_ACCESS-only ACE is in practice a complete grant, and gating it
-                    # out would have missed exactly the delegation Microsoft's own
-                    # instructions for confidential attributes produce.
+                    # out would miss exactly the delegation Microsoft's own instructions for
+                    # confidential attributes produce.
                     if (($crHasRead -or $crHasGenericAll -or $crHasControlAccess) -and $AppliesToUsers -and $AppliesToChildren) {
 
                         # GenericAll carries CONTROL_ACCESS, so it defeats the confidential
@@ -1466,13 +1411,10 @@ function Get-OUPermissions {
                             # Try to resolve the schema class name
                             $className = Get-SchemaClassName -GUID $objectType
                             if ($className) {
-                                # Verbatim, not title-cased. These are schema names:
+                                # Verbatim, not title-cased: these are schema names, and
                                 # ToTitleCase lowercases everything after the first letter
-                                # of a word unless the whole word is uppercase, so
-                                # inetOrgPerson came out as Inetorgperson and
-                                # msDS-ManagedServiceAccount as Msds-Managedserviceaccount -
-                                # names that exist in no schema and that a reader cannot
-                                # search for.
+                                # of a word - inetOrgPerson would read Inetorgperson, a name
+                                # no schema has and a reader cannot search for.
                                 $className
                             } else {
                                 # Unknown GUID - show as-is
@@ -1485,7 +1427,7 @@ function Get-OUPermissions {
                         # A delegated Managed Service Account is a computer subclass, and its
                         # creator owns it: paired with an account the creator can write to, it
                         # receives that account's group memberships and keys from a Windows
-                        # Server 2025 KDC. It was Medium, like a user or a group.
+                        # Server 2025 KDC.
                         $Severity = if ($IsPrivileged) {
                             "Info"
                         } elseif ($objectType -eq $SchemaClassGUIDs['computer'] -or
@@ -1517,9 +1459,8 @@ function Get-OUPermissions {
                 # is whether the ACE applies to this OU: not inherit-only. A class named for
                 # inheritance does not take it off the OU - it names the children that may
                 # inherit the ACE (MS-DTYP, ACE), and the access check skips INHERIT_ONLY_ACE
-                # and nothing else. An inherited copy for another class arrives inherit-only.
-                # The class used to be required to be organizationalUnit, which dropped
-                # "this object and descendant user objects" although it grants the write here.
+                # and nothing else. An inherited copy for another class arrives inherit-only,
+                # and "this object and descendant user objects" grants the write here too.
                 if ($CheckType -contains 'GPOLinking') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and $AppliesToSelf) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['gPLink']) {
@@ -1603,10 +1544,9 @@ function Get-OUPermissions {
 
 .DESCRIPTION
     Get-OUPermissions answers with Read = $false when it could not read or parse an OU's
-    nTSecurityDescriptor. Its callers used to see only an empty finding list, which they
-    could not tell apart from an OU with nothing on it, and their conclusion named the
-    full OU count as analyzed - a scan denied every descriptor in the domain read as a
-    clean domain.
+    nTSecurityDescriptor. An empty finding list alone cannot be told apart from an OU with
+    nothing on it, and a conclusion naming the full OU count as analyzed would make a scan
+    denied every descriptor in the domain read as a clean domain.
 
     Writes nothing when every OU was read, so a caller can place it unconditionally in
     front of its own conclusion. Returns $true when coverage was incomplete, which lets a

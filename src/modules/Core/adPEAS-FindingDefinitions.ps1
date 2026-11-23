@@ -202,9 +202,9 @@ $Script:CredentialNoMentionPattern = $Script:CredentialAssignmentPattern +
 # Get-PasswordInDescription and Get-DeletedObjectAccess (Get-CredentialTextMatch) and
 # triggered by CREDENTIAL_IN_DESCRIPTION and DELETED_OBJECT_CREDENTIAL. Defined here, in the
 # file that builds the triggers, because it loads before the helpers. A row reaches the
-# console only when it is a primary attribute or a trigger colours it, and the triggers
-# covered description and info alone: the check said "Probable credential found in
-# extensionAttribute5" over an object that did not show extensionAttribute5 (measured).
+# console only when it is a primary attribute or a trigger colours it, so the triggers cover
+# all of them: with description and info alone the check says "Probable credential found in
+# extensionAttribute5" over an object that does not show extensionAttribute5 (measured).
 #
 # description, info, comment, adminDescription, wWWHomePage and url are in every schema,
 # the other two sets are not: extensionAttribute1-15 arrive with the Exchange schema
@@ -219,7 +219,7 @@ $Script:CredentialTextCloudAttributes = @(1..20 | ForEach-Object { "msDS-cloudEx
 # A link or a path, not a sentence. Only an assignment or credentials in the URL
 # itself count there: a homepage pointing at the password reset portal mentions
 # the word and holds nothing, and so does a home share named after a team -
-# as tier 2 mentions they were a hint on every account that carries them. A UNC
+# as tier 2 mentions they would be a hint on every account that carries them. A UNC
 # path carries no credentials of its own; the path attributes are read for what
 # is typed into them beside it - an assignment, or a URL with credentials.
 $Script:CredentialTextUrlAttributes = @('wWWHomePage', 'url', 'scriptPath', 'homeDirectory', 'profilePath')
@@ -634,10 +634,9 @@ $Script:FindingDefinitions = @{
             # Not on a domain controller. A DC carries TRUSTED_FOR_DELEGATION by design,
             # and this card's first remediation command - Set-ADComputer
             # -TrustedForDelegation $false - takes a DC out of service. A DC gets
-            # UNCONSTRAINED_DELEGATION_DC below instead. The severity was already damped
-            # to Hint for a DC by UAC_SEVERITY_OVERRIDE, but a SeverityOnly trigger
-            # changes no finding id, so the DC inventory carried a red card's text in a
-            # yellow line.
+            # UNCONSTRAINED_DELEGATION_DC below instead. UAC_SEVERITY_OVERRIDE damps the
+            # severity to Hint for a DC, but a SeverityOnly trigger changes no finding id,
+            # so the DC inventory would carry a red card's text in a yellow line.
             @{ Attribute = 'userAccountControl'; Pattern = 'TRUSTED_FOR_DELEGATION'; Custom = 'is_not_dc_uac'; Severity = 'Finding' }
         )
     }
@@ -783,17 +782,12 @@ $Script:FindingDefinitions = @{
             # Only the UAC flag means protocol transition (S4U2Self + S4U2Proxy, exploitable
             # without the victim doing anything). The bare presence of
             # msDS-AllowedToDelegateTo does NOT - that is plain Kerberos-only constrained
-            # delegation and belongs to CONSTRAINED_DELEGATION, which now carries that
-            # trigger. Before, the pattern-less trigger here claimed every constrained
-            # delegation and told the reader "protocol transition enabled" about accounts
-            # that had no such flag, while CONSTRAINED_DELEGATION had no triggers at all and
-            # was unreachable.
+            # delegation and belongs to CONSTRAINED_DELEGATION, which carries that trigger.
             @{ Attribute = 'userAccountControl'; Pattern = 'TRUSTED_TO_AUTH_FOR_DELEGATION'; Severity = 'Finding' }
 
             # The delegation targets of such an account carry this card too, not the
-            # milder one. Only the userAccountControl row used to say which of the two
-            # kinds of constrained delegation this is, and a reader looking at the
-            # services the account may impersonate users to was told the weaker story.
+            # milder one: a reader looking at the services the account may impersonate
+            # users to must not be told the weaker story.
             @{ Attribute = 'msDS-AllowedToDelegateTo'; Custom = 'is_protocol_transition_delegation'; Severity = 'Finding' }
         )
     }
@@ -834,9 +828,9 @@ $Script:FindingDefinitions = @{
         Tools = @("Group Policy Management Console")
         MITRE = "T1484.001"
         Triggers = @(
-            # GPOStatus carries this now, in the vocabulary Get-DomainGPO decodes the flags
-            # attribute into. It used to be a sentence of its own that repeated what the
-            # LinkedOUs row above it had already said.
+            # GPOStatus carries this, in the vocabulary Get-DomainGPO decodes the flags
+            # attribute into, rather than a sentence of its own that repeats the LinkedOUs
+            # row above it.
             @{ Attribute = 'GPOStatus'; Severity = 'Note' }
         )
     }
@@ -1062,13 +1056,13 @@ $Script:FindingDefinitions = @{
         Tools = @("Rubeus", "PowerView", "Impacket")
         MITRE = "T1550.003"
         Triggers = @(
-            # The verdict, which the check now computes: who is listed, and whether the
+            # The verdict, which the check computes: who is listed, and whether the
             # resource is a domain controller.
             #
-            # This definition used to hang off the bare presence of the attribute, so the
-            # Microsoft-documented frontend-to-backend pattern and an attacker-set entry on
-            # a domain controller carried the same title - "Misconfiguration" - and the
-            # same score. RBCD is a feature; what decides is who may use it and on what.
+            # Not the bare presence of the attribute: the Microsoft-documented
+            # frontend-to-backend pattern and an attacker-set entry on a domain controller
+            # would carry the same title and the same score. RBCD is a feature; what
+            # decides is who may use it and on what.
             @{ Attribute = 'rbcdTarget'; Severity = 'Finding' }
             # "unresolved - a principal ..." is a SID of another domain, or one nothing could
             # identify. A SID of this domain whose principal is gone reads "deleted" and is no
@@ -1850,10 +1844,9 @@ Set-Acl -Path "AD:\$containerDN" -AclObject $acl
         Tools = @("Certipy", "Certify", "PowerView")
         MITRE = "T1649"
         Triggers = @(
-            # pkiContainersAffected, because that is the attribute the check sets. It used
-            # to trigger on 'Container' and 'Rights', which no check emits - so the write-up
-            # below was unreachable and the PKI container findings surfaced under the
-            # generic ACL definitions instead, telling the reader somebody holds GenericAll
+            # pkiContainersAffected, because that is the attribute the check sets. Without
+            # it the PKI container findings would surface under the generic ACL
+            # definitions, telling the reader somebody holds GenericAll
             # on an object where this text explains that they can build an ESC1 template
             # from scratch and poison the NTAuth store.
             @{ Attribute = 'pkiContainersAffected'; Severity = 'Finding' }
@@ -1939,10 +1932,10 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC8'; Severity = 'Finding' }
             # NTLM has to be on offer. ESC8 is an NTLM relay: the attacker coerces a machine
             # account into authenticating to this endpoint and relays it into a certificate
-            # request. Without this condition the trigger fired on every endpoint whose
-            # string lacked "[EPA: Enabled]" - and EPA is probed only where NTLM is offered,
-            # so a Negotiate-only HTTPS endpoint carried no marker and came out red for
-            # being configured the way Microsoft recommends.
+            # request. Without this condition the trigger would fire on every endpoint whose
+            # string lacks "[EPA: Enabled]" - and EPA is probed only where NTLM is offered,
+            # so a Negotiate-only HTTPS endpoint carries no marker and would come out red
+            # for being configured the way Microsoft recommends.
             @{ Attribute = 'WebEnrollmentEndpoints'; Pattern = '(?i)NTLM'; ExcludePattern = '\[EPA:\s*(Enabled|Accept|Service binding)\]'; Severity = 'Finding' }
         )
     }
@@ -2323,15 +2316,13 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
     # GPO-specific ACL rights (Get-GPOPermissions' DangerousPermissions attribute)
     # =========================================================================
     # $Script:DangerousGPOAccessRights in Get-GPOPermissions.ps1 flags eleven right types.
-    # Four of them (GenericAll, GenericWrite, WriteDacl, WriteOwner) already had a
+    # Four of them (GenericAll, GenericWrite, WriteDacl, WriteOwner) have a
     # DangerousPermissions trigger above, sharing the generic ACL definitions every other
     # ACL-reading check uses. The transformer that renders this attribute
-    # (Convert-DangerousPermToRenderValues) called Get-AttributeSeverity, which returns only
-    # a colour, never Get-TriggerMatch, which returns colour and FindingId together - so
-    # even those four never reached a tooltip until the transformer was fixed alongside
-    # these three. The remaining seven rights had no DangerousPermissions trigger at all;
-    # these three definitions cover them, grouped by what they actually let a trustee do to
-    # a GPO specifically rather than to an AD object in general.
+    # (Convert-DangerousPermToRenderValues) asks Get-TriggerMatch, which returns colour and
+    # FindingId together, not Get-AttributeSeverity, which returns only a colour. These
+    # three definitions cover the remaining seven rights, grouped by what they actually let
+    # a trustee do to a GPO specifically rather than to an AD object in general.
 
     'DANGEROUS_ACL_GPO_WRITEPROPERTY' = @{
         Title = "WriteProperty Permission on a GPO Object"
@@ -2372,9 +2363,8 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             # Get-GPOPermissions renders this attribute as "Identity (Rights)" per line, so
             # the pattern looks inside the parentheses rather than at the whole line. It
             # matches the right as a token, not as the entire parenthesized content: a row
-            # now lists every dangerous right the ACE grants rather than the first one
-            # found, and names the attribute a scoped ACE is restricted to, so
-            # "(WriteProperty)" is no longer the shape to match.
+            # lists every dangerous right the ACE grants and names the attribute a scoped
+            # ACE is restricted to, so "(WriteProperty)" alone is not the shape to match.
             #
             # The ExcludePattern hands the rows whose attribute cannot reach the policy
             # content to DANGEROUS_ACL_GPO_WRITEPROPERTY_SCOPED instead. The Impact text
@@ -2727,9 +2717,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             # two cards stay separate: a GPO linked at the domain root reaches every
             # machine in the domain, one linked at an OU does not.
             #
-            # GP-Link only. The card used to claim gPOptions as well, which the domain-root
-            # check never reports - and blocking inheritance at the domain stops only the
-            # site-linked policies, which is not what this card describes.
+            # GP-Link only, not gPOptions: the domain-root check does not report it, and
+            # blocking inheritance at the domain stops only the site-linked policies, which
+            # is not what this card describes.
             @{ Attribute = 'dangerousRights'; Pattern = 'GP-Link'; Severity = 'Finding' }
         )
     }
@@ -3243,7 +3233,7 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Triggers = @(
             # Change-PDC only. The other four role-transfer rights apply to RID Manager$,
             # CN=Infrastructure, CN=Partitions and the schema container, and the domain
-            # object's ACL check no longer reports them.
+            # object's ACL check does not report them.
             @{ Attribute = 'dangerousRights'; Pattern = 'Change-PDC'; Severity = 'Finding' }
         )
     }
@@ -3292,8 +3282,8 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             #
             # The anchor allows the comma that Get-DangerousACLs introduces when it joins
             # every right of one trustee into one string. Fully anchored, a trustee that
-            # owns the domain object and also holds an explicit GenericAll fell back to
-            # that weaker card - 60 against this 95 - and lost the write-up that explains
+            # owns the domain object and also holds an explicit GenericAll would fall back
+            # to that weaker card - 60 against this 95 - and lose the write-up that explains
             # why an owner reaches everything whatever the DACL says.
             @{ Attribute = 'dangerousRights'; Pattern = '(^|, )Owner of the domain object(,|$)'; Severity = 'Finding' }
         )
@@ -4197,8 +4187,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         MITRE = "T1098"
         Triggers = @(
             # The rows Get-PrivilegedGroupMembers writes for AdminSDHolder; their wording
-            # names every protected group or account, which no other producer does. The
-            # member rows had no card before.
+            # names every protected group or account, which no other producer does.
             @{ Attribute = 'dangerousRights'; Pattern = ' - may .+ every protected (group|account)'; Severity = 'Finding' }
         )
     }
@@ -4542,9 +4531,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
             # its own:
             # whoever holds it can join machines regardless of ms-DS-MachineAccountQuota,
             # and the container is not an OU. This definition scores 50 against that one's
-            # 35, so without the exclusion it won every time and
-            # COMPUTER_CONTAINER_CREATE_PERMISSIONS was unreachable - its own triggers sat
-            # on an attribute no module writes.
+            # 35, so without the exclusion it would win every time.
             # The delegated Managed Service Account class has a card of its own as well,
             # OU_PERM_CREATE_DMSA: this one speaks of computers and RBCD.
             @{ Attribute = 'dangerousRights'; Pattern = 'CreateChild'; ExcludePattern = 'in the computer container|msDS-DelegatedManagedServiceAccount'; Severity = 'Finding' }
@@ -4877,8 +4864,8 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
             # Get-PasswordNotRequired found pre-created and never logged on, whose flag is
             # PRECREATED_COMPUTER_ACCOUNT's. Its colour is UAC_SEVERITY_OVERRIDE's: red where
             # that check found no password ever set or a privileged account, yellow otherwise.
-            # The check used to write a verdict row for that, which repeated the line each
-            # list is shown under on every account.
+            # No verdict row of its own: it would repeat on every account the line each
+            # list is shown under.
             @{ Attribute = 'userAccountControl'; Pattern = 'PASSWD_NOTREQD'; Custom = 'passwd_notreqd_not_precreated'; Severity = 'Finding' }
         )
     }
@@ -5319,10 +5306,9 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
     }
 
     'LDAP_ANONYMOUS_BINDING_ALLOWED' = @{
-        # The card used to describe a GPO setting ("The GPO does not restrict anonymous
-        # LDAP binding") and remediate it with 'Do not allow anonymous enumeration of SAM
-        # accounts and shares', an SMB null-session control. Get-LDAPConfiguration raises
-        # this card from dsHeuristics character 7 alone, and no GPO setting governs that.
+        # Get-LDAPConfiguration raises this card from dsHeuristics character 7 alone, and no
+        # GPO setting governs that: 'Do not allow anonymous enumeration of SAM accounts and
+        # shares' is an SMB null-session control.
         Title = "Anonymous LDAP Operations Allowed"
         Risk = "Finding"
         BaseScore = 30
@@ -5364,18 +5350,17 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Tools = @("ldapsearch", "windapsearch", "ldapdomaindump")
         MITRE = "T1087"
         Triggers = @(
-            # Pattern, not a bare attribute match. Without it this trigger claimed every
-            # value of anonymousLDAPAccess including "Restricted", which made the Secure
-            # counterpart below dead code - Get-TriggerMatch had no way to prefer it.
+            # Pattern, not a bare attribute match. Without it this trigger would claim every
+            # value of anonymousLDAPAccess including "Restricted", and Get-TriggerMatch has
+            # no way to prefer the Secure counterpart below.
             #
-            # The AnonymousBinding triggers that used to sit here are gone with the
-            # attribute: RestrictAnonymous and LSAAnonymousNameLookup are SMB null-session
-            # controls, not LDAP, and this definition's own remediation always said the
-            # LDAP answer lives in dsHeuristics. Get-LDAPConfiguration reads it now.
+            # RestrictAnonymous and LSAAnonymousNameLookup are SMB null-session controls,
+            # not LDAP; the LDAP answer lives in dsHeuristics, which Get-LDAPConfiguration
+            # reads.
             #
             # Anchored: both producers start the value with ENABLED, and "Not tested"
             # carries the reason the test did not run - matched without case, a reason
-            # that said "enabled" would have turned that row red.
+            # that says "enabled" would turn that row red.
             @{ Attribute = 'anonymousLDAPAccess'; Pattern = '^ENABLED'; Severity = 'Finding' }
         )
     }
@@ -5582,10 +5567,9 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Triggers = @(
             # The raw attribute colours its row and names no card. Which card an entry
             # deserves depends on where the SID comes from, and the row cannot tell: only
-            # the check compares against the domain SID. Before, a pattern-less trigger
-            # here gave every sIDHistory value this card - so a migration artifact was
-            # rendered yellow and pointed at the 80-point injection write-up, remediation
-            # included.
+            # the check compares against the domain SID. A pattern-less trigger here would
+            # give every sIDHistory value this card and point a migration artifact at the
+            # 80-point injection write-up, remediation included.
             #
             # Two triggers, each the inverse of the other, so the colour does not depend on
             # which one the index holds first.
@@ -5859,9 +5843,8 @@ Set-GPPermission -Name 'GPO_NAME' -TargetName 'Authenticated Users' -TargetType 
         Tools = @("BloodHound", "PowerView", "SharpGPOAbuse")
         MITRE = "T1484.001"
         Triggers = @(
-            # The domain-root link is what makes a dangerous GPO reach every machine. It
-            # used to be matched on the Scope attribute's "Domain-wide" as well; that
-            # attribute is gone, and the link itself says it.
+            # The domain-root link is what makes a dangerous GPO reach every machine, and
+            # the link itself says it.
             @{ Attribute = 'LinkedOUs'; Pattern = '^DC=[^,]+,DC='; Custom = 'is_gpo_finding_object'; Severity = 'Finding' }
         )
     }
@@ -6269,11 +6252,9 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
     # =========================================================================
     # GPO USER RIGHTS - one definition per right (Get-GPOUserRightsAssignment)
     # =========================================================================
-    # GPO_DANGEROUS_USER_RIGHT used to be the tooltip for every one of the 22 rights the
-    # check compared then (29 now), from SeDebugPrivilege to SeShutdownPrivilege alike - a reader hovering
-    # a Tier-2 logon right got the same "leads directly to SYSTEM" prose written for
-    # SeDebugPrivilege. Split into one definition per right, so the Title, Description,
-    # Impact, Attack and Remediation match what that specific right actually does.
+    # One definition per right, so the Title, Description, Impact, Attack and Remediation
+    # match what that specific right actually does: a Tier-2 logon right does not lead
+    # directly to SYSTEM the way SeDebugPrivilege does.
     #
     # Each carries two triggers: an exact match on 'userRight' colours and tooltips the
     # right's own name, and a Custom-gated match on 'GrantedBeyondDefault' does the same for
@@ -6641,9 +6622,8 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
     'GPO_USERRIGHT_SESECURITY' = @{
         Title = "'Manage Auditing and Security Log' (SeSecurityPrivilege) Granted via GPO"
         # A hint, as the right's tier in adPEAS-UserRights.ps1: anti-forensics rather than
-        # an escalation. The tier was lowered there and this card stayed a finding scored
-        # 65, so the check printed a yellow object with red rows and the HTML report
-        # counted a finding for it.
+        # an escalation. As a finding the check would print a yellow object with red rows
+        # and the HTML report would count a finding for it.
         Risk = "Hint"
         BaseScore = 35
         Description = "A Group Policy grants SeSecurityPrivilege to a principal beyond the Windows default (Administrators only). The holder reads and clears the Security event log and changes the machine's audit policy - the record an intrusion is reconstructed from."
@@ -7993,9 +7973,9 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # row is the line, where "(needs review)" never appears.
             # The VNC types are excluded by name for the same reason: both carry the word
             # "Password" and so match this pattern, and the winner is decided by BaseScore.
-            # CREDENTIAL_VNC_PASSWORD outscores this card at 50 and was never at risk, but
-            # CREDENTIAL_VNC_PASSWORD_HASH is a hint at 15 - nothing was recovered from the
-            # value - and without the exclusion this card took its row and reported a
+            # CREDENTIAL_VNC_PASSWORD outscores this card at 50, but
+            # CREDENTIAL_VNC_PASSWORD_HASH is a hint at 15 - nothing is recovered from the
+            # value - and without the exclusion this card would take its row and report a
             # password found in a script.
             @{ Attribute = 'credentialType'; Pattern = 'Password|Credential|PSExec|Schtasks|Cmdkey|SecureString|API key'; ExcludePattern = '\(needs review\)|^VNC Password'; Severity = 'Finding' }
             @{ Attribute = 'matchedLine'; Custom = 'credential_not_needs_review'; Severity = 'Finding' }
@@ -8086,14 +8066,13 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Manual review", "Snaffler")
         MITRE = "T1552.001"
         Triggers = @(
-            # The matchedLine trigger was Context-bound, and -Context reaches
-            # Get-TriggerMatch from exactly one place in the project: the Owner transformer,
-            # which fills it itself. Nothing supplies a context for a credential row, so the
-            # guard skipped this trigger every time and the line fell through to
-            # CREDENTIAL_SCRIPT_PASSWORD - BaseScore 45, "Password Found in Script File",
-            # with an attack path that ends in using the credential - for a line whose only
-            # offence is containing the word "credential". The predicate below reads the
-            # marker off the object instead, which is where the check writes it.
+            # The predicate below reads the marker off the object, which is where the check
+            # writes it. Not a Context-bound trigger: only the Owner lookups pass -Context
+            # to Get-TriggerMatch, and they fill it themselves. Nothing supplies a context
+            # for a credential row, so such a trigger would never fire and the line would
+            # fall through to CREDENTIAL_SCRIPT_PASSWORD - BaseScore 45, "Password Found in
+            # Script File", with an attack path that ends in using the credential - for a
+            # line whose only offence is containing the word "credential".
             @{ Attribute = 'credentialType'; Pattern = '\(needs review\)'; Severity = 'Hint' }
             @{ Attribute = 'matchedLine'; Custom = 'credential_needs_review'; Severity = 'Hint' }
         )
@@ -8266,11 +8245,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Whisker", "Certipy", "PyWhisker", "DSInternals")
         MITRE = "T1556.006"
         Triggers = @(
-            # Information, by user decision 2026-10-16: the attribute is populated on every
-            # account enrolled in Windows Hello for Business or FIDO2 and on every
-            # hybrid-joined computer. As a Finding/60 it put a red Shadow Credentials card,
-            # and its score, on all of them. The attack is the write right, which the ACL
-            # checks report.
+            # Information (user decision): the attribute is populated on every account
+            # enrolled in Windows Hello for Business or FIDO2 and on every hybrid-joined
+            # computer, and as a Finding it would put a red Shadow Credentials card, and its
+            # score, on all of them. The attack is the write right, which the ACL checks report.
             @{ Attribute = 'msDS-KeyCredentialLink'; Severity = 'Note' }
         )
     }
@@ -8328,12 +8306,11 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # The verdict is on sidFiltering, whose value Get-TrustSIDFilteringVerdict
             # starts with DISABLED only where the combination is actually dangerous.
             #
-            # It used to hang off isQuarantined being False, guarded only against a
-            # within-forest trust, and that got two cases wrong in opposite directions. A
-            # forest trust does not use QUARANTINED_DOMAIN at all - it filters SIDs from
-            # outside the trusted forest by default - so every correctly configured forest
-            # trust in existence was reported, which is the fastest way to teach a reader
-            # to skip the colour. And an inbound-only trust was reported although the
+            # Not on isQuarantined being False, which gets two cases wrong in opposite
+            # directions. A forest trust does not use QUARANTINED_DOMAIN at all - it
+            # filters SIDs from outside the trusted forest by default - so every correctly
+            # configured forest trust in existence would be reported, which is the fastest
+            # way to teach a reader to skip the colour. And on an inbound-only trust the
             # exposure belongs to the partner: inbound means they trust us.
             #
             # The card follows the regime. Two combinations are dangerous - an external
@@ -8394,8 +8371,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Triggers = @(
             # The assessed-and-unremarkable half of the RBCD verdict. The dangerous half
             # keeps RBCD_DANGEROUS_PRINCIPALS, whose title says "Misconfiguration" - which
-            # is the wrong word for the documented frontend-to-backend pattern, and was the
-            # only title this check had.
+            # is the wrong word for the documented frontend-to-backend pattern.
             @{ Attribute = 'rbcdPrincipalRisk'; Pattern = '^None - the attribute is set'; Severity = 'Note' }
             @{ Attribute = 'rbcdPrincipalRisk'; Severity = 'Hint' }
         )
@@ -8692,12 +8668,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # Only outside one forest. Within a single forest the flag is meaningless -
             # one forest is one security boundary - and a neutral line there is right.
             #
-            # The definition used to read this flag as a hardening measure, Risk Secure
-            # and "No action required - this is a recommended security configuration",
-            # which is the opposite of what it does. The same module already knew: its
-            # own sidFiltering row says "Weakened - TREAT_AS_EXTERNAL". Both appeared on
-            # the same trust object, the green one carrying the tooltip that closed the
-            # subject.
+            # The flag is no hardening measure but the opposite: the module's own
+            # sidFiltering row on the same trust says "Weakened - TREAT_AS_EXTERNAL".
             @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Finding' }
 
             # And the verdict line, so the row naming the regime carries this card instead
@@ -10258,7 +10230,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Triggers = @(
             # Hint, the same class the check itself assigns the value. Also: the pattern
             # must not match "Unknown - the value could not be read", which is what an
-            # unreadable attribute renders as since that collapse was separated out.
+            # unreadable attribute renders as.
             @{ Attribute = 'maxPwdAge'; Pattern = 'Disabled|Never'; Severity = 'Hint' }
         )
     }
@@ -11023,8 +10995,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         )
         Tools = @("Mimikatz")
         MITRE = "T1078.003"
-        # The dsrmPassword row of the LAPS coverage summary. It was a line of its own that
-        # named this card by FindingId.
+        # The dsrmPassword row of the LAPS coverage summary.
         Triggers = @(
             @{ Attribute = 'dsrmPassword'; Pattern = '^(Not managed|No longer rotated) by Windows LAPS'; Severity = 'Note' }
             @{ Attribute = 'dsrmPassword'; Pattern = '^Managed by Windows LAPS on all'; Severity = 'Secure'; SeverityOnly = $true }
@@ -11218,9 +11189,8 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
             # The card follows the format the value is stored in, which is what decides
             # what the find is worth: a cleartext password and an NT hash are usable as
             # they stand, an LM or DES hash falls in hours, a salted $6$ has to be cracked
-            # first. The six attribute triggers below used to carry the card themselves,
-            # pattern-less and Finding, so all of that was one red row at BaseScore 30 -
-            # and the definition's own description names the difference it did not make.
+            # first. So the format row names the card, not the six attribute triggers
+            # below: pattern-less, they would make all of that one red row at one score.
             @{ Attribute = 'passwordFormat'; Pattern = ': (Cleartext|NT hash|LM hash|DES crypt|Unsalted digest)'; Severity = 'Finding' }
             # An attribute that is set and carries nothing, or carries the documented
             # empty-LM placeholder, is not a credential at all - and a yellow row for it
@@ -11402,9 +11372,8 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         MITRE = "T1574.009"
         Triggers = @(
             # On an attribute Get-GPOScheduledTasks writes only when the condition holds.
-            # The definition had no triggers at all, so this write-up existed for a reader
-            # who had no way to reach it. A Note, not a Hint: the Task Scheduler quotes the
-            # program path itself, which was measured, so the row is hygiene, not a risk.
+            # A Note, not a Hint: the Task Scheduler quotes the program path itself
+            # (measured), so the row is hygiene, not a risk.
             @{ Attribute = 'gpoTaskUnquotedPath'; Severity = 'Note' }
         )
     }
@@ -11545,13 +11514,12 @@ certutil -getreg policy\DisableExtensionList
             @{ Attribute = 'escSchemaVersionUnread'; Severity = 'Hint'; SeverityOnly = $true }
             @{ Attribute = 'escPublicationUnread'; Severity = 'Hint'; SeverityOnly = $true }
 
-            # Finding, not Hint. ESC15 was the lowest-rated ADCS definition at 30 while
-            # being the only one that needs no client-authentication EKU on the template -
-            # it reaches the templates every other ESC passes as harmless. The reservation
-            # about the CA's patch level now stands in the text, where a reader sees it,
-            # instead of silently halving the score.
+            # Finding, not Hint. ESC15 is the only ADCS definition that needs no
+            # client-authentication EKU on the template - it reaches the templates every
+            # other ESC passes as harmless. The reservation about the CA's patch level
+            # stands in the text, where a reader sees it, instead of halving the score.
             @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC15'; Severity = 'Finding' }
-            # Colour only, and this was the broadest of them: schema version 1 is the
+            # Colour only, and this is the broadest of them: schema version 1 is the
             # template version Windows 2000 and 2003 shipped, so a domain that has been
             # upgraded rather than rebuilt is full of them. ESC15 is a V1 template that
             # also lets the requester supply the subject and carries an authentication
@@ -11966,10 +11934,10 @@ foreach ($oid in $linkedOIDs) {
             # The link row itself follows what the group is worth: red where enrollment
             # grants membership in a privileged group, yellow where it grants membership in
             # something that is not. Both are reported - a group nobody applied for is
-            # still a membership - but a distribution group and Domain Admins used to be
-            # the same finding at the same score. A group that could not be judged stays
-            # red: the fallback to yellow for every other row coloured it like a harmless
-            # one. The two patterns do not overlap, so neither depends on list order.
+            # still a membership - but a distribution group and Domain Admins are not the
+            # same finding at the same score. A group that could not be judged stays
+            # red: a fallback to yellow for every other row would colour it like a
+            # harmless one. The two patterns do not overlap, so neither depends on list order.
             @{ Attribute = 'IssuancePolicyGroupLinks'; Pattern = '\[privilege(d|\snot assessed)'; Severity = 'Finding' }
             @{ Attribute = 'IssuancePolicyGroupLinks'; Pattern = '\[not a privileged group\]'; Severity = 'Hint' }
 
@@ -12539,17 +12507,15 @@ $acl.Access | Where-Object {
         Tools = @("PowerMad", "ADACLScanner", "BloodHound")
         MITRE = "T1136.002"
         Triggers = @(
-            # This definition had no triggers at all, so nothing could ever name it.
-            # Get-AddComputerRights does report the finding - it writes
-            # dangerousRights = "CreateChild (Computer) in the computer container" on every
-            # principal
-            # holding that right - but measured, the row resolved to OU_PERM_CREATE_CHILD,
-            # titled "CreateChild Rights on OU". The Computers container is not an OU, and
-            # the point here is the one that definition does not make: whoever holds
-            # CreateChild there can join machines regardless of ms-DS-MachineAccountQuota.
+            # Get-AddComputerRights writes dangerousRights = "CreateChild (Computer) in the
+            # computer container" on every principal holding that right; without this
+            # trigger the row resolves to OU_PERM_CREATE_CHILD, titled "CreateChild Rights
+            # on OU" (measured). The Computers container is not an OU, and the point here
+            # is the one that definition does not make: whoever holds CreateChild there can
+            # join machines regardless of ms-DS-MachineAccountQuota.
             #
             # The generic definition scores 50 against this one's 35, so a pattern alone
-            # would not have been enough; it carries an ExcludePattern for this value now.
+            # is not enough; it carries an ExcludePattern for this value.
             # Gives the broad case up to COMPUTER_CONTAINER_CREATE_BROAD, which says the
             # thing this one does not: that every member of the group holds the right.
             @{ Attribute = 'dangerousRights'; Pattern = 'CreateChild \(Computer\) in the computer container'; ExcludePattern = 'granted to a broad group'; Severity = 'Finding' }
@@ -13362,8 +13328,8 @@ $acl.Access | Where-Object {
             # Hint, not Finding. No operator-group member in Protected Users is the
             # normal state of very nearly every domain, the line that prints these
             # objects calls itself informational ("consider for Protected Users"), and
-            # this definition sets Risk = Hint - so a red row was the only one of the
-            # four statements that disagreed with the other three.
+            # this definition sets Risk = Hint - so a red row would be the only one of the
+            # four statements that disagrees with the other three.
             @{ Attribute = 'ProtectedCount'; Pattern = '^0$'; Severity = 'Hint' }
         )
     }
@@ -13426,8 +13392,8 @@ $acl.Access | Where-Object {
         Triggers = @(
             # 2012 included, because Get-DomainInformation already colours the line for
             # it: its threshold is "[int]$DomainFunc -lt 7", which covers level 5 (2012)
-            # and 6 (2012 R2). Without them here the line was yellow and the row that
-            # carries the actual level stayed neutral - and both products are out of
+            # and 6 (2012 R2). Without them here the line is yellow and the row that
+            # carries the actual level stays neutral - and both products are out of
             # support, so there is something to say about them.
             @{ Attribute = 'domainFunctionalLevel'; Pattern = 'Windows (2000|2003|2008|2012)'; Severity = 'Hint' }
             @{ Attribute = 'forestFunctionalLevel'; Pattern = 'Windows (2000|2003|2008|2012)'; Severity = 'Hint' }
@@ -14538,8 +14504,8 @@ $acl.Access | Where-Object {
         MITRE = "T1078.002"
         Triggers = @(
             # On a current member the mark is the expected state, so it is coloured only
-            # where no membership explains it - every Domain Admin used to carry it in the
-            # colour of the orphan it points at.
+            # where no membership explains it - otherwise every Domain Admin would carry it
+            # in the colour of the orphan it points at.
             @{ Attribute = 'adminCount'; Pattern = '^1$'; Custom = 'is_unexplained_admincount'; Severity = 'Hint' }
         )
     }
@@ -14744,9 +14710,8 @@ $acl.Access | Where-Object {
         MITRE = "T1187"
         Triggers = @(
             # EPA enabled is the mitigation this card describes, so an endpoint that has it
-            # must not carry the card: the row went green through the severity-only trigger
-            # and kept the "NTLM endpoints are vulnerable to relay" write-up, while the
-            # Secure definition that fits it was reachable from the AD CS attribute only.
+            # must not carry the card: a row gone green through the severity-only trigger
+            # would keep the "NTLM endpoints are vulnerable to relay" write-up.
             @{ Attribute = 'WebEndpoints'; Pattern = 'NTLM'; ExcludePattern = '\[EPA:\s*(Enabled|Accept|Service binding)\]'; Severity = 'Finding' }
         )
     }
@@ -14785,19 +14750,16 @@ $acl.Access | Where-Object {
         Tools = @("Rubeus", "Impacket")
         MITRE = "T1550.003"
         Triggers = @(
-            # Moved here from CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION. A set
-            # msDS-AllowedToDelegateTo on its own is Kerberos-only constrained delegation:
-            # real, worth reporting, but it needs an actual user authentication to the
-            # account. Protocol transition is the UAC flag, and that definition keeps it.
-            # Until this move the definition had no triggers and could never be reached.
+            # A set msDS-AllowedToDelegateTo on its own is Kerberos-only constrained
+            # delegation: real, worth reporting, but it needs an actual user authentication
+            # to the account. Protocol transition is the UAC flag, and
+            # CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION keeps it.
             #
             # Gated, because the account with TRUSTED_TO_AUTH_FOR_DELEGATION is a
-            # materially different thing and has a card of its own. This trigger had no
-            # pattern and no predicate, so every delegation target row of every account
-            # got this card - including the accounts where its central claim, "when they
-            # authenticate to this account", is false: with protocol transition no
-            # authentication from the impersonated user is required at all. The reader
-            # looking at the target SPNs got the understated statement.
+            # materially different thing and has a card of its own. There this card's
+            # central claim, "when they authenticate to this account", is false: with
+            # protocol transition no authentication from the impersonated user is required
+            # at all.
             #
             # The two predicates are each other's inverse rather than relying on which
             # trigger is examined first: the index is built from an unordered hashtable
@@ -14826,8 +14788,7 @@ $acl.Access | Where-Object {
         MITRE = "M1026"
         Triggers = @(
             # Get-LAPSConfiguration writes LAPSVersion per GPO, with the value
-            # 'Windows LAPS' or 'LAPS Legacy'. This definition used to name an attribute
-            # no module ever produced, which made it unreachable.
+            # 'Windows LAPS' or 'LAPS Legacy'.
             @{ Attribute = 'LAPSVersion'; Pattern = '^Windows LAPS'; Severity = 'Secure' }
         )
     }
@@ -14849,9 +14810,8 @@ $acl.Access | Where-Object {
         )
         MITRE = "M1026"
         Triggers = @(
-            # Two corrections: the attribute is LAPSVersion, and the value the module writes
-            # is 'LAPS Legacy', not 'Legacy LAPS' - the words were the other way round, so
-            # even under the right attribute name the pattern would not have matched.
+            # The attribute is LAPSVersion, and the value the module writes is
+            # 'LAPS Legacy', not 'Legacy LAPS'.
             @{ Attribute = 'LAPSVersion'; Pattern = '^LAPS Legacy'; Severity = 'Hint' }
         )
     }
@@ -14943,11 +14903,11 @@ $acl.Access | Where-Object {
     # msLAPS-EncryptedPassword: Hint (still sensitive but encrypted)
     #
     # The card says what the row proves - the read right on the blob - and nothing about
-    # whether the blob opens, because on no row it reaches was that tested. It used to say
-    # adPEAS had tried and failed. Get-LAPSCredentialAccess does try, but it only counts the
-    # computers it cannot open and never shows one, so this card appears on the computer
-    # rows of every other check and on an ad hoc Show-Object - and there, in an audit run
-    # as Domain Admins, the default decryptor, it called an openable blob unopenable.
+    # whether the blob opens, because on no row it reaches was that tested.
+    # Get-LAPSCredentialAccess does try, but it only counts the computers it cannot open and
+    # never shows one, so this card appears on the computer rows of every other check and on
+    # an ad hoc Show-Object - and there, in an audit run as Domain Admins, the default
+    # decryptor, "tried and failed" would call an openable blob unopenable.
     'LAPS_ENCRYPTED_PASSWORD' = @{
         Title = "Encrypted LAPS Password Readable"
         Risk = "Hint"
@@ -14978,10 +14938,9 @@ $acl.Access | Where-Object {
         Tools = @("LAPSToolkit", "PowerView")
         MITRE = "T1552.001"
         Triggers = @(
-            # Not SeverityOnly any more. Every trigger of this definition was, which left it
-            # able to colour a row and unable to name itself on one: the card came from
-            # LAPS_PASSWORD_READABLE, which claimed the password had been read. The colour
-            # was right all along and the explanation behind it belonged to another state.
+            # Not SeverityOnly: a definition whose every trigger is SeverityOnly colours a
+            # row but cannot name itself on one, and the card would come from
+            # LAPS_PASSWORD_READABLE, which claims the password has been read.
             @{ Attribute = 'msLAPS-EncryptedPassword'; Severity = 'Hint' }
         )
     }
@@ -15001,12 +14960,10 @@ $acl.Access | Where-Object {
     # ============================================================================
     # KERBEROS ENCRYPTION TYPES (msDS-SupportedEncryptionTypes)
     # ============================================================================
-    # The attribute carried no trigger at all and sat in no PrimaryAttributes list, so it
-    # reached the reader uncoloured in the collapsed Extended block - while the
-    # Kerberoastable card said "Encryption types supported (RC4 is easier to crack)" and
-    # the scoring table defined rc4_only = 1.3 and aes256 = 0.9. The difference between an
-    # RC4-only and an AES-only service account is orders of magnitude of offline cracking
-    # effort, and the report showed the two identically.
+    # The difference between an RC4-only and an AES-only service account is orders of
+    # magnitude of offline cracking effort - the Kerberoastable card says "Encryption types
+    # supported (RC4 is easier to crack)" and the scoring table defines rc4_only = 1.3 and
+    # aes256 = 0.9 - so the attribute carries triggers of its own.
     #
     # Get-TriggerMatch is called once per element of a multi-value attribute, so each
     # definition colours the row that IS the problem - the RC4 row, the DES row, the
@@ -15210,10 +15167,7 @@ $acl.Access | Where-Object {
 
     # The state of the policy itself, as GPOStatus - only colour when the GPO has findings.
     #
-    # This replaces the Scope attribute, which said where a GPO applied in a vocabulary of
-    # its own ("Domain-wide (2 link(s))", "1 OU(s)", "NOT LINKED") beside a LinkedOUs list
-    # that said the same thing again, with a count that was the length of that list. Where a
-    # policy applies is LinkedOUs' subject now, in every GPO check; what is left here is
+    # Where a policy applies is LinkedOUs' subject, in every GPO check; what is left here is
     # whether the policy is switched on at all.
     'GPO_SCOPE_SEVERITY' = @{
         Title = "GPO Effective State"
@@ -15223,8 +15177,8 @@ $acl.Access | Where-Object {
         Triggers = @(
             # Note, not Hint. A policy half that is switched off is the reason a dangerous
             # setting does not currently reach anything - the one line in a finding block
-            # that lowers the risk rather than raising it, and yellow read as another thing
-            # to worry about. Not Secure either: one click re-enables it, and the setting is
+            # that lowers the risk rather than raising it, and yellow would read as another
+            # thing to worry about. Not Secure either: one click re-enables it, and the setting is
             # still sitting there.
             @{ Attribute = 'GPOStatus'; Severity = 'Note'; SeverityOnly = $true }
         )
@@ -15321,7 +15275,7 @@ $acl.Access | Where-Object {
     }
 
     # The two rows of a scheduled task a reader looks at first, coloured without a card of
-    # their own (decided 2026-10-21): the program path yellow - red where a directory every
+    # their own (user decision): the program path yellow - red where a directory every
     # user may write by Windows default makes the task a finding, the UNC card sits on it
     # where it applies - and the account by its privilege. Every finding shows a red row. A
     # deleted task runs nothing.
@@ -15727,9 +15681,9 @@ $acl.Access | Where-Object {
         Tools = @("Mimikatz", "RestrictedAdmin")
         MITRE = "T1550.002"
         Triggers = @(
-            # Hint, as the registry table classes the row: the table was lowered to a
-            # Medium hint, and this trigger and the card stayed a finding, so the console
-            # printed a yellow row and the report counted a red finding for the same line.
+            # Hint, as the registry table classes the row (a Medium hint): as a finding the
+            # console would print a yellow row and the report count a red finding for the
+            # same line.
             @{ Attribute = 'VulnerabilityName'; Pattern = 'RDP Restricted Admin'; Severity = 'Hint' }
         )
     }
@@ -15840,7 +15794,7 @@ $acl.Access | Where-Object {
         MITRE = "T1562.001"
         Triggers = @(
             # Both rules of the table: the policy path and the runtime key a preference item
-            # can write. The second never reached this card - its name did not match.
+            # can write.
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Credential Guard (explicitly disabled|disabled on the runtime key)'; Severity = 'Hint' }
         )
     }
@@ -16904,8 +16858,8 @@ $acl.Access | Where-Object {
             @{ Attribute = 'InstallDriversSecurityOption'; Pattern = '^Any user'; Severity = 'Hint' }
             @{ Attribute = 'WebDriverDownload'; Pattern = '^Blocked'; Severity = 'Secure'; SeverityOnly = $true }
             @{ Attribute = 'InstallDriversSecurityOption'; Pattern = '^Only Administrators'; Severity = 'Secure'; SeverityOnly = $true }
-            # Not SeverityOnly: both triggers on this attribute were, so the row went
-            # yellow and carried no card - a coloured line with no tooltip to open, while
+            # Not SeverityOnly: as SeverityOnly the row would go yellow and carry no card -
+            # a coloured line with no tooltip to open, while
             # the WebDriverDownload row beside it, which says the same kind of thing, has
             # one. If a GPO sets nothing but DisableHTTPPrinting=0, this is also the only
             # attribute left that can reach the card at all.
@@ -17084,11 +17038,10 @@ $acl.Access | Where-Object {
 
             # ...and an attribute of its own, which is what makes this card reachable at
             # all. Both triggers above are SeverityOnly - they colour the row and never
-            # produce a finding id - so the write-up below was written for a reader who
-            # could never open it: the policy that really is linked nowhere, the case this
-            # definition exists for, appeared as an unremarkable "Not linked" line with no
-            # tooltip, no card and no remediation, and was missing from the findings part
-            # of the HTML report entirely.
+            # produce a finding id - so without it the policy that really is linked
+            # nowhere, the case this definition exists for, would appear as an
+            # unremarkable "Not linked" line with no tooltip, no card and no remediation,
+            # and be missing from the findings part of the HTML report entirely.
             #
             # lapsGpoNotLinked is set by Get-LAPSConfiguration and by nothing else, which
             # is the point: LinkedOUs is written by twelve check modules across six
@@ -17995,7 +17948,7 @@ function Test-CustomTrigger {
             #
             # Only an explicit $false damps. $null means a linked group could not be judged -
             # a universal group of another domain the Global Catalog did not return, or one
-            # the account cannot read - and "-not $null" used to damp exactly that case.
+            # the account cannot read - and "-not $null" would damp exactly that case.
             if (-not $SourceObject) { return $false }
             # A policy of the template that an unprivileged account may write is an ESC13 of
             # its own, worth whatever group the writer picks - nothing to damp.
@@ -18078,9 +18031,8 @@ function Test-CustomTrigger {
             # approves, and the approver has no way to see the subject the requester
             # supplied is a lie.
             #
-            # It was previously not consulted at all, so ESC1/ESC2/ESC3/ESC9/ESC13/ESC15
-            # were reported at full severity on templates where no request can be issued
-            # without a human in the loop.
+            # Without it ESC1/ESC2/ESC3/ESC9/ESC13/ESC15 would be reported at full severity
+            # on templates where no request can be issued without a human in the loop.
             #
             # Returns $false (no damping, full severity) in two cases:
             #   - approval is not required
@@ -18185,13 +18137,12 @@ function Test-CustomTrigger {
             # Returns true if the SID is a broad group (Everyone, Authenticated Users,
             # BUILTIN\Users, Domain Users, Domain Guests, Domain Computers).
             #
-            # Through Test-IsBroadTrustee, which asks both lists. This used to call
-            # Test-IsBroadGroupSID alone, and that one only knows the well-known SIDs -
-            # Domain Users is a domain-relative RID and lives in the other list. So a
-            # certificate template enrollable by Domain Users, which is the commonest
-            # ADCS misconfiguration there is and the precondition for ESC1, resolved to
-            # no finding id at all, and so did a gMSA whose password Domain Computers may
-            # retrieve. The comment above already claimed Domain Users was covered.
+            # Through Test-IsBroadTrustee, which asks both lists: Test-IsBroadGroupSID
+            # alone only knows the well-known SIDs, and Domain Users is a domain-relative
+            # RID that lives in the other list. Without it a certificate template
+            # enrollable by Domain Users, which is the commonest ADCS misconfiguration
+            # there is and the precondition for ESC1, would resolve to no finding id at
+            # all, and so would a gMSA whose password Domain Computers may retrieve.
             $sid = if ($Value -is [string] -and $Value -match '^S-1-') { $Value }
                    elseif ($Value -is [PSCustomObject] -and $Value.PSObject.Properties['SID']) { $Value.SID }
                    else { [string]$Value }
@@ -18240,8 +18191,8 @@ function Test-CustomTrigger {
         'is_not_within_forest_trust' {
             # The inverse, and it is not redundant. A SeverityOnly trigger sets the colour
             # but never a FindingId, so the second pass still runs and the general trigger
-            # still attached the tooltip: a within-forest trust was coloured Standard while
-            # being told its disabled SID filtering was a security risk. Inside one forest
+            # would attach the tooltip: a within-forest trust coloured Standard would be
+            # told its disabled SID filtering is a security risk. Inside one forest
             # that is how trusts are supposed to work. Guarding the general trigger keeps
             # the tooltip off without changing the two-pass rule, which ESC3 relies on to
             # damp a colour while deliberately keeping another definition's finding card.
@@ -18253,7 +18204,7 @@ function Test-CustomTrigger {
 
         'is_gpo_finding_object' {
             # Returns true if the GPO object has DangerousPermissions or DangerousSettings
-            # Used to prevent Scope/LinkedOUs severity coloring on informational GPO displays
+            # Keeps LinkedOUs severity coloring off informational GPO displays
             # (e.g. LDAPConfigGPO, SMBSigningGPO) where domain-wide scope is just context, not a finding
             if (-not $SourceObject) { return $false }
             $hasDangerousPerms = $SourceObject.PSObject.Properties['DangerousPermissions'] -and $SourceObject.DangerousPermissions
@@ -18587,8 +18538,7 @@ function Test-CustomTrigger {
         'gmsa_interval_gt_90' {
             # The gMSA password rotation interval, in days. Only a gMSA carries
             # msDS-ManagedPasswordInterval at all, so this predicate cannot colour
-            # anything else - and the attribute was requested by Get-DomainUser
-            # -ShowGMSADetails and then never read.
+            # anything else.
             $intervalDays = 0
             if ([int]::TryParse([string]$Value, [ref]$intervalDays)) {
                 return ($intervalDays -gt 90)
@@ -18608,10 +18558,10 @@ function Test-CustomTrigger {
             $strValue = [string]$Value
 
             # "Disabled" is how the password policy renders a minimum length of 0, and it
-            # is the worst state the setting has. Without this line it was the only value
-            # that produced no finding at all: the row stood neutral in the report with no
-            # impact, no remediation and no score, while "7 characters" was a finding. The
-            # lt_8 predicate directly above has carried the same line for longer.
+            # is the worst state the setting has. Without this line it would be the only
+            # value that produces no finding at all - a neutral row with no impact, no
+            # remediation and no score, while "7 characters" is a finding. The lt_8
+            # predicate directly above carries the same line.
             if ($strValue -match 'Disabled') { return $true }
 
             $intValue = 0

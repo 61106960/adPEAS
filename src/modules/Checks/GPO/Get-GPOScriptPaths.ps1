@@ -67,16 +67,13 @@ function Get-GPOScriptPaths {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive and -OPSEC belong to this check and neither
-            # callee below has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output, which looks like a
-            # check that silently produced nothing.
+            # Not $PSBoundParameters: -IncludeInactive and -OPSEC are no connection
+            # parameters and do not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -99,18 +96,16 @@ function Get-GPOScriptPaths {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Build GPO GUID to name mapping
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
             }
             $gpoPathMap = Get-GPOPathMap -GPO $gpos
 
-            # Track SYSVOL access status
             $Script:sysvolAccessible = $false
 
             # SYSVOL Access with Credential Support
@@ -143,7 +138,6 @@ function Get-GPOScriptPaths {
                         $gpoGUID = $Matches[1]
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
-                        # Determine context from path
                         $context = if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }
                         $isPowerShell = $file.Name -eq 'psscripts.ini'
 
@@ -152,18 +146,13 @@ function Get-GPOScriptPaths {
                             $findings = Parse-ScriptIni -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] -Context $context -IsPowerShell $isPowerShell
 
                             if ($findings) {
-                                # $null-guarded, and three-valued. Get-GPOLinkage returns
-                                # $null when the linkage could not be resolved at all, and
-                                # calling .ContainsKey on that throws - inside a try/catch
-                                # that logs and moves to the next file, so every finding was
-                                # dropped and the check closed with "No scripts distributed
-                                # via GPO". A transient LDAP failure therefore reported the
-                                # quietest possible result as the truth.
-                                #
-                                # $null now means unresolved and @() means resolved-to-none;
-                                # the LinkedOUs transformer renders the latter as "Not
-                                # linked", and Get-GPOEffectiveStatus declines to judge the
-                                # former rather than asserting the policy is linked nowhere.
+                                # Three-valued: Get-GPOLinkage returns $null when the linkage
+                                # could not be resolved, and .ContainsKey on $null throws into
+                                # the catch below, which would drop every finding of the file.
+                                # $null means unresolved and @() means resolved-to-none; the
+                                # LinkedOUs transformer renders the latter as "Not linked", and
+                                # Get-GPOEffectiveStatus declines to judge the former rather
+                                # than asserting the policy is linked nowhere.
                                 $linkedOUs = $null
                                 if ($null -ne $gpoLinkage) {
                                     $linkedOUs = @()
@@ -173,10 +162,9 @@ function Get-GPOScriptPaths {
                                 }
 
                                 # Whether the GPO's half that carries this script is switched
-                                # on at all. A startup script in a policy whose computer
-                                # configuration is disabled used to read exactly like one
-                                # that runs on every boot. Where it applies is LinkedOUs'
-                                # subject and is not repeated here.
+                                # on at all: a startup script in a policy whose computer
+                                # configuration is disabled never runs. Where it applies is
+                                # LinkedOUs' subject and is not repeated here.
                                 $gpoStatus = Get-GPOEffectiveStatus `
                                     -StatusEntry $gpoStatusMap[$gpoGUID] -Scope $context `
                                     -Link $linkedOUs
@@ -270,14 +258,12 @@ function Get-GPOScriptPaths {
                 foreach ($finding in $shown) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
 
-                    # This check announces everything as a hint and renders its rows in the
-                    # default class, so a dormant one only needs the grey.
+                    # A dormant script is grey whatever its verdict.
                     if (@($split.Inactive) -contains $finding) {
                         Show-Object $finding -Class Note
                     } else {
-                        # The computed verdict decides the colour. Without it every script
-                        # was printed at the default class, so a SYSTEM startup script
-                        # pulled off a file share sat among the logon scripts in SYSVOL.
+                        # The computed verdict decides the colour: a SYSTEM startup script
+                        # pulled off a file share must not look like a logon script in SYSVOL.
                         $scriptClass = if ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
                         Show-Object $finding -Class $scriptClass
                     }
@@ -386,9 +372,8 @@ function Parse-ScriptIni {
             }
 
             # Hand-edited scripts.ini files quote paths that contain spaces. The quotes are
-            # not part of the path, and leaving them on made an absolute path fail both
-            # tests below, so it was rewritten as if it were relative and the extension
-            # based language detection fell through to Unknown.
+            # not part of the path: left on, an absolute path fails both tests below and is
+            # rewritten as if it were relative.
             $cmdLine = $cmdLine.Trim().Trim('"')
 
             # Resolve relative paths to full SYSVOL path
@@ -435,21 +420,16 @@ function Parse-ScriptIni {
             # the policy store itself, and the GPO's permissions are what its folder's ACL
             # follows - the ones the GPO permission findings speak about. NETLOGON, and
             # SYSVOL outside a GPO folder, are not: that is the domain's scripts folder,
-            # whose file permissions no GPO decides, and they used to be counted as the
-            # policy store. Anything else is a file on a share or a local disk whose
-            # permissions nobody here has seen.
+            # whose file permissions no GPO decides. Anything else is a file on a share or a
+            # local disk whose permissions this parser has not seen
+            # (Set-GPOScriptWriteAccess reads those of a share).
             $pathIsInsidePolicyStore = ($cmdLine -match '(?i)\\Policies\\\{')
             $pathIsInSysvolShare = (-not $pathIsInsidePolicyStore) -and
                                    ($cmdLine -match '(?i)\\(SYSVOL|NETLOGON)\\')
 
-            # And what that is worth. This check used to compute nothing: every script was
-            # printed at the renderer's default class, and the only card a row could reach
-            # was SCRIPTPATH_HARDCODED - a definition written about the scriptPath attribute
-            # of a user account, which described the GPO's script as somebody's logon script
-            # attribute being backdoored.
-            #
-            # NETLOGON is a hint under SYSTEM and a note otherwise: its default permissions
-            # let administrators write, but they are not the GPO's and were not read.
+            # And what that is worth. NETLOGON is a hint under SYSTEM and a note otherwise:
+            # its default permissions let administrators write, but they are not the GPO's
+            # and are not read here.
             $scriptRisk = ''
             if ($pathIsInSysvolShare -and $runsAsSystem) {
                 $scriptRisk = 'Runs as SYSTEM from NETLOGON or SYSVOL outside a GPO folder - the file permissions there decide who may change it, not the GPO permissions, and they were not checked'
@@ -522,7 +502,7 @@ function Parse-ScriptIni {
     Coverage item A9. A script in the policy's own Scripts folder follows the GPO's
     permissions, which the GPO permission checks report. One in NETLOGON, in SYSVOL outside
     a GPO folder or on a file share follows the NTFS permissions of the file and of the
-    folder it is in, and Parse-ScriptIni could only say they were not checked.
+    folder it is in, and Parse-ScriptIni can only say they were not checked.
     Get-UNCWriteAccess reads them where adPEAS may connect - the domain's own name and the
     enabled computers of the domain, never under -OPSEC - past the identity gates a GPO is
     judged by.

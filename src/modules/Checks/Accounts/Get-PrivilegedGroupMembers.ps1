@@ -82,18 +82,13 @@ function Get-PrivilegedGroupMembers {
             '517' = 'Cert Publishers'
         }
 
-        # The three domain-controller groups, for the primaryGroupID query ONLY.
-        #
-        # -516, -521 and -498 are privileged: $Script:PrivilegedRIDSuffixes says so, and
-        # $Script:DCSyncPrivilegedRIDSuffixes names -516 and -521 explicitly. This module
-        # deliberately does not enumerate them, and that is right - every domain controller
-        # is a member of -516, so listing the members would be pages of noise.
-        #
-        # The interesting case is the other one, and nothing in adPEAS looked for it: a
-        # USER account whose primaryGroupID is 516 carries the Domain Controllers SID in its
-        # token and therefore every access a DACL grants to domain controllers. It is in no
-        # member attribute, it is not a computer, and it survives a review of group
-        # memberships untouched.
+        # The three domain-controller groups, for the primaryGroupID query ONLY. They are
+        # privileged ($Script:PrivilegedRIDSuffixes) but not enumerated: every domain
+        # controller is a member of -516, so listing the members would be pages of noise.
+        # What is asked is the other case: a USER account whose primaryGroupID is 516
+        # carries the Domain Controllers SID in its token and therefore every access a DACL
+        # grants to domain controllers. It is in no member attribute, it is not a computer,
+        # and it survives a review of group memberships untouched.
         $Script:DCPrimaryGroupRIDs = @{
             '516' = 'Domain Controllers'
             '521' = 'Read-only Domain Controllers'
@@ -115,13 +110,12 @@ function Get-PrivilegedGroupMembers {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged which is not a connection parameter)
+            # Not $PSBoundParameters: IncludePrivileged is no connection parameter
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 # Return without output to avoid redundant error display
                 return
@@ -170,15 +164,11 @@ function Get-PrivilegedGroupMembers {
                     [object]$GroupObject = $null  # Pass already-fetched group to avoid duplicate query
                 )
 
-                # Prevent infinite loops
-                # The guard has to describe the current PATH, not everything visited so far. $Visited is
-    # a hashtable and goes into every branch by reference: if group A contains both B and C
-    # and both contain D, then D is expanded under B, and under C the entry is already there
-    # - so the second branch stops with "circular reference detected" on a group that is not
-    # a cycle at all. TotalMemberCount per group then undercounts, and the second route by
-    # which an account is a Domain Admin is missing from the display, which is the one thing
-    # the "how do I get to Domain Admin" section is for. The entry is removed again on the
-    # way out, below.
+                # Cycle guard. $Visited holds the current PATH, not everything visited: it goes
+                # into every branch by reference, and if A contains B and C and both contain D,
+                # a table of everything seen stops the second branch at D, which is no cycle -
+                # the group undercounts and the second route to Domain Admin is missing. The
+                # entry is removed again on the way out, below.
     if ($Visited.ContainsKey($GroupDN)) {
                     Write-Log "[Get-PrivilegedGroupMembers] Circular reference detected: $GroupDN"
                     return @{
@@ -218,7 +208,6 @@ function Get-PrivilegedGroupMembers {
                             # Skip empty/null member DNs (can occur with GC multi-domain results)
                             if ([string]::IsNullOrWhiteSpace($MemberDN)) { continue }
 
-                            # Get member object using Get-DomainObject
                             $Member = @(Get-DomainObject -Identity $MemberDN @CredentialParams)[0]
 
                             # Cross-domain member resolution: If member not found locally and DN belongs
@@ -243,7 +232,6 @@ function Get-PrivilegedGroupMembers {
                             }
 
                             if ($Member) {
-                                # Check if member is a group
                                 if ($Member.objectClass -icontains "group") {
                                     # Nested group - recurse with updated path
                                     $NewPath = if ($MembershipPath -eq "Direct Member") {
@@ -325,10 +313,9 @@ function Get-PrivilegedGroupMembers {
                                             $detectedClass = 'msDS-ManagedServiceAccount'
                                         }
                                         # A delegated managed service account derives from
-                                        # computer directly. Filed as a computer, it was
-                                        # counted as one and left out of the account ACL
-                                        # review, where msDS-GroupMSAMembership decides who
-                                        # may use it.
+                                        # computer directly, so it is tested first: the
+                                        # account ACL review skips computers, and there
+                                        # msDS-GroupMSAMembership decides who may use it.
                                         elseif ($objectClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
                                             $detectedClass = 'msDS-DelegatedManagedServiceAccount'
                                         }
@@ -374,15 +361,12 @@ function Get-PrivilegedGroupMembers {
                 } catch {
                     Write-Log "[Get-PrivilegedGroupMembers] Error resolving members for $GroupDN : $_"
                 } finally {
-                    # Out of this branch again, so $Visited describes the current path rather
-                    # than everything the walk has seen. A real cycle is still caught: an
-                    # ancestor of this group is still in the table while we are below it.
-                    #
-                    # Not memoised on purpose. A group reachable by two routes is expanded
-                    # twice now, and the result cannot simply be cached per DN because
-                    # NestingLevel and MembershipPath are baked into the objects it returns -
-                    # a cache would hand the second route the first route's path, which is
-                    # the very thing this fix is about.
+                    # Out of this branch again, so $Visited describes the current path. A real
+                    # cycle is still caught: an ancestor of this group stays in the table while
+                    # we are below it.
+                    # Not memoised: a group reachable by two routes is expanded twice, because
+                    # NestingLevel and MembershipPath are baked into the objects it returns - a
+                    # per-DN cache would hand the second route the first route's path.
                     [void]$Visited.Remove($GroupDN)
                 }
 
@@ -485,7 +469,6 @@ function Get-PrivilegedGroupMembers {
             if ($PSBoundParameters.ContainsKey('Credential')) { $CredParams['Credential'] = $Credential }
 
             # ===== Primary group members, which "member" does not list =====
-            #
             # An account whose primaryGroupID is 512 is a Domain Admin - the RID is in its
             # token - but Active Directory does not write that relation into the group's
             # member attribute, and the account carries no memberOf pointing back. The
@@ -529,7 +512,6 @@ function Get-PrivilegedGroupMembers {
 
                     Write-Log "[Get-PrivilegedGroupMembers] Checking group: $GroupNameEN (SID: $GroupSID)"
 
-                    # Find group by SID using Get-DomainGroup
                     $Group = Select-LocalDomainGroup (Get-DomainGroup -Identity $GroupSID @CredParams)
 
                     if ($Group) {
@@ -548,10 +530,8 @@ function Get-PrivilegedGroupMembers {
                         # their token - and the path says "Primary group" rather than "Direct
                         # Member", because the latter would send a reader looking for them in
                         # an attribute that does not list them.
-                        #
-                        # Only this loop needs it: a primaryGroupID is a RID relative to the
-                        # domain, so it can never point at a BUILTIN group, which is what the
-                        # two loops below enumerate.
+                        # A primaryGroupID is a RID relative to the domain, so it can never
+                        # point at a BUILTIN group (step 2).
                         foreach ($primaryMember in @($PrimaryGroupMembers["$RID"])) {
                             if (-not $primaryMember) { continue }
 
@@ -790,11 +770,6 @@ function Get-PrivilegedGroupMembers {
             $ComputerCount = 0
             $gMSACount = 0
             $dMSACount = 0
-            # Foreign Security Principals get a count of their own. They used to be added to
-            # $UserCount, so "Found 7 user(s) across 5 privileged group(s)" could mean six
-            # users and one principal from a trusted domain - and if that principal names a
-            # group over there, its members are not enumerated either. The number the
-            # section opens with has to be a number the reader can trust.
             $ForeignCount = 0
             $totalMembers = @($TotalUniqueMembers.Values).Count
             $currentIndex = 0
@@ -826,11 +801,9 @@ function Get-PrivilegedGroupMembers {
                     $ComputerCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as Computer"
                 }
-                # A principal from a trusted domain or forest. Counted apart from the users:
-                # adPEAS resolves the SID to a name but cannot read the object behind it, so
-                # it does not know whether that SID names a user or a group over there - and
-                # if it is a group, the members this report should have listed are on the
-                # other side of the trust and were never enumerated.
+                # A principal from a trusted domain or forest, counted apart from the users:
+                # adPEAS resolves the SID to a name but cannot read the object behind it, so it
+                # may be a group whose members, across the trust, were never enumerated.
                 elseif ($objClass -ieq 'foreignSecurityPrincipal') {
                     $ForeignCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as foreign principal"
@@ -842,7 +815,7 @@ function Get-PrivilegedGroupMembers {
                 }
                 # Fallback: Check sAMAccountName for $ suffix (computer/gMSA indicator)
                 elseif ($samName -and $samName.EndsWith('$')) {
-                    # Could be computer or gMSA - check for gMSA pattern (often has specific naming)
+                    # Could be a computer or a gMSA; counted as a computer
                     $ComputerCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as Computer ($ suffix fallback)"
                 }
@@ -959,17 +932,11 @@ function Get-PrivilegedGroupMembers {
                 Show-Line "Found $summaryText across $TotalGroups privileged group(s):" -Class Finding
             }
 
-            # What those foreign principals are, said once. $Script:AllForeignMembers was
-            # filled in the recursion under the comment "Track foreign members for summary"
-            # and then read nowhere - the summary it was collected for did not exist. A SID
-            # from across a trust can name a group as easily as a user, and in that case the
-            # members this section is about are on the other side and were not enumerated.
-            # Grouped by SID, not one row per collected entry. The recursion appends to
-            # $Script:AllForeignMembers once per path it reaches the principal on, so a
-            # principal that is a member of two privileged groups - or of one group through
-            # two routes - was in there twice, and the count above it said two where
-            # $ForeignCount, which counts unique members, said one. One line per principal,
-            # naming every group it reaches.
+            # What those foreign principals are, said once: a SID from across a trust can name
+            # a group as easily as a user, and then its members were not enumerated.
+            # Grouped by SID: the recursion appends to $Script:AllForeignMembers once per path,
+            # so a principal in two privileged groups, or in one through two routes, is in it
+            # twice. One line per principal, naming every group it reaches.
             if (@($Script:AllForeignMembers).Count -gt 0) {
                 $foreignBySID = @{}
                 foreach ($foreign in $Script:AllForeignMembers) {
@@ -1092,7 +1059,6 @@ function Get-PrivilegedGroupMembers {
             }
 
             # ===== Accounts that are not computers but hold a DC group as primary =====
-            #
             # Its own block rather than part of the enumeration above, because the groups
             # themselves stay out: -516 holds every domain controller and listing it would
             # bury everything else. What is asked here is the inverse - who holds one of
@@ -1155,13 +1121,10 @@ function Get-PrivilegedGroupMembers {
                     # The dangerous rights of each trustee, gathered over all of its ACEs
                     $trusteeRights = [ordered]@{}
 
-                    # GetAccessRules with SecurityIdentifier, not .Access. .Access asks for
-                    # the rules as NTAccount, which makes the local machine name-resolve
-                    # every SID and silently drops the ones it cannot. Against a domain
-                    # this host is not joined to that is every domain principal, so the
-                    # AdminSDHolder DACL came back holding only built-in identities - and
-                    # a dangerous ACE on AdminSDHolder is a persistence mechanism that has
-                    # to be seen.
+                    # GetAccessRules with SecurityIdentifier, not .Access: .Access asks for
+                    # NTAccount, so the local machine name-resolves every SID and silently
+                    # drops the ones it cannot - against a domain this host is not joined
+                    # to, every domain principal, leaving only built-in identities.
                     $AdminSDHolderRules = $SecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
                     foreach ($ACE in $AdminSDHolderRules) {
@@ -1180,13 +1143,11 @@ function Get-PrivilegedGroupMembers {
 
                         # An inherit-only ACE grants nothing on AdminSDHolder, and nothing on
                         # the objects SDProp copies it onto - it reaches only their children.
-                        #
-                        # An InheritedObjectType does not take an ACE off the object either:
-                        # it names the class of the children that may inherit the ACE (MS-DTYP,
-                        # ACE), and the access check reads the ObjectType alone and skips only
-                        # INHERIT_ONLY_ACE. "This object and descendant user objects" is full
-                        # control over AdminSDHolder and, copied by SDProp, over every
-                        # protected group and account. This skipped every ACE with a class.
+                        # An InheritedObjectType does not take an ACE off the object: it names
+                        # the class of the children that may inherit (MS-DTYP, ACE), and the
+                        # access check skips only INHERIT_ONLY_ACE. "This object and descendant
+                        # user objects" is full control over AdminSDHolder and, copied by
+                        # SDProp, over every protected group and account.
                         if (([string]$ACE.PropagationFlags) -match 'InheritOnly') {
                             Write-Log "[Get-PrivilegedGroupMembers] Skipping inherit-only ACE on AdminSDHolder: Trustee=$TrusteeSID"
                             continue
@@ -1195,12 +1156,11 @@ function Get-PrivilegedGroupMembers {
                         # Check for dangerous permissions
                         $objectType = $ACE.ObjectType
 
-                        # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands generic access bits
-                        # (GA/GR/GW/GX) before testing and requires an exact match for GenericAll,
-                        # not just an overlap - a raw "-band" against $ACE.ActiveDirectoryRights
-                        # would miss an ACE that grants full control only via the GA generic bit
-                        # (e.g. the RBCD-style "O:BAD:(A;;GA;;;<sid>)" form), GenericAll included.
-                        # Also, GenericAll only applies to the whole object if ObjectType is empty.
+                        # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands the generic bits
+                        # (GA/GR/GW/GX) and requires an exact match for GenericAll, not an
+                        # overlap - a raw -band against ActiveDirectoryRights misses full control
+                        # granted only through GA ("O:BAD:(A;;GA;;;<sid>)"). GenericAll applies
+                        # to the whole object only with an empty ObjectType.
                         $HasGenericAll = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)) -and
                                          (-not $objectType -or $objectType -eq [Guid]::Empty)
 
@@ -1210,22 +1170,18 @@ function Get-PrivilegedGroupMembers {
                         $HasWriteOwner = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteOwner)) -and
                                          (-not $objectType -or $objectType -eq [Guid]::Empty)
 
-                        # The rights that add a MEMBER without controlling the object, which
-                        # the three above do not cover. This is the heaviest consequence an
-                        # ACE on AdminSDHolder can have: SDProp writes this descriptor onto
-                        # every adminCount=1 object hourly, so one of these here means the
-                        # trustee may add itself to Domain Admins, Enterprise Admins, Schema
-                        # Admins and every other protected group - and keep that right,
-                        # because a right granted here is the one that survives SDProp.
-                        #
+                        # The rights that add a MEMBER without controlling the object. SDProp
+                        # writes this descriptor onto every adminCount=1 object hourly, so one
+                        # of these here lets the trustee add itself to Domain Admins and every
+                        # other protected group - and keep the right, because a right granted
+                        # here is the one that survives SDProp.
                         # Three forms, and the ObjectType decides which is which:
                         #   WriteProperty on the member GUID  - write the attribute directly
                         #   WriteProperty with no ObjectType  - write every attribute
                         #   Self on the member GUID           - the "add/remove self as
                         #                                       member" validated write
-                        # GenericWrite with no ObjectType expands to WriteProperty over all
-                        # attributes, which includes member; Test-ADRightsMask expands the
-                        # generic bits, so it is caught by the WriteProperty test.
+                        # GenericWrite with no ObjectType is WriteProperty over all attributes,
+                        # member included; Test-ADRightsMask expands it for the WriteProperty test.
                         $memberGUID = $Script:PropertyGUIDs['member']
                         $objectTypeIsMember = ($objectType -and $memberGUID -and $objectType -eq $memberGUID)
                         $objectTypeIsEmpty = (-not $objectType -or $objectType -eq [Guid]::Empty)
@@ -1235,12 +1191,11 @@ function Get-PrivilegedGroupMembers {
                         $HasSelfMember = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)) -and
                                          ($objectTypeIsMember -or $objectTypeIsEmpty)
 
-                        # The rights that take over the protected ACCOUNTS, which the member
-                        # rights above do not cover: SDProp writes this descriptor onto every
-                        # protected user as well, so a write on one of these attributes here
-                        # is that write on every administrator. Named attributes only - a
-                        # WriteProperty without an ObjectType is already the member line
-                        # above, and GenericAll covers everything.
+                        # The rights that take over the protected ACCOUNTS: SDProp writes this
+                        # descriptor onto every protected user as well, so a write on one of
+                        # these attributes here is that write on every administrator. Named
+                        # attributes only - a WriteProperty without an ObjectType is already
+                        # the member line above, and GenericAll covers everything.
                         #   msDS-KeyCredentialLink - add a key and authenticate as the account
                         #   servicePrincipalName   - give the account an SPN and roast it
                         #   altSecurityIdentities  - map a certificate onto the account (ESC14)
@@ -1267,11 +1222,9 @@ function Get-PrivilegedGroupMembers {
 
                         if (-not $HasDangerousPermission) { continue }
 
-                        # Collected per trustee and judged once, below. The descriptor hands
-                        # the ACEs back in an order nobody controls - measured, it re-sorts
-                        # them on load - and the loop used to take the first dangerous ACE of
-                        # a trustee and skip the others, so which of its rights the row named
-                        # depended on that order.
+                        # Collected per trustee and judged once, below: the descriptor re-sorts
+                        # the ACEs on load (measured), so a trustee's first dangerous ACE alone
+                        # would name rights by an order nobody controls.
                         if (-not $trusteeRights.Contains($TrusteeSID)) {
                             $trusteeRights[$TrusteeSID] = @{
                                 GenericAll = $false; WriteDacl = $false; WriteOwner = $false
@@ -1311,13 +1264,10 @@ function Get-PrivilegedGroupMembers {
                             elseif ($holderRID -and $holderTable.ContainsKey($holderRID)) { $defaultRights = @($holderTable[$holderRID]) }
                         }
 
-                        # Each right by name and by what it does. Named for the consequence
-                        # rather than for the bit, because that is what a reader has to see:
-                        # this propagates to every protected group and account.
-                        #
-                        # Only GenericAll, WriteDacl and WriteOwner when GenericAll is on the
-                        # row: full control over the whole object expands to every right
-                        # below, so listing them beside it says the same thing several times.
+                        # Each right by name and by its consequence, which is what a reader has
+                        # to see: this propagates to every protected group and account.
+                        # With GenericAll on the row only GenericAll, WriteDacl and WriteOwner:
+                        # full control over the whole object contains every right below.
                         $entries = New-Object System.Collections.ArrayList
                         if ($collected.GenericAll) { [void]$entries.Add(@('GenericAll', 'GenericAll')) }
                         if ($collected.WriteDacl) { [void]$entries.Add(@('WriteDacl', 'WriteDacl')) }
@@ -1348,7 +1298,6 @@ function Get-PrivilegedGroupMembers {
                         # Resolve name for display
                         $TrusteeName = ConvertFrom-SID -SID $TrusteeSID
 
-                        # Determine severity
                         $severity = 'Finding'
 
                         if (-not $IncludePrivileged) {
@@ -1388,18 +1337,13 @@ function Get-PrivilegedGroupMembers {
                         Show-Object $finding -Class $(if ([string]$finding.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
 
-                    # Two questions, and the loop above answers only the first.
-                    #
-                    # "What does SDProp propagate" is about the EXPLICIT Allow ACEs: those
-                    # are the descriptor that gets written onto every protected object, and
-                    # that is why the loop skips inherited and Deny.
-                    #
-                    # "Who can change AdminSDHolder itself" is a different question with a
-                    # different answer. A GenericAll inherited onto CN=AdminSDHolder from
-                    # CN=System or from the domain root is enough to rewrite the template,
-                    # and the domain root is covered by Get-DangerousACLs while CN=System is
-                    # covered by nobody. Said as its own line, because the remediation is a
-                    # different one - the ACE has to be removed at the parent.
+                    # Two questions, and the loop above answers only the first. "What does
+                    # SDProp propagate" is about the EXPLICIT Allow ACEs - the descriptor
+                    # written onto every protected object - so that loop skips inherited and
+                    # Deny. "Who can change AdminSDHolder itself" includes a GenericAll
+                    # inherited from CN=System or the domain root, which is enough to rewrite
+                    # the template; Get-DangerousACLs covers the domain root, nothing covers
+                    # CN=System. Its own line: the ACE has to be removed at the parent.
                     $inheritedControllers = @()
                     $denyTrustees = @()
                     foreach ($ACE in $AdminSDHolderRules) {
@@ -1416,13 +1360,12 @@ function Get-PrivilegedGroupMembers {
                             # the template from the very administrators who would audit it:
                             # one on ReadControl keeps them from reading its DACL, one on reading
                             # or listing the whole object keeps them from seeing it at all.
-                            #
                             # A Deny on writing one attribute hides nothing. Exchange setup
                             # writes four - Exchange Servers and Exchange Trusted Subsystem
                             # denied WriteProperty on userCertificate, altSecurityIdentities and
                             # servicePrincipalName, measured - so that a compromised Exchange
                             # server cannot plant a certificate mapping or an SPN on a
-                            # protected account. They were listed as hiding the template.
+                            # protected account.
                             $denyType = $ACE.ObjectType
                             $denyWholeObject = (-not $denyType -or $denyType -eq [Guid]::Empty)
                             $hidesTemplate = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadControl)) -or
@@ -1466,9 +1409,8 @@ function Get-PrivilegedGroupMembers {
 
                     # The owner of AdminSDHolder may rewrite its DACL whatever the DACL says,
                     # and the rewritten template is copied onto every protected object within
-                    # the hour. Not asked before; the four default owners - Administrators,
-                    # SYSTEM, Domain Admins, Enterprise Admins - are expected, as on the domain
-                    # object.
+                    # the hour. The four default owners - Administrators, SYSTEM, Domain
+                    # Admins, Enterprise Admins - are expected, as on the domain object.
                     $holderOwnerSID = $null
                     try { $holderOwnerSID = $SecurityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch {
                         Write-Log "[Get-PrivilegedGroupMembers] Could not read the AdminSDHolder owner: $_"
@@ -1511,8 +1453,7 @@ function Get-PrivilegedGroupMembers {
             }
 
             if (-not $adminSDHolderRead) {
-                # Without this branch a failed read fell through to the Secure message
-                # below, so a blind check was indistinguishable from a clean one.
+                # Not the Secure message below: a blind check must not look like a clean one.
                 Show-Line "AdminSDHolder could not be read - its ACLs were not evaluated" -Class Finding
             }
             elseif (@($AdminSDHolderFindings).Count -eq 0) {
@@ -1593,11 +1534,10 @@ function Get-PrivilegedGroupMembers {
                     foreach ($MemberDN in @($PreWin2000Group.member)) {
                         if ([string]::IsNullOrWhiteSpace($MemberDN)) { continue }
 
-                        # The SID out of the DN first, and only then a query. A well-known
+                        # The SID out of the DN first, and only then a query: a well-known
                         # principal added to a domain group becomes a
-                        # foreignSecurityPrincipal whose CN *is* its SID, so the lookup is
-                        # not needed at all - and the module already reads FSPs this way
-                        # where it walks the privileged groups above.
+                        # foreignSecurityPrincipal whose CN *is* its SID - read the same way
+                        # where the module walks the privileged groups above.
                         $MemberSID = $null
                         if ($MemberDN -match '^CN=(S-1-[0-9-]+?)(?:,|$)') {
                             $MemberSID = $Matches[1]
@@ -1609,9 +1549,7 @@ function Get-PrivilegedGroupMembers {
                             # objects are named by their display name rather than by SID.
                             # That is a different naming context, and a subtree search
                             # under the domain DN does not reach it - so the search base
-                            # comes from the member's own DN. Without it the lookup
-                            # returned nothing, the member was skipped in silence, and the
-                            # check reported a clean group.
+                            # comes from the member's own DN.
                             $memberParams = @{}
                             foreach ($key in $CredParams.Keys) { $memberParams[$key] = $CredParams[$key] }
                             if ($MemberDN -match ',(CN=Configuration,.+)$') {
@@ -1630,36 +1568,28 @@ function Get-PrivilegedGroupMembers {
                             continue
                         }
 
-                        # The central lists, not a private copy of three of them. The copy
-                        # knew Everyone, Anonymous Logon and Authenticated Users, so
-                        # Domain Users - the ordinary result of installing the domain with
-                        # pre-Windows 2000 compatible permissions - was reported as
-                        # "No dangerous members".
+                        # The central lists, not a private copy: they include Domain Users,
+                        # the ordinary result of installing the domain with pre-Windows 2000
+                        # compatible permissions.
                         if (-not (Test-IsBroadTrustee -SID $MemberSID)) { continue }
 
                         $MemberName = ConvertFrom-SID -SID $MemberSID
                         if ([string]::IsNullOrWhiteSpace($MemberName)) { $MemberName = $MemberSID }
 
                         # Name carries the card title ({Name} in the ObjectType's
-                        # TitleFormat). Without it the title resolved to
-                        # "Pre-Windows 2000 Compatible Access: Unknown", because none of
-                        # the properties Get-ObjectTypeTitle looks for were present.
+                        # TitleFormat): none of the other properties Get-ObjectTypeTitle
+                        # looks for is present, and the title would read "...: Unknown".
                         $finding = [PSCustomObject]@{
                             Name       = $MemberName
                             MemberName = $MemberName
                             MemberSID  = $MemberSID
                         }
 
-                        # One of two statements, each on an attribute of its own. The
-                        # object used to carry Severity = 'Critical' or 'High', which are
-                        # not adPEAS severity classes: META_SEVERITY_PASSTHROUGH matches
-                        # only Finding, Hint, Note and Secure, so the row stayed colourless
-                        # and named no finding card for one of the classic legacy findings
-                        # there is.
-                        # Three cases, because three different things are true. The
-                        # value is the member name: the sentence these attributes used to
-                        # carry is the card's Description word for word, so the console
-                        # was repeating the tooltip in 160 characters.
+                        # Three cases, each on an attribute of its own that names its card.
+                        # No Severity property: 'Critical' or 'High' are no adPEAS classes,
+                        # and META_SEVERITY_PASSTHROUGH matches only Finding, Hint, Note and
+                        # Secure. The value is the member name - what it means is the
+                        # card's Description.
                         $memberClass = 'Finding'
                         if ($MemberSID -eq 'S-1-5-7') {
                             # No credentials at all - the strongest of the three.
@@ -1682,10 +1612,8 @@ function Get-PrivilegedGroupMembers {
                         $PreWin2000Rows += [PSCustomObject]@{ Finding = $finding; Class = $memberClass }
                     }
 
-                    # One line for the group, then its members. Each member used to get a
-                    # line of its own - "<name> is a member" - directly above an object
-                    # whose only row named the same member again. The object carries the
-                    # member and its class; the line says how many there are.
+                    # One line for the group, then its members: the object carries the
+                    # member and its class, the line says how many there are.
                     if (@($PreWin2000Rows).Count -gt 0) {
                         $headerClass = 'Hint'
                         if (@($PreWin2000Rows | Where-Object { $_.Class -eq 'Finding' }).Count -gt 0) { $headerClass = 'Finding' }
@@ -1697,8 +1625,7 @@ function Get-PrivilegedGroupMembers {
                 }
 
                 if (-not $preWin2000Read) {
-                    # A failed read used to fall through to the Secure message below, so a
-                    # blind check looked exactly like a clean one.
+                    # Not the Secure message below: a blind check must not look like a clean one.
                     Show-Line "Pre-Windows 2000 Compatible Access group could not be read - its membership was not assessed" -Class Finding
                 }
                 elseif (@($PreWin2000Findings).Count -eq 0 -and @($PreWin2000Unresolved).Count -eq 0) {
@@ -1737,7 +1664,7 @@ function Get-PrivilegedGroupMembers {
 
     The attribute is read here rather than handed over, so the check keeps working on its
     own. A read that fails is logged and returns nothing excluded: step 5b then measures by
-    adminCount alone, as it did before it knew of the setting.
+    adminCount alone.
 
 .PARAMETER ConnectionParams
     Domain/Server/Credential hashtable, passed through unchanged.
@@ -1776,15 +1703,14 @@ function Get-AdminSDHolderExcludedGroup {
     What taking over a privileged group is worth: Finding or Hint.
 
 .DESCRIPTION
-    Step 5b reported every principal that may change an unprotected privileged group as a
-    finding, and the groups it reads are not equally privileged. A Tier-0 group - one
-    Test-IsPrivileged files as Privileged - is the domain: Finding. Everything else it is
-    asked about is a foothold short of it: the operator groups (Group Policy Creator Owners
-    creates policies and links none, Cert Publishers writes certificates, an operator group
-    dsHeuristics excludes), Remote Management Users (WinRM on the domain controllers) and
-    Hyper-V Administrators (Hyper-V on the domain controllers): Hint. DnsAdmins, ESX Admins
-    and the Exchange groups are given Finding by their callers - Test-IsPrivileged does not
-    know them by SID.
+    The groups step 5b reads are not equally privileged, so a principal that may change one
+    is not a finding for each of them alike. A Tier-0 group - one Test-IsPrivileged files
+    as Privileged - is the domain: Finding. Everything else it is asked about is a foothold
+    short of it: the operator groups (Group Policy Creator Owners creates policies and links
+    none, Cert Publishers writes certificates, an operator group dsHeuristics excludes),
+    Remote Management Users (WinRM on the domain controllers) and Hyper-V Administrators
+    (Hyper-V on the domain controllers): Hint. DnsAdmins, ESX Admins and the Exchange groups
+    are given Finding by their callers - Test-IsPrivileged does not know them by SID.
 
 .PARAMETER GroupSID
     The SID of the privileged group a group was reached from. Without one: Finding, the
@@ -1812,7 +1738,7 @@ function Get-GroupTakeoverWeight {
     Reports who may change a privileged group that AdminSDHolder does not protect.
 
 .DESCRIPTION
-    Step 5b of Get-PrivilegedGroupMembers (review accounts 22, user decision 2026-10-16).
+    Step 5b of Get-PrivilegedGroupMembers.
     AdminSDHolder protects a fixed set of groups - Microsoft lists Account Operators,
     Administrators, Backup Operators, Domain Admins, Domain Controllers, Enterprise Admins,
     Enterprise Key Admins, Key Admins, Print Operators, Read-only Domain Controllers,
@@ -1850,11 +1776,11 @@ function Get-GroupTakeoverWeight {
     ESX Admins, the Exchange groups, a Tier-0 group - and a hint where all of them are
     operator-level, such as Group Policy Creator Owners or Cert Publishers: the weight each
     group carries from the privileged group it was reached from (Get-GroupTakeoverWeight).
-    Every one of them was a finding, which put a group that creates policies beside one
-    that runs code on the domain controllers.
+    A group that creates policies does not weigh as much as one that runs code on the
+    domain controllers.
 
     What was read goes out as one UnprotectedPrivilegedGroups object, not as lines of group
-    names that ran past the width of the console.
+    names that would run past the width of the console.
 
 .PARAMETER Groups
     The groups to read: DistinguishedName, Name and Source ("privileged group", "nested in
@@ -2040,7 +1966,7 @@ function Show-UnprotectedGroupACL {
                 if ($entry.Rights -notcontains $right) { $entry.Rights += $right }
             }
             # Whether the ACE is inherited is not said here: the card says where an
-            # inherited one has to be removed, and the suffix pushed the row past the line.
+            # inherited one has to be removed, and the suffix would push the row past the line.
             $entry.Groups += "$($group.Name) ($($group.Source))"
             # The heaviest group decides; one without a weight counts as Finding.
             $groupWeight = 'Finding'
@@ -2049,8 +1975,8 @@ function Show-UnprotectedGroupACL {
         }
     }
 
-    # What was read, as an object rather than as lines of group names, which ran past the
-    # width of the console. Group names only where the group was found as itself, with
+    # What was read, as an object rather than as lines of group names, which would run past
+    # the width of the console. Group names only where the group was found as itself, with
     # where it came from for a nested or an Exchange group.
     if ($examinedGroups.Count -gt 0 -or $unreadGroups.Count -gt 0) {
         $scope = [PSCustomObject]@{ groupsRead = @($examinedGroups) }
@@ -2244,12 +2170,12 @@ function Get-AccountTakeoverRight {
     Reports who may take over a privileged account through the account's own DACL.
 
 .DESCRIPTION
-    Step 5c of Get-PrivilegedGroupMembers (coverage gap A1, 2026-10-17). Step 5 reads the
-    AdminSDHolder template and step 5b the DACL of the privileged groups it does not
-    protect; the DACL of the privileged accounts themselves was read by nobody. A password
-    reset right put on a DnsAdmins member, a key credential write on the group managed
-    service account in Domain Admins, an OU delegation that reaches an administrator whose
-    account still inherits - each takes the account, and with it the group, over.
+    Step 5c of Get-PrivilegedGroupMembers. Step 5 reads the AdminSDHolder template and
+    step 5b the DACL of the privileged groups it does not protect; this step reads the
+    DACL of the privileged accounts themselves. A password reset right put on a DnsAdmins
+    member, a key credential write on the group managed service account in Domain Admins,
+    an OU delegation that reaches an administrator whose account still inherits - each
+    takes the account, and with it the group, over.
 
     Read are the privileged users and managed service accounts of this domain the steps
     above found. Computers are not: Get-NonDefaultComputerOwners reports the explicit
@@ -2257,8 +2183,8 @@ function Get-AccountTakeoverRight {
     connection. Explicit and inherited ACEs alike - both apply to the account - but not an
     inherit-only one, and not an Allow that an explicit Deny for the same trustee cancels
     completely. Whether an ACE is inherited is not said on the row: the card says that an
-    inherited one has to be removed at the container it comes from, and the suffix pushed
-    the row past the width of the console.
+    inherited one has to be removed at the container it comes from, and the suffix would
+    push the row past the width of the console.
 
     A holder is a Finding where one account it can take over is in a group worth the
     domain, and a Hint, under a yellow line of its own, where every one is in operator-level
@@ -2464,8 +2390,8 @@ function Show-PrivilegedAccountACL {
         }
     }
 
-    # What was read, as an object rather than as a line of counts that ran past the width of
-    # the console. That the template's grants on a protected account are reported with
+    # What was read, as an object rather than as a line of counts that would run past the
+    # width of the console. That the template's grants on a protected account are reported with
     # AdminSDHolder is the card's.
     if ($examinedAccounts -gt 0 -or $unreadAccounts.Count -gt 0) {
         $scope = [PSCustomObject]@{ accountsRead = $examinedAccounts }

@@ -124,13 +124,8 @@ $Script:LDAPErrorCodes = @{
     # Category 'LDAPNotFound', not 'LDAP': this is the same LDAP_NO_SUCH_OBJECT the
     # HResult table's 0x80072030 entry already carries as 'LDAPNotFound' (IsError=$false,
     # IsNotFound=$true) - a plain-integer lookup of the identical error must classify it
-    # the same way. Nothing currently reaches this table entry with code 32 in a way that
-    # depended on the old, inconsistent classification (Test-LDAPErrorNotFound decides
-    # the search-empty-result case independently via a direct HResult check, and
-    # Connect-LDAP.ps1's category switch maps both 'LDAP' and the 'default' case to the
-    # same "GenericError" outcome either way) - fixed for a caller that relies on
-    # ConvertFrom-LDAPError/Get-ExceptionErrorInfo's IsNotFound in the future, since nothing
-    # about "not found" changes depending on which of the two tables answered the lookup.
+    # the same way. A caller that relies on ConvertFrom-LDAPError/Get-ExceptionErrorInfo's
+    # IsNotFound gets the same answer whichever of the two tables answered the lookup.
     32  = @{ Name = 'LDAP_NO_SUCH_OBJECT';                Message = 'Object not found';               Category = 'LDAPNotFound' }
     49  = @{ Name = 'LDAP_INVALID_CREDENTIALS';           Message = 'Invalid credentials';            Category = 'AccessDenied' }
     50  = @{ Name = 'LDAP_INSUFFICIENT_RIGHTS';           Message = 'Insufficient access rights';     Category = 'AccessDenied' }
@@ -483,11 +478,6 @@ function Get-ExceptionErrorInfo {
 
         [Parameter(Mandatory=$false)]
         [string]$Context = "Operation"
-
-        # -IncludeOriginalMessage is gone. It gated whether the fallback branch carried the
-        # exception's own message, which is now unconditional - the branch is reached precisely
-        # because nothing was recognised, so that message is the only information there is. No
-        # caller ever passed the switch, which is why the HRESULT-only output went unnoticed.
     )
 
     $result = [PSCustomObject]@{
@@ -607,14 +597,13 @@ function Get-ExceptionErrorInfo {
 
     # Fallback: nothing above recognised this exception.
     #
-    # Which is exactly why the exception's own message has to be carried out. Without
-    # -IncludeOriginalMessage this branch used to print the HRESULT alone, and a reader got
-    # "SSL handshake error (0x80131501)" - 0x80131501 is COR_E_SYSTEM, the HRESULT of a plain
-    # System.SystemException, so it carries no diagnosis at all while looking like a protocol
-    # error code. Meanwhile the line that says WHY - "The remote certificate is invalid
+    # Which is exactly why the exception's own message has to be carried out. The HRESULT
+    # alone reads "SSL handshake error (0x80131501)" - 0x80131501 is COR_E_SYSTEM, the HRESULT
+    # of a plain System.SystemException, so it carries no diagnosis at all while looking like a
+    # protocol error code. The line that says WHY - "The remote certificate is invalid
     # according to the validation procedure", "the remote party has closed the transport
-    # stream", "they do not possess a common algorithm" - sat in $Exception.Message and was
-    # dropped. That is the difference between "try without LDAPS" and "the certificate expired".
+    # stream", "they do not possess a common algorithm" - sits in $Exception.Message. That is
+    # the difference between "try without LDAPS" and "the certificate expired".
     #
     # The code is kept after the message rather than instead of it: an unrecognised HRESULT is
     # still worth something to somebody searching for it, just not worth the diagnosis.
@@ -760,8 +749,9 @@ function Test-LDAPErrorNotFound {
     # SendRequest is a .NET method, so PowerShell wraps what it throws in a
     # MethodInvocationException, and inside is a DirectoryOperationException whose Response
     # carries the LDAP result code. Neither HResult is the one above - measured against a
-    # domain controller: 0x80131501 outside, 0x80131500 inside - so a search base that does
-    # not exist was rethrown as a real error, in every language. An LdapException carries the
+    # domain controller: 0x80131501 outside, 0x80131500 inside - so without this method a
+    # search base that does not exist is rethrown as a real error, in every language. An
+    # LdapException carries the
     # code in ErrorCode instead (32 is LDAP_NO_SUCH_OBJECT). Type names rather than type
     # literals: a literal needs the assembly loaded before this line can even run.
     $current = $Exception

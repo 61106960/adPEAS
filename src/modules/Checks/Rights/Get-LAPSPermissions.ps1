@@ -53,13 +53,12 @@ function Get-LAPSPermissions {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged which is not a connection parameter)
+            # Not $PSBoundParameters: IncludePrivileged is no connection parameter
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -86,26 +85,18 @@ function Get-LAPSPermissions {
             }
 
             # Every enabled computer, and the activity measured per OU rather than used
-            # to build the scope. The scope used to be the output of
-            # Test-AccountActivity -IsActive, which drops a machine that has not logged
-            # on within $Script:DefaultInactiveDays and drops one that never logged on
-            # outright - so an OU whose machines are all dormant or pre-staged was never
-            # analysed at all.
+            # to build the scope. Test-AccountActivity -IsActive drops a machine that has
+            # not logged on within $Script:DefaultInactiveDays and one that never logged
+            # on, and for LAPS those are the interesting ones: the password rotates when
+            # the machine checks in, so a dormant machine is precisely the one whose
+            # stored password is still the current local administrator password, and a
+            # staging or imaging OU of pre-staged machines is the most convenient route
+            # to a golden image.
             #
-            # That is the wrong way round for LAPS specifically. The password rotates
-            # when the machine checks in, so a dormant machine is precisely the one
-            # whose stored password is still the current local administrator password. A
-            # staging or imaging OU, where machines are created in advance and have
-            # never logged on, is the most convenient route to a golden image, and it
-            # was invisible.
-            #
-            # The reason this filter was added - a decommissioned computer would invent
-            # an OU nobody has to clean up any more - is already served by -Enabled,
-            # which filters server-side: a decommissioned machine is a disabled one. On
-            # top of -Enabled, the activity test removes exactly the enabled-but-quiet
-            # machines, which are the interesting ones here. Activity now shapes the
-            # text instead of the scope, so a reader can still tell a live OU from a
-            # graveyard.
+            # A decommissioned computer, which would invent an OU nobody has to clean up
+            # any more, is a disabled one, and -Enabled filters it server-side. Activity
+            # shapes the text instead of the scope, so a reader can still tell a live OU
+            # from a graveyard.
             $allComputers = @(Get-DomainComputer -Enabled -Properties "distinguishedName","lastLogonTimestamp" @connectionParams)
             $activeDNs = @{}
             foreach ($active in @($allComputers | Test-AccountActivity -IsActive)) {
@@ -149,7 +140,7 @@ function Get-LAPSPermissions {
                     $ouPerms = Get-OUPermissions -DistinguishedName $ouDN -CheckType 'LAPS'
 
                     # An OU whose descriptor could not be read has no findings either, and
-                    # the conclusion below used to count it as analyzed. Only an explicit
+                    # must not count as analyzed in the conclusion below. Only an explicit
                     # $false counts as unread - see Get-DangerousOUPermissions.
                     if (-not $ouPerms -or $ouPerms.Read -eq $false) {
                         $unreadOUs += $ouDN
@@ -166,9 +157,9 @@ function Get-LAPSPermissions {
                         # two findings for the same principal, only the second of which has
                         # GrantsControlAccess. They are also sorted into different lists, and
                         # the legacy list keeps the first entry per SID, so the attribute
-                        # finding would never have seen the other one. Judging it alone
-                        # downgrades the standard LAPS delegation - the common case, and a
-                        # real finding - to a hint.
+                        # finding never sees the other one. Judging it alone downgrades the
+                        # standard LAPS delegation - the common case, and a real finding -
+                        # to a hint.
                         $controlAccessBySID = @{}
                         foreach ($caFinding in $ouPerms.Findings) {
                             if ($caFinding.GrantsControlAccess -ne $true) { continue }
@@ -181,16 +172,16 @@ function Get-LAPSPermissions {
                             $sid = $finding.SID
                             $severity = $finding.Severity
 
-                            # A blanket "read all properties" ACE does not reach a LAPS
-                            # password while the attribute is confidential in the schema:
-                            # MS-ADTS requires READ_PROPERTY *and* CONTROL_ACCESS for such
-                            # an attribute, which is why Set-AdmPwdReadPasswordPermission
-                            # writes two ACEs. Every one of those delegations used to be
-                            # reported as "LAPS Password Read" at finding severity, so a
-                            # helpdesk or monitoring read on a computer OU came out as
-                            # "can read every local administrator password here" - and the
-                            # customer removed a permission that grants nothing while
-                            # believing LAPS was compromised.
+                            # A read short of CONTROL_ACCESS does not reach a LAPS password
+                            # while the attribute is confidential in the schema: MS-ADTS
+                            # requires READ_PROPERTY *and* CONTROL_ACCESS for such an
+                            # attribute, which is why Set-AdmPwdReadPasswordPermission writes
+                            # two ACEs. That holds for a blanket "read all properties" ACE and
+                            # for a ReadProperty ACE on the attribute itself, which the ADUC
+                            # checkbox "Read ms-Mcs-AdmPwd" without "All extended rights"
+                            # produces. Reported as a password read, a helpdesk or monitoring
+                            # read on a computer OU would have the customer remove a
+                            # permission that grants nothing, believing LAPS compromised.
                             #
                             # Three states, not two. The right is live when the ACE carries
                             # CONTROL_ACCESS, live as well when the attribute is NOT
@@ -203,19 +194,13 @@ function Get-LAPSPermissions {
                             # change. Dropping the severity instead would take the row out
                             # of the output altogether, which is the other way to be wrong
                             # about it.
-                            # Any read short of CONTROL_ACCESS, not just an all-properties
-                            # one. A ReadProperty ACE on the confidential attribute itself is
-                            # equally short of what MS-ADTS requires, and the ADUC checkbox
-                            # "Read ms-Mcs-AdmPwd" without "All extended rights" produces
-                            # exactly that - it was reported as a live password read.
                             $holdsControlAccess = ($finding.GrantsControlAccess -eq $true) -or
                                                   ($controlAccessBySID.ContainsKey([string]$finding.SID))
                             $blockedByConfidentialFlag = ((-not $holdsControlAccess) -and
                                                           ($Script:LAPSSchemaInfo.PasswordConfidential -eq $true))
 
                             # Which generation this right reads is decided here, where the
-                            # Right string is still at hand, and carried on the reader. The
-                            # output used to say "LAPS Password Read" for either, and in a
+                            # Right string is still at hand, and carried on the reader: in a
                             # domain part way through the migration that is the difference
                             # between reading the password of the machines already moved
                             # and of the ones still on the legacy attribute.
@@ -325,20 +310,17 @@ function Get-LAPSPermissions {
             }
             if ($totalOUs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking LAPS permissions" -Completed }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # not Secure where an OU or the LAPS attribute GUIDs could not be read.
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($computersByOU.Keys) | Where-Object { $unreadOUs -notcontains $_ })
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
             if ($coverageIncomplete -or $lapsGUIDsMissing) { $conclusionClass = 'Note' }
 
-            # Names the right and which LAPS generation it reads. Without the suffix a
-            # delegation on the legacy attribute and one on the Windows LAPS attribute
-            # printed identically, and the reader had no way to tell whether the principal
-            # can read the password of the machines already migrated, of the ones still on
-            # the old attribute, or of both.
+            # Names the right and which LAPS generation it reads, so the reader can tell
+            # whether the principal can read the password of the machines already migrated,
+            # of the ones still on the old attribute, or of both.
             function Get-LAPSRightLabel {
                 param($ReaderInfo)
 

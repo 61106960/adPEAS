@@ -12,12 +12,12 @@ function Get-GPORegistrySettings {
       - Group Policy Preferences -> Registry.xml  (XML format)
       - Security Options         -> GptTmpl.inf   ([Registry Values] section)
 
-    The third one used to be missing, and for a number of entries in the table it is the
-    normal path rather than an alternative: the LAN Manager authentication level, the two
-    anonymous-enumeration restrictions, the Everyone-includes-anonymous switch, both UAC
-    switches and the two machine-password settings all have a Security Option in the GPMC,
-    and that is where an administrator sets them. A domain with "Send LM & NTLM responses"
-    configured that way produced no finding at all, under a line saying no vulnerable
+    For a number of entries in the table the third one is the normal path rather than an
+    alternative: the LAN Manager authentication level, the two anonymous-enumeration
+    restrictions, the Everyone-includes-anonymous switch, both UAC switches and the two
+    machine-password settings all have a Security Option in the GPMC, and that is where an
+    administrator sets them. Without GptTmpl.inf, a domain with "Send LM & NTLM responses"
+    configured that way would produce no finding at all, under a line saying no vulnerable
     registry settings were deployed via GPO.
 
     Matched values are defined centrally in adPEAS-RegistryKeys.ps1
@@ -98,18 +98,13 @@ function Get-GPORegistrySettings {
 
     process {
         try {
-            # Connection parameters only, built by hand rather than splatting
-            # $PSBoundParameters. -IncludeInactive belongs to this check and neither
-            # Ensure-LDAPConnection nor Get-DomainGPO has a parameter by that name, so
-            # splatting the lot made the call fail to bind - and the failure is a
-            # terminating error before the first line of output, so the check produced
-            # nothing at all rather than an error anybody could read.
+            # Not $PSBoundParameters: -IncludeInactive and -IncludeUnknown are no connection
+            # parameters and do not bind on Ensure-LDAPConnection or Get-DomainGPO.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -128,11 +123,10 @@ function Get-GPORegistrySettings {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Build GPO GUID to name mapping
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
@@ -192,9 +186,9 @@ function Get-GPORegistrySettings {
                             $records = @(Parse-RegistryXml -XmlFilePath $file.FullName)
                         }
                         # The path inside the GPO folder, not the bare file name. Both
-                        # halves of a policy carry a file called Registry.pol, so a bare
-                        # name left the reader unable to tell Machine\ from User\ - and
-                        # those reach different targets.
+                        # halves of a policy carry a file called Registry.pol, and a bare
+                        # name does not tell Machine\ from User\ - which reach different
+                        # targets.
                         $source = Get-GPORelativePath -Path $file.FullName
                         if ($records.Count -gt 0) {
                             Write-Log "[Get-GPORegistrySettings] Analyzing GPO '$gpoName' - $source ($hive): $($records.Count) registry value(s)"
@@ -254,7 +248,7 @@ function Get-GPORegistrySettings {
             # What the table does not cover, counted over the policies that apply - see
             # Test-RegistryRecordUnjudged. First, like what the other GPO checks hold back:
             # it is a statement about what was left out, and the "Found ..." headline below
-            # heads the settings that are reported. It came last, under the last finding.
+            # heads the settings that are reported.
             $unjudgedSplit = Split-GPOFindingByReach -Finding $unjudged -GPOStatusMap $gpoStatusMap `
                 -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
             # Wrapped as a whole: an if-expression unrolls a one-element array, and .Count of
@@ -276,7 +270,7 @@ function Get-GPORegistrySettings {
             if ($findings.Count -gt 0) {
                 # Most severe first. Resolve-RegistryFindings appends the correlated
                 # AlwaysInstallElevated findings after the loop, so without sorting a
-                # Critical one landed behind the Medium ones in the console.
+                # Critical one would land behind the Medium ones.
                 $severityRank = @{ 'Critical' = 0; 'High' = 1; 'Medium' = 2; 'Low' = 3; 'Info' = 4 }
                 $findings = @($findings | Sort-Object -Property `
                     @{ Expression = { if ($severityRank.ContainsKey($_.Severity)) { $severityRank[$_.Severity] } else { 9 } } }, `
@@ -284,15 +278,11 @@ function Get-GPORegistrySettings {
 
                 # Which half of the policy each value depends on. Read from the folder the
                 # file came out of, not from the hive it writes.
-                #
                 # For Registry.pol the two agree, because the hive is derived from the folder
                 # in the first place. For a Group Policy Preference item they do not: GPP
                 # carries the hive per item in the XML, and an item under
-                # User\Preferences\Registry can write HKEY_LOCAL_MACHINE - that is a choice
-                # in the GPP editor. Such a value was tested against the computer half of the
-                # GPO: with the user half switched off it was reported at full severity
-                # although it reaches nothing, and with the computer half switched off it was
-                # held back as dormant although it is live - the worse of the two directions.
+                # User\Preferences\Registry can write HKEY_LOCAL_MACHINE - a choice in the
+                # GPP editor - while it is applied during user policy processing.
                 foreach ($finding in $findings) {
                     $finding | Add-Member -NotePropertyName '_ReachScope' `
                         -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $finding.SourceFile -RegistryKey $finding.RegistryKey) -Force
@@ -325,11 +315,10 @@ function Get-GPORegistrySettings {
                 }
 
                 foreach ($finding in $shown) {
-                    # $null-guarded, and three-valued. Get-GPOLinkage returns $null when the
-                    # linkage could not be resolved, and .ContainsKey on that throws. This
-                    # loop is the display loop, so the throw was caught check-wide: the
-                    # "Found N vulnerable registry setting(s)" header printed and then not a
-                    # single row followed it.
+                    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
+                    # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
+                    # throws, and in this display loop the check-wide catch would leave the
+                    # "Found ..." header without a single row.
                     $linkedOUs = $null
                     if ($null -ne $gpoLinkage) {
                         $linkedOUs = @()
@@ -369,10 +358,7 @@ function Get-GPORegistrySettings {
                         $finding | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
                     }
 
-                    # ConsoleClass is what the central table documents per entry. It was
-                    # carried all the way here and then never used, so the Finding/Hint
-                    # distinction the table defines had no effect on the output.
-                    #
+                    # ConsoleClass is the class the central table defines per entry.
                     # A dormant one is printed as a note whatever the table says: the class
                     # describes the setting, the colour has to describe today's risk, and
                     # LinkedOUs and GPOStatus on the row say why it is grey.
@@ -390,15 +376,14 @@ function Get-GPORegistrySettings {
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken
                 # for "all settings were examined".
                 $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf')
-                # "Known": the table is a list, not the registry. It read "No vulnerable
-                # registry settings deployed via GPO" over every value it has no rule for.
+                # "Known": the table is a list, not the registry.
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
             }
 
             # The values the count at the top stands for, with -IncludeUnknown: after the
             # findings, which are what the check reports. One object per policy file, its
             # values a row each - a domain's Administrative Templates run to hundreds of
-            # values, and an object per value buried the few that matter. No colour -
+            # values, and an object per value would bury the few that matter. No colour -
             # nothing here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
@@ -549,17 +534,14 @@ function Test-RegistryRecordApplies {
 
     # The GPP semantics, which this check's own design principle requires: "only
     # POSITIVELY SET values are flagged". action="D" deletes the value and disabled="1"
-    # means Group Policy never applies the item, and both used to arrive here as ordinary
-    # configured values - so a GPO that REMOVES EnableLUA, the cleanup an administrator
-    # performs after an audit, was reported as "User Account Control disabled" with
-    # severity High, and a preference item switched off in the editor read as an active
-    # misconfiguration.
+    # means Group Policy never applies the item. A GPO that REMOVES EnableLUA is the cleanup
+    # an administrator performs after an audit, not "User Account Control disabled".
     if ($Record.PSObject.Properties['Action'] -and [string]$Record.Action -eq 'D') { return $false }
     if ($Record.PSObject.Properties['Disabled'] -and $Record.Disabled) { return $false }
 
     # Registry.pol says the same with pseudo-values - "**del.<name>", "**delvals.",
-    # "**DeleteValues" and the like. Parse-PRegRecords hands them on; a rule never matched
-    # one only because no rule names a value starting with "**".
+    # "**DeleteValues" and the like. Parse-PRegRecords hands them on; without this test a
+    # rule would miss one only because no rule names a value starting with "**".
     if (([string]$Record.ValueName).StartsWith('**')) { return $false }
 
     # A key without a value name and without data creates the key and sets nothing.
@@ -733,7 +715,7 @@ function New-RegistryFinding {
         RiskReason        = $entry.RiskReason
         Severity          = $entry.Severity
         # Carried through so the caller can render the row in the class the central table
-        # defines for it. Without it the field existed only in the table and nowhere else.
+        # defines for it.
         ConsoleClass      = $entry.ConsoleClass
     }
 

@@ -10,8 +10,8 @@ function Get-GPOScheduledTasks {
     Focuses on security-critical configurations:
     - Tasks running as SYSTEM or privileged accounts
     - Tasks that name a UNC path (whoever can write the share controls what runs). Who
-      may write it is not read: that read broke on host names, tickets, wildcards and
-      copy sources in too many places (removed 2026-10-21)
+      may write it is not read: such a read breaks on host names, tickets, wildcards
+      and copy sources in too many places
     - Tasks starting code from a directory in which every user may change or add files
       by Windows default (the permissions on the hosts themselves are not read)
     - Every Exec action of a task, not only the first one
@@ -63,8 +63,8 @@ function Get-GPOScheduledTasks {
         Write-Log "[Get-GPOScheduledTasks] Starting check"
 
         # Directories in which an ordinary user can put a file that a task then runs, as
-        # measured with icacls on a default Windows 11 install (2026-10-16). Two different
-        # rights, and which one it is decides what the attack looks like:
+        # measured with icacls on a default Windows 11 install. Two different rights, and
+        # which one it is decides what the attack looks like:
         #
         #   Change - files there are writable for every user, so the file the task starts
         #            can be replaced
@@ -78,12 +78,11 @@ function Get-GPOScheduledTasks {
         # subfolder that keeps inheriting, so a vendor directory below it is Add - not the
         # harmless case it is often taken for.
         #
-        # Removed, because a default install gives ordinary users read access at most:
+        # Not listed, because a default install gives ordinary users read access at most:
         # C:\Users\Default, C:\Windows\Installer, C:\Windows\System32\LogFiles,
         # C:\Windows\Downloaded Program Files, C:\PerfLogs and C:\inetpub. Of
         # C:\Windows\debug and C:\Windows\System32\spool\drivers only the subfolder named
-        # below is writable. Listing them made a finding out of permissions nobody had
-        # read - and for those directories, wrong ones.
+        # below is writable.
         #
         # The first entry that matches decides the text, so Change comes before Add.
         # PerAccount marks the two variables that resolve into the profile of the account
@@ -111,16 +110,13 @@ function Get-GPOScheduledTasks {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check
-            # and neither of the two callees below has a parameter by those names, so splatting
-            # $PSBoundParameters failed to bind - a terminating error before the first line
-            # of output, which showed up as a check that silently produced nothing.
+            # Not $PSBoundParameters: -IncludeInactive is no connection parameter and does
+            # not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -139,14 +135,12 @@ function Get-GPOScheduledTasks {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Track SYSVOL access status
             $Script:sysvolAccessible = $false
 
-            # Build GPO GUID to name mapping for later lookup
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
@@ -188,12 +182,10 @@ function Get-GPOScheduledTasks {
                             $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
 
                             if ($taskFindings) {
-                                # $null-guarded, and three-valued. Get-GPOLinkage returns $null
-                                # when the linkage could not be resolved, and .ContainsKey on
-                                # that throws - inside a try/catch that logs and moves to the
-                                # next file, so every task was dropped and the check closed
-                                # with "No scheduled tasks distributed via GPO". A transient
-                                # LDAP failure reported the quietest result as the truth.
+                                # Three-valued: Get-GPOLinkage returns $null when the linkage
+                                # could not be resolved, @() is resolved and linked nowhere.
+                                # .ContainsKey on $null throws, and the catch below would drop
+                                # every task of the file.
                                 $linkedOUs = $null
                                 if ($null -ne $gpoLinkage) {
                                     $linkedOUs = @()
@@ -227,9 +219,8 @@ function Get-GPOScheduledTasks {
                                     Add-GPOConditionRow -Object $task -GPOGUID $gpoGUID
 
                                     # A task in a policy whose relevant half is switched off
-                                    # does not run, and it used to read exactly like one that
-                                    # does. The scope comes off the task itself: the file's
-                                    # path decided it during parsing.
+                                    # does not run. The scope comes off the task itself: the
+                                    # file's path decided it during parsing.
                                     $gpoStatus = Get-GPOEffectiveStatus `
                                         -StatusEntry $gpoStatusMap[$gpoGUID] `
                                         -Scope $(if ($task.Context -eq 'Machine') { 'Machine' } else { 'User' }) `
@@ -266,10 +257,7 @@ function Get-GPOScheduledTasks {
             }
 
             if ($scheduledTasks.Count -gt 0) {
-                # Most severe first, and the computed risk actually reaches the reader.
-                # The whole severity analysis used to be discarded right before output:
-                # a SYSTEM task running from a UNC path rendered exactly like a benign one
-                # and the section was always announced in yellow.
+                # Most severe first; the severity also decides the headline and each row.
                 $severityRank = @{ 'Finding' = 0; 'Hint' = 1; 'Note' = 2 }
                 $scheduledTasks = @($scheduledTasks | Sort-Object -Property `
                     @{ Expression = { if ($severityRank.ContainsKey([string]$_._Severity)) { $severityRank[[string]$_._Severity] } else { 9 } } }, `
@@ -278,16 +266,10 @@ function Get-GPOScheduledTasks {
                 # A task defined by a policy that is not linked or not enabled is never
                 # registered on any machine. Held back rather than dropped - see
                 # Show-GPOInactiveSummary.
-                #
                 # Per task, from the half it came out of - the same half the GPOStatus line
-                # above is computed from. "Machine throughout" was the previous reading,
-                # with the argument that a task defined under User\ still runs on the
-                # computer the user logs on to. That is true of where it runs and says
-                # nothing about whether it is created: a Preferences item in the User
-                # configuration is applied during user policy processing, so with the user
-                # half switched off the task never exists. The module therefore said
-                # "User configuration disabled" on the row and counted the finding as
-                # active in the same breath.
+                # above is computed from. A task under User\ runs on the computer the user
+                # logs on to, but it is created during user policy processing: with the
+                # user half switched off it never exists.
                 # Items that delete their task run nothing - see Parse-ScheduledTasksXML. Held
                 # back like a dormant policy, and listed with -IncludeInactive.
                 $deleteTasks = @($scheduledTasks | Where-Object { $_.PSObject.Properties['_DeletesTask'] })
@@ -410,14 +392,14 @@ function Parse-ScheduledTasksXML {
 
         foreach ($taskNode in $taskNodes) {
             # GetAttribute, not property access: $node.name returns the XmlElement's own Name
-            # member ("Properties") when the attribute is absent, so the fallback below was
-            # unreachable and such a task was reported under the name "Properties".
+            # member ("Properties") when the attribute is absent, and the fallback below would
+            # never apply.
             $taskNameAttribute = if ($taskNode.Properties) { [string]$taskNode.Properties.GetAttribute('name') } else { '' }
             $taskName = if (-not [string]::IsNullOrWhiteSpace($taskNameAttribute)) { $taskNameAttribute } else { "Unnamed Task" }
             $runAs = if ($taskNode.Properties.runAs) { $taskNode.Properties.runAs } else { "Unknown" }
             # C, R, U or D - Create, Replace, Update, Delete (MS-GPPREF 2.2.1.18) - and U where
-            # the attribute is missing. The letter was printed as it stood, so "Action: D"
-            # left the reader to work out that the item deletes the task.
+            # the attribute is missing. Spelled out: "Action: D" alone does not say that the
+            # item deletes the task.
             $actionCode = ([string]$taskNode.Properties.action).Trim()
             if (-not $actionCode) { $actionCode = 'U' }
             $action = switch ($actionCode) {
@@ -428,11 +410,10 @@ function Parse-ScheduledTasksXML {
                 default { $actionCode }
             }
 
-            # Every Exec action, not the first one. A task may carry several, and
-            # $taskXml.Actions.Exec then hands over all of them at once: taking .Command off
-            # that collection yields an array, and "$command $arguments" glued the programs
-            # and the argument lines into a single string that reads like one command line -
-            # with the severity decided on the concatenation.
+            # Every Exec action, as a pair each. A task may carry several, and
+            # $taskXml.Actions.Exec then hands over all of them at once: .Command off that
+            # collection is an array, and "$command $arguments" would glue the programs and
+            # the argument lines into a single string that reads like one command line.
             $execPairs = @()
 
             if ($taskNode.Properties.Task) {
@@ -451,10 +432,7 @@ function Parse-ScheduledTasksXML {
                 }
 
                 # The account the inner task names, where the Preferences wrapper says
-                # nothing. A v2 task carries it in Principals/Principal/UserId, and without
-                # this fallback runAs stayed "Unknown": a task running as SYSTEM through its
-                # inner principal was rated neither as SYSTEM nor as privileged, and the row
-                # said the account was unknown while the file names it.
+                # nothing: a v2 task carries it in Principals/Principal/UserId (or GroupId).
                 if (($runAs -eq 'Unknown' -or [string]::IsNullOrWhiteSpace($runAs)) -and $taskXml.Principals) {
                     $innerPrincipal = @($taskXml.Principals.Principal)[0]
                     if ($innerPrincipal) {
@@ -491,9 +469,8 @@ function Parse-ScheduledTasksXML {
 
             # A Delete item removes the task it names from the computers in scope. Nothing
             # runs: the account and the program apply only to Create, Replace and Update
-            # (MS-GPPREF 2.2.1.18). It was rated like a task that runs - "runs as SYSTEM and
-            # uses UNC path", in red - and the share it names was connected to for nothing.
-            # Handed back as a Note, marked, for the caller to hold back.
+            # (MS-GPPREF 2.2.1.18). Handed back as a Note, marked, for the caller to hold
+            # back.
             if ($actionCode -eq 'D') {
                 $tasks += [PSCustomObject][ordered]@{
                     GPOName      = $GPOName
@@ -517,14 +494,11 @@ function Parse-ScheduledTasksXML {
             $risk = ""
 
             # Check for SYSTEM account (well-known SID S-1-5-18 or common string patterns)
-            #
             # The SID tests are the reliable half and come first. The name patterns are the
             # fallback for a Scheduled Tasks XML that carries a name instead, and every one
-            # of them is anchored: 'LocalSystem' unanchored also matched an ordinary account
-            # called svc-LocalSystemBackup, and '\\SYSTEM$' on its own would take any
-            # domain account named SYSTEM for the machine account. Both would have filed a
-            # user task as running with full machine rights.
-            #
+            # of them is anchored: unanchored, 'LocalSystem' would match an ordinary account
+            # called svc-LocalSystemBackup. The domain part of DOMAIN\SYSTEM is any name, for
+            # the localized spellings of NT AUTHORITY.
             # SYSTEM itself is kept apart from the two service accounts for one question
             # only: %TEMP% is C:\Windows\Temp for SYSTEM, and a profile of their own for
             # LOCAL SERVICE and NETWORK SERVICE.
@@ -547,21 +521,14 @@ function Parse-ScheduledTasksXML {
             $runAsCategory = $null
             if (-not $isSystemAccount -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
-                    # Try to resolve account name to SID
                     $accountSID = $null
                     if ($runAs -match '^S-1-') {
-                        # Already a SID
                         $accountSID = $runAs
                     } else {
-                        # Try to resolve name to SID.
-                        # ConvertTo-SID declares -Identity, not -Name. The wrong parameter name
-                        # threw a binding error that the surrounding catch swallowed, so a task
-                        # running as a named privileged account was never rated privileged.
                         $accountSID = ConvertTo-SID -Identity $runAs
                     }
 
                     if ($accountSID) {
-                        # Check if account is in a privileged category
                         $runAsCategory = [string](Test-IsPrivileged -Identity $accountSID).Category
                         $isPrivilegedAccount = $runAsCategory -in @('Privileged', 'Operator')
                     }
@@ -571,17 +538,14 @@ function Parse-ScheduledTasksXML {
             }
 
             # Every UNC path of every action, from the program field and out of the
-            # arguments. The test used to be a pattern on the joined line, which also took
-            # \\?\C:\... and \\.\pipe\... - a local file and a pipe - for a share.
+            # arguments; device paths are no share (Get-TaskUNCPaths).
             $uncPaths = @(Get-TaskUNCPaths -Pairs $execPairs)
             $hasUNCPath = $uncPaths.Count -gt 0
             $riskyPath = $null
 
-            # At a path boundary, not anywhere in the string. Unanchored, "C:\Temp" matched
-            # C:\TempBackup and "C:\Scripts" matched C:\Scriptsammlung - and the severity
-            # that followed claimed a writable directory about a path that is not in the
-            # list at all. The prefix has to end at a separator, and start at a boundary of
-            # its own so that "D:\Data\C:\Temp" is not a hit either.
+            # At a path boundary, not anywhere in the string: unanchored, "C:\Temp" would
+            # match C:\TempBackup. The prefix has to end at a separator, and start at a
+            # boundary of its own so that "D:\Data\C:\Temp" is not a hit either.
             foreach ($candidate in $Script:RiskyPaths) {
                 $escapedRisky = [regex]::Escape([string]$candidate.Path)
                 if ($fullCommand -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
@@ -594,10 +558,9 @@ function Parse-ScheduledTasksXML {
             # for anyone else - which nobody but that account can write.
             $riskyPathApplies = ($null -ne $riskyPath) -and ($isLocalSystem -or -not $riskyPath.PerAccount)
 
-            # Named, and with the right a user really holds there. The old text said
-            # "world-writable location" for every entry: a claim about an ACL nobody had
-            # read, and not even true of C:\Windows\Temp, the most common case - a user may
-            # add files there but not change the ones an administrator put down.
+            # Named, and with the right a user really holds there: "world-writable" is not
+            # even true of C:\Windows\Temp, the most common case - a user may add files there
+            # but not change the ones an administrator put down.
             $riskyPathText = ''
             if ($riskyPathApplies) {
                 if ($riskyPath.Access -eq 'Change') {
@@ -620,7 +583,7 @@ function Parse-ScheduledTasksXML {
             # Who may create the truncated program where cmd.exe looks for it. The root of
             # the system drive is measured: ordinary users may create folders there, not
             # files. A directory of $Script:RiskyPaths carries its own right. Anything else
-            # was not checked and is left $null.
+            # is not checked and is left $null.
             $cmdTruncationAccess = $null
             if ($cmdTruncation) {
                 if ($cmdTruncation.Directory -ieq 'C:\') {
@@ -636,16 +599,14 @@ function Parse-ScheduledTasksXML {
                 }
             }
 
-            # Who may write a share a task starts from is not read. The read - NTFS over SMB,
-            # on the host the path names - broke on host names, tickets, wildcards and copy
-            # sources in too many places to be worth its connections (user decision
-            # 2026-10-21).
-            #
+            # Who may write a share a task starts from is not read: the read - NTFS over SMB,
+            # on the host the path names - breaks on host names, tickets, wildcards and copy
+            # sources in too many places to be worth its connections (user decision).
             # A Tier 0 account is a finding of its own; SYSTEM and the operator accounts make
             # a task a finding only where something every user may write by Windows default
             # decides what runs. Every finding shows a red row - RunAs for the account,
             # Command for the directory - so that the headline is never red over yellow rows
-            # (user decision 2026-10-21).
+            # (user decision).
             $isTier0Account = $runAsCategory -eq 'Privileged'
             $isElevatedAccount = $isSystemAccount -or $isPrivilegedAccount
             $riskyPathFinding = $isElevatedAccount -and $riskyPathApplies
@@ -679,33 +640,31 @@ function Parse-ScheduledTasksXML {
                 $severity = "Finding"
                 $risk = "Task runs as privileged account"
             } elseif ($isElevatedAccount -and $hasUNCPath) {
-                # A hint (user decision 2026-10-21): who may write the share is not read, as
-                # the permissions of a local script below are not.
+                # A hint (user decision): who may write the share is not read, as the
+                # permissions of a local script below are not.
                 $severity = "Hint"
                 $risk = $uncRisk
             } elseif ($isSystemAccount -and $isScript) {
-                # A hint, by user decision 2026-10-16: the risk is real but unread. Who may
-                # change a local script sits in the file system of every computer in scope,
-                # which the directory does not show - and the risky directories this check can
-                # judge are rated above.
+                # A hint (user decision): the risk is real but unread. Who may change a local
+                # script sits in the file system of every computer in scope, which the
+                # directory does not show - and the risky directories this check can judge
+                # are rated above.
                 $severity = "Hint"
                 $risk = "Task runs a script as SYSTEM - whoever can change the script controls what runs as SYSTEM on every computer in scope. Its permissions on those computers were not checked"
             } elseif ($isSystemAccount -and $isPowerShell) {
                 # The command line itself sits in the policy and is protected by its
-                # permissions; what can change is a script it loads. "Check command for
-                # injection vulnerabilities" claimed a surface a static line does not have.
+                # permissions; what can change is a script it loads. A static line has no
+                # injection surface.
                 $severity = "Hint"
                 $risk = "Task runs PowerShell as SYSTEM - whoever can change a script it loads controls what runs as SYSTEM on every computer in scope. That was not checked"
             } elseif ($isPrivilegedAccount) {
-                # An operator account: a hint, as an operator is elsewhere (user decision
-                # 2026-10-21).
+                # An operator account: a hint, as an operator is elsewhere (user decision).
                 $severity = "Hint"
                 $risk = "Task runs as $accountSubject"
             } elseif ($riskyPathApplies) {
-                # Any other account. A task running as a named account out of C:\Temp fell
-                # through every branch to a Note with an empty reason, although whoever puts
-                # a file there runs code as that account on every computer in scope - and as
-                # whoever logs on, for a task that runs as the user.
+                # Any other account: whoever puts a file there runs code as that account on
+                # every computer in scope - and as whoever logs on, for a task that runs as
+                # the user.
                 $severity = "Hint"
                 $risk = "Task runs as $runAsLabel $riskyPathText as that account"
             } elseif ($hasUNCPath) {
@@ -722,9 +681,7 @@ function Parse-ScheduledTasksXML {
             }
 
             # When the task runs, one line per trigger: time, interval, days, repetition and
-            # end - see ConvertTo-GPOTaskTriggerText. It used to say only which kind the first
-            # trigger was ("Scheduled (Calendar)"), and Unknown for a v1 task, an immediate
-            # task and a task without triggers alike.
+            # end - see ConvertTo-GPOTaskTriggerText.
             $trigger = @(ConvertTo-GPOTaskTriggerText -TaskNode $taskNode)
 
             # Build display object with only user-relevant properties
@@ -732,9 +689,7 @@ function Parse-ScheduledTasksXML {
             # _Severity and _Risk are internal transport properties (removed before Show-Object)
             $taskProps = [ordered]@{
                 GPOName    = $GPOName
-                # The GUID arrived as a parameter from the start but was never written onto
-                # the object, so a reader had the policy's display name and no way to find
-                # the folder it lives in.
+                # The display name alone does not find the policy's folder.
                 GPOGUID    = $GPOGUID
                 GPOPath    = $GPOPath
                 SourceFile = Get-GPORelativePath -Path $FilePath
@@ -780,18 +735,14 @@ function Parse-ScheduledTasksXML {
                 $taskProps['_RunAsSeverity'] = 'Hint'
             }
 
-            # A fact about the program path, and no longer a severity. Measured on Windows 11
-            # (2026-10-16): the Task Scheduler service quotes the program path itself when it
-            # builds the command line. A task whose Exec action named "...\a b\real.exe"
-            # without quotes started real.exe with the command line "...\a b\real.exe", with
-            # and without arguments, and an a.exe planted at the truncated path never ran. The
-            # truncation hijack of an unquoted service ImagePath does not happen here, so this
-            # used to colour practically every vendor task under C:\Program Files yellow with
-            # "potential command injection".
-            #
+            # A fact about the program path, not a severity. Measured on Windows 11: the Task
+            # Scheduler service quotes the program path itself when it builds the command
+            # line. A task whose Exec action named "...\a b\real.exe" without quotes started
+            # real.exe with the command line "...\a b\real.exe", with and without arguments,
+            # and an a.exe planted at the truncated path never ran - the truncation hijack of
+            # an unquoted service ImagePath does not happen here.
             # The statement is written only when it holds, so the attribute is absent on every
-            # other task and the card cannot attach itself to one. Every action is asked, not
-            # the first one.
+            # other task and the card cannot attach itself to one. Every action is asked.
             $unquotedPrograms = @($allCommands | Where-Object { $_ -match '\s' -and $_ -notmatch '^".*"$' })
             if ($unquotedPrograms.Count -gt 0) {
                 $taskProps['gpoTaskUnquotedPath'] = 'The program path contains a space and is not quoted. The Task Scheduler quotes the program path itself when it starts the task, so this is not the truncation hijack of an unquoted service ImagePath - it only matters where the same string is handed to a shell, for example copied into a cmd.exe command line or a service definition'
@@ -801,10 +752,8 @@ function Parse-ScheduledTasksXML {
             # whatever the severity ladder chose as the headline, like the statement above,
             # and with the right a user holds where the truncated program would have to go -
             # GPO_TASK_CMD_UNQUOTED_PATH reads the colour off that wording.
-            #
             # Short, as a row on the console: the program is on the Command row above, and the
-            # right is the Windows default of the directory - the card says so. It was a
-            # sentence of two lines that repeated the program path.
+            # right is the Windows default of the directory - the card says so.
             if ($cmdTruncation) {
                 $cmdWhere = 'who may create it was not checked'
                 if ($cmdTruncationAccess -eq 'None') {
@@ -897,7 +846,7 @@ function Get-CmdUnquotedTruncation {
     -File:\\fs01\x.ps1 or /config=\\fs01\x.xml is cut out of it.
 
     Device paths are not network paths. \\?\C:\... names a local file and \\.\pipe\... a
-    pipe; both used to count as a UNC path, which put a SYSTEM task with a long local path
+    pipe; neither counts as a UNC path, or a SYSTEM task with a long local path would fall
     under the share-write finding. \\?\UNC\server\share\... is the long form of
     \\server\share\... and comes back in the short one.
 

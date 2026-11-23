@@ -72749,7 +72749,7 @@ function Get-DomainPasswordPolicy {
 	                        $complexityEnabled    = Read-PSOSetting $pso.'msDS-PasswordComplexityEnabled' -Boolean
 	                        $reversibleEncryption = Read-PSOSetting $pso.'msDS-PasswordReversibleEncryptionEnabled' -Boolean
 	                        $lockoutThresholdPSO  = Read-PSOSetting $pso.'msDS-LockoutThreshold'
-	                        $historyPSO           = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
+	                        $historyPSO          = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
 	                        $maxAgePSO            = Read-PSOInterval $pso.'msDS-MaximumPasswordAge'
 	                        $minAgePSO            = Read-PSOInterval $pso.'msDS-MinimumPasswordAge'
 	                        $lockoutDurationPSO   = Read-PSOInterval $pso.'msDS-LockoutDuration'
@@ -72786,7 +72786,7 @@ function Get-DomainPasswordPolicy {
 	                            $psoTargetPriv = Test-IsPrivileged -Identity "$targetDN" -IncludeOperators
 	                            if ($psoTargetPriv.IsPrivileged) { $appliesToPrivileged += $targetName }
 	                        }
-	                        $psoObj = [PSCustomObject]@{
+	                        $psoObj =[PSCustomObject]@{
 	                            psoName = $psoName
 	                            precedence = if ($null -eq $precedence) { $unknownValue } else { $precedence }
 	                            minPwdLength = if ($null -eq $minLength) { $unknownValue }
@@ -97817,17 +97817,16 @@ function Get-HTMLTemplate {
             // DELEGATION FLAGS (affect delegation attacks)
             // ========================================
             //
-            // Removed, not repaired. The flags here belong to the account the card is
-            // about - the host that PERFORMS the delegation - and NOT_DELEGATED
-            // ("Account is sensitive and cannot be delegated") protects the identity of
-            // THAT account against being delegated by someone else. It has no effect on
-            // the delegation this account carries out.
+            // No modifier here. The flags belong to the account the card is about - the
+            // host that PERFORMS the delegation - and NOT_DELEGATED ("Account is
+            // sensitive and cannot be delegated") protects the identity of THAT account
+            // against being delegated by someone else. It has no effect on the
+            // delegation this account carries out.
             //
-            // So a hardened server whose computer account has the flag set, and which
-            // also has unconstrained delegation, had its delegation finding multiplied by
-            // 0.3 for a measure that does not touch the attack: the most dangerous
-            // delegation object in the domain read as a medium problem. No modifier is
-            // better than one that points the wrong way.
+            // So a modifier from it would damp a hardened server that has the flag set
+            // and unconstrained delegation for a measure that does not touch the attack:
+            // the most dangerous delegation object in the domain would read as a medium
+            // problem. No modifier is better than one that points the wrong way.
             //
             // A correct version would measure the Tier-0 coverage that
             // Get-ProtectedUsersStatus already computes - whether the accounts worth
@@ -97897,12 +97896,12 @@ function Get-HTMLTemplate {
         // Get account info from scoring context.
         //
         // One card per check, not per object: a Kerberoastable card lists every roastable
-        // account in the domain, and this function used to return at the FIRST match and
-        // score the whole card with it. A kerberoastable Domain Admin at position 17 did
-        // not raise the card's score at all, and - the same mechanism in the other
-        // direction - a disabled account at position 1 multiplied the card by 0.1.
+        // account in the domain, so the FIRST match must not score the whole card: a
+        // kerberoastable Domain Admin at position 17 would not raise the card's score at
+        // all, and - the same mechanism in the other direction - a disabled account at
+        // position 1 would multiply the card by 0.1.
         //
-        // The card is scored by the worst of its accounts now, field by field, because
+        // The card is scored by the worst of its accounts, field by field, because
         // "worst" is not the same question for an aggravating and for a mitigating one:
         //
         //   adminTier / isAdmin   the highest tier any of them holds
@@ -98030,11 +98029,11 @@ function Get-HTMLTemplate {
 
         // Resolve the BASE score of a card from the finding IDs it actually carries.
         //
-        // This replaces a substring match of the card TITLE against the finding IDs, which
-        // could never match: titles are prose ("Certificate Templates"), IDs carry
-        // underscores ("ESC1_TEMPLATE"). Every red finding therefore fell back to
-        // severityBaseScores.finding (35) and the whole per-finding BaseScore table was
-        // unreachable - DCSync (100) and ESC1 (90) scored the same as any other finding.
+        // Not a substring match of the card TITLE against the finding IDs, which can never
+        // match: titles are prose ("Certificate Templates"), IDs carry underscores
+        // ("ESC1_TEMPLATE"). Every red finding would fall back to
+        // severityBaseScores.finding (35) and the whole per-finding BaseScore table would
+        // be unreachable - DCSync (100) and ESC1 (90) would score like any other finding.
         //
         // Deliberately NOT the same selection as findBestFindingDefinition(): that one
         // returns the card's TOPIC for the tooltip and lets an ObjectType's
@@ -98074,9 +98073,9 @@ function Get-HTMLTemplate {
                     const vulnLower = String(vulnTag).toLowerCase();
                     if (!vulnLower) continue;
                     // ESC3-TARGET is tagged with a hyphen while its key is
-                    // ESC3_TARGET_TEMPLATE, so neither comparison below matched and the
-                    // card fell back to the severity base score - half of what the
-                    // definition says the finding is worth.
+                    // ESC3_TARGET_TEMPLATE; unnormalised, neither comparison below
+                    // matches and the card falls back to the severity base score - half
+                    // of what the definition says the finding is worth.
                     const vulnKey = vulnLower.replace(/-/g, '_');
                     for (const key of Object.keys(findingBaseScores)) {
                         const keyLower = key.toLowerCase();
@@ -98476,11 +98475,9 @@ function Get-HTMLTemplate {
                 breakdown.matchedPattern = resolvedMeta.key;
             }
 
-            // The former step 1b - vulnerability tags against findingBaseScores - now lives
-            // in resolveCardBaseScore() together with the findingIds and the ObjectType's
-            // primaryFindingId, so both score paths resolve a card the same way. The tag
-            // route was the only one that ever reached this table; findingIds were never
-            // consulted for the base score at all.
+            // Vulnerability tags against findingBaseScores are resolved in
+            // resolveCardBaseScore() together with the findingIds and the ObjectType's
+            // primaryFindingId, so both score paths resolve a card the same way.
 
             // DCSync/Replication Rights are ALWAYS maximum
             if (breakdown.matchedPattern === 'DANGEROUS_ACL_DCSYNC') {
@@ -102812,7 +102809,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261123-1131"
+$Script:adPEASVersion = "2.12.0+20261123-2217"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

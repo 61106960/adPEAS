@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-23 11:31:49
-    Version: 2.12.0+20261123-1131
+    Build: 2026-11-23 22:17:04
+    Version: 2.12.0+20261123-2217
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -392,10 +392,9 @@ function New-adPEASFinding {
 # Used for resolving ObjectType GUIDs in ACEs to human-readable names
 #
 # Every control access right below is checked against the table in MS-ADTS 5.1.3.2.1
-# ("Control Access Rights"). Eight entries had been written from memory and named the
-# wrong right - among them Migrate-SID-History, which carried the GUID of
-# Update-Password-Not-Required-Bit while the real one was filed as Manage-Optional-Features,
-# and Send-As, which was Send-To. Take a new entry from that table, not from memory.
+# ("Control Access Rights"). Take a new entry from that table, not from memory: neighbouring
+# rights are easy to confuse - Migrate-SID-History with Update-Password-Not-Required-Bit or
+# Manage-Optional-Features, Send-As with Send-To.
 $Script:ExtendedRightsGUIDs = @{
     # === DCSync / Replication Rights ===
     '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2' = 'DS-Replication-Get-Changes'
@@ -456,12 +455,12 @@ $Script:ExtendedRightsGUIDs = @{
     # what the attack needs - see 'WriteRBCD' in $Script:WritePropertyAliases, which carries
     # the attribute's own GUID 3f78c3e5-f79a-46bd-a0b8-9d18116ddc79.
     #
-    # This table used to map 4828cc14-1437-45bc-9b07-ad6f015e5f28 to that name. That GUID
-    # is the schemaIDGUID of the inetOrgPerson CLASS, and it appears as the
-    # InheritedObjectType of ordinary ACEs - in the default domain DACL, and in the ACE
-    # Microsoft's Exchange shared-permissions mitigation narrows. Because
-    # Resolve-ObjectTypeGUID checks extended rights before schema classes, every one of
-    # those ACEs resolved to an RBCD right that was never there.
+    # 4828cc14-1437-45bc-9b07-ad6f015e5f28, sometimes given for RBCD, is the schemaIDGUID
+    # of the inetOrgPerson CLASS, and it appears as the InheritedObjectType of ordinary
+    # ACEs - in the default domain DACL, and in the ACE Microsoft's Exchange
+    # shared-permissions mitigation narrows. Resolve-ObjectTypeGUID checks extended rights
+    # before schema classes, so an entry here would name every one of those ACEs an RBCD
+    # right that is not there.
     '9923a32a-3607-11d2-b9be-0000f87a36b2' = 'DS-Install-Replica'
     '69ae6200-7f46-11d2-b9ad-00c04f79f805' = 'DS-Check-Stale-Phantoms'
     '2f16c4a5-b98e-432c-952a-cb388ba33f2e' = 'DS-Execute-Intentions-Script'
@@ -483,8 +482,8 @@ $Script:ExtendedRightsGUIDs = @{
 
     # === General / Other ===
     # bc0ac240 is not an extended right: it is the Membership property set (member and
-    # memberOf). It is here, like GP-Link above, so Get-ObjectACL can name the ACE. It was
-    # filed as Add-GUID, whose own GUID is 440820ad.
+    # memberOf). It is here, like GP-Link above, so Get-ObjectACL can name the ACE. It is
+    # not Add-GUID, whose own GUID is 440820ad.
     'bc0ac240-79a9-11d0-9020-00c04fc2d4cf' = 'Membership'
     '440820ad-65b4-11d1-a3da-0000f875ae0d' = 'Add-GUID'
     '9432c620-033c-4db7-8b58-14ef6d0bf477' = 'Refresh-Group-Cache'
@@ -513,10 +512,9 @@ $Script:PropertyGUIDs = @{
     # NO LAPS attributes here, Legacy or Windows LAPS. Neither schema extension sets a
     # schemaIDGUID; the DC assigns one when the attribute is created, so it differs from
     # forest to forest. Microsoft's LAPS module (lapspsh.dll) carries no GUID for them and
-    # resolves each from the schema at run time. This table used to hold seven msLAPS-*
-    # values described as "static, shipped with the schema extension": a customer forest
-    # had different GUIDs for all six of its msLAPS-* attributes, and no delegated Windows
-    # LAPS read was ever recognised. Get-LAPSSchemaPresence reads them per session
+    # resolves each from the schema at run time. They are not "static, shipped with the
+    # schema extension": a customer forest had different GUIDs for all six of its msLAPS-*
+    # attributes (measured). Get-LAPSSchemaPresence reads them per session
     # (AttributeGUIDs); Get-OUPermissions, the collector and Set-DomainObject use that.
 
     # Common properties (schemaIDGUIDs - actual attribute GUIDs)
@@ -529,8 +527,8 @@ $Script:PropertyGUIDs = @{
     'msDS-AllowedToDelegateTo'       = [GUID]'800d94d7-b7a1-42a1-b14d-7cae1423d07f'
     'msDS-AllowedToActOnBehalfOfOtherIdentity' = [GUID]'3f78c3e5-f79a-46bd-a0b8-9d18116ddc79'
     'gPLink'                         = [GUID]'f30e3bbe-9ff0-11d1-b603-0000f80367c1'
-    # f30e3bbf per the a-gpoptions page. This entry used to hold f30e3bc0, which is
-    # gPCFunctionalityVersion (below), so an ACE on that GPO attribute was named gPOptions.
+    # f30e3bbf per the a-gpoptions page. Not f30e3bc0, the next value: that is
+    # gPCFunctionalityVersion (below).
     'gPOptions'                      = [GUID]'f30e3bbf-9ff0-11d1-b603-0000f80367c1'
 
     # Certificate-template attributes. A WriteProperty ACE naming one of these is an ESC4
@@ -549,7 +547,7 @@ $Script:PropertyGUIDs = @{
 
     # Issuance policy attributes: the group a certificate carrying the policy logs on with,
     # and the OID that group is looked up by. A WriteProperty ACE naming either one is an
-    # ESC13 path. Both are base schema attributes, read from a forest's schema (2026-11-22)
+    # ESC13 path. Both are base schema attributes, read from a forest's schema (measured)
     # rather than from memory.
     'msDS-OIDToGroupLink'                  = [GUID]'f9c9a57c-3941-438d-bebf-0edaf2aca187'  # 1.2.840.113556.1.4.2051
     'msPKI-Cert-Template-OID'              = [GUID]'3164c36a-ba26-468c-8bda-c1e5cc256728'  # 1.2.840.113556.1.4.1436
@@ -569,8 +567,7 @@ $Script:PropertyGUIDs = @{
     'versionNumber'                  = [GUID]'bf967a76-0de6-11d0-a285-00aa003049e2'
     'gPCWQLFilter'                   = [GUID]'7bd4c7a6-1add-4436-8c04-3999a880154c'
     # The version of the editor that created the GPO, Attribute-Id 1.2.840.113556.1.4.893.
-    # Not content either; listed so its ACE keeps a name now that the gPOptions entry above
-    # no longer carries this GUID.
+    # Not content either; listed so an ACE on it has a name.
     'gPCFunctionalityVersion'        = [GUID]'f30e3bc0-9ff0-11d1-b603-0000f80367c1'
     'dNSHostName'                   = [GUID]'72e39547-7b18-11d1-adef-00c04fd8d5cd'  # DNS hostname attribute
 
@@ -1358,8 +1355,8 @@ $Script:ExtendedRightsAliases = @{
 
     # === Exchange Rights ===
     # Every GUID in this table is the rightsGuid MS-ADTS 5.1.3.2.1 gives the right named
-    # beside it. SendAs, MigrateSIDHistory, SIDHistory and three Seize aliases wrote the ACE
-    # of a different right - ab721a55 is Send-To, 280f369c Update-Password-Not-Required-Bit.
+    # beside it. Neighbours are easy to confuse: ab721a55 is Send-To, 280f369c
+    # Update-Password-Not-Required-Bit.
     'SendAs'    = 'ab721a54-1e2f-11d0-9819-00aa0040529b'  # Send-As
     'ReceiveAs' = 'ab721a56-1e2f-11d0-9819-00aa0040529b'  # Receive-As
 
@@ -1379,9 +1376,7 @@ $Script:ExtendedRightsAliases = @{
     # === RBCD (Resource-Based Constrained Delegation) ===
     # Not an extended right and therefore not listed here. RBCD is granted by writing the
     # msDS-AllowedToActOnBehalfOfOtherIdentity attribute, which is 'WriteRBCD' in
-    # $Script:WritePropertyAliases. The entries that used to sit here named the
-    # inetOrgPerson class GUID and were unreachable anyway - 'RBCD' is not in the
-    # -ExtendedRight ValidateSet of Set-DomainObject.
+    # $Script:WritePropertyAliases.
 
     # === Password Storage (Dangerous!) ===
     'ReversibleEncryption' = '05c74c5e-4deb-43b4-bd9f-86664c2a7fd5'  # Enable-Per-User-Reversibly-Encrypted-Password
@@ -1498,8 +1493,7 @@ $Script:ReadPropertyAliases = @{
 
     # The NT hash itself is unicodePwd, above. ntPwdHistory holds the earlier ones.
     # Every schemaIDGUID in this block is the System-Id-Guid of the attribute's own
-    # learn.microsoft.com/windows/win32/adschema page; four of them had been written from
-    # memory and named another attribute.
+    # learn.microsoft.com/windows/win32/adschema page.
     'ReadNTHash'          = 'bf9679e1-0de6-11d0-a285-00aa003049e2'  # unicodePwd
     'ReadNTPwdHistory'    = 'bf9679e2-0de6-11d0-a285-00aa003049e2'  # ntPwdHistory
 
@@ -1518,8 +1512,7 @@ $Script:ReadPropertyAliases = @{
 
     # === Credential Roaming ===
     # msPKI-RoamingTimeStamp - Credential Roaming timestamp
-    # schemaIDGUID: 6617e4ac-a2f1-43ab-b60c-11fbd1facf05 (a-mspkiroamingtimestamp; this
-    # alias and the property table held 91e647de, which is not that attribute)
+    # schemaIDGUID: 6617e4ac-a2f1-43ab-b60c-11fbd1facf05 (a-mspkiroamingtimestamp)
     'ReadRoamingTimestamp'       = '6617e4ac-a2f1-43ab-b60c-11fbd1facf05'
 
     # msPKI-DPAPIMasterKeys - DPAPI Master Keys (credential roaming)
@@ -1655,10 +1648,9 @@ $Script:WellKnownIdentities = @(
     # put into "Deny access to this computer from the network" and the other Deny rights, so
     # they turn up in the [Privilege Rights] section of a GptTmpl.inf - which is exactly where
     # Get-GPOUserRightsAssignment reads. Neither has an object in the directory, so the LDAP
-    # lookup in ConvertFrom-SID cannot resolve them and they fell through to UNRESOLVABLE.
-    #
-    # The effect was backwards: a domain that had applied the recommended hardening got
-    # "S-1-5-113 (UNRESOLVABLE)" on the very entries that prove it is hardened.
+    # lookup in ConvertFrom-SID cannot resolve them. Without an entry here a domain that
+    # applied the recommended hardening would show "S-1-5-113 (UNRESOLVABLE)" on the very
+    # entries that prove it is hardened.
     @{ SID = 'S-1-5-113';   Name = 'NT AUTHORITY\Local account';  Short = 'Local account' }
     @{ SID = 'S-1-5-114';   Name = 'NT AUTHORITY\Local account and member of Administrators group' }
 
@@ -1675,10 +1667,10 @@ $Script:WellKnownIdentities = @(
     # section on every Hyper-V host.
     @{ SID = 'S-1-5-80-0';  Name = 'NT SERVICE\ALL SERVICES' }
     @{ SID = 'S-1-5-83-0';  Name = 'NT VIRTUAL MACHINE\Virtual Machines' }
-    # The fixed group under the Window Manager authority. adPEAS already counted it among
-    # $Script:WellKnownServiceSIDs but could not put a name to it, so it fell through to the
-    # machine-local authority fallback in ConvertFrom-SID and came out as the generic
-    # "Window Manager\<desktop window manager SID>" rather than the group it actually is.
+    # The fixed group under the Window Manager authority, also in $Script:WellKnownServiceSIDs.
+    # Without a name here it falls through to the machine-local authority fallback in
+    # ConvertFrom-SID and comes out as the generic "Window Manager\<desktop window manager
+    # SID>" rather than the group it actually is.
     @{ SID = 'S-1-5-90-0';  Name = 'Window Manager\Window Manager Group' }
     # The print spooler's restricted service SID, under authority 99 (RESTRICTED SERVICES).
     # Its sub-authorities are a hash of the service name, so it is the same SID on every
@@ -2463,13 +2455,13 @@ $Script:BroadGroupSIDs = @(
 #>
 # The built-in operator groups and the object classes each may create by design. Both
 # groups carry adminCount=1 and are Tier 1 in the Microsoft model, but Test-IsPrivileged
-# answers IsPrivileged=$false for them - so their default delegations were reported as
-# findings by non-privileged accounts, in every domain, on every container they reach.
+# answers IsPrivileged=$false for them - so without this table their default delegations
+# would be reported as findings by non-privileged accounts, in every domain, on every
+# container they reach.
 #
 # Bound to the class, not to the group: an explicit GenericAll, WriteDacl or Reset
 # Password for Account Operators on a Tier-0 OU is no default and stays a finding, which
-# is exactly why the blanket SID filter that used to sit in Get-DangerousOUPermissions
-# was removed.
+# a blanket SID filter would hide.
 $Script:DefaultObjectCreators = @{
     'S-1-5-32-548' = @('user', 'group', 'computer', 'inetOrgPerson', 'msDS-ManagedServiceAccount')  # Account Operators
     'S-1-5-32-550' = @('printQueue')                                                                # Print Operators
@@ -2839,14 +2831,13 @@ $Script:SecurityScopes = @{
     # ===== DCSync Scope =====
     # Who SHOULD have DCSync rights (DS-Replication-Get-Changes-All)?
     #
-    # The built-in Administrator, Domain Admins and Enterprise Admins as well. They used
-    # to be left out on purpose - "should still be flagged because custom accounts with
-    # DCSync are the real risk" - and that put Domain Admins under "Found 1 non-privileged
-    # account(s) with DCSync rights" in a real domain, for an All Extended Rights ACE on
-    # the domain root. All three are members of BUILTIN\Administrators, which holds the
-    # pair by default (Enterprise Admins in every domain of the forest), so an ACE naming
-    # them grants nothing they lack. The real risk the old note named stays a finding: an
-    # ordinary account or group with the rights, whoever its members are.
+    # The built-in Administrator, Domain Admins and Enterprise Admins as well. All three
+    # are members of BUILTIN\Administrators, which holds the pair by default (Enterprise
+    # Admins in every domain of the forest), so an ACE naming them grants nothing they
+    # lack. Left out, they would put Domain Admins under "Found 1 non-privileged
+    # account(s) with DCSync rights" for an All Extended Rights ACE on the domain root.
+    # The real risk stays a finding: an ordinary account or group with the rights,
+    # whoever its members are.
     'DCSync' = @{
         Description = "Identities that legitimately need DCSync (replication) rights"
         ExpectedSIDs = @(
@@ -2865,8 +2856,8 @@ $Script:SecurityScopes = @{
         # replicates, or it fails with error 8453 - that one is expected.
         # DS-Replication-Get-Changes-All is not: Microsoft documents it as a
         # misconfiguration on these groups, because it replicates passwords to the RODC
-        # as if it were a writable domain controller. Blanket-expected, as -521 was,
-        # that grant was accepted without a word.
+        # as if it were a writable domain controller. Blanket-expected by SID, that
+        # grant would be accepted without a word.
         DefaultRightHolders = @{
             '-498' = @('DS-Replication-Get-Changes', 'DS-Replication-Get-Changes-In-Filtered-Set')
             '-521' = @('DS-Replication-Get-Changes', 'DS-Replication-Get-Changes-In-Filtered-Set')
@@ -3016,7 +3007,7 @@ $Script:SecurityScopes = @{
     # ADCSEnroll parks that SID in AttentionBroadGroups. Authenticated Users holding
     # GenericAll or WriteDacl is ESC4 in its worst form - any domain user can add Client
     # Authentication, set ENROLLEE_SUPPLIES_SUBJECT, drop the manager approval and enrol
-    # as a domain admin. Answering the write question from the enrolment scope dropped
+    # as a domain admin. Answering the write question from the enrolment scope would drop
     # exactly that finding.
     #
     # A domain controller (-516) is expected to enrol and is not expected to rewrite a
@@ -3417,13 +3408,11 @@ $Script:UserRightsBaseline = [ordered]@{
         # text where the two disagree. The table gives "Member Server Effective" and "Client
         # Computer Effective" as Administrators; the body says there is "no reason to assign
         # this user right to anyone on member servers and workstations ... because it has no
-        # meaning in those contexts". That sentence is advice, not a statement of the default -
-        # and it is the reason this list used to be empty.
+        # meaning in those contexts". That sentence is advice, not a statement of the default.
         #
-        # Empty made a member-scoped GPO that grants Administrators the right - a right the
-        # local effective policy already gives them - a Tier-1 Finding. The union across scopes
-        # masked it for any GPO that also reaches a domain controller, so what was exposed was
-        # the member-only case. Granting it to anybody else there is still reported.
+        # An empty list would make a member-scoped GPO that grants Administrators the right - a
+        # right the local effective policy already gives them - a Tier-1 Finding. Granting it
+        # to anybody else there is still reported.
         # https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/enable-computer-and-user-accounts-to-be-trusted-for-delegation
         Member = @('S-1-5-32-544')
         DC     = @('S-1-5-32-544')
@@ -3491,14 +3480,13 @@ $Script:UserRightsBaseline = [ordered]@{
         Tier = 'Hint'
         Why  = 'A console session. On a domain controller it is the difference between a member and an admin of the domain.'
         # Administrators, Backup Operators, Users - the three Microsoft documents for
-        # workstations and servers. Guests (S-1-5-32-546) used to sit here and does not
-        # belong: the same page names Guests as a candidate for "Deny log on locally", so
-        # listing it as a default suppressed a finding on a GPO that genuinely grants Guests
-        # a console session.
+        # workstations and servers. Not Guests (S-1-5-32-546): the same page names Guests as
+        # a candidate for "Deny log on locally", and listing it as a default would suppress a
+        # finding on a GPO that genuinely grants Guests a console session.
         Member = @('S-1-5-32-544', 'S-1-5-32-551', 'S-1-5-32-545')
         # Six on a domain controller, not five. S-1-5-9 ENTERPRISE DOMAIN CONTROLLERS is a
-        # documented default here and was missing, which reported the untouched Default
-        # Domain Controllers Policy of every domain as departing from the default.
+        # documented default here; without it the untouched Default Domain Controllers Policy
+        # of every domain would depart from the default.
         #
         # It reads like a mistake because a computer account does not open a console session,
         # but the default is the default: Microsoft names it both in the body text ("the
@@ -3554,26 +3542,25 @@ $Script:UserRightsBaseline = [ordered]@{
         # pick, and it picks the wider one - dropping Users would report the untouched default
         # of every workstation baseline GPO, which is the far more common object.
         Member = @('S-1-5-32-544', 'S-1-5-32-545', 'S-1-5-32-551')
-        # Four on a domain controller, not five. Account Operators (S-1-5-32-548) was here and
-        # is not a documented holder: "By default this setting is Administrators, Backup
+        # Four on a domain controller, not five. Account Operators (S-1-5-32-548) is not a
+        # documented holder: "By default this setting is Administrators, Backup
         # Operators, Server Operators, and Print Operators on domain controllers", and both
         # the Default Domain Controller Policy and the Domain Controller Effective rows name
         # those same four. The AD DS groups page gives Account Operators exactly one default
         # right, Allow log on locally - shutdown is not among them.
         #
-        # The entry most likely came from the Windows Server 2003 page, which did list "Allow
+        # The Windows Server 2003 page, the likely source of a fifth entry, did list "Allow
         # log on locally; Shut down the system" for Account Operators. The modern pages dropped
         # the second while keeping it on Print, Backup and Server Operators.
         #
-        # Direction matters: this was a false NEGATIVE. It silently accepted a GPO granting
-        # Account Operators shutdown on domain controllers.
+        # Direction matters: listing it would be a false NEGATIVE, silently accepting a GPO
+        # granting Account Operators shutdown on domain controllers.
         # https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/shut-down-the-system
         DC     = @('S-1-5-32-544', 'S-1-5-32-551', 'S-1-5-32-550', 'S-1-5-32-549')
     }
 
-    # The seven below were not evaluated at all: a GPO granting one of them to Domain Users
-    # passed without a word. Defaults from the "Default values" table of each right's
-    # Microsoft page (Domain Controller and Member Server Effective Default Settings).
+    # The seven below: defaults from the "Default values" table of each right's Microsoft
+    # page (Domain Controller and Member Server Effective Default Settings).
 
     'SeCreateSymbolicLinkPrivilege' = @{
         Name = 'Create symbolic links'
@@ -3721,8 +3708,8 @@ function Compare-UserRightAssignment {
     }
 
     # A policy that reaches domain controllers and member computers is measured against both
-    # sets, and most rights name the same groups in both. The union kept them twice, and
-    # every default holder the policy dropped came out twice in RemovedFromDefault.
+    # sets, and most rights name the same groups in both. Unique, or every default holder
+    # the policy dropped would come out twice in RemovedFromDefault.
     $baseline = @($baseline | Select-Object -Unique)
 
     $holders = @($HolderSID | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -4968,13 +4955,8 @@ $Script:LDAPErrorCodes = @{
     # Category 'LDAPNotFound', not 'LDAP': this is the same LDAP_NO_SUCH_OBJECT the
     # HResult table's 0x80072030 entry already carries as 'LDAPNotFound' (IsError=$false,
     # IsNotFound=$true) - a plain-integer lookup of the identical error must classify it
-    # the same way. Nothing currently reaches this table entry with code 32 in a way that
-    # depended on the old, inconsistent classification (Test-LDAPErrorNotFound decides
-    # the search-empty-result case independently via a direct HResult check, and
-    # Connect-LDAP.ps1's category switch maps both 'LDAP' and the 'default' case to the
-    # same "GenericError" outcome either way) - fixed for a caller that relies on
-    # ConvertFrom-LDAPError/Get-ExceptionErrorInfo's IsNotFound in the future, since nothing
-    # about "not found" changes depending on which of the two tables answered the lookup.
+    # the same way. A caller that relies on ConvertFrom-LDAPError/Get-ExceptionErrorInfo's
+    # IsNotFound gets the same answer whichever of the two tables answered the lookup.
     32  = @{ Name = 'LDAP_NO_SUCH_OBJECT';                Message = 'Object not found';               Category = 'LDAPNotFound' }
     49  = @{ Name = 'LDAP_INVALID_CREDENTIALS';           Message = 'Invalid credentials';            Category = 'AccessDenied' }
     50  = @{ Name = 'LDAP_INSUFFICIENT_RIGHTS';           Message = 'Insufficient access rights';     Category = 'AccessDenied' }
@@ -5327,11 +5309,6 @@ function Get-ExceptionErrorInfo {
 
         [Parameter(Mandatory=$false)]
         [string]$Context = "Operation"
-
-        # -IncludeOriginalMessage is gone. It gated whether the fallback branch carried the
-        # exception's own message, which is now unconditional - the branch is reached precisely
-        # because nothing was recognised, so that message is the only information there is. No
-        # caller ever passed the switch, which is why the HRESULT-only output went unnoticed.
     )
 
     $result = [PSCustomObject]@{
@@ -5451,14 +5428,13 @@ function Get-ExceptionErrorInfo {
 
     # Fallback: nothing above recognised this exception.
     #
-    # Which is exactly why the exception's own message has to be carried out. Without
-    # -IncludeOriginalMessage this branch used to print the HRESULT alone, and a reader got
-    # "SSL handshake error (0x80131501)" - 0x80131501 is COR_E_SYSTEM, the HRESULT of a plain
-    # System.SystemException, so it carries no diagnosis at all while looking like a protocol
-    # error code. Meanwhile the line that says WHY - "The remote certificate is invalid
+    # Which is exactly why the exception's own message has to be carried out. The HRESULT
+    # alone reads "SSL handshake error (0x80131501)" - 0x80131501 is COR_E_SYSTEM, the HRESULT
+    # of a plain System.SystemException, so it carries no diagnosis at all while looking like a
+    # protocol error code. The line that says WHY - "The remote certificate is invalid
     # according to the validation procedure", "the remote party has closed the transport
-    # stream", "they do not possess a common algorithm" - sat in $Exception.Message and was
-    # dropped. That is the difference between "try without LDAPS" and "the certificate expired".
+    # stream", "they do not possess a common algorithm" - sits in $Exception.Message. That is
+    # the difference between "try without LDAPS" and "the certificate expired".
     #
     # The code is kept after the message rather than instead of it: an unrecognised HRESULT is
     # still worth something to somebody searching for it, just not worth the diagnosis.
@@ -5604,8 +5580,9 @@ function Test-LDAPErrorNotFound {
     # SendRequest is a .NET method, so PowerShell wraps what it throws in a
     # MethodInvocationException, and inside is a DirectoryOperationException whose Response
     # carries the LDAP result code. Neither HResult is the one above - measured against a
-    # domain controller: 0x80131501 outside, 0x80131500 inside - so a search base that does
-    # not exist was rethrown as a real error, in every language. An LdapException carries the
+    # domain controller: 0x80131501 outside, 0x80131500 inside - so without this method a
+    # search base that does not exist is rethrown as a real error, in every language. An
+    # LdapException carries the
     # code in ErrorCode instead (32 is LDAP_NO_SUCH_OBJECT). Type names rather than type
     # literals: a literal needs the assembly loaded before this line can even run.
     $current = $Exception
@@ -7031,15 +7008,14 @@ $Script:PrimaryAttributes = @{
         # ADMIN_COUNT_INDICATOR trigger promotes it - an account with the mark and no
         # protected membership, the orphan the card describes. On a privileged account
         # privilegedGroups already says why SDProp protects it, and "1" beside that adds a
-        # line to every administrator (decided 2026-10-18, confirmed 2026-10-21).
+        # line to every administrator (user decision).
         'memberOf', 'memberOfNested', 'privilegedGroups',
 
         # 3. SERVICE PRINCIPAL NAMES (Kerberoasting indicator)
         #
         # The encryption type belongs beside the SPN: for an account that can be roasted
-        # it is the one property that decides what a captured ticket is worth, and it sat
-        # in no PrimaryAttributes list at all - so it landed uncoloured in the collapsed
-        # Extended block while the check description said it had been examined.
+        # it is the one property that decides what a captured ticket is worth, and the
+        # check description says it has been examined.
         'servicePrincipalName', 'msDS-SupportedEncryptionTypes',
 
         # 4. CREDENTIAL EXPOSURE (passwords, LAPS)
@@ -7171,17 +7147,17 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
-    # Null session settings in a GPO (Get-LDAPConfiguration). They used to be rows of
-    # LDAPConfigGPO; they are SMB and RPC controls and have a section of their own.
+    # Null session settings in a GPO (Get-LDAPConfiguration). Not rows of LDAPConfigGPO:
+    # they are SMB and RPC controls and have a section of their own.
     NullSessionGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
         'anonymousSamEnumeration', 'anonymousSidNameTranslation',
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
-    # dsHeuristics on CN=Directory Service, decoded (Get-LDAPConfiguration). It was typed
-    # LDAPConfigGPO, whose card title is "LDAP Configuration GPO: {Name}" - and it is no
-    # GPO and has no name.
+    # dsHeuristics on CN=Directory Service, decoded (Get-LDAPConfiguration). Not
+    # LDAPConfigGPO, whose card title is "LDAP Configuration GPO: {Name}" - it is no GPO and
+    # has no name.
     DSHeuristics = @(
         'dSHeuristics', 'anonymousLDAPAccess', 'anonymousNSPIAccess', 'adminSDHolderExclusion',
         'principalNameUniqueness'
@@ -7189,7 +7165,7 @@ $Script:PrimaryAttributes = @{
 
     # No GPO type below lists SourceFile, the file inside the policy a finding was read
     # from: it belongs on the HTML card, among the extended rows, and GPOPath already says on
-    # the console where the policy's files are (decided 2026-10-21). GPOUserRights, a strict
+    # the console where the policy's files are (user decision). GPOUserRights, a strict
     # type, names it in $Script:StrictExtendedAttributes instead.
 
     # GPO-deployed dangerous registry settings (Get-GPORegistrySettings)
@@ -7208,8 +7184,8 @@ $Script:PrimaryAttributes = @{
     # Point and Print printer driver policy per GPO (Get-GPOPointAndPrint).
     # Exploitability comes first: it is the verdict the whole check exists to produce, and
     # the individual values below it are the evidence it was derived from.
-    # Scope here is not the linkage Scope the other GPO types used to carry: it names the
-    # hive the settings were read from, "Computer Configuration" or "User Configuration".
+    # Scope here is not a linkage Scope: it names the hive the settings were read from,
+    # "Computer Configuration" or "User Configuration".
     PointAndPrintPolicy = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'Scope',
         'Exploitability',
@@ -7414,7 +7390,7 @@ $Script:PrimaryAttributes = @{
     )
 
     # A policy that weakens SMB signing where it reaches, and where that is
-    # (Get-SMBSigningStatus). It was a line naming the policy and nothing else.
+    # (Get-SMBSigningStatus).
     SMBSigningWeakened = @(
         'displayName', 'Name', 'ServerSigning', 'ClientSigning', 'LinkedOUs'
     )
@@ -7494,13 +7470,13 @@ $Script:PrimaryAttributes = @{
     #
     # Mode, MembersRemoved and groupEmptied say what the policy does to the members that
     # are already in the group - a Members list replaces it, a Memberof entry only adds,
-    # and a preferences item can clear it first. All three used to be absent, so a policy
-    # that removes Domain Admins from the local administrators of every machine in scope
-    # was reported as one that adds somebody.
+    # and a preferences item can clear it first. Without them a policy that removes Domain
+    # Admins from the local administrators of every machine in scope reads as one that adds
+    # somebody.
     #
     # Type is not in the list either, as SourceFile is in none (see GPORegistrySetting): the
     # HTML card shows it among the extended rows. Mode already says which of the two
-    # mechanisms wrote the assignment - on the console the row was reading without a finding.
+    # mechanisms wrote the assignment, so on the console Type is a row without a finding.
     GPOLocalGroup = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'TargetGroup', 'Mode',
         'MembersAdded', 'MembersRemoved', 'groupEmptied', 'itemDescription',
@@ -7652,16 +7628,14 @@ $Script:PrimaryAttributes = @{
 
     # The three Exchange service groups (Get-ExchangeInfrastructure).
     #
-    # They need an entry of their own for two reasons that are really one.
     # Get-ObjectTypeForOrdering honours _adPEASObjectType only when a key of that name
-    # exists here; without one these groups fell through the whole detection cascade to
-    # 'User', and the User list has no 'member', because a user has none. So the check
-    # announced "Found 2 member(s) in Exchange Trusted Subsystem" and then showed the
-    # group with not one member on it - and the judgement the member renderer performs
+    # exists here; without one these groups fall through the whole detection cascade to
+    # 'User', and the User list has no 'member', because a user has none. The group would
+    # show without its members, and without the judgement the member renderer performs
     # for exactly these groups (Get-ExchangeGroupMemberClass, which clears Exchange
     # servers, computer accounts and nested Exchange groups and flags everything else as
-    # EXCHANGE_GROUP_LOW_PRIV_MEMBER) never reached a reader. The whole point of the
-    # check is who is in the group that does not belong there.
+    # EXCHANGE_GROUP_LOW_PRIV_MEMBER). The whole point of the check is who is in the
+    # group that does not belong there.
     #
     # 'member' sits directly after the identity block rather than at the end: it is the
     # answer, and behind a long description it reads as an afterthought.
@@ -7810,9 +7784,9 @@ $Script:PrimaryAttributes = @{
 
 # A Tier-0 account (Get-ProtectedUsersStatus) is a user with rows of its own: the Tier-0
 # groups that make it one, and why an account cannot be in Protected Users. Without an
-# entry here it fell back to the User list, and tier0Groups - the answer to "why is this
-# account Tier-0" - and excludedReason went to the Extended block, which the console never
-# shows. Whether Protected Users covers it is no row: the line above the accounts says it.
+# entry here it would fall back to the User list, and tier0Groups - the answer to "why is
+# this account Tier-0" - and excludedReason would go to the Extended block, which the
+# console never shows. Whether Protected Users covers it is no row: the line above the accounts says it.
 # Built from the User list so that the two cannot drift apart.
 $tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
 $tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
@@ -7850,8 +7824,8 @@ $Script:StrictAttributeTypes = @(
 
 # Rows that reach the console only as a Hint or a Finding. As a Note - a statement that the
 # shape it describes is harmless here - they stay on the HTML card, with their colour and
-# card, among the extended rows. Promotion by severity put them on the console as lines of
-# explanation under every task they apply to (decided 2026-10-21).
+# card, among the extended rows. Promotion by severity would put them on the console as
+# lines of explanation under every task they apply to (user decision).
 #   gpoTaskUnquotedPath     - the Task Scheduler quotes the program path itself; always a Note
 #   gpoTaskCmdUnquotedPath  - cmd.exe splits the path; a Note where only administrators can
 #                             create the file it would start instead
@@ -7923,8 +7897,8 @@ $Script:ExcludeAttributes = @(
     'EnrollmentAgentChainReachable',
     # Internal classification attribute for Exchange groups - not for display
     'dangerousRightsSeverity',
-    # RiskyMembers named the same principals a second time, one row below the
-    # MembersAdded list they were already part of. The risk is shown where the members
+    # RiskyMembers names the same principals a second time, one row below the
+    # MembersAdded list they are already part of. The risk is shown where the members
     # are instead - Convert-MembersAddedToRenderValues colours the risky ones and reads
     # this property to know which, so it stays on the object and off the report.
     'RiskyMembers',
@@ -7936,7 +7910,7 @@ $Script:ExcludeAttributes = @(
     # Test-AccountActivity's working object (IsActive, DaysSinceActivity,
     # DaysSincePasswordChange, ...), which seven checks read. What it says is on the card
     # already, as activityStatus, pwdLastSet and lastLogonTimestamp; as a row of its own it
-    # was the object printed raw - "@{IsEnabled=True; IsActive=False; ...}".
+    # is the object printed raw - "@{IsEnabled=True; IsActive=False; ...}".
     'ActivityDetails',
     # Internal adPEAS type markers and transport properties - not for display.
     # _isExchangeGroup tells the member renderer to judge members against what belongs in
@@ -7972,12 +7946,12 @@ $Script:ExcludeAttributes = @(
     # GPO check internal analysis flags - used for severity calculation, not for display.
     # ConsoleClass decides the colour a row is rendered in and must not appear as a row.
     #
-    # GPOGUID used to be excluded here as an internal flag. It is not one: the GUID is the
-    # folder name under \\<domain>\SYSVOL\<domain>\Policies\, and without it a reader who
-    # wants to inspect the policy that produced a finding has only its display name - which
-    # is not unique, not a path, and not searchable in SYSVOL. Every GPO ObjectType now
-    # lists it in its PrimaryAttributes instead, so it appears in a fixed place next to the
-    # name rather than wherever the extended overflow happens to put it.
+    # GPOGUID is not excluded here, it is no internal flag: the GUID is the folder name
+    # under \\<domain>\SYSVOL\<domain>\Policies\, and without it a reader who wants to
+    # inspect the policy that produced a finding has only its display name - which is not
+    # unique, not a path, and not searchable in SYSVOL. Every GPO ObjectType lists it in
+    # its PrimaryAttributes, so it appears in a fixed place next to the name rather than
+    # wherever the extended overflow happens to put it.
     'Risk', 'Severity', 'ConsoleClass',
     'IsSystemAccount', 'IsPrivilegedAccount',
     'HasUNCPath', 'HasRiskyPath', 'HasUnquotedPath', 'IsPowerShell', 'IsScript',
@@ -8245,11 +8219,9 @@ function Get-OrderedAttributes {
                     # other than Standard promotes the row out of Extended, which is
                     # where a takeover path belongs.
                     #
-                    # It used to be the literal 'Finding' - a second place deciding a
-                    # fact the trigger and the card already decide, and after the
-                    # renderer was corrected to follow them it was the only statement
-                    # left saying Finding. Asking the same source costs nothing here,
-                    # because Hint promotes the row just as Finding did.
+                    # Asked of the trigger, not written as the literal 'Finding': the
+                    # trigger and the card already decide that, and Hint promotes the
+                    # row just as Finding does.
                     $ownerContext = if ($IsComputer) { 'NonDefaultOwner' } else { 'NonDefaultUserOwner' }
                     $ownerMatch = Get-TriggerMatch -Name 'Owner' -Value $prop.Value -Context $ownerContext
                     $severity = if ($ownerMatch -and $ownerMatch.Severity -and $ownerMatch.Severity -ne 'Standard') {
@@ -9204,9 +9176,9 @@ $Script:CredentialNoMentionPattern = $Script:CredentialAssignmentPattern +
 # Get-PasswordInDescription and Get-DeletedObjectAccess (Get-CredentialTextMatch) and
 # triggered by CREDENTIAL_IN_DESCRIPTION and DELETED_OBJECT_CREDENTIAL. Defined here, in the
 # file that builds the triggers, because it loads before the helpers. A row reaches the
-# console only when it is a primary attribute or a trigger colours it, and the triggers
-# covered description and info alone: the check said "Probable credential found in
-# extensionAttribute5" over an object that did not show extensionAttribute5 (measured).
+# console only when it is a primary attribute or a trigger colours it, so the triggers cover
+# all of them: with description and info alone the check says "Probable credential found in
+# extensionAttribute5" over an object that does not show extensionAttribute5 (measured).
 #
 # description, info, comment, adminDescription, wWWHomePage and url are in every schema,
 # the other two sets are not: extensionAttribute1-15 arrive with the Exchange schema
@@ -9221,7 +9193,7 @@ $Script:CredentialTextCloudAttributes = @(1..20 | ForEach-Object { "msDS-cloudEx
 # A link or a path, not a sentence. Only an assignment or credentials in the URL
 # itself count there: a homepage pointing at the password reset portal mentions
 # the word and holds nothing, and so does a home share named after a team -
-# as tier 2 mentions they were a hint on every account that carries them. A UNC
+# as tier 2 mentions they would be a hint on every account that carries them. A UNC
 # path carries no credentials of its own; the path attributes are read for what
 # is typed into them beside it - an assignment, or a URL with credentials.
 $Script:CredentialTextUrlAttributes = @('wWWHomePage', 'url', 'scriptPath', 'homeDirectory', 'profilePath')
@@ -9636,10 +9608,9 @@ $Script:FindingDefinitions = @{
             # Not on a domain controller. A DC carries TRUSTED_FOR_DELEGATION by design,
             # and this card's first remediation command - Set-ADComputer
             # -TrustedForDelegation $false - takes a DC out of service. A DC gets
-            # UNCONSTRAINED_DELEGATION_DC below instead. The severity was already damped
-            # to Hint for a DC by UAC_SEVERITY_OVERRIDE, but a SeverityOnly trigger
-            # changes no finding id, so the DC inventory carried a red card's text in a
-            # yellow line.
+            # UNCONSTRAINED_DELEGATION_DC below instead. UAC_SEVERITY_OVERRIDE damps the
+            # severity to Hint for a DC, but a SeverityOnly trigger changes no finding id,
+            # so the DC inventory would carry a red card's text in a yellow line.
             @{ Attribute = 'userAccountControl'; Pattern = 'TRUSTED_FOR_DELEGATION'; Custom = 'is_not_dc_uac'; Severity = 'Finding' }
         )
     }
@@ -9785,17 +9756,12 @@ $Script:FindingDefinitions = @{
             # Only the UAC flag means protocol transition (S4U2Self + S4U2Proxy, exploitable
             # without the victim doing anything). The bare presence of
             # msDS-AllowedToDelegateTo does NOT - that is plain Kerberos-only constrained
-            # delegation and belongs to CONSTRAINED_DELEGATION, which now carries that
-            # trigger. Before, the pattern-less trigger here claimed every constrained
-            # delegation and told the reader "protocol transition enabled" about accounts
-            # that had no such flag, while CONSTRAINED_DELEGATION had no triggers at all and
-            # was unreachable.
+            # delegation and belongs to CONSTRAINED_DELEGATION, which carries that trigger.
             @{ Attribute = 'userAccountControl'; Pattern = 'TRUSTED_TO_AUTH_FOR_DELEGATION'; Severity = 'Finding' }
 
             # The delegation targets of such an account carry this card too, not the
-            # milder one. Only the userAccountControl row used to say which of the two
-            # kinds of constrained delegation this is, and a reader looking at the
-            # services the account may impersonate users to was told the weaker story.
+            # milder one: a reader looking at the services the account may impersonate
+            # users to must not be told the weaker story.
             @{ Attribute = 'msDS-AllowedToDelegateTo'; Custom = 'is_protocol_transition_delegation'; Severity = 'Finding' }
         )
     }
@@ -9836,9 +9802,9 @@ $Script:FindingDefinitions = @{
         Tools = @("Group Policy Management Console")
         MITRE = "T1484.001"
         Triggers = @(
-            # GPOStatus carries this now, in the vocabulary Get-DomainGPO decodes the flags
-            # attribute into. It used to be a sentence of its own that repeated what the
-            # LinkedOUs row above it had already said.
+            # GPOStatus carries this, in the vocabulary Get-DomainGPO decodes the flags
+            # attribute into, rather than a sentence of its own that repeats the LinkedOUs
+            # row above it.
             @{ Attribute = 'GPOStatus'; Severity = 'Note' }
         )
     }
@@ -10064,13 +10030,13 @@ $Script:FindingDefinitions = @{
         Tools = @("Rubeus", "PowerView", "Impacket")
         MITRE = "T1550.003"
         Triggers = @(
-            # The verdict, which the check now computes: who is listed, and whether the
+            # The verdict, which the check computes: who is listed, and whether the
             # resource is a domain controller.
             #
-            # This definition used to hang off the bare presence of the attribute, so the
-            # Microsoft-documented frontend-to-backend pattern and an attacker-set entry on
-            # a domain controller carried the same title - "Misconfiguration" - and the
-            # same score. RBCD is a feature; what decides is who may use it and on what.
+            # Not the bare presence of the attribute: the Microsoft-documented
+            # frontend-to-backend pattern and an attacker-set entry on a domain controller
+            # would carry the same title and the same score. RBCD is a feature; what
+            # decides is who may use it and on what.
             @{ Attribute = 'rbcdTarget'; Severity = 'Finding' }
             # "unresolved - a principal ..." is a SID of another domain, or one nothing could
             # identify. A SID of this domain whose principal is gone reads "deleted" and is no
@@ -10852,10 +10818,9 @@ Set-Acl -Path "AD:\$containerDN" -AclObject $acl
         Tools = @("Certipy", "Certify", "PowerView")
         MITRE = "T1649"
         Triggers = @(
-            # pkiContainersAffected, because that is the attribute the check sets. It used
-            # to trigger on 'Container' and 'Rights', which no check emits - so the write-up
-            # below was unreachable and the PKI container findings surfaced under the
-            # generic ACL definitions instead, telling the reader somebody holds GenericAll
+            # pkiContainersAffected, because that is the attribute the check sets. Without
+            # it the PKI container findings would surface under the generic ACL
+            # definitions, telling the reader somebody holds GenericAll
             # on an object where this text explains that they can build an ESC1 template
             # from scratch and poison the NTAuth store.
             @{ Attribute = 'pkiContainersAffected'; Severity = 'Finding' }
@@ -10941,10 +10906,10 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC8'; Severity = 'Finding' }
             # NTLM has to be on offer. ESC8 is an NTLM relay: the attacker coerces a machine
             # account into authenticating to this endpoint and relays it into a certificate
-            # request. Without this condition the trigger fired on every endpoint whose
-            # string lacked "[EPA: Enabled]" - and EPA is probed only where NTLM is offered,
-            # so a Negotiate-only HTTPS endpoint carried no marker and came out red for
-            # being configured the way Microsoft recommends.
+            # request. Without this condition the trigger would fire on every endpoint whose
+            # string lacks "[EPA: Enabled]" - and EPA is probed only where NTLM is offered,
+            # so a Negotiate-only HTTPS endpoint carries no marker and would come out red
+            # for being configured the way Microsoft recommends.
             @{ Attribute = 'WebEnrollmentEndpoints'; Pattern = '(?i)NTLM'; ExcludePattern = '\[EPA:\s*(Enabled|Accept|Service binding)\]'; Severity = 'Finding' }
         )
     }
@@ -11325,15 +11290,13 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
     # GPO-specific ACL rights (Get-GPOPermissions' DangerousPermissions attribute)
     # =========================================================================
     # $Script:DangerousGPOAccessRights in Get-GPOPermissions.ps1 flags eleven right types.
-    # Four of them (GenericAll, GenericWrite, WriteDacl, WriteOwner) already had a
+    # Four of them (GenericAll, GenericWrite, WriteDacl, WriteOwner) have a
     # DangerousPermissions trigger above, sharing the generic ACL definitions every other
     # ACL-reading check uses. The transformer that renders this attribute
-    # (Convert-DangerousPermToRenderValues) called Get-AttributeSeverity, which returns only
-    # a colour, never Get-TriggerMatch, which returns colour and FindingId together - so
-    # even those four never reached a tooltip until the transformer was fixed alongside
-    # these three. The remaining seven rights had no DangerousPermissions trigger at all;
-    # these three definitions cover them, grouped by what they actually let a trustee do to
-    # a GPO specifically rather than to an AD object in general.
+    # (Convert-DangerousPermToRenderValues) asks Get-TriggerMatch, which returns colour and
+    # FindingId together, not Get-AttributeSeverity, which returns only a colour. These
+    # three definitions cover the remaining seven rights, grouped by what they actually let
+    # a trustee do to a GPO specifically rather than to an AD object in general.
 
     'DANGEROUS_ACL_GPO_WRITEPROPERTY' = @{
         Title = "WriteProperty Permission on a GPO Object"
@@ -11374,9 +11337,8 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             # Get-GPOPermissions renders this attribute as "Identity (Rights)" per line, so
             # the pattern looks inside the parentheses rather than at the whole line. It
             # matches the right as a token, not as the entire parenthesized content: a row
-            # now lists every dangerous right the ACE grants rather than the first one
-            # found, and names the attribute a scoped ACE is restricted to, so
-            # "(WriteProperty)" is no longer the shape to match.
+            # lists every dangerous right the ACE grants and names the attribute a scoped
+            # ACE is restricted to, so "(WriteProperty)" alone is not the shape to match.
             #
             # The ExcludePattern hands the rows whose attribute cannot reach the policy
             # content to DANGEROUS_ACL_GPO_WRITEPROPERTY_SCOPED instead. The Impact text
@@ -11729,9 +11691,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             # two cards stay separate: a GPO linked at the domain root reaches every
             # machine in the domain, one linked at an OU does not.
             #
-            # GP-Link only. The card used to claim gPOptions as well, which the domain-root
-            # check never reports - and blocking inheritance at the domain stops only the
-            # site-linked policies, which is not what this card describes.
+            # GP-Link only, not gPOptions: the domain-root check does not report it, and
+            # blocking inheritance at the domain stops only the site-linked policies, which
+            # is not what this card describes.
             @{ Attribute = 'dangerousRights'; Pattern = 'GP-Link'; Severity = 'Finding' }
         )
     }
@@ -12245,7 +12207,7 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Triggers = @(
             # Change-PDC only. The other four role-transfer rights apply to RID Manager$,
             # CN=Infrastructure, CN=Partitions and the schema container, and the domain
-            # object's ACL check no longer reports them.
+            # object's ACL check does not report them.
             @{ Attribute = 'dangerousRights'; Pattern = 'Change-PDC'; Severity = 'Finding' }
         )
     }
@@ -12294,8 +12256,8 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             #
             # The anchor allows the comma that Get-DangerousACLs introduces when it joins
             # every right of one trustee into one string. Fully anchored, a trustee that
-            # owns the domain object and also holds an explicit GenericAll fell back to
-            # that weaker card - 60 against this 95 - and lost the write-up that explains
+            # owns the domain object and also holds an explicit GenericAll would fall back
+            # to that weaker card - 60 against this 95 - and lose the write-up that explains
             # why an owner reaches everything whatever the DACL says.
             @{ Attribute = 'dangerousRights'; Pattern = '(^|, )Owner of the domain object(,|$)'; Severity = 'Finding' }
         )
@@ -13199,8 +13161,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         MITRE = "T1098"
         Triggers = @(
             # The rows Get-PrivilegedGroupMembers writes for AdminSDHolder; their wording
-            # names every protected group or account, which no other producer does. The
-            # member rows had no card before.
+            # names every protected group or account, which no other producer does.
             @{ Attribute = 'dangerousRights'; Pattern = ' - may .+ every protected (group|account)'; Severity = 'Finding' }
         )
     }
@@ -13544,9 +13505,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
             # its own:
             # whoever holds it can join machines regardless of ms-DS-MachineAccountQuota,
             # and the container is not an OU. This definition scores 50 against that one's
-            # 35, so without the exclusion it won every time and
-            # COMPUTER_CONTAINER_CREATE_PERMISSIONS was unreachable - its own triggers sat
-            # on an attribute no module writes.
+            # 35, so without the exclusion it would win every time.
             # The delegated Managed Service Account class has a card of its own as well,
             # OU_PERM_CREATE_DMSA: this one speaks of computers and RBCD.
             @{ Attribute = 'dangerousRights'; Pattern = 'CreateChild'; ExcludePattern = 'in the computer container|msDS-DelegatedManagedServiceAccount'; Severity = 'Finding' }
@@ -13879,8 +13838,8 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
             # Get-PasswordNotRequired found pre-created and never logged on, whose flag is
             # PRECREATED_COMPUTER_ACCOUNT's. Its colour is UAC_SEVERITY_OVERRIDE's: red where
             # that check found no password ever set or a privileged account, yellow otherwise.
-            # The check used to write a verdict row for that, which repeated the line each
-            # list is shown under on every account.
+            # No verdict row of its own: it would repeat on every account the line each
+            # list is shown under.
             @{ Attribute = 'userAccountControl'; Pattern = 'PASSWD_NOTREQD'; Custom = 'passwd_notreqd_not_precreated'; Severity = 'Finding' }
         )
     }
@@ -14321,10 +14280,9 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
     }
 
     'LDAP_ANONYMOUS_BINDING_ALLOWED' = @{
-        # The card used to describe a GPO setting ("The GPO does not restrict anonymous
-        # LDAP binding") and remediate it with 'Do not allow anonymous enumeration of SAM
-        # accounts and shares', an SMB null-session control. Get-LDAPConfiguration raises
-        # this card from dsHeuristics character 7 alone, and no GPO setting governs that.
+        # Get-LDAPConfiguration raises this card from dsHeuristics character 7 alone, and no
+        # GPO setting governs that: 'Do not allow anonymous enumeration of SAM accounts and
+        # shares' is an SMB null-session control.
         Title = "Anonymous LDAP Operations Allowed"
         Risk = "Finding"
         BaseScore = 30
@@ -14366,18 +14324,17 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Tools = @("ldapsearch", "windapsearch", "ldapdomaindump")
         MITRE = "T1087"
         Triggers = @(
-            # Pattern, not a bare attribute match. Without it this trigger claimed every
-            # value of anonymousLDAPAccess including "Restricted", which made the Secure
-            # counterpart below dead code - Get-TriggerMatch had no way to prefer it.
+            # Pattern, not a bare attribute match. Without it this trigger would claim every
+            # value of anonymousLDAPAccess including "Restricted", and Get-TriggerMatch has
+            # no way to prefer the Secure counterpart below.
             #
-            # The AnonymousBinding triggers that used to sit here are gone with the
-            # attribute: RestrictAnonymous and LSAAnonymousNameLookup are SMB null-session
-            # controls, not LDAP, and this definition's own remediation always said the
-            # LDAP answer lives in dsHeuristics. Get-LDAPConfiguration reads it now.
+            # RestrictAnonymous and LSAAnonymousNameLookup are SMB null-session controls,
+            # not LDAP; the LDAP answer lives in dsHeuristics, which Get-LDAPConfiguration
+            # reads.
             #
             # Anchored: both producers start the value with ENABLED, and "Not tested"
             # carries the reason the test did not run - matched without case, a reason
-            # that said "enabled" would have turned that row red.
+            # that says "enabled" would turn that row red.
             @{ Attribute = 'anonymousLDAPAccess'; Pattern = '^ENABLED'; Severity = 'Finding' }
         )
     }
@@ -14584,10 +14541,9 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Triggers = @(
             # The raw attribute colours its row and names no card. Which card an entry
             # deserves depends on where the SID comes from, and the row cannot tell: only
-            # the check compares against the domain SID. Before, a pattern-less trigger
-            # here gave every sIDHistory value this card - so a migration artifact was
-            # rendered yellow and pointed at the 80-point injection write-up, remediation
-            # included.
+            # the check compares against the domain SID. A pattern-less trigger here would
+            # give every sIDHistory value this card and point a migration artifact at the
+            # 80-point injection write-up, remediation included.
             #
             # Two triggers, each the inverse of the other, so the colour does not depend on
             # which one the index holds first.
@@ -14861,9 +14817,8 @@ Set-GPPermission -Name 'GPO_NAME' -TargetName 'Authenticated Users' -TargetType 
         Tools = @("BloodHound", "PowerView", "SharpGPOAbuse")
         MITRE = "T1484.001"
         Triggers = @(
-            # The domain-root link is what makes a dangerous GPO reach every machine. It
-            # used to be matched on the Scope attribute's "Domain-wide" as well; that
-            # attribute is gone, and the link itself says it.
+            # The domain-root link is what makes a dangerous GPO reach every machine, and
+            # the link itself says it.
             @{ Attribute = 'LinkedOUs'; Pattern = '^DC=[^,]+,DC='; Custom = 'is_gpo_finding_object'; Severity = 'Finding' }
         )
     }
@@ -15271,11 +15226,9 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
     # =========================================================================
     # GPO USER RIGHTS - one definition per right (Get-GPOUserRightsAssignment)
     # =========================================================================
-    # GPO_DANGEROUS_USER_RIGHT used to be the tooltip for every one of the 22 rights the
-    # check compared then (29 now), from SeDebugPrivilege to SeShutdownPrivilege alike - a reader hovering
-    # a Tier-2 logon right got the same "leads directly to SYSTEM" prose written for
-    # SeDebugPrivilege. Split into one definition per right, so the Title, Description,
-    # Impact, Attack and Remediation match what that specific right actually does.
+    # One definition per right, so the Title, Description, Impact, Attack and Remediation
+    # match what that specific right actually does: a Tier-2 logon right does not lead
+    # directly to SYSTEM the way SeDebugPrivilege does.
     #
     # Each carries two triggers: an exact match on 'userRight' colours and tooltips the
     # right's own name, and a Custom-gated match on 'GrantedBeyondDefault' does the same for
@@ -15643,9 +15596,8 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
     'GPO_USERRIGHT_SESECURITY' = @{
         Title = "'Manage Auditing and Security Log' (SeSecurityPrivilege) Granted via GPO"
         # A hint, as the right's tier in adPEAS-UserRights.ps1: anti-forensics rather than
-        # an escalation. The tier was lowered there and this card stayed a finding scored
-        # 65, so the check printed a yellow object with red rows and the HTML report
-        # counted a finding for it.
+        # an escalation. As a finding the check would print a yellow object with red rows
+        # and the HTML report would count a finding for it.
         Risk = "Hint"
         BaseScore = 35
         Description = "A Group Policy grants SeSecurityPrivilege to a principal beyond the Windows default (Administrators only). The holder reads and clears the Security event log and changes the machine's audit policy - the record an intrusion is reconstructed from."
@@ -16995,9 +16947,9 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # row is the line, where "(needs review)" never appears.
             # The VNC types are excluded by name for the same reason: both carry the word
             # "Password" and so match this pattern, and the winner is decided by BaseScore.
-            # CREDENTIAL_VNC_PASSWORD outscores this card at 50 and was never at risk, but
-            # CREDENTIAL_VNC_PASSWORD_HASH is a hint at 15 - nothing was recovered from the
-            # value - and without the exclusion this card took its row and reported a
+            # CREDENTIAL_VNC_PASSWORD outscores this card at 50, but
+            # CREDENTIAL_VNC_PASSWORD_HASH is a hint at 15 - nothing is recovered from the
+            # value - and without the exclusion this card would take its row and report a
             # password found in a script.
             @{ Attribute = 'credentialType'; Pattern = 'Password|Credential|PSExec|Schtasks|Cmdkey|SecureString|API key'; ExcludePattern = '\(needs review\)|^VNC Password'; Severity = 'Finding' }
             @{ Attribute = 'matchedLine'; Custom = 'credential_not_needs_review'; Severity = 'Finding' }
@@ -17088,14 +17040,13 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Manual review", "Snaffler")
         MITRE = "T1552.001"
         Triggers = @(
-            # The matchedLine trigger was Context-bound, and -Context reaches
-            # Get-TriggerMatch from exactly one place in the project: the Owner transformer,
-            # which fills it itself. Nothing supplies a context for a credential row, so the
-            # guard skipped this trigger every time and the line fell through to
-            # CREDENTIAL_SCRIPT_PASSWORD - BaseScore 45, "Password Found in Script File",
-            # with an attack path that ends in using the credential - for a line whose only
-            # offence is containing the word "credential". The predicate below reads the
-            # marker off the object instead, which is where the check writes it.
+            # The predicate below reads the marker off the object, which is where the check
+            # writes it. Not a Context-bound trigger: only the Owner lookups pass -Context
+            # to Get-TriggerMatch, and they fill it themselves. Nothing supplies a context
+            # for a credential row, so such a trigger would never fire and the line would
+            # fall through to CREDENTIAL_SCRIPT_PASSWORD - BaseScore 45, "Password Found in
+            # Script File", with an attack path that ends in using the credential - for a
+            # line whose only offence is containing the word "credential".
             @{ Attribute = 'credentialType'; Pattern = '\(needs review\)'; Severity = 'Hint' }
             @{ Attribute = 'matchedLine'; Custom = 'credential_needs_review'; Severity = 'Hint' }
         )
@@ -17268,11 +17219,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Whisker", "Certipy", "PyWhisker", "DSInternals")
         MITRE = "T1556.006"
         Triggers = @(
-            # Information, by user decision 2026-10-16: the attribute is populated on every
-            # account enrolled in Windows Hello for Business or FIDO2 and on every
-            # hybrid-joined computer. As a Finding/60 it put a red Shadow Credentials card,
-            # and its score, on all of them. The attack is the write right, which the ACL
-            # checks report.
+            # Information (user decision): the attribute is populated on every account
+            # enrolled in Windows Hello for Business or FIDO2 and on every hybrid-joined
+            # computer, and as a Finding it would put a red Shadow Credentials card, and its
+            # score, on all of them. The attack is the write right, which the ACL checks report.
             @{ Attribute = 'msDS-KeyCredentialLink'; Severity = 'Note' }
         )
     }
@@ -17330,12 +17280,11 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # The verdict is on sidFiltering, whose value Get-TrustSIDFilteringVerdict
             # starts with DISABLED only where the combination is actually dangerous.
             #
-            # It used to hang off isQuarantined being False, guarded only against a
-            # within-forest trust, and that got two cases wrong in opposite directions. A
-            # forest trust does not use QUARANTINED_DOMAIN at all - it filters SIDs from
-            # outside the trusted forest by default - so every correctly configured forest
-            # trust in existence was reported, which is the fastest way to teach a reader
-            # to skip the colour. And an inbound-only trust was reported although the
+            # Not on isQuarantined being False, which gets two cases wrong in opposite
+            # directions. A forest trust does not use QUARANTINED_DOMAIN at all - it
+            # filters SIDs from outside the trusted forest by default - so every correctly
+            # configured forest trust in existence would be reported, which is the fastest
+            # way to teach a reader to skip the colour. And on an inbound-only trust the
             # exposure belongs to the partner: inbound means they trust us.
             #
             # The card follows the regime. Two combinations are dangerous - an external
@@ -17396,8 +17345,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Triggers = @(
             # The assessed-and-unremarkable half of the RBCD verdict. The dangerous half
             # keeps RBCD_DANGEROUS_PRINCIPALS, whose title says "Misconfiguration" - which
-            # is the wrong word for the documented frontend-to-backend pattern, and was the
-            # only title this check had.
+            # is the wrong word for the documented frontend-to-backend pattern.
             @{ Attribute = 'rbcdPrincipalRisk'; Pattern = '^None - the attribute is set'; Severity = 'Note' }
             @{ Attribute = 'rbcdPrincipalRisk'; Severity = 'Hint' }
         )
@@ -17694,12 +17642,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             # Only outside one forest. Within a single forest the flag is meaningless -
             # one forest is one security boundary - and a neutral line there is right.
             #
-            # The definition used to read this flag as a hardening measure, Risk Secure
-            # and "No action required - this is a recommended security configuration",
-            # which is the opposite of what it does. The same module already knew: its
-            # own sidFiltering row says "Weakened - TREAT_AS_EXTERNAL". Both appeared on
-            # the same trust object, the green one carrying the tooltip that closed the
-            # subject.
+            # The flag is no hardening measure but the opposite: the module's own
+            # sidFiltering row on the same trust says "Weakened - TREAT_AS_EXTERNAL".
             @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Finding' }
 
             # And the verdict line, so the row naming the regime carries this card instead
@@ -19260,7 +19204,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Triggers = @(
             # Hint, the same class the check itself assigns the value. Also: the pattern
             # must not match "Unknown - the value could not be read", which is what an
-            # unreadable attribute renders as since that collapse was separated out.
+            # unreadable attribute renders as.
             @{ Attribute = 'maxPwdAge'; Pattern = 'Disabled|Never'; Severity = 'Hint' }
         )
     }
@@ -20025,8 +19969,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         )
         Tools = @("Mimikatz")
         MITRE = "T1078.003"
-        # The dsrmPassword row of the LAPS coverage summary. It was a line of its own that
-        # named this card by FindingId.
+        # The dsrmPassword row of the LAPS coverage summary.
         Triggers = @(
             @{ Attribute = 'dsrmPassword'; Pattern = '^(Not managed|No longer rotated) by Windows LAPS'; Severity = 'Note' }
             @{ Attribute = 'dsrmPassword'; Pattern = '^Managed by Windows LAPS on all'; Severity = 'Secure'; SeverityOnly = $true }
@@ -20220,9 +20163,8 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
             # The card follows the format the value is stored in, which is what decides
             # what the find is worth: a cleartext password and an NT hash are usable as
             # they stand, an LM or DES hash falls in hours, a salted $6$ has to be cracked
-            # first. The six attribute triggers below used to carry the card themselves,
-            # pattern-less and Finding, so all of that was one red row at BaseScore 30 -
-            # and the definition's own description names the difference it did not make.
+            # first. So the format row names the card, not the six attribute triggers
+            # below: pattern-less, they would make all of that one red row at one score.
             @{ Attribute = 'passwordFormat'; Pattern = ': (Cleartext|NT hash|LM hash|DES crypt|Unsalted digest)'; Severity = 'Finding' }
             # An attribute that is set and carries nothing, or carries the documented
             # empty-LM placeholder, is not a credential at all - and a yellow row for it
@@ -20404,9 +20346,8 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         MITRE = "T1574.009"
         Triggers = @(
             # On an attribute Get-GPOScheduledTasks writes only when the condition holds.
-            # The definition had no triggers at all, so this write-up existed for a reader
-            # who had no way to reach it. A Note, not a Hint: the Task Scheduler quotes the
-            # program path itself, which was measured, so the row is hygiene, not a risk.
+            # A Note, not a Hint: the Task Scheduler quotes the program path itself
+            # (measured), so the row is hygiene, not a risk.
             @{ Attribute = 'gpoTaskUnquotedPath'; Severity = 'Note' }
         )
     }
@@ -20547,13 +20488,12 @@ certutil -getreg policy\DisableExtensionList
             @{ Attribute = 'escSchemaVersionUnread'; Severity = 'Hint'; SeverityOnly = $true }
             @{ Attribute = 'escPublicationUnread'; Severity = 'Hint'; SeverityOnly = $true }
 
-            # Finding, not Hint. ESC15 was the lowest-rated ADCS definition at 30 while
-            # being the only one that needs no client-authentication EKU on the template -
-            # it reaches the templates every other ESC passes as harmless. The reservation
-            # about the CA's patch level now stands in the text, where a reader sees it,
-            # instead of silently halving the score.
+            # Finding, not Hint. ESC15 is the only ADCS definition that needs no
+            # client-authentication EKU on the template - it reaches the templates every
+            # other ESC passes as harmless. The reservation about the CA's patch level
+            # stands in the text, where a reader sees it, instead of halving the score.
             @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC15'; Severity = 'Finding' }
-            # Colour only, and this was the broadest of them: schema version 1 is the
+            # Colour only, and this is the broadest of them: schema version 1 is the
             # template version Windows 2000 and 2003 shipped, so a domain that has been
             # upgraded rather than rebuilt is full of them. ESC15 is a V1 template that
             # also lets the requester supply the subject and carries an authentication
@@ -20968,10 +20908,10 @@ foreach ($oid in $linkedOIDs) {
             # The link row itself follows what the group is worth: red where enrollment
             # grants membership in a privileged group, yellow where it grants membership in
             # something that is not. Both are reported - a group nobody applied for is
-            # still a membership - but a distribution group and Domain Admins used to be
-            # the same finding at the same score. A group that could not be judged stays
-            # red: the fallback to yellow for every other row coloured it like a harmless
-            # one. The two patterns do not overlap, so neither depends on list order.
+            # still a membership - but a distribution group and Domain Admins are not the
+            # same finding at the same score. A group that could not be judged stays
+            # red: a fallback to yellow for every other row would colour it like a
+            # harmless one. The two patterns do not overlap, so neither depends on list order.
             @{ Attribute = 'IssuancePolicyGroupLinks'; Pattern = '\[privilege(d|\snot assessed)'; Severity = 'Finding' }
             @{ Attribute = 'IssuancePolicyGroupLinks'; Pattern = '\[not a privileged group\]'; Severity = 'Hint' }
 
@@ -21541,17 +21481,15 @@ $acl.Access | Where-Object {
         Tools = @("PowerMad", "ADACLScanner", "BloodHound")
         MITRE = "T1136.002"
         Triggers = @(
-            # This definition had no triggers at all, so nothing could ever name it.
-            # Get-AddComputerRights does report the finding - it writes
-            # dangerousRights = "CreateChild (Computer) in the computer container" on every
-            # principal
-            # holding that right - but measured, the row resolved to OU_PERM_CREATE_CHILD,
-            # titled "CreateChild Rights on OU". The Computers container is not an OU, and
-            # the point here is the one that definition does not make: whoever holds
-            # CreateChild there can join machines regardless of ms-DS-MachineAccountQuota.
+            # Get-AddComputerRights writes dangerousRights = "CreateChild (Computer) in the
+            # computer container" on every principal holding that right; without this
+            # trigger the row resolves to OU_PERM_CREATE_CHILD, titled "CreateChild Rights
+            # on OU" (measured). The Computers container is not an OU, and the point here
+            # is the one that definition does not make: whoever holds CreateChild there can
+            # join machines regardless of ms-DS-MachineAccountQuota.
             #
             # The generic definition scores 50 against this one's 35, so a pattern alone
-            # would not have been enough; it carries an ExcludePattern for this value now.
+            # is not enough; it carries an ExcludePattern for this value.
             # Gives the broad case up to COMPUTER_CONTAINER_CREATE_BROAD, which says the
             # thing this one does not: that every member of the group holds the right.
             @{ Attribute = 'dangerousRights'; Pattern = 'CreateChild \(Computer\) in the computer container'; ExcludePattern = 'granted to a broad group'; Severity = 'Finding' }
@@ -22364,8 +22302,8 @@ $acl.Access | Where-Object {
             # Hint, not Finding. No operator-group member in Protected Users is the
             # normal state of very nearly every domain, the line that prints these
             # objects calls itself informational ("consider for Protected Users"), and
-            # this definition sets Risk = Hint - so a red row was the only one of the
-            # four statements that disagreed with the other three.
+            # this definition sets Risk = Hint - so a red row would be the only one of the
+            # four statements that disagrees with the other three.
             @{ Attribute = 'ProtectedCount'; Pattern = '^0$'; Severity = 'Hint' }
         )
     }
@@ -22428,8 +22366,8 @@ $acl.Access | Where-Object {
         Triggers = @(
             # 2012 included, because Get-DomainInformation already colours the line for
             # it: its threshold is "[int]$DomainFunc -lt 7", which covers level 5 (2012)
-            # and 6 (2012 R2). Without them here the line was yellow and the row that
-            # carries the actual level stayed neutral - and both products are out of
+            # and 6 (2012 R2). Without them here the line is yellow and the row that
+            # carries the actual level stays neutral - and both products are out of
             # support, so there is something to say about them.
             @{ Attribute = 'domainFunctionalLevel'; Pattern = 'Windows (2000|2003|2008|2012)'; Severity = 'Hint' }
             @{ Attribute = 'forestFunctionalLevel'; Pattern = 'Windows (2000|2003|2008|2012)'; Severity = 'Hint' }
@@ -23540,8 +23478,8 @@ $acl.Access | Where-Object {
         MITRE = "T1078.002"
         Triggers = @(
             # On a current member the mark is the expected state, so it is coloured only
-            # where no membership explains it - every Domain Admin used to carry it in the
-            # colour of the orphan it points at.
+            # where no membership explains it - otherwise every Domain Admin would carry it
+            # in the colour of the orphan it points at.
             @{ Attribute = 'adminCount'; Pattern = '^1$'; Custom = 'is_unexplained_admincount'; Severity = 'Hint' }
         )
     }
@@ -23746,9 +23684,8 @@ $acl.Access | Where-Object {
         MITRE = "T1187"
         Triggers = @(
             # EPA enabled is the mitigation this card describes, so an endpoint that has it
-            # must not carry the card: the row went green through the severity-only trigger
-            # and kept the "NTLM endpoints are vulnerable to relay" write-up, while the
-            # Secure definition that fits it was reachable from the AD CS attribute only.
+            # must not carry the card: a row gone green through the severity-only trigger
+            # would keep the "NTLM endpoints are vulnerable to relay" write-up.
             @{ Attribute = 'WebEndpoints'; Pattern = 'NTLM'; ExcludePattern = '\[EPA:\s*(Enabled|Accept|Service binding)\]'; Severity = 'Finding' }
         )
     }
@@ -23787,19 +23724,16 @@ $acl.Access | Where-Object {
         Tools = @("Rubeus", "Impacket")
         MITRE = "T1550.003"
         Triggers = @(
-            # Moved here from CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION. A set
-            # msDS-AllowedToDelegateTo on its own is Kerberos-only constrained delegation:
-            # real, worth reporting, but it needs an actual user authentication to the
-            # account. Protocol transition is the UAC flag, and that definition keeps it.
-            # Until this move the definition had no triggers and could never be reached.
+            # A set msDS-AllowedToDelegateTo on its own is Kerberos-only constrained
+            # delegation: real, worth reporting, but it needs an actual user authentication
+            # to the account. Protocol transition is the UAC flag, and
+            # CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION keeps it.
             #
             # Gated, because the account with TRUSTED_TO_AUTH_FOR_DELEGATION is a
-            # materially different thing and has a card of its own. This trigger had no
-            # pattern and no predicate, so every delegation target row of every account
-            # got this card - including the accounts where its central claim, "when they
-            # authenticate to this account", is false: with protocol transition no
-            # authentication from the impersonated user is required at all. The reader
-            # looking at the target SPNs got the understated statement.
+            # materially different thing and has a card of its own. There this card's
+            # central claim, "when they authenticate to this account", is false: with
+            # protocol transition no authentication from the impersonated user is required
+            # at all.
             #
             # The two predicates are each other's inverse rather than relying on which
             # trigger is examined first: the index is built from an unordered hashtable
@@ -23828,8 +23762,7 @@ $acl.Access | Where-Object {
         MITRE = "M1026"
         Triggers = @(
             # Get-LAPSConfiguration writes LAPSVersion per GPO, with the value
-            # 'Windows LAPS' or 'LAPS Legacy'. This definition used to name an attribute
-            # no module ever produced, which made it unreachable.
+            # 'Windows LAPS' or 'LAPS Legacy'.
             @{ Attribute = 'LAPSVersion'; Pattern = '^Windows LAPS'; Severity = 'Secure' }
         )
     }
@@ -23851,9 +23784,8 @@ $acl.Access | Where-Object {
         )
         MITRE = "M1026"
         Triggers = @(
-            # Two corrections: the attribute is LAPSVersion, and the value the module writes
-            # is 'LAPS Legacy', not 'Legacy LAPS' - the words were the other way round, so
-            # even under the right attribute name the pattern would not have matched.
+            # The attribute is LAPSVersion, and the value the module writes is
+            # 'LAPS Legacy', not 'Legacy LAPS'.
             @{ Attribute = 'LAPSVersion'; Pattern = '^LAPS Legacy'; Severity = 'Hint' }
         )
     }
@@ -23945,11 +23877,11 @@ $acl.Access | Where-Object {
     # msLAPS-EncryptedPassword: Hint (still sensitive but encrypted)
     #
     # The card says what the row proves - the read right on the blob - and nothing about
-    # whether the blob opens, because on no row it reaches was that tested. It used to say
-    # adPEAS had tried and failed. Get-LAPSCredentialAccess does try, but it only counts the
-    # computers it cannot open and never shows one, so this card appears on the computer
-    # rows of every other check and on an ad hoc Show-Object - and there, in an audit run
-    # as Domain Admins, the default decryptor, it called an openable blob unopenable.
+    # whether the blob opens, because on no row it reaches was that tested.
+    # Get-LAPSCredentialAccess does try, but it only counts the computers it cannot open and
+    # never shows one, so this card appears on the computer rows of every other check and on
+    # an ad hoc Show-Object - and there, in an audit run as Domain Admins, the default
+    # decryptor, "tried and failed" would call an openable blob unopenable.
     'LAPS_ENCRYPTED_PASSWORD' = @{
         Title = "Encrypted LAPS Password Readable"
         Risk = "Hint"
@@ -23980,10 +23912,9 @@ $acl.Access | Where-Object {
         Tools = @("LAPSToolkit", "PowerView")
         MITRE = "T1552.001"
         Triggers = @(
-            # Not SeverityOnly any more. Every trigger of this definition was, which left it
-            # able to colour a row and unable to name itself on one: the card came from
-            # LAPS_PASSWORD_READABLE, which claimed the password had been read. The colour
-            # was right all along and the explanation behind it belonged to another state.
+            # Not SeverityOnly: a definition whose every trigger is SeverityOnly colours a
+            # row but cannot name itself on one, and the card would come from
+            # LAPS_PASSWORD_READABLE, which claims the password has been read.
             @{ Attribute = 'msLAPS-EncryptedPassword'; Severity = 'Hint' }
         )
     }
@@ -24003,12 +23934,10 @@ $acl.Access | Where-Object {
     # ============================================================================
     # KERBEROS ENCRYPTION TYPES (msDS-SupportedEncryptionTypes)
     # ============================================================================
-    # The attribute carried no trigger at all and sat in no PrimaryAttributes list, so it
-    # reached the reader uncoloured in the collapsed Extended block - while the
-    # Kerberoastable card said "Encryption types supported (RC4 is easier to crack)" and
-    # the scoring table defined rc4_only = 1.3 and aes256 = 0.9. The difference between an
-    # RC4-only and an AES-only service account is orders of magnitude of offline cracking
-    # effort, and the report showed the two identically.
+    # The difference between an RC4-only and an AES-only service account is orders of
+    # magnitude of offline cracking effort - the Kerberoastable card says "Encryption types
+    # supported (RC4 is easier to crack)" and the scoring table defines rc4_only = 1.3 and
+    # aes256 = 0.9 - so the attribute carries triggers of its own.
     #
     # Get-TriggerMatch is called once per element of a multi-value attribute, so each
     # definition colours the row that IS the problem - the RC4 row, the DES row, the
@@ -24212,10 +24141,7 @@ $acl.Access | Where-Object {
 
     # The state of the policy itself, as GPOStatus - only colour when the GPO has findings.
     #
-    # This replaces the Scope attribute, which said where a GPO applied in a vocabulary of
-    # its own ("Domain-wide (2 link(s))", "1 OU(s)", "NOT LINKED") beside a LinkedOUs list
-    # that said the same thing again, with a count that was the length of that list. Where a
-    # policy applies is LinkedOUs' subject now, in every GPO check; what is left here is
+    # Where a policy applies is LinkedOUs' subject, in every GPO check; what is left here is
     # whether the policy is switched on at all.
     'GPO_SCOPE_SEVERITY' = @{
         Title = "GPO Effective State"
@@ -24225,8 +24151,8 @@ $acl.Access | Where-Object {
         Triggers = @(
             # Note, not Hint. A policy half that is switched off is the reason a dangerous
             # setting does not currently reach anything - the one line in a finding block
-            # that lowers the risk rather than raising it, and yellow read as another thing
-            # to worry about. Not Secure either: one click re-enables it, and the setting is
+            # that lowers the risk rather than raising it, and yellow would read as another
+            # thing to worry about. Not Secure either: one click re-enables it, and the setting is
             # still sitting there.
             @{ Attribute = 'GPOStatus'; Severity = 'Note'; SeverityOnly = $true }
         )
@@ -24323,7 +24249,7 @@ $acl.Access | Where-Object {
     }
 
     # The two rows of a scheduled task a reader looks at first, coloured without a card of
-    # their own (decided 2026-10-21): the program path yellow - red where a directory every
+    # their own (user decision): the program path yellow - red where a directory every
     # user may write by Windows default makes the task a finding, the UNC card sits on it
     # where it applies - and the account by its privilege. Every finding shows a red row. A
     # deleted task runs nothing.
@@ -24729,9 +24655,9 @@ $acl.Access | Where-Object {
         Tools = @("Mimikatz", "RestrictedAdmin")
         MITRE = "T1550.002"
         Triggers = @(
-            # Hint, as the registry table classes the row: the table was lowered to a
-            # Medium hint, and this trigger and the card stayed a finding, so the console
-            # printed a yellow row and the report counted a red finding for the same line.
+            # Hint, as the registry table classes the row (a Medium hint): as a finding the
+            # console would print a yellow row and the report count a red finding for the
+            # same line.
             @{ Attribute = 'VulnerabilityName'; Pattern = 'RDP Restricted Admin'; Severity = 'Hint' }
         )
     }
@@ -24842,7 +24768,7 @@ $acl.Access | Where-Object {
         MITRE = "T1562.001"
         Triggers = @(
             # Both rules of the table: the policy path and the runtime key a preference item
-            # can write. The second never reached this card - its name did not match.
+            # can write.
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Credential Guard (explicitly disabled|disabled on the runtime key)'; Severity = 'Hint' }
         )
     }
@@ -25906,8 +25832,8 @@ $acl.Access | Where-Object {
             @{ Attribute = 'InstallDriversSecurityOption'; Pattern = '^Any user'; Severity = 'Hint' }
             @{ Attribute = 'WebDriverDownload'; Pattern = '^Blocked'; Severity = 'Secure'; SeverityOnly = $true }
             @{ Attribute = 'InstallDriversSecurityOption'; Pattern = '^Only Administrators'; Severity = 'Secure'; SeverityOnly = $true }
-            # Not SeverityOnly: both triggers on this attribute were, so the row went
-            # yellow and carried no card - a coloured line with no tooltip to open, while
+            # Not SeverityOnly: as SeverityOnly the row would go yellow and carry no card -
+            # a coloured line with no tooltip to open, while
             # the WebDriverDownload row beside it, which says the same kind of thing, has
             # one. If a GPO sets nothing but DisableHTTPPrinting=0, this is also the only
             # attribute left that can reach the card at all.
@@ -26086,11 +26012,10 @@ $acl.Access | Where-Object {
 
             # ...and an attribute of its own, which is what makes this card reachable at
             # all. Both triggers above are SeverityOnly - they colour the row and never
-            # produce a finding id - so the write-up below was written for a reader who
-            # could never open it: the policy that really is linked nowhere, the case this
-            # definition exists for, appeared as an unremarkable "Not linked" line with no
-            # tooltip, no card and no remediation, and was missing from the findings part
-            # of the HTML report entirely.
+            # produce a finding id - so without it the policy that really is linked
+            # nowhere, the case this definition exists for, would appear as an
+            # unremarkable "Not linked" line with no tooltip, no card and no remediation,
+            # and be missing from the findings part of the HTML report entirely.
             #
             # lapsGpoNotLinked is set by Get-LAPSConfiguration and by nothing else, which
             # is the point: LinkedOUs is written by twelve check modules across six
@@ -26997,7 +26922,7 @@ function Test-CustomTrigger {
             #
             # Only an explicit $false damps. $null means a linked group could not be judged -
             # a universal group of another domain the Global Catalog did not return, or one
-            # the account cannot read - and "-not $null" used to damp exactly that case.
+            # the account cannot read - and "-not $null" would damp exactly that case.
             if (-not $SourceObject) { return $false }
             # A policy of the template that an unprivileged account may write is an ESC13 of
             # its own, worth whatever group the writer picks - nothing to damp.
@@ -27080,9 +27005,8 @@ function Test-CustomTrigger {
             # approves, and the approver has no way to see the subject the requester
             # supplied is a lie.
             #
-            # It was previously not consulted at all, so ESC1/ESC2/ESC3/ESC9/ESC13/ESC15
-            # were reported at full severity on templates where no request can be issued
-            # without a human in the loop.
+            # Without it ESC1/ESC2/ESC3/ESC9/ESC13/ESC15 would be reported at full severity
+            # on templates where no request can be issued without a human in the loop.
             #
             # Returns $false (no damping, full severity) in two cases:
             #   - approval is not required
@@ -27187,13 +27111,12 @@ function Test-CustomTrigger {
             # Returns true if the SID is a broad group (Everyone, Authenticated Users,
             # BUILTIN\Users, Domain Users, Domain Guests, Domain Computers).
             #
-            # Through Test-IsBroadTrustee, which asks both lists. This used to call
-            # Test-IsBroadGroupSID alone, and that one only knows the well-known SIDs -
-            # Domain Users is a domain-relative RID and lives in the other list. So a
-            # certificate template enrollable by Domain Users, which is the commonest
-            # ADCS misconfiguration there is and the precondition for ESC1, resolved to
-            # no finding id at all, and so did a gMSA whose password Domain Computers may
-            # retrieve. The comment above already claimed Domain Users was covered.
+            # Through Test-IsBroadTrustee, which asks both lists: Test-IsBroadGroupSID
+            # alone only knows the well-known SIDs, and Domain Users is a domain-relative
+            # RID that lives in the other list. Without it a certificate template
+            # enrollable by Domain Users, which is the commonest ADCS misconfiguration
+            # there is and the precondition for ESC1, would resolve to no finding id at
+            # all, and so would a gMSA whose password Domain Computers may retrieve.
             $sid = if ($Value -is [string] -and $Value -match '^S-1-') { $Value }
                    elseif ($Value -is [PSCustomObject] -and $Value.PSObject.Properties['SID']) { $Value.SID }
                    else { [string]$Value }
@@ -27242,8 +27165,8 @@ function Test-CustomTrigger {
         'is_not_within_forest_trust' {
             # The inverse, and it is not redundant. A SeverityOnly trigger sets the colour
             # but never a FindingId, so the second pass still runs and the general trigger
-            # still attached the tooltip: a within-forest trust was coloured Standard while
-            # being told its disabled SID filtering was a security risk. Inside one forest
+            # would attach the tooltip: a within-forest trust coloured Standard would be
+            # told its disabled SID filtering is a security risk. Inside one forest
             # that is how trusts are supposed to work. Guarding the general trigger keeps
             # the tooltip off without changing the two-pass rule, which ESC3 relies on to
             # damp a colour while deliberately keeping another definition's finding card.
@@ -27255,7 +27178,7 @@ function Test-CustomTrigger {
 
         'is_gpo_finding_object' {
             # Returns true if the GPO object has DangerousPermissions or DangerousSettings
-            # Used to prevent Scope/LinkedOUs severity coloring on informational GPO displays
+            # Keeps LinkedOUs severity coloring off informational GPO displays
             # (e.g. LDAPConfigGPO, SMBSigningGPO) where domain-wide scope is just context, not a finding
             if (-not $SourceObject) { return $false }
             $hasDangerousPerms = $SourceObject.PSObject.Properties['DangerousPermissions'] -and $SourceObject.DangerousPermissions
@@ -27589,8 +27512,7 @@ function Test-CustomTrigger {
         'gmsa_interval_gt_90' {
             # The gMSA password rotation interval, in days. Only a gMSA carries
             # msDS-ManagedPasswordInterval at all, so this predicate cannot colour
-            # anything else - and the attribute was requested by Get-DomainUser
-            # -ShowGMSADetails and then never read.
+            # anything else.
             $intervalDays = 0
             if ([int]::TryParse([string]$Value, [ref]$intervalDays)) {
                 return ($intervalDays -gt 90)
@@ -27610,10 +27532,10 @@ function Test-CustomTrigger {
             $strValue = [string]$Value
 
             # "Disabled" is how the password policy renders a minimum length of 0, and it
-            # is the worst state the setting has. Without this line it was the only value
-            # that produced no finding at all: the row stood neutral in the report with no
-            # impact, no remediation and no score, while "7 characters" was a finding. The
-            # lt_8 predicate directly above has carried the same line for longer.
+            # is the worst state the setting has. Without this line it would be the only
+            # value that produces no finding at all - a neutral row with no impact, no
+            # remediation and no score, while "7 characters" is a finding. The lt_8
+            # predicate directly above carries the same line.
             if ($strValue -match 'Disabled') { return $true }
 
             $intValue = 0
@@ -32752,14 +32674,6 @@ function Export-CheckDescriptionsJson {
 # ESUEnd is the day the paid extension ran out as well, and it is only present where such
 # a program existed.
 #
-# The table used to carry a single date per product, and for five products that date was
-# the ESU end. Measured against 2026-10-10, Test-IsOutdatedOS answered
-# IsOutdated = False for "Windows Server 2012 R2 Standard" - the most common real
-# end-of-life server there is - while the operatingSystem trigger in
-# adPEAS-FindingDefinitions.ps1 coloured the same computer red as "End-of-Life Operating
-# System" wherever another check rendered it. One report, two answers, and the check
-# responsible for the question was the one that said everything was fine.
-#
 # Dates are the last day of support, as Microsoft's lifecycle pages state them (those
 # pages show the following day at 06:59:59 PT, which is the same instant).
 
@@ -32813,13 +32727,11 @@ $Script:WindowsLifecycle = @{
     'Windows Server 2016'    = @{ ExtendedEnd = '2027-01-12' }
 
     # Still supported, but the end date is published and belongs in the table. A future
-    # date already means "not outdated" - that is how the LTSC rows work. Leaving these
-    # in a comment made a current server indistinguishable from a network printer:
-    # both came back HasLifecycleData = $false.
+    # date already means "not outdated" - that is how the LTSC rows work. Without a row a
+    # current server is indistinguishable from a network printer: both come back
+    # HasLifecycleData = $false.
     'Windows Server 2019'    = @{ ExtendedEnd = '2029-01-09' }
     'Windows Server 2022'    = @{ ExtendedEnd = '2031-10-14' }
-    # Published since this table was first written; it sat in $Script:WindowsSupportedNoEOL
-    # and every Server 2025 machine was counted as not assessable.
     'Windows Server 2025'    = @{ ExtendedEnd = '2034-11-14' }
 }
 
@@ -32828,10 +32740,7 @@ $Script:WindowsLifecycle = @{
 # =============================================================================
 # Windows 11 is versioned per release like the old Windows 10 SAC channel, and each
 # release stops receiving updates on its own date - earlier for Home and Pro than for
-# Enterprise and Education. The product was in $Script:WindowsSupportedNoEOL, which made
-# Test-IsOutdatedOS answer "known, not outdated" for every Windows 11 machine whatever
-# build it ran. A fleet sitting on 22000 or 22621 - unpatched since 2023 and 2024 - came
-# out silently clean, and operatingSystemVersion was read only in the LTSC branch.
+# Enterprise and Education.
 #
 # Keyed by build, because the build is what operatingSystemVersion carries and because
 # the numbers are not ordered: 26H1 is build 28000 while the later 26H2 is 26300. Nothing
@@ -32876,12 +32785,8 @@ $Script:WindowsSupportedNoEOL = @(
 # - Product name from HTTP detection
 
 $Script:ExchangeLifecycle = @{
-    # EOLDate is the data; the severity is derived from it in Get-ExchangeSeverity.
-    #
-    # Each version used to carry a hand-written Severity as well, and the two disagreed:
-    # Exchange 2016 and Exchange 2019 end on the same day, 2016 was written down as a
-    # Finding and 2019 as a Hint. Whoever added the row got it right on the day; nobody
-    # came back when the date passed. One source of truth per fact.
+    # EOLDate is the data; the severity is derived from it in Get-ExchangeSeverity, so no
+    # verdict here can go stale when a date passes. One source of truth per fact.
     'Exchange 2007' = @{
         EOLDate = '2017-04-11'
         BuildPrefix = '8.'
@@ -32974,10 +32879,10 @@ function Get-NormalizedOSName {
             # Long-term servicing editions, which have much longer support than SAC.
             # LTSB as well as LTSC: the two oldest releases shipped as LTSB and that is
             # what they write into operatingSystem - "Windows 10 Enterprise 2016 LTSB".
-            # Matching 'LTSC' alone sent both of them to the generic Windows 10 row, which
-            # ended on 2025-10-14, so every 2016 LTSB machine was reported as out of
-            # support while Microsoft supports it until 2026-10-13. Microsoft renamed the
-            # channel to LTSC with the 2019 release; the build decides either way.
+            # Matched on 'LTSC' alone they would fall to the generic Windows 10 row, which
+            # ends on 2025-10-14, while Microsoft supports LTSB 2016 until 2026-10-13.
+            # Microsoft renamed the channel to LTSC with the 2019 release; the build
+            # decides either way.
             if ($OSName -match 'LTS[BC]') {
                 # Map build number to the release
                 $buildNumber = 0
@@ -33006,9 +32911,7 @@ function Get-NormalizedOSName {
         }
         '^Windows 11' {
             # Per release, like the Windows 10 SAC channel was. The build is the only
-            # thing that identifies a release, and it used to be read in the LTSC branch
-            # only - so every Windows 11 machine normalized to the bare product name and
-            # came back "known, not outdated" whatever it was running.
+            # thing that identifies a release.
             $buildNumber = 0
             if ($OSVersion -match '\((\d+)\)') { $buildNumber = [int]$Matches[1] }
 
@@ -33024,9 +32927,9 @@ function Get-NormalizedOSName {
                 # enablement package on top, which raises the build number and changes
                 # nothing about the edition, its licence or its support date. A machine
                 # that took one reports an LTSC edition on a build no LTSC media ever
-                # shipped - measured as "Windows 11 Enterprise LTSC" on 10.0 (26200) - and
-                # was counted as not assessable. Microsoft lists LTSC 2024 as the only
-                # Windows 11 LTSC release, so no other LTSC can be behind any of the three.
+                # shipped - measured as "Windows 11 Enterprise LTSC" on 10.0 (26200).
+                # Microsoft lists LTSC 2024 as the only Windows 11 LTSC release, so no
+                # other LTSC can be behind any of the three.
                 #
                 # Still matched on the known builds rather than on "26100 or higher": the
                 # next LTSC release arrives on another platform build with a support date
@@ -33076,8 +32979,8 @@ function Get-NormalizedOSName {
     build part carries an offset of 30000: that value is build 15.2.2562.17, the release
     of Exchange SE - measured on an Exchange SE server, and the same holds for 15.0 and
     15.1. Read as written, every Exchange 2019 build (31544 for CU14) lies above the SE
-    boundary of 2562 and was classified as Exchange SE, supported, while Exchange 2019 is
-    out of support. Exchange 2010 writes its build without an offset
+    boundary of 2562 and would be classified as Exchange SE, supported, while Exchange 2019
+    is out of support. Exchange 2010 writes its build without an offset
     ("Version 14.3 (Build 123.4)").
 
     The value is written by setup, so it names the release or cumulative update last
@@ -33186,10 +33089,9 @@ function Get-NormalizedExchangeVersion {
     # Fallback to product name
     if (-not [string]::IsNullOrEmpty($ProductName)) {
         # "Version 15.2 (Build 32562.17)" is what Exchange writes into serialNumber on its
-        # own object in the Configuration partition. None of the patterns below matched
-        # it, so Get-ExchangeSeverity answered Standard and the is_exchange_eol trigger
-        # stayed false; then the build was read without removing its offset, and every
-        # Exchange 2019 came out as Exchange SE.
+        # own object in the Configuration partition. None of the patterns below matches
+        # it, and its build carries an offset that has to come off first - see
+        # ConvertFrom-ExchangeSerialNumber.
         $serialBuild = ConvertFrom-ExchangeSerialNumber -SerialNumber $ProductName
         if ($serialBuild) {
             return (Get-NormalizedExchangeVersion -BuildNumber $serialBuild)
@@ -33272,13 +33174,11 @@ function Test-IsOutdatedOS {
         DaysSinceEOL = $null
         HasLifecycleData = $false
 
-        # The three new fields, and what each is for.
-        #
         # SupportState says which of four states the machine is in, because "outdated yes
         # or no" cannot express the one that matters most: past the date everyone stopped
         # getting updates, but inside a paid extension its owner may or may not have
         # bought. A single boolean there either accuses every ESU customer or clears every
-        # unpatched server, and the table used to do the second.
+        # unpatched server.
         #
         #   Supported      - the date has not passed
         #   ESUOnly        - past ExtendedEnd, within ESUEnd: patched only if ESU was paid for
@@ -33296,10 +33196,9 @@ function Test-IsOutdatedOS {
     # The condition repeats the build lookup on purpose, and it is belt and braces rather
     # than load-bearing: Get-NormalizedOSName consults this same table and only produces a
     # release name when the build is in it, so a build the table does not know normalizes
-    # to the bare product name and lands in the not-assessable branch below. Measured by
-    # mutation - dropping the second half of this condition fails no test, which is the
-    # point: one table, one source of truth. It stays because it keeps this function
-    # correct on its own terms rather than on the normalizer's.
+    # to the bare product name and lands in the not-assessable branch below. It stays
+    # because it keeps this function correct on its own terms rather than on the
+    # normalizer's.
     $windows11Build = 0
     if ($OSVersion -match '\((\d+)\)') { $windows11Build = [int]$Matches[1] }
 
@@ -33384,7 +33283,7 @@ function Test-IsOutdatedOS {
     The Exchange product name (fallback).
 
 .OUTPUTS
-    String - Severity class (Critical, Finding, Hint, Standard)
+    String - Severity class (Finding, Hint, Standard)
 #>
 function Get-ExchangeSeverity {
     [CmdletBinding()]
@@ -33406,15 +33305,9 @@ function Get-ExchangeSeverity {
 
     $entry = $Script:ExchangeLifecycle[$normalizedVersion]
 
-    # Derived from the date, not read out of the table.
-    #
-    # Every version used to carry a hand-written Severity, and it went stale the way a
-    # hand-maintained verdict always does: Exchange 2016 and Exchange 2019 both ended on
-    # 2025-10-14, 2016 was written down as a Finding and 2019 as a Hint - so a year after
-    # support ended for both, one of them was still a yellow hint in every report. The
-    # Windows half of this file computes its verdict from the dates for that reason, and
-    # this half does now too. The dates are the data that has to be maintained; the
-    # verdict follows from them.
+    # Derived from the date, not read out of the table: a hand-maintained verdict goes
+    # stale when its date passes. The dates are the data that has to be maintained; the
+    # verdict follows from them, as in the Windows half of this file.
     if (-not $entry.EOLDate) { return 'Standard' }
 
     $eolDate = [DateTime]::MinValue
@@ -33424,8 +33317,9 @@ function Get-ExchangeSeverity {
     }
 
     # The table holds the last day of support, as the Windows table does: out of support
-    # from the day after, the rule Test-IsOutdatedOS applies. -ge made the end date itself
-    # a Finding here while Windows 10, ending on the same 2025-10-14, was still Supported.
+    # from the day after, the rule Test-IsOutdatedOS applies. -ge would make the end date
+    # itself a Finding here while Windows 10, ending on the same 2025-10-14, is still
+    # Supported.
     if ($ReferenceDate.Date -gt $eolDate) { return 'Finding' }
 
     # The last half year before the date. Still supported, and too late to start
@@ -33657,7 +33551,7 @@ function Add-Finding {
             }
         }
     } elseif ($Object) {
-        # Legacy fallback - inline severity calculation (Get-ObjectAttributeSeverities was removed)
+        # Fallback without a RenderModel - inline severity calculation
         $attributeSeverities = @{}
         foreach ($prop in $Object.PSObject.Properties) {
             if ($null -eq $prop.Value) { continue }
@@ -33970,9 +33864,9 @@ function Export-FindingsCache {
                 # ConvertTo-FindingsCacheValue, so the file is the same on 5.1 and pwsh 7.
                 #
                 # A PSCustomObject is kept as one too - a single certificate, the mailbox
-                # security descriptor. Its string is empty, so it used to reach the file as ""
-                # and a report rebuilt from it showed nothing where the live one showed the
-                # value. Two kinds stay strings: an attribute the report never shows
+                # security descriptor. Its string is empty, so as a string it would reach the
+                # file as "" and a report rebuilt from it would show nothing where the live one
+                # shows the value. Two kinds stay strings: an attribute the report never shows
                 # ($Script:ExcludeAttributes - nTSecurityDescriptor would put every ACL of
                 # every listed object into the file) and a picture, whose bytes would.
                 $keepObject = $p.Value -is [System.Management.Automation.PSCustomObject] -and
@@ -33993,7 +33887,7 @@ function Export-FindingsCache {
         }
 
         # A finding imported without a readable timestamp keeps none (Import-FindingsFromCache);
-        # $null.ToString() here used to fail every later checkpoint of an -OutputAppend run.
+        # $null.ToString() here would fail every later checkpoint of an -OutputAppend run.
         $timestampText = if ($f.Timestamp -is [datetime]) {
             $f.Timestamp.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
         } else { $null }
@@ -34045,7 +33939,7 @@ function Export-FindingsCache {
 
     # Depth 8, not 5: a certificate's CRL distribution points are the sixth level
     # (Findings > finding > ObjectProperties > usercertificate > certificate > list), and
-    # at 5 that list was joined into one space-separated string - silently on 5.1, with a
+    # at 5 that list is joined into one space-separated string - silently on 5.1, with a
     # warning per checkpoint on pwsh 7. 6 would do; the rest is headroom, which
     # ConvertTo-FindingsCacheValue keeps bounded.
     $json = $cache | ConvertTo-Json -Depth 8 -Compress
@@ -34059,8 +33953,8 @@ function Export-FindingsCache {
     #
     # [NullString]::Value, not $null, for the backup-file argument. PowerShell turns a
     # $null bound to a [string] parameter into the empty string, and File.Replace rejects
-    # that as a malformed path - so every call took the fallback below and printed its
-    # warning after every module, which is how this was found. Passing no backup file is
+    # that as a malformed path - so every call would take the fallback below and print its
+    # warning after every module. Passing no backup file is
     # what the API's null means, and [NullString]::Value is the only way to say it from
     # PowerShell. Fails the same way under Windows PowerShell 5.1 and pwsh 7.
     $tempPath = "$resolvedPath.tmp"
@@ -34166,7 +34060,7 @@ function Import-FindingsFromCache {
         # collected, from which a rebuilt report measures ages (Get-adPEASReferenceTime).
         # InvariantCulture because Export-FindingsCache writes the round-trip format, which
         # must not be read through the reader's local culture. pwsh 7's ConvertFrom-Json
-        # hands it over as a DateTime already; parsing that again went through a string
+        # hands it over as a DateTime already; parsing that again would go through a string
         # without zone or fraction.
         $timestamp = $null
         if ($f.Timestamp -is [datetime]) {
@@ -34458,7 +34352,7 @@ function Show-Output {
             #
             # The function that produced the section is named here, and only here: a full scan
             # runs around sixty checks, and a reader who wants to re-run one of them by hand
-            # had no way to learn what it is called. It also completes the hints the checks
+            # has no other way to learn what it is called. It also completes the hints the checks
             # already print - "(-IncludeDefaults to list)" is only actionable once you know
             # which command takes that switch.
             #
@@ -35546,8 +35440,8 @@ function Get-adPEASHelp {
         Show-Line "Get-ComputerInitialPassword -Domain 'contoso.com'"
         Show-EmptyLine
 
-        # The scan's own list, in the order it runs (Get-adPEASCheckCatalog). It used to be the
-        # section titles out of ObjectTypes, without the command that runs a check.
+        # The scan's own list, in the order it runs (Get-adPEASCheckCatalog), not the section
+        # titles out of ObjectTypes, which lack the command that runs a check.
         $catalog = @(Get-adPEASCheckCatalog)
         $modules = @($catalog | ForEach-Object { $_.Module } | Select-Object -Unique)
         foreach ($module in $modules) {
@@ -67685,8 +67579,8 @@ function ConvertFrom-LAPSEncryptedPassword {
     param(
         # AllowNull/AllowEmptyCollection because the guards at the top of process{} answer
         # for both cases. Without them the parameter binder throws in front of those
-        # guards, so a computer whose msLAPS-EncryptedPassword came back empty produced a
-        # terminating error instead of the documented $null.
+        # guards, and an empty msLAPS-EncryptedPassword would be a terminating error
+        # instead of the documented $null.
         [Parameter(Mandatory = $true, ValueFromPipeline = $true)]
         [AllowNull()]
         [AllowEmptyCollection()]
@@ -67701,7 +67595,8 @@ function ConvertFrom-LAPSEncryptedPassword {
         # The blob has a 16-byte header followed by CMS EnvelopedData
         #
         # Header (16 bytes):
-        #   - Bytes 0-7:  Timestamp (FILETIME, Little-Endian) - Password update time
+        #   - Bytes 0-7:  Timestamp (FILETIME, upper DWORD then lower DWORD, each
+        #                 Little-Endian) - Password update time
         #   - Bytes 8-11: Encrypted data length (DWORD, Little-Endian)
         #   - Bytes 12-15: Flags/Reserved (DWORD)
         #
@@ -67713,7 +67608,6 @@ function ConvertFrom-LAPSEncryptedPassword {
 
     process {
         try {
-            # Validate input
             if ($null -eq $Blob) {
                 Write-Log "[ConvertFrom-LAPSEncryptedPassword] Blob is null"
                 return $null
@@ -67728,14 +67622,12 @@ function ConvertFrom-LAPSEncryptedPassword {
 
             # Decide whether the blob carries the 16-byte header or is raw CMS.
             #
-            # This used to be "first byte is 0x30 means raw CMS", because an ASN.1
-            # SEQUENCE starts with that tag. But with a header present the first byte is
-            # the low byte of the upper FILETIME DWORD, which is effectively random - the
-            # upper DWORD advances roughly every seven minutes - so one password update
-            # time in 256 produces a 0x30 there. Those computers had their header skipped:
-            # no update timestamp at all, and the CMS parse ran over the header bytes as
-            # well. In a domain of five thousand hosts that is around twenty of them, and
-            # nothing in the output says which.
+            # Not by a first byte of 0x30 alone, the tag an ASN.1 SEQUENCE starts with:
+            # with a header present the first byte is the low byte of the upper FILETIME
+            # DWORD, which is effectively random - the upper DWORD advances roughly every
+            # seven minutes - so one password update time in 256 puts a 0x30 there. Such a
+            # blob would lose its update timestamp, and the CMS parse would run over the
+            # header bytes.
             #
             # Decided on the header's own contents instead. Two independent signals, and
             # either one is enough; both are essentially impossible to hit by accident in
@@ -67854,13 +67746,11 @@ function ConvertFrom-LAPSEncryptedPassword {
                     # The CMS body first, where a header was split off. A real blob carries
                     # the 16-byte header, and NCryptUnprotectSecret refuses it whole with
                     # 0x8009310B (CRYPT_E_ASN1_BADTAG); the body then decrypts - measured
-                    # 2026-11-16 against a Windows LAPS blob. The whole blob stays as the
-                    # fallback for one whose header was not recognised.
+                    # against a Windows LAPS blob. The whole blob stays as the fallback for
+                    # one whose header was not recognised.
                     #
-                    # The error reported is the first attempt's. It used to be the whole
-                    # blob's, which for a real blob is always that tag error: every failed
-                    # decryption reported 0x8009310B - read as "requires domain-joined
-                    # system" - whatever Windows had said about the body.
+                    # The error reported is the first attempt's. The whole blob's is, for a
+                    # real blob, always that tag error, whatever Windows says about the body.
                     $attempts = @()
                     if ($encryptedData -and $encryptedData.Length -ne $Blob.Length) {
                         $attempts += @{ Label = 'CMS body'; Data = $encryptedData }
@@ -67932,14 +67822,10 @@ function ConvertFrom-LAPSEncryptedPassword {
                     Write-Log "[ConvertFrom-LAPSEncryptedPassword] Decryption failed: $errorMessage"
                     $result.DecryptionError = $errorMessage
 
-                    # The code by its Windows name, and nothing about the cause. The texts
-                    # this replaced named a cause for codes that say something else, checked
-                    # against the system message of each: 0x8009310B, "requires
-                    # domain-joined system", is CRYPT_E_ASN1_BADTAG; 0x8009002C, "CMS format
-                    # error", is NTE_DECRYPTION_FAILURE; 0x80090034, "not authorized to
-                    # decrypt", is NTE_ENCRYPTION_FAILURE. None of the causes was measured,
-                    # and "not authorized" contradicted Get-LAPSCredentialAccess in the one
-                    # case it decrypts in: only where the account's groups name the decryptor.
+                    # The code by its Windows name, checked against the system message of
+                    # each, and nothing about the cause: no cause of these codes is measured,
+                    # and "not authorized" would contradict Get-LAPSCredentialAccess, which
+                    # decrypts only where the account's groups name the decryptor.
                     if ($errorMessage -match '0x[0-9A-Fa-f]{8}') {
                         $errorCode = '0x' + $Matches[0].Substring(2).ToUpperInvariant()
                         $errorName = switch ($errorCode) {
@@ -67956,9 +67842,9 @@ function ConvertFrom-LAPSEncryptedPassword {
 
                     # The one cause that is measured, and only where it holds: on a host in a
                     # workgroup Windows asks no DC for the key, so nothing opens there but
-                    # what its key cache already holds (measured 2026-11-17 - same blob and
-                    # account, no connection from the workgroup host, decrypted once the
-                    # host was joined to an unrelated domain).
+                    # what its key cache already holds (measured - same blob and account, no
+                    # connection from the workgroup host, decrypted once the host was joined
+                    # to an unrelated domain).
                     if ((Test-adPEASHostDomainMember) -eq $false) {
                         $result.DecryptionError = "$($result.DecryptionError) - this host is not domain-joined, and Windows only requests the key on a domain member"
                     }
@@ -68010,9 +67896,9 @@ function Format-LAPSEncryptedValue {
     the password was set.
 
     .DESCRIPTION
-    "[Encrypted for CONTOSO\LAPSReader - Updated: 2026-10-25 12:15:28]". The decryptor used
-    to be parsed and then dropped, so the value said a password was encrypted without saying
-    for whom - the part a reader who cannot open it can act on. Without a readable header
+    "[Encrypted for CONTOSO\LAPSReader - Updated: 2026-10-25 12:15:28 UTC+01:00]". The
+    decryptor is named because for whom a password is encrypted is the part a reader who
+    cannot open it can act on. Without a readable header
     timestamp the blob's size stands in its place; without a decryptor the "for" part is left
     out rather than guessed.
 
@@ -68105,7 +67991,7 @@ function Test-adPEASHostDomainMember {
 
     .OUTPUTS
     $true for a domain member, $false for a host in a workgroup or in none, $null when the
-    join status cannot be read - the caller then decides as before.
+    join status cannot be read - the caller then proceeds as it would without asking.
     #>
     [CmdletBinding()]
     param()
@@ -68149,11 +68035,9 @@ function Parse-CMSEnvelopedData {
         #
         #   0C 03 'S' 'I' 'D'   0C <length> 'S-1-5-21-...'
         #
-        # This used to look for a binary SID instead. A real blob holds none, so the
-        # target SID was always empty, Get-LAPSCredentialAccess counted the scanning
-        # account as authorized for no computer, and never tried the decryption - an
-        # account that could read every encrypted LAPS password was reported as reading
-        # none (measured as a domain admin against a Windows LAPS lab).
+        # A real blob holds no binary SID (measured as a domain admin against a Windows
+        # LAPS lab). Without the target SID Get-LAPSCredentialAccess counts the account as
+        # authorized for no computer and never tries the decryption.
         $sidKeyword = [byte[]](0x0C, 0x03, 0x53, 0x49, 0x44, 0x0C)
         for ($i = 0; $i -le $Data.Length - $sidKeyword.Length - 1; $i++) {
             $isKeyword = $true
@@ -68188,7 +68072,7 @@ function Parse-CMSEnvelopedData {
         }
 
         # The key encryption algorithm of the KEK recipient: AES-256 key wrap,
-        # 2.16.840.1.101.3.4.1.45. The result field existed and was never filled.
+        # 2.16.840.1.101.3.4.1.45.
         $aes256WrapOid = @(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2D)
         if (Find-BytePattern -Data $Data -Pattern $aes256WrapOid) {
             $result.KeyEncryptionAlgorithm = "AES-256-KeyWrap (2.16.840.1.101.3.4.1.45)"
@@ -68214,7 +68098,6 @@ function Find-BytePattern {
         [byte[]]$Pattern
     )
 
-    # Validate inputs
     if ($null -eq $Data -or $null -eq $Pattern -or $Data.Length -lt $Pattern.Length) {
         return $false
     }
@@ -68243,8 +68126,9 @@ function Invoke-NCryptUnprotectSecret {
 
     .DESCRIPTION
     This function uses P/Invoke to call the native NCryptUnprotectSecret function
-    from ncrypt.dll. The API contacts the Domain Controller which validates
-    if the caller is authorized to decrypt the data.
+    from ncrypt.dll. The API obtains the key from a Domain Controller, which validates
+    if the caller is authorized to decrypt the data - or from the per-user key cache,
+    which opens a blob without asking a DC.
 
     .PARAMETER ProtectedBlob
     The DPAPI-NG protected data blob.
@@ -68254,7 +68138,8 @@ function Invoke-NCryptUnprotectSecret {
 
     .NOTES
     Requires Windows 8 / Server 2012 or later.
-    The calling process must be able to contact a Domain Controller.
+    Without a cached key the host must be a domain member that can contact a Domain
+    Controller.
     #>
     [CmdletBinding()]
     param(
@@ -90292,21 +90177,19 @@ function Test-UnixPasswordUsableAsIs {
 # once when the module loads - not session state.
 
 # One token for every language variant of the word, used by all three pattern
-# lists below so they cannot drift apart. It replaces a bare 'passw\S*', which
-# was documented as covering Norwegian "passord" and Esperanto "pasvorto" but
-# cannot: neither word contains "passw". Two consequences, both silent - a
-# Norwegian description holding a real password was never matched, and the
-# Norwegian exclusion terms further down (lengde, utloep, maa, boer) could
-# never fire either, because they were anchored to the same impossible prefix.
+# lists below so they cannot drift apart. Not a bare 'passw\S*': neither
+# Norwegian "passord" nor Esperanto "pasvorto" contains "passw", so a Norwegian
+# password would go unmatched, and the Norwegian exclusion terms further down
+# (lengde, utloep, maa, boer) anchored to that prefix could never fire.
 #   sw\S*   password, passwd, passwort, passwuert   (EN/DE/LU)
 #   sord    passord                                 (NO)
 #   vorto   pasvorto                                (EO)
 $Script:CredentialTextPasswordToken = 'pas(?:sw\S*|sord|vorto)'
 
 # A value that is no value: a row of asterisks or an angle-bracket placeholder.
-# Part of every assignment pattern rather than a test on the whole attribute,
-# which is what it used to be - a masked value anywhere in an attribute skipped
-# the attribute, and "pwd: Sommer2024, old: password=****" was not reported.
+# Part of every assignment pattern rather than a test on the whole attribute:
+# as such a test a masked value anywhere would skip the attribute, and
+# "pwd: Sommer2024, old: password=****" would go unreported.
 $Script:CredentialTextRealValue = '(?!\*+(?:\s|$))(?!<[^>]+>)\S{3,}'
 
 # Tier 1: High-confidence patterns (password assignment with value)
@@ -90429,11 +90312,9 @@ function Get-CredentialTextMatch {
     )
 
     # Look at every attribute before reporting, and keep the strongest hit.
-    # Reporting on the first hit meant description was allowed to decide the
-    # severity for the whole account: a bare mention there ("password reset
-    # by helpdesk") broke the loop as a Hint, and an actual assignment in
-    # info was never examined. The account was filed one tier too low and
-    # the credential the check exists to find went unreported.
+    # Stopping at the first hit would let a bare mention in description
+    # ("password reset by helpdesk") decide the tier for the whole account,
+    # and an actual assignment in info would never be examined.
     $bestTier = 0
     $bestAttrName = $null
 
@@ -90441,20 +90322,15 @@ function Get-CredentialTextMatch {
         if (-not $attr) { continue }
         $attrValue = [string]$attr.Value
 
-        # Tier 1 is decided before the prose exclusions are consulted.
-        #
-        # The exclusions used to run first and skipped the whole attribute
-        # on a hit, which is the opposite of what this check is for. Policy
+        # Tier 1 is decided before the prose exclusions are consulted. Policy
         # wording and a real credential live in the same description all the
         # time - "Passwort muss geaendert werden. Passwort = Winter2024!",
-        # "Password complexity required; password: Herbst2024" - and every
-        # one of those was dropped without a word, because the modal verb or
-        # the word "complexity" matched an exclusion. Three of five
-        # realistic strings carrying an actual assignment were lost that way.
+        # "Password complexity required; password: Herbst2024" - and the modal
+        # verb or the word "complexity" matches an exclusion.
         #
         # An exclusion says "this reads like policy text", which is a reason
         # to distrust a bare mention, never a reason to ignore an assignment
-        # with a value next to it. So it only downgrades tier 2 now.
+        # with a value next to it. So it only downgrades tier 2.
         $isTier1 = $false
         foreach ($t1 in $Script:CredentialTextTier1Patterns) {
             if ($attrValue -imatch $t1.Pattern) {
@@ -90476,7 +90352,7 @@ function Get-CredentialTextMatch {
 
         # A masked or bracketed value is not a credential, and the mention
         # beside it only says that a password exists - after tier 1, so that
-        # a masked value no longer hides a real assignment next to it.
+        # a masked value does not hide a real assignment next to it.
         $isPlaceholder = $false
         foreach ($phPattern in $Script:CredentialTextPlaceholderPatterns) {
             if ($attrValue -imatch $phPattern) {
@@ -94904,10 +94780,10 @@ function Format-OUContainerCount {
 
     The source is the nearest parent with an explicit, inheritable Allow ACE for the same
     trustee that grants at least the rights of the inherited one, for the same object
-    type and the same inheritance class, and that reaches this far down. The match used to
-    be the trustee and an inheritance flag only, so another explicit ACE of the same
-    trustee on a nearer parent was named as the source; and where nothing matched, the
-    domain root was named anyway.
+    type and the same inheritance class, and that reaches this far down. Matching on the
+    trustee and an inheritance flag only would name another explicit ACE of the same
+    trustee on a nearer parent as the source; and where nothing matches, no source is
+    named rather than the domain root.
 
 .PARAMETER DistinguishedName
     The DN of the object with the inherited ACE.
@@ -94930,23 +94806,19 @@ function Get-ACEInheritanceSource {
     )
 
     try {
-        # Get domain DN from context
         $domainDN = $Script:LDAPContext.DomainDN
 
-        # Parse the DN to get parent containers
-        # Example: OU=Computers,OU=Corp,DC=contoso,DC=com
-        # Parents: OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
+        # Parents up to the domain root, nearest first: OU=Computers,OU=Corp,DC=contoso,DC=com
+        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
 
         $currentDN = $DistinguishedName
         $parents = @()
 
-        # Build list of parent DNs
         while ($currentDN -match '^[^,]+,(.+)$') {
             $parentDN = $Matches[1]
             $parents += $parentDN
             $currentDN = $parentDN
 
-            # Stop at domain root
             if ($parentDN -eq $domainDN) {
                 break
             }
@@ -94978,8 +94850,6 @@ function Get-ACEInheritanceSource {
             $parentIsImmediate = $isImmediateParent
             $isImmediateParent = $false
             try {
-                # Load parent ACL - use cache to avoid redundant LDAP queries
-                # Parent ACLs are shared by all child OUs, so caching is highly effective
                 $cacheKey = $parentDN.ToLowerInvariant()
                 $parentAccessRules = $null
 
@@ -95002,7 +94872,6 @@ function Get-ACEInheritanceSource {
 
                 # Look for the explicit ACE on the parent the inherited one is a copy of
                 foreach ($parentACE in $parentAccessRules) {
-                    # Must be explicit (not inherited) and Allow
                     if ($parentACE.IsInherited) { continue }
                     if ($parentACE.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
 
@@ -95029,7 +94898,7 @@ function Get-ACEInheritanceSource {
                     if ($parentDN -eq $domainDN) {
                         return [PSCustomObject]@{ DN = $parentDN; Display = "Domain Root ($domainDN)" }
                     }
-                    # Extract the first RDN for display (e.g., "OU=Corp" -> "Corp")
+                    # First RDN, then the full DN: "OU=Corp (OU=Corp,DC=...)"
                     $display = $parentDN
                     if ($parentDN -match '^([^=]+)=([^,]+)') {
                         $display = "$($Matches[1])=$($Matches[2]) ($parentDN)"
@@ -95044,8 +94913,7 @@ function Get-ACEInheritanceSource {
         }
 
         # Not found: a parent ACL that could not be read, or a source outside the chain.
-        # The domain root used to be named here anyway, as "the most common source" - a
-        # guess presented as a fact.
+        # Not the domain root as "the most common source": a guess would read as a fact.
         return [PSCustomObject]@{ DN = $null; Display = 'Unknown - no matching explicit ACE above' }
 
     } catch {
@@ -95125,7 +94993,7 @@ function Get-ACEInheritanceSource {
 .SYNOPSIS
     Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
 .DESCRIPTION
-    Deny ACEs were skipped rather than counted. In the canonical DACL order a Deny
+    Deny ACEs count, they are not skipped. In the canonical DACL order a Deny
     precedes the Allow entries and wins for the same right and the same trustee, so a
     delegation a Deny neutralises is not access anybody has - and reporting it is the
     finding type that loses an argument with the person who hardened the domain.
@@ -95168,7 +95036,7 @@ function Test-ACEFullyDenied {
         if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
 
         # An inherited Deny is evaluated after every explicit ACE, so it takes nothing from
-        # an Allow written on this object - it cancelled that delegation all the same.
+        # an Allow written on this object.
         if ($deny.IsInherited -and -not $ACE.IsInherited) { continue }
 
         # ObjectType limits a Deny to one attribute or one extended right. An empty
@@ -95233,11 +95101,8 @@ function Get-OUPermissions {
     begin {
         Write-Log "[Get-OUPermissions] Analyzing ACL for OU: $DistinguishedName"
 
-        # Use central GUID definitions from adPEAS-GUIDs.ps1
-        # $Script:PropertyGUIDs - Property GUIDs (Name -> GUID)
-        # Get-ExtendedRightGUID - Extended Right lookup (Name -> GUID)
-
-        # Use central PropertyGUIDs directly (already Name -> GUID format)
+        # Central tables from adPEAS-GUIDs.ps1, Name -> GUID; extended rights through
+        # Get-ExtendedRightGUID
         $PropertyGUIDs = $Script:PropertyGUIDs
 
         # Schema Class GUIDs for InheritedObjectType checks
@@ -95294,17 +95159,14 @@ function Get-OUPermissions {
             # -Raw returns byte[] instead of ConvertFrom-SecurityDescriptor (we need native ACE objects)
             $ouResult = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $DistinguishedName -Scope Base -Properties 'nTSecurityDescriptor' -Raw)[0]
 
-            # Read = $false rather than $null on every failure path. A caller cannot tell
-            # "nothing found" from "nothing read" out of an empty finding list, and all
-            # three callers phrased the first one as a Secure line naming the full OU
-            # count as analyzed: a scan that was denied every descriptor in the domain
-            # read as a clean domain.
+            # Read = $false rather than $null on every failure path: out of an empty
+            # finding list a caller cannot tell "nothing found" from "nothing read", and a
+            # scan denied every descriptor in the domain would read as a clean domain.
             if (-not $ouResult -or -not $ouResult.nTSecurityDescriptor) {
                 Write-Log "[Get-OUPermissions] Failed to read nTSecurityDescriptor for OU: $DistinguishedName"
                 return [PSCustomObject]@{ OU = $DistinguishedName; Findings = $null; Read = $false }
             }
 
-            # Parse nTSecurityDescriptor into AccessRules via shared helper
             $sdParsed = ConvertTo-AccessRules -SecurityDescriptorBytes $ouResult.nTSecurityDescriptor
             if (-not $sdParsed) {
                 Write-Log "[Get-OUPermissions] Failed to parse nTSecurityDescriptor for OU: $DistinguishedName"
@@ -95312,19 +95174,17 @@ function Get-OUPermissions {
             }
             $AccessRules = $sdParsed.AccessRules
 
-            # The Deny entries of this descriptor, for Test-ACEFullyDenied below. They
-            # were in $AccessRules all along and the loop threw them away, so a
-            # delegation that an explicit Deny cancels was reported as access.
+            # The Deny entries of this descriptor, for Test-ACEFullyDenied below: a
+            # delegation that an explicit Deny cancels is no access.
             $denyACEs = @($AccessRules | Where-Object {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
             $neutralisedByDeny = 0
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
-            # They are assigned per forest, so a table cannot hold them: compared against
-            # one, every delegation Set-LapsADReadPasswordPermission had written went
-            # unrecognised and only blanket reads were reported. An attribute missing here
-            # matches nothing - a lookup of $null never equals an ACE's ObjectType.
+            # They are assigned per forest, so a table cannot hold them. An attribute
+            # missing here matches nothing - a lookup of $null never equals an ACE's
+            # ObjectType.
             #
             # In a try of its own: this sits inside the try that covers every check type,
             # and a failure here must cost the LAPS matches, not the whole OU.
@@ -95340,16 +95200,9 @@ function Get-OUPermissions {
 
             $Findings = @()
 
-            # The owner, before the ACE loop and once per OU - it is not an ACE, which is
-            # why the loop below never saw it. $sdParsed.OwnerSID was parsed two screens
-            # above and discarded, so an OU owned by somebody who is not a default owner
-            # produced no finding at all. That is the BloodHound Owns path: the owner can
-            # write itself any ACE on the OU and have it inherited down to every object
-            # inside.
-            #
-            # Owner checks existed in the project, but only for user and computer objects
-            # (Get-NonDefaultUserOwners, Get-NonDefaultComputerOwners). OUs, containers and
-            # the domain object had none.
+            # The owner is not an ACE, so it is checked here, once per OU. A non-default
+            # owner is the BloodHound Owns path: it can write itself any ACE on the OU and
+            # have it inherited down to every object inside.
             if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID) {
                 if (-not (Test-IsDefaultOwner -SID $sdParsed.OwnerSID)) {
                     $ownerName = ConvertFrom-SID -SID $sdParsed.OwnerSID
@@ -95362,9 +95215,9 @@ function Get-OUPermissions {
 
                     $Findings += [PSCustomObject]@{
                         CheckType     = "Ownership"
-                        # Same wording decision as the domain root: a string containing
-                        # "WriteDacl" matches that pattern on dangerousRights and would
-                        # take the wrong card.
+                        # Worded like Get-DangerousACLs' "Owner of the domain object": a
+                        # string containing "WriteDacl" matches that pattern on
+                        # dangerousRights and would take the wrong card.
                         Right         = "Owner of the OU"
                         Principal     = $ownerName
                         SID           = $sdParsed.OwnerSID
@@ -95376,25 +95229,21 @@ function Get-OUPermissions {
                 }
             }
 
-            # Analyze each ACE
             foreach ($ACE in $AccessRules) {
-                # Skip Deny ACEs (we only care about Allow)
+                # Deny ACEs act only through Test-ACEFullyDenied below
                 if ($ACE.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
                     continue
                 }
 
-                # An Allow a Deny cancels completely grants nothing, so none of the
-                # checks below has anything to report about it. Tested once here
-                # rather than at each of the emit sites: the condition is a property
-                # of the ACE, not of the individual right, and only a Deny covering
-                # the whole mask qualifies.
+                # An Allow a Deny cancels completely grants nothing. Tested once here
+                # rather than at each emit site: only a Deny covering the whole mask
+                # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
                     continue
                 }
 
-                # Skip inherited ACEs if requested
                 if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
@@ -95412,20 +95261,17 @@ function Get-OUPermissions {
                     continue
                 }
 
-                # Use context-specific filtering for OUs
-                # SELF and Creator Owner are NORMAL on OUs (self-modification) - skip completely
-                # Broad groups (Authenticated Users, Pre-Win2000) have default "All Properties" read - skip only those
+                # OU context: SELF and Creator Owner are normal on OUs and skipped
+                # completely. The broad groups (Authenticated Users, Pre-Windows 2000)
+                # hold a default "All Properties" read, so only those findings are skipped.
                 $expectedCheck = Test-IsExpectedACLIdentity -SID $TrusteeSID -Context 'OU'
                 if ($expectedCheck.Skip) {
-                    # Complete skip - these are expected entries (SELF, Creator Owner)
                     continue
                 }
-                # Track if this identity should only have "All Properties" findings filtered
                 $skipAllPropertiesOnly = $expectedCheck.SkipAllPropertiesOnly
 
-                # Determine severity using central function with recursive group membership check
-                # Create an object with SID and name so Test-IsPrivileged can check Exchange groups by name
-                # Extract just the name part (remove DOMAIN\ prefix if present)
+                # SID plus the bare name without DOMAIN\: Test-IsPrivileged recognises the
+                # Exchange groups by name
                 $nameOnly = $TrusteeName
                 if ($TrusteeName -match '^[^\\]+\\(.+)$') {
                     $nameOnly = $Matches[1]
@@ -95436,19 +95282,13 @@ function Get-OUPermissions {
                 }
                 $IsPrivileged = (Test-IsPrivileged -Identity $identityObject).IsPrivileged
 
-                # Track inheritance source
-                # Windows ACLs don't provide direct "inherited from" info, but we can determine the source
-                # by examining the ACL inheritance chain. For OUs, inherited permissions typically come from:
-                # 1. Direct parent OU/container
-                # 2. Domain root (most common for domain-wide delegations)
+                # An inherited ACE does not say where it came from: Get-ACEInheritanceSource
+                # walks the parent chain for the explicit ACE it is a copy of.
                 $InheritedFrom = $null
-                # Where the ACE is set: this object for an explicit one, the source found
-                # above for an inherited one, $null where none was found.
+                # Where the ACE is set: this object for an explicit one, the traced source
+                # for an inherited one, $null where none was found.
                 $aceSourceDN = $DistinguishedName
                 if ($ACE.IsInherited) {
-                    # Determine the inheritance source by checking the propagation
-                    # Inherited ACEs on OUs typically come from the domain root or parent OUs
-                    # We'll trace back to find the source
                     $inheritanceSource = Get-ACEInheritanceSource -DistinguishedName $DistinguishedName -ACE $ACE
                     $InheritedFrom = $inheritanceSource.Display
                     $aceSourceDN = $inheritanceSource.DN
@@ -95460,14 +95300,13 @@ function Get-OUPermissions {
                 $objectType = $ACE.ObjectType
                 $inheritedObjectType = $ACE.InheritedObjectType
 
-                # Pre-calculate common right checks (performance optimization - used by multiple checks)
-                # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands generic access bits (GA/GR/GW/GX)
-                # before testing - a raw "-band" against $ACE.ActiveDirectoryRights would miss a
-                # right granted only via a generic bit, GenericAll included (see its own header).
+                # Used by several checks below. Test-ADRightsMask (adPEAS-GUIDs.ps1) expands
+                # the generic access bits (GA/GR/GW/GX) first - a raw "-band" against
+                # $ACE.ActiveDirectoryRights would miss a right granted only via a generic
+                # bit, GenericAll included.
                 $HasWriteProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteProperty)
-                # Hoisted: the blanket-Self block below runs before the branches that
-                # used to compute this for themselves. They still do, harmlessly - the
-                # call is idempotent and leaving it there keeps each branch readable.
+                # For the blanket-Self block below; the Self branches after it compute the
+                # same value again, which is harmless.
                 $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                 $IsAllProperties = ($objectType -eq [GUID]::Empty) -or (-not $objectType)
 
@@ -95481,16 +95320,14 @@ function Get-OUPermissions {
 
                 # Inheritance scope. InheritedObjectType above says which object CLASS an
                 # ACE reaches; these two say whether it reaches this object, its children,
-                # or both. Neither was read, so an ACE that grants nothing here was
-                # reported here: a WriteProperty on 'member' with no inheritance flags
-                # applies to this OU's own 'member' attribute, and an organizationalUnit
-                # has none - AD rejects the write and adPEAS called it a group takeover.
+                # or both. An ACE that grants nothing here is not reported here: a
+                # WriteProperty on 'member' with no inheritance flags applies to this OU's
+                # own 'member' attribute, and an organizationalUnit has none - AD rejects
+                # the write.
                 #
                 # The field is InheritanceFlags, not InheritanceType: an
                 # ActiveDirectoryAccessRule has no InheritanceType, so a gate reading it
-                # would be $null -ne "None" and therefore always true - a gate that looks
-                # like one and is not. ContainerInherit -bor ObjectInherit is the same
-                # test Get-ACEInheritanceSource already makes on the parent ACE above.
+                # would be $null -ne "None" and therefore always true.
                 #
                 # Suppressing here loses nothing: Get-DangerousOUPermissions enumerates
                 # every organizationalUnit plus the principal containers, and Windows
@@ -95502,13 +95339,13 @@ function Get-OUPermissions {
 
                 # A right that is a takeover of the container and of its children alike is
                 # not suppressed, only located: GenericAll with InheritOnly is full control
-                # of every descendant and none of this OU, and used to read as the latter.
+                # of every descendant and none of this OU.
                 #
                 # NoPropagateInherit stops the inheritance one level down: the copy a
                 # direct child receives has its inheritance flags cleared. Such an ACE
-                # reaches this container's direct children and nothing below them, and it
-                # read like a delegation on the whole subtree. Rights on child objects
-                # reach children by definition, so for them only that limit is news.
+                # reaches this container's direct children and nothing below them. Rights
+                # on child objects reach children by definition, so for them only that
+                # limit is news.
                 # Without ContainerInherit or ObjectInherit the flag means nothing, and
                 # GetAccessRules reports it as None there even where the raw descriptor
                 # carries it (measured) - so the flag alone is the test.
@@ -95532,7 +95369,6 @@ function Get-OUPermissions {
 
                     # Skip broad groups with expected "All Properties" access
                     if (-not $skipAllPropertiesOnly) {
-                        # Determine scope based on InheritedObjectType
                         $scopeInfo = if ($IsAllObjectTypes) {
                             ""
                         } else {
@@ -95553,22 +95389,17 @@ function Get-OUPermissions {
                 }
 
                 # A Self ACE with no ObjectType grants EVERY validated write at once -
-                # Self-Membership, Validated-SPN, Validated-DNS-Host-Name - and fell
-                # through every gate. The three Self branches further down each require
-                # -not $IsAllProperties because they identify their right by its GUID, and
-                # the blanket-WriteProperty block above requires $HasWriteProperty, which a
-                # mask of 0x8 does not satisfy. So the broadest form of the right produced
-                # nothing while each narrow form produced a finding.
-                #
-                # The common superset is already covered: GenericWrite is 0x00020028 and
-                # carries the Self bit, and its branch requires $IsAllProperties. What was
-                # missing is Self on its own, which is what "all validated writes" in the
-                # delegation wizard writes.
+                # Self-Membership, Validated-SPN, Validated-DNS-Host-Name. The three Self
+                # branches further down identify their right by its GUID and require
+                # -not $IsAllProperties, and the blanket-WriteProperty block above requires
+                # $HasWriteProperty, which a mask of 0x8 does not satisfy. GenericWrite
+                # (0x00020028) carries the Self bit and has a branch of its own; this one is
+                # Self alone, which is what "all validated writes" in the delegation wizard
+                # writes.
                 #
                 # One finding rather than three, for the reason the blanket WriteProperty
-                # gives: emitting one per validated write would report the same delegation
-                # three times. Severity follows the worst of them - joining a privileged
-                # group through Self-Membership.
+                # gives. Severity follows the worst of them - joining a privileged group
+                # through Self-Membership.
                 if ($HasSelf -and $IsAllProperties -and $AppliesToChildren -and
                     ($CheckType -contains 'GroupMembership' -or $CheckType -contains 'SPNModification' -or
                      $CheckType -contains 'DNSHostName')) {
@@ -95597,7 +95428,6 @@ function Get-OUPermissions {
                     # generic-bit expansion and the exact-match test both live in Test-ADRightsMask.
                     $HasFullGenericAll = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)) -and $IsAllProperties
                     if ($HasFullGenericAll) {
-                        # Determine scope based on InheritedObjectType
                         $scopeInfo = if ($IsAllObjectTypes) {
                             ""  # No suffix for all objects
                         } else {
@@ -95648,8 +95478,7 @@ function Get-OUPermissions {
                 # (MS-DTYP 2.5.3.2), so the WriteDacl and WriteOwner bits of GenericAll scoped
                 # to a class grant nothing on the object. Exchange setup writes exactly that -
                 # GenericAll on the msExchDynamicDistributionList class for Exchange Trusted
-                # Subsystem, inherited by every OU - and it was reported as WriteDacl and
-                # WriteOwner on all of them.
+                # Subsystem, inherited by every OU.
                 if ($CheckType -contains 'WriteDacl') {
                     $HasWriteDacl = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteDacl)) -and $IsAllProperties
 
@@ -95909,10 +95738,9 @@ function Get-OUPermissions {
                 # Note: GUID::Empty is handled by generic "WriteProperty (All Properties)" above
                 # A key the trustee writes into the attribute lets it authenticate as the user
                 # or computer with PKINIT, without the password and across every password
-                # reset. No check asked who may write it: the SHADOW_CREDENTIALS card said the
-                # ACL checks report it, and this is where they now do. Key Admins and Enterprise
-                # Key Admins hold the right on the domain by design and are privileged, so they
-                # come out as Info like every other privileged holder.
+                # reset; the SHADOW_CREDENTIALS card points the reader to this right. Key
+                # Admins and Enterprise Key Admins hold it on the domain by design and are
+                # privileged, so they come out as Info like every other privileged holder.
                 if ($CheckType -contains 'KeyCredentialLink') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['msDS-KeyCredentialLink']) {
@@ -95987,12 +95815,10 @@ function Get-OUPermissions {
 
                     # GenericAll is a composite mask (0xf01ff) that already contains the
                     # ReadProperty and ExtendedRight bits, so a bare overlap test against it
-                    # matches almost any right. Testing for overlap made every harmless Allow
-                    # ACE without an ObjectType - ReadControl, Delete, ListChildren - come back
-                    # as an "All Properties includes LAPS" finding. Test-ADRightsMask requires
-                    # every bit of GenericAll to be present, the same way check 2 tests it - and
+                    # matches almost any right - ReadControl, Delete, ListChildren.
+                    # Test-ADRightsMask requires every bit of GenericAll to be present, and
                     # also expands a GA-granted-via-generic-bit ACE first, which a raw -band on
-                    # $ACE.ActiveDirectoryRights would miss entirely (see its own header).
+                    # $ACE.ActiveDirectoryRights would miss entirely.
                     $HasReadProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadProperty)
                     $HasGenericAll = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)
                     $HasExtendedRight = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight)
@@ -96002,8 +95828,6 @@ function Get-OUPermissions {
                         # 1. Specific property read: ObjectType = LAPS-Property-GUID (most common for delegated LAPS read)
                         # 2. All properties read: ObjectType = Empty GUID (GenericAll or full ReadProperty)
                         # 3. Extended Right for Control Access (Windows LAPS specific)
-                        #
-                        # We need to check all scenarios to catch LAPS read permissions
 
                         # Use different variable name to avoid collision with $IsAllProperties
                         $lapsIsAllProperties = $IsAllProperties
@@ -96014,13 +95838,11 @@ function Get-OUPermissions {
                         # confidential in the schema, and MS-ADTS requires READ_PROPERTY
                         # *and* CONTROL_ACCESS for such an attribute - which is why
                         # Set-AdmPwdReadPasswordPermission writes two ACEs. A bare "read all
-                        # properties" delegation therefore does not reach the password,
-                        # while this check reported every one of them as "LAPS Password
-                        # Read" at finding severity: a helpdesk or monitoring delegation on
-                        # a computer OU came out as "can read every local administrator
-                        # password in this OU". GenericAll contains CONTROL_ACCESS, so it
-                        # defeats the flag on its own. Carried per ACE, the same way the
-                        # Credential Roaming block below does it.
+                        # properties" delegation therefore does not reach the password - a
+                        # helpdesk or monitoring delegation on a computer OU is no LAPS read.
+                        # GenericAll contains CONTROL_ACCESS, so it defeats the flag on its
+                        # own. Carried per ACE, the same way the Credential Roaming block
+                        # below does it.
                         $lapsGrantsControlAccess = ($HasGenericAll -or $HasExtendedRight)
 
                         # Legacy LAPS (ms-Mcs-AdmPwd). Every GUID in this block comes from
@@ -96130,8 +95952,7 @@ function Get-OUPermissions {
 
                             # Name what the ACE carries instead of asserting that it
                             # includes LAPS. Whether it does depends on the confidential
-                            # flag, and that is the caller's question - the text used to
-                            # answer it here with "includes LAPS".
+                            # flag, and that is the caller's question.
                             $lapsAllPropsRight = 'ReadProperty (All Properties)'
                             if ($HasGenericAll) {
                                 $lapsAllPropsRight = 'GenericAll (All Properties)'
@@ -96182,8 +96003,8 @@ function Get-OUPermissions {
                     # usually needs no delegation at all, because the default ACL already
                     # gives every authenticated user a blanket read of all properties. So a
                     # CONTROL_ACCESS-only ACE is in practice a complete grant, and gating it
-                    # out would have missed exactly the delegation Microsoft's own
-                    # instructions for confidential attributes produce.
+                    # out would miss exactly the delegation Microsoft's own instructions for
+                    # confidential attributes produce.
                     if (($crHasRead -or $crHasGenericAll -or $crHasControlAccess) -and $AppliesToUsers -and $AppliesToChildren) {
 
                         # GenericAll carries CONTROL_ACCESS, so it defeats the confidential
@@ -96362,13 +96183,10 @@ function Get-OUPermissions {
                             # Try to resolve the schema class name
                             $className = Get-SchemaClassName -GUID $objectType
                             if ($className) {
-                                # Verbatim, not title-cased. These are schema names:
+                                # Verbatim, not title-cased: these are schema names, and
                                 # ToTitleCase lowercases everything after the first letter
-                                # of a word unless the whole word is uppercase, so
-                                # inetOrgPerson came out as Inetorgperson and
-                                # msDS-ManagedServiceAccount as Msds-Managedserviceaccount -
-                                # names that exist in no schema and that a reader cannot
-                                # search for.
+                                # of a word - inetOrgPerson would read Inetorgperson, a name
+                                # no schema has and a reader cannot search for.
                                 $className
                             } else {
                                 # Unknown GUID - show as-is
@@ -96381,7 +96199,7 @@ function Get-OUPermissions {
                         # A delegated Managed Service Account is a computer subclass, and its
                         # creator owns it: paired with an account the creator can write to, it
                         # receives that account's group memberships and keys from a Windows
-                        # Server 2025 KDC. It was Medium, like a user or a group.
+                        # Server 2025 KDC.
                         $Severity = if ($IsPrivileged) {
                             "Info"
                         } elseif ($objectType -eq $SchemaClassGUIDs['computer'] -or
@@ -96413,9 +96231,8 @@ function Get-OUPermissions {
                 # is whether the ACE applies to this OU: not inherit-only. A class named for
                 # inheritance does not take it off the OU - it names the children that may
                 # inherit the ACE (MS-DTYP, ACE), and the access check skips INHERIT_ONLY_ACE
-                # and nothing else. An inherited copy for another class arrives inherit-only.
-                # The class used to be required to be organizationalUnit, which dropped
-                # "this object and descendant user objects" although it grants the write here.
+                # and nothing else. An inherited copy for another class arrives inherit-only,
+                # and "this object and descendant user objects" grants the write here too.
                 if ($CheckType -contains 'GPOLinking') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and $AppliesToSelf) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['gPLink']) {
@@ -96499,10 +96316,9 @@ function Get-OUPermissions {
 
 .DESCRIPTION
     Get-OUPermissions answers with Read = $false when it could not read or parse an OU's
-    nTSecurityDescriptor. Its callers used to see only an empty finding list, which they
-    could not tell apart from an OU with nothing on it, and their conclusion named the
-    full OU count as analyzed - a scan denied every descriptor in the domain read as a
-    clean domain.
+    nTSecurityDescriptor. An empty finding list alone cannot be told apart from an OU with
+    nothing on it, and a conclusion naming the full OU count as analyzed would make a scan
+    denied every descriptor in the domain read as a clean domain.
 
     Writes nothing when every OU was read, so a caller can place it unconditionally in
     front of its own conclusion. Returns $true when coverage was incomplete, which lets a
@@ -117689,10 +117505,10 @@ function Format-PasswordHistoryLength {
 
 .DESCRIPTION
     Only a length of zero (or the never sentinel, which arrives as $null) is "none". The
-    rows used to be [Math]::Round of the days, which rounds half to even: a fine-grained
-    policy whose passwords expire every 12 hours read "Disabled (Never expires)", and 1.5
-    and 2.5 days both read "2 days". A part of a day stays visible now, and a length under
-    a day is given in hours or minutes.
+    days are not rounded: [Math]::Round rounds half to even, so a fine-grained policy
+    whose passwords expire every 12 hours would read "Disabled (Never expires)", and 1.5
+    and 2.5 days would both read "2 days". A part of a day stays visible, and a length
+    under a day is given in hours or minutes.
 
 .PARAMETER Span
     The interval as ConvertFrom-ADInterval returns it. The caller has already decided that
@@ -117886,7 +117702,6 @@ function Get-DomainPasswordPolicy {
 
     process {
         try {
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
                 return
             }
@@ -117906,7 +117721,6 @@ function Get-DomainPasswordPolicy {
             # Get-DomainObject may return single object or array - normalize to single object
             $domainPolicy = if ($domainPolicyResults -is [array]) { $domainPolicyResults[0] } else { $domainPolicyResults }
 
-            # Extract and convert values.
             # NOTE: The interval attributes (minPwdAge, maxPwdAge, lockoutDuration,
             # lockOutObservationWindow) arrive as the RAW negative 100-nanosecond interval
             # string (e.g. "-18000000000"), NOT pre-formatted: ConvertFrom-LDAPAttribute's
@@ -117920,14 +117734,9 @@ function Get-DomainPasswordPolicy {
             # - minPwdLength, lockoutThreshold: integer as string (e.g., "7")
             # - pwdProperties: flag array (e.g., @("DOMAIN_PASSWORD_COMPLEX", ...))
 
-            # Whether the attribute arrived at all, kept apart from its value - the same
-            # distinction the lockout block below already makes, for the same reason.
-            #
-            # A minPwdLength nobody could read became 0, and 0 renders as "Disabled",
-            # which the lt_12 predicate reads as the worst possible policy. So an
-            # unreadable attribute produced the hardest finding this check has, about a
-            # setting nobody had seen. The other direction of the same mistake is one
-            # screen further down in this file.
+            # Whether the attribute arrived at all, kept apart from its value: as 0 an
+            # unreadable minPwdLength would render "Disabled", which the lt_12 predicate
+            # reads as the worst possible policy.
             $rawMinPwdLength = $domainPolicy.minPwdLength
             $hasMinPwdLength = ($null -ne $rawMinPwdLength) -and
                                (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdLength))
@@ -117952,9 +117761,8 @@ function Get-DomainPasswordPolicy {
             $maxPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMaxPwdAge
             $maxPwdAge = if ($maxPwdAgeSpan) { $maxPwdAgeSpan.TotalDays } else { 0 }
 
-            # The same split for the lockout threshold. Its 0 carries the no_lockout
-            # verdict, and an absent attribute became that 0 - "Account lockout disabled"
-            # about a threshold nobody had read. "Not set" is a read value and means 0.
+            # The same split for the lockout threshold: its 0 carries the no_lockout
+            # verdict. "Not set" is a read value and means 0.
             $rawLockoutThreshold = $domainPolicy.lockoutThreshold
             $hasLockoutThreshold = ($null -ne $rawLockoutThreshold) -and
                                    (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutThreshold))
@@ -117963,20 +117771,12 @@ function Get-DomainPasswordPolicy {
                 try { $lockoutThreshold = [int]$rawLockoutThreshold } catch { $hasLockoutThreshold = $false }
             }
 
-            # Three states, and they used to collapse into one. ConvertFrom-ADInterval
-            # answers [TimeSpan]::Zero for a configured 0 and $null for three different
-            # things - an unreadable value, an absent one, and the Int64.MinValue "never"
-            # sentinel - and the display turned every one of them into "Forever (manual
-            # unlock)", which the trigger reads as Secure. So a policy whose lockout
-            # duration nobody could read, and one where no lockout exists at all, were
-            # both reported as a hardening measure. In the second case the report carried
-            # "Account lockout disabled" in red and "lockout duration unlimited - a secure
-            # configuration" in green, one line apart.
-            #
-            # 0 and the sentinel do mean the same thing: the account stays locked until
-            # somebody unlocks it. What separates them from "not readable" is whether the
-            # attribute arrived at all, and what makes the statement a hardening measure
-            # is a lockout existing in the first place.
+            # Three states. ConvertFrom-ADInterval answers [TimeSpan]::Zero for a configured
+            # 0 and $null for an unreadable value, an absent one, and the Int64.MinValue
+            # "never" sentinel. 0 and the sentinel mean the same thing: the account stays
+            # locked until somebody unlocks it. What separates them from "not readable" is
+            # whether the attribute arrived at all, and "Forever (manual unlock)", which the
+            # trigger reads as Secure, needs a lockout to exist in the first place.
             $rawLockoutDuration = $domainPolicy.lockoutDuration
             $hasLockoutDuration = ($null -ne $rawLockoutDuration) -and
                                   (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutDuration))
@@ -118002,9 +117802,9 @@ function Get-DomainPasswordPolicy {
             $lockoutWindow = if ($lockoutWindowSpan) { $lockoutWindowSpan.TotalMinutes } else { 0 }
 
             # pwdHistoryLength: how many previous passwords may not be set again, 0 to 24.
-            # It was not read at all. 0 lets a user set the password a reset replaced at
-            # once; Microsoft's default domain policy remembers 24, the maximum, and that is
-            # also the best practice ("Enforce password history").
+            # 0 lets a user set the password a reset replaced at once; Microsoft's default
+            # domain policy remembers 24, the maximum, and that is also the best practice
+            # ("Enforce password history").
             $rawPwdHistoryLength = $domainPolicy.pwdHistoryLength
             $hasPwdHistoryLength = ($null -ne $rawPwdHistoryLength) -and
                                    (-not [string]::IsNullOrWhiteSpace([string]$rawPwdHistoryLength))
@@ -118034,9 +117834,9 @@ function Get-DomainPasswordPolicy {
                 @{ Name = 'DOMAIN_REFUSE_PASSWORD_CHANGE';   Bit = 32; Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
             )
 
-            # And the read/unread split once more: complexity and reversible encryption
-            # come from here, and an absent or unparseable attribute used to become 0 - a
-            # no_complexity finding about flags nobody had read.
+            # The read/unread split once more: complexity and reversible encryption come
+            # from here, and as 0 an absent or unparseable attribute would be a
+            # no_complexity finding.
             $pwdPropsValue = $domainPolicy.pwdProperties
             $hasPwdProperties = ($null -ne $pwdPropsValue) -and
                                 (-not [string]::IsNullOrWhiteSpace([string]$pwdPropsValue))
@@ -118060,12 +117860,10 @@ function Get-DomainPasswordPolicy {
             $complexityEnabled    = $pwdPropsNames -contains 'DOMAIN_PASSWORD_COMPLEX'
             $reversibleEncryption = $pwdPropsNames -contains 'DOMAIN_PASSWORD_STORE_CLEARTEXT'
 
-            # Create password policy object for consistent display.
-            #
-            # "Unknown" where the attribute never arrived. It is not a hedge: the three
-            # settings below each have a verdict attached to them, and an unreadable
-            # value would otherwise be reported as the verdict for its numeric zero -
-            # "Disabled" for the length, which is the worst state the policy has.
+            # "Unknown" where the attribute never arrived. It is not a hedge: these settings
+            # have verdicts attached to them, and an unreadable value would otherwise be
+            # reported as the verdict for its numeric zero - "Disabled" for the length,
+            # which is the worst state the policy has.
             $passwordPolicyObj = [PSCustomObject]@{
                 minPwdLength = if (-not $hasMinPwdLength) { "Unknown - the value could not be read" }
                                elseif ($minPwdLength -eq 0) { "Disabled" } else { "$minPwdLength characters" }
@@ -118085,11 +117883,9 @@ function Get-DomainPasswordPolicy {
             }
 
             # The flags that have no row of their own, named and read out, so no bit of the
-            # attribute is lost. Complexity and reversible encryption are rows above, and
-            # in an ordinary domain repeating them was all this row said -
-            # "DOMAIN_PASSWORD_COMPLEX - complexity required" two rows under
-            # "passwordComplexity: Enabled". With none of the others set there is no row.
-            # Only where the attribute arrived; an absent one says nothing about any flag.
+            # attribute is lost; complexity and reversible encryption are rows above. With
+            # none of the others set there is no row. Only where the attribute arrived; an
+            # absent one says nothing about any flag.
             if ($hasPwdProperties) {
                 $pwdPropsOwnRow = @('DOMAIN_PASSWORD_COMPLEX', 'DOMAIN_PASSWORD_STORE_CLEARTEXT')
                 $pwdPropsDisplay = @($pwdPropsSet | Where-Object { $pwdPropsOwnRow -notcontains $_.Name } |
@@ -118099,18 +117895,14 @@ function Get-DomainPasswordPolicy {
                 }
             }
 
-            # Determine severity based on policy weaknesses
-            # Finding: Short password (<8), no complexity, reversible encryption, no lockout
-            # Hint: Moderate weakness (8-13 chars, high lockout threshold)
-            # Secure: Good policy
+            # Finding: short password (<8), no complexity, reversible encryption, no lockout
+            # Hint: 8-13 chars, lockout threshold above 10, passwords never expire, no history
+            # Note: a value that carries a verdict could not be read
+            # Secure: none of these
             $policyWeaknesses = @()
 
-            # Check for critical weaknesses (Finding).
-            #
-            # Only on values that were read. An unreadable minimum length is not a short
-            # one, and "0 characters" is what an absent attribute looked like here -
-            # which made the hardest verdict this check has the default answer for a
-            # policy nobody had seen. The row says Unknown now, and this list skips it.
+            # Critical weaknesses (Finding), only on values that were read: an unreadable
+            # minimum length is not a short one.
             if ($hasMinPwdLength -and $minPwdLength -lt 8) { $policyWeaknesses += "short_password" }
             if ($hasPwdProperties -and -not $complexityEnabled) { $policyWeaknesses += "no_complexity" }
             if ($reversibleEncryption) { $policyWeaknesses += "reversible_encryption" }
@@ -118131,9 +117923,9 @@ function Get-DomainPasswordPolicy {
             if ($hasPwdHistoryLength -and $pwdHistoryLength -eq 0) { $moderateWeaknesses += "password_history_disabled" }
 
             # Nothing weak among the values that were read is not a secure policy while a
-            # value that carries a verdict could not be read: the green line vouched for a
-            # lockout threshold or a complexity flag nobody had seen. Unknown, not clean -
-            # the class the other checks give a result they could not complete.
+            # value that carries a verdict could not be read: Secure would vouch for a
+            # setting nobody has seen. Unknown, not clean - Note, the class the other checks
+            # give a result they could not complete.
             $unreadVerdictValues = @()
             if (-not $hasMinPwdLength)     { $unreadVerdictValues += 'minPwdLength' }
             if (-not $hasMaxPwdAge)        { $unreadVerdictValues += 'maxPwdAge' }
@@ -118141,7 +117933,6 @@ function Get-DomainPasswordPolicy {
             if (-not $hasLockoutThreshold) { $unreadVerdictValues += 'lockoutThreshold' }
             if (-not $hasPwdHistoryLength) { $unreadVerdictValues += 'pwdHistoryLength' }
 
-            # Determine overall severity
             $policySeverity = if (@($policyWeaknesses).Count -gt 0) {
                 "Finding"
             } elseif (@($moderateWeaknesses).Count -gt 0) {
@@ -118167,7 +117958,6 @@ function Get-DomainPasswordPolicy {
                     $domainFunctionalLevel = [int]$dflValue
                 }
                 elseif ($dflValue -is [string]) {
-                    # Try to parse as integer
                     $parsed = 0
                     if ([int]::TryParse($dflValue, [ref]$parsed)) {
                         $domainFunctionalLevel = $parsed
@@ -118177,7 +117967,6 @@ function Get-DomainPasswordPolicy {
             Write-Log "[Get-DomainPasswordPolicy] Domain Functional Level: $domainFunctionalLevel"
 
             if ($domainFunctionalLevel -ge 3) {
-                # Query Password Settings Container
                 $psoContainerDN = "CN=Password Settings Container,CN=System,$domainDN"
 
                 # First check if Password Settings Container exists
@@ -118212,12 +118001,11 @@ function Get-DomainPasswordPolicy {
                         # without one was not read - it was not configured as 0. And by its
                         # default security descriptor only Domain Admins and SYSTEM may read a
                         # policy at all, which makes the absent value the normal case for any
-                        # other account. It printed "Disabled", counted as a weakness, and the
-                        # precedence became 999 - all about settings nobody had seen.
+                        # other account.
                         #
-                        # Returns $null where the value did not arrive or does not parse - it
-                        # used to throw out of [int] and take the whole section with it. A
-                        # typed $true or $false reads as the same TRUE or FALSE.
+                        # Returns $null where the value did not arrive or does not parse,
+                        # rather than throw out of [int] and take the whole section with it.
+                        # A typed $true or $false reads as the same TRUE or FALSE.
                         function Read-PSOSetting {
                             param($Value, [switch]$Boolean)
                             if ($Boolean) {
@@ -118256,9 +118044,7 @@ function Get-DomainPasswordPolicy {
                             $complexityEnabled    = Read-PSOSetting $pso.'msDS-PasswordComplexityEnabled' -Boolean
                             $reversibleEncryption = Read-PSOSetting $pso.'msDS-PasswordReversibleEncryptionEnabled' -Boolean
                             $lockoutThresholdPSO  = Read-PSOSetting $pso.'msDS-LockoutThreshold'
-                            # Five more mandatory settings, which were not read: a policy that
-                            # lets the passwords of the admin group never expire was silent.
-                            $historyPSO           = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
+                            $historyPSO          = Read-PSOSetting $pso.'msDS-PasswordHistoryLength'
                             $maxAgePSO            = Read-PSOInterval $pso.'msDS-MaximumPasswordAge'
                             $minAgePSO            = Read-PSOInterval $pso.'msDS-MinimumPasswordAge'
                             $lockoutDurationPSO   = Read-PSOInterval $pso.'msDS-LockoutDuration'
@@ -118283,11 +118069,10 @@ function Get-DomainPasswordPolicy {
                             $psoVerdictsRead = ($null -ne $minLength) -and ($null -ne $complexityEnabled) -and
                                                ($null -ne $reversibleEncryption) -and ($null -ne $lockoutThresholdPSO)
 
-                            # A policy assigned to nobody applies to nobody. Counting it as a
-                            # weakness was the same false positive as an unlinked GPO, which
-                            # two other checks in this project state explicitly - so the
-                            # unassigned ones are named separately instead, and so are the ones
-                            # that could not be read: not assessed is not the same as clean.
+                            # A policy assigned to nobody applies to nobody, like an unlinked
+                            # GPO, so the unassigned ones are named separately instead of
+                            # judged, and so are the ones that could not be read: not assessed
+                            # is not the same as clean.
                             $psoState = if (-not $psoRead) {
                                 'Unread'
                             } elseif (@($appliesTo).Count -eq 0) {
@@ -118302,12 +118087,8 @@ function Get-DomainPasswordPolicy {
                             $psoReadings += [PSCustomObject]@{ Name = "$psoName"; State = $psoState }
 
                             # Who the policy applies to, by name, and whether any of them
-                            # is privileged.
-                            #
-                            # The row used to read "3 user(s)/group(s)" - a count, which
-                            # is the one thing a reader cannot act on. "A weak policy
-                            # applies to Domain Admins" is the reason to look at PSOs at
-                            # all, and msDS-PSOAppliesTo has carried the answer all along.
+                            # is privileged: "a weak policy applies to Domain Admins" is the
+                            # reason to look at PSOs at all, and a count cannot be acted on.
                             $appliesToNames = @()
                             $appliesToPrivileged = @()
                             foreach ($targetDN in $appliesTo) {
@@ -118319,8 +118100,7 @@ function Get-DomainPasswordPolicy {
                                 if ($psoTargetPriv.IsPrivileged) { $appliesToPrivileged += $targetName }
                             }
 
-                            # Create PSO object for consistent display
-                            $psoObj = [PSCustomObject]@{
+                            $psoObj =[PSCustomObject]@{
                                 psoName = $psoName
                                 precedence = if ($null -eq $precedence) { $unknownValue } else { $precedence }
                                 minPwdLength = if ($null -eq $minLength) { $unknownValue }
@@ -118355,9 +118135,8 @@ function Get-DomainPasswordPolicy {
                             }
 
                             # The PRIVILEGED prefix is what the WEAK_FGPP trigger answers, so it
-                            # is written for a weak policy only. A strong policy for Domain
-                            # Admins is what Microsoft recommends, and it read as a finding with
-                            # the card "Weaker Than the Domain Default" behind it.
+                            # is written for a weak policy only: a strong policy for Domain
+                            # Admins is what Microsoft recommends.
                             if (@($appliesToPrivileged).Count -gt 0) {
                                 $privilegedTargets = @($appliesToPrivileged) -join ', '
                                 if ($psoState -eq 'Weak') { $privilegedTargets = 'PRIVILEGED - ' + $privilegedTargets }
@@ -118383,9 +118162,7 @@ function Get-DomainPasswordPolicy {
                         if ($weakPSONames.Count -gt 0) {
                             # Named, not counted: which policy is weak is the whole
                             # answer, and the line carries the write-up so the HTML
-                            # report has an impact and a remediation for it. It had no
-                            # FindingId at all, so it reached the report as a sentence
-                            # with nothing behind it and no contribution to the score.
+                            # report has an impact, a remediation and a score for it.
                             Show-Line "$($weakPSONames.Count) Fine-Grained Password Polic$(if($weakPSONames.Count -eq 1){'y'}else{'ies'}) with a weakness: $($weakPSONames -join ', ')" -Class Finding -FindingId 'WEAK_FGPP'
                         } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
                             Show-Line "Fine-Grained Password Policies are properly configured" -Class Secure
@@ -118410,8 +118187,7 @@ function Get-DomainPasswordPolicy {
 
                 # No policy came back - and that is what any account outside Domain Admins
                 # gets, whatever the domain holds: by default Authenticated Users may not
-                # read a policy (Microsoft, "AD DS: Fine-Grained Password Policies"). The
-                # line said so and nothing more.
+                # read a policy (Microsoft, "AD DS: Fine-Grained Password Policies").
                 #
                 # The names of the policies are in the listing of the container, who a
                 # policy is assigned to is written on the assigned users and groups, and the
@@ -118936,8 +118712,8 @@ function Test-GPOCoversDomainControllers {
             #
             # EndsWith rather than -like on purpose: -like reads [ and ] as a character
             # class, and an OU named "[Tier 0] Domain Controllers" is an ordinary way to
-            # name one. The pattern then matches nothing and the GPO that hardens the
-            # domain controllers is reported as not reaching them.
+            # name one. The pattern would match nothing and the GPO that hardens the
+            # domain controllers would be reported as not reaching them.
             $cmp = [System.StringComparison]::OrdinalIgnoreCase
             if ($dcParentDN.Equals($linkDN, $cmp) -or $dcParentDN.EndsWith(',' + $linkDN, $cmp)) {
                 return $true
@@ -119039,11 +118815,9 @@ function Show-DCPolicySettingSection {
         $gpoFinding | Add-Member -NotePropertyName '_IsEffective' -NotePropertyValue $false -Force
     }
 
-    # Precedence is per setting, not per policy. The contest used to elect one policy and
-    # call every other one overridden - so a Default Domain Policy that alone sets channel
-    # binding was "overridden" by a Domain Controllers policy that only sets LDAP signing,
-    # while its value was the one in force. Each value comes from the highest-ranked
-    # policy that sets it.
+    # Precedence is per setting, not per policy: a Default Domain Policy that alone sets
+    # channel binding is in force for it beside a Domain Controllers policy that only sets
+    # LDAP signing. Each value comes from the highest-ranked policy that sets it.
     $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting
 
     # The verdict goes out as a sentence. In the contest it names which of the policy's
@@ -119202,15 +118976,13 @@ function Get-LDAPConfiguration {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and none
-            # of the callees below has a parameter by that name, so splatting
-            # $PSBoundParameters failed to bind - a terminating error before any output.
+            # Not $PSBoundParameters: no callee below has an -IncludeInactive parameter,
+            # and splatting it fails to bind - a terminating error before any output.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -119224,10 +118996,8 @@ function Get-LDAPConfiguration {
             # operator groups out of AdminSDHolder protection, and 21 stops the domain
             # controllers checking UPN and SPN values for uniqueness.
             #
-            # Anonymous LDAP used to be answered from two GPO settings that govern SMB null
-            # sessions instead - see the note at the GPO loop below - so the report could
-            # carry a red "Anonymous LDAP Binding Allowed" for a domain where it was blocked,
-            # and a green one for a domain where it was open.
+            # Anonymous LDAP is answered here, not from the two GPO null session settings,
+            # which govern SMB - see the note at the GPO loop below.
             Show-SubHeader "Checking the directory service heuristics (dsHeuristics)..." -ObjectType "DSHeuristics"
 
             $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups and the UPN and SPN uniqueness checks"
@@ -119243,10 +119013,8 @@ function Get-LDAPConfiguration {
                     } else {
                         # One object with a row per heuristic, set or not - an unset
                         # attribute is the default, and the default of every heuristic read
-                        # here is its secure value. A sentence line per heuristic used to
-                        # stand above the object and say what its rows say; the values carry
-                        # the colour and the card now, and the card of the type says which
-                        # character each row reads.
+                        # here is its secure value. The values carry the colour, and the card
+                        # of the type says which character each row reads.
                         $heuristics = ConvertFrom-DSHeuristics -Value $dsHeuristics
                         $excludedNames = @($heuristics.AdminSDExcludedGroups | ForEach-Object { $_.Name })
                         $unchecked = @($heuristics.UncheckedUniqueness)
@@ -119302,10 +119070,8 @@ function Get-LDAPConfiguration {
             # policy as GPOStatus, the way the other GPO checks do.
             $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
 
-            # Get Domain Controllers
             # -DomainController rather than the SERVER_TRUST_ACCOUNT bit written out: an
-            # RODC does not carry that bit and answers LDAP just the same, so the count
-            # below was short and the configuration of every read-only DC went unexamined.
+            # RODC does not carry that bit and answers LDAP just the same.
             $domainControllers = @(Get-DomainComputer -DomainController @connectionParams)
 
             $dcCount = $domainControllers.Count
@@ -119318,7 +119084,6 @@ function Get-LDAPConfiguration {
             Invoke-SMBAccess -Description "Scanning SYSVOL for LDAP configuration GPOs" -ScriptBlock {
                 $sysvolPath = "\\$dcServer\SYSVOL\$domainFQDN\Policies"
 
-                # Test SYSVOL access
                 if (-not (Test-Path $sysvolPath)) {
                     Write-Log "[Get-LDAPConfiguration] SYSVOL path not accessible: $sysvolPath"
                     return
@@ -119340,18 +119105,11 @@ function Get-LDAPConfiguration {
                 # ----- The values Group Policy delivers through Registry.pol -----
                 #
                 # LdapEnforceChannelBinding has no Security Option UI at all: it is a plain
-                # registry value, and Group Policy carries it in Registry.pol. Reading only
-                # GptTmpl.inf meant a domain that enforces channel binding correctly was
-                # told every one of its domain controllers was potentially vulnerable - a
-                # false alarm aimed precisely at the domains that had done the right thing.
-                #
-                # LDAPServerIntegrity used to be read from GptTmpl.inf alone, because it
-                # does have a Security Option. But it sits in the same registry key, and a
-                # hardening baseline from a third-party tool deploys it as a registry
-                # policy like any other value - at which point this check said "No LDAP
-                # Security configuration found in any GPO - all N DC(s) potentially
-                # vulnerable". The same false alarm as above, on the setting that matters
-                # most, and again aimed at the domains that had hardened.
+                # registry value, and Group Policy carries it in Registry.pol.
+                # LDAPServerIntegrity does have a Security Option (GptTmpl.inf), but it sits
+                # in the same registry key, and a hardening baseline from a third-party tool
+                # deploys it as a registry policy like any other value. Read from GptTmpl.inf
+                # alone, exactly the hardened domains would be reported as vulnerable.
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
@@ -119402,29 +119160,25 @@ function Get-LDAPConfiguration {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if ($content) {
-                        # Initialize values
                         $ldapSigningValue = $null
                         $ldapChannelBindingValue = $null
                         $restrictAnonymous = $null
                         $lsaAnonymousNameLookup = $null
 
-                        # Parse Registry Values section.
                         # Get-GptTmplRegistrySection ends the section at the next line
-                        # beginning with '[' rather than at the next '[' character. The
-                        # pattern here was '(?s)\[Registry Values\](.*?)(\[|$)', and the
-                        # section is sorted by key: a logon banner containing a bracket
-                        # sits under MACHINE\Software\... and truncated the section before
-                        # the three MACHINE\System\... values read below.
+                        # beginning with '[', not at the next '[' character: the section is
+                        # sorted by key, and a logon banner containing a bracket sits under
+                        # MACHINE\Software\..., before the three MACHINE\System\... values
+                        # read below.
                         $registrySection = Get-GptTmplRegistrySection -Content $content
                         if ($registrySection) {
 
                             # GptTmpl.inf format: MACHINE\...\LDAPServerIntegrity=4,<value> (4 = REG_DWORD)
                             #
                             # The value name is anchored with \s*=\s* instead of .*?=.*? on purpose.
-                            # The loose form also matched a LONGER value name sharing the same prefix:
-                            # 'RestrictAnonymous' matched 'RestrictAnonymousSAM=4,1', and since that
-                            # line comes first in a normal DC baseline, the check read the wrong value
-                            # and reported anonymous binding as restricted while it was allowed.
+                            # The loose form also matches a LONGER value name sharing the same prefix:
+                            # 'RestrictAnonymous' matches 'RestrictAnonymousSAM=4,1', and that line
+                            # comes first in a normal DC baseline.
                             if ($registrySection -match 'MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LDAPServerIntegrity\s*=\s*4\s*,\s*(\d+)') {
                                 $ldapSigningValue = [int]$Matches[1]
                             }
@@ -119440,9 +119194,8 @@ function Get-LDAPConfiguration {
                         # Policy normally puts them in Registry.pol. Consumed here so the
                         # pass after the loop does not report the same GPO a second time.
                         #
-                        # GptTmpl.inf wins where a GPO somehow carries both: that is what
-                        # this check did for channel binding before, and a GPO setting one
-                        # value twice is a question about that GPO, not about the reading.
+                        # GptTmpl.inf wins where a GPO somehow carries both: a GPO setting
+                        # one value twice is a question about that GPO, not about the reading.
                         $gpoGuidKey = ([string]$gpo.Name).ToUpper()
                         if ($regPolValuesByGpo.ContainsKey($gpoGuidKey)) {
                             $regPolValues = $regPolValuesByGpo[$gpoGuidKey]
@@ -119463,10 +119216,9 @@ function Get-LDAPConfiguration {
                             }
                         }
 
-                        # Two groups of settings, two sections. A policy that sets only a null
-                        # session value used to be listed as an LDAP configuration GPO with
-                        # signing and channel binding "Not Configured", and could decide the
-                        # LDAP posture's decidedBy row on its own.
+                        # Two groups of settings, two sections: a policy that sets only a null
+                        # session value is no LDAP configuration GPO, and must not decide the
+                        # LDAP posture's decidedBy row.
                         $ldapConfigured = ($null -ne $ldapSigningValue -or $null -ne $ldapChannelBindingValue)
                         $nullSessionConfigured = ($null -ne $restrictAnonymous -or $null -ne $lsaAnonymousNameLookup)
                         if ($ldapConfigured -or $nullSessionConfigured) {
@@ -119494,20 +119246,12 @@ function Get-LDAPConfiguration {
                             # anonymous enumeration of SAM accounts and shares" and
                             # LSAAnonymousNameLookup is "Network access: Allow anonymous
                             # SID/Name translation" - both null-session controls over SMB.
-                            # They used to be folded into one attribute called
-                            # AnonymousBinding, which reached a definition titled
-                            # "Anonymous LDAP Binding Allowed": a GPO setting
-                            # RestrictAnonymous=0, which is the OS default and appears in
-                            # baselines, produced a red finding about an attack path it
-                            # does not open, and the Default Domain Controllers Policy's
-                            # LSAAnonymousNameLookup=0 produced a green "Unauthenticated
-                            # LDAP enumeration is blocked" - in the same report as the
-                            # result of the real anonymous bind test from
-                            # Get-DomainInformation. Two checks, one question, opposite
-                            # answers, and the wrong one was the green one.
+                            # RestrictAnonymous=0 is the OS default and appears in
+                            # baselines; it opens no anonymous LDAP path.
                             #
                             # What actually governs anonymous LDAP is dsHeuristics, read
-                            # above at forest level. The two are reported in a section of
+                            # above at forest level, and Get-DomainInformation runs the real
+                            # anonymous bind test. The two are reported in a section of
                             # their own.
                             $samEnumerationStatus = "Not Configured"
                             if ($null -ne $restrictAnonymous) {
@@ -119519,7 +119263,6 @@ function Get-LDAPConfiguration {
                                 $sidNameTranslationStatus = if ($lsaAnonymousNameLookup -eq 1) { "Allowed" } else { "Restricted" }
                             }
 
-                            # Get GPO linkage
                             $gpoLinkage = Get-GPOLinkage
                             # Normalize GUID to uppercase for hashtable lookup (Get-GPOLinkage uses uppercase keys)
                             $gpoNameUpper = $gpo.Name.ToUpper()
@@ -119551,9 +119294,7 @@ function Get-LDAPConfiguration {
 
                             # Where the policy applies. The full link records, disabled ones
                             # included - the LinkedOUs transformer marks those and renders an
-                            # empty list as "Not linked". The Scope attribute this replaces
-                            # said the same thing in a second vocabulary and a count that was
-                            # the length of the list beside it.
+                            # empty list as "Not linked".
                             # Only the unresolved case needs a string: "Not linked" would be a
                             # claim the failed lookup cannot support. Plain assignment, then an
                             # override - an "if" whose branch yields @() writes nothing to the
@@ -119680,7 +119421,6 @@ function Get-LDAPConfiguration {
             $sysvolAccessible = $Script:sysvolAccessible
             $Script:sysvolAccessible = $null
 
-            # Check if SYSVOL was accessible
             if (-not $sysvolAccessible) {
                 if ((Test-SysvolAccessible) -eq $false) {
                     Show-Line "Skipped - SYSVOL not accessible" -Class Hint
@@ -119692,7 +119432,7 @@ function Get-LDAPConfiguration {
 
             # LDAP signing and channel binding. A setting nobody deploys leaves the domain
             # controllers on the OS default, which the section rates as potentially
-            # vulnerable, as it always has.
+            # vulnerable.
             $ldapSection = @{
                 Setting           = @(
                     @{ Property = 'LDAPSigning';    Label = 'LDAP signing' }
@@ -119711,11 +119451,9 @@ function Get-LDAPConfiguration {
             }
             Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 
-            # The two null session settings, from the same scan. They are SMB and RPC controls
-            # and were reported among the LDAP values, where a policy setting only one of them
-            # was listed as an LDAP configuration GPO and could decide the LDAP posture's
-            # decidedBy row on its own. Unset, each leaves the domain controllers on the OS
-            # default, which this check does not judge.
+            # The two null session settings, from the same scan, in a section of their own:
+            # they are SMB and RPC controls, not LDAP. Unset, each leaves the domain
+            # controllers on the OS default, which this check does not judge.
             Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO"
             $nullSessionClass = { param($Value) switch ($Value) { 'Allowed' { 'Hint' } 'Restricted' { 'Secure' } default { 'Note' } } }
             $nullSessionSection = @{
@@ -120436,18 +120174,13 @@ function Get-PrivilegedGroupMembers {
             '517' = 'Cert Publishers'
         }
 
-        # The three domain-controller groups, for the primaryGroupID query ONLY.
-        #
-        # -516, -521 and -498 are privileged: $Script:PrivilegedRIDSuffixes says so, and
-        # $Script:DCSyncPrivilegedRIDSuffixes names -516 and -521 explicitly. This module
-        # deliberately does not enumerate them, and that is right - every domain controller
-        # is a member of -516, so listing the members would be pages of noise.
-        #
-        # The interesting case is the other one, and nothing in adPEAS looked for it: a
-        # USER account whose primaryGroupID is 516 carries the Domain Controllers SID in its
-        # token and therefore every access a DACL grants to domain controllers. It is in no
-        # member attribute, it is not a computer, and it survives a review of group
-        # memberships untouched.
+        # The three domain-controller groups, for the primaryGroupID query ONLY. They are
+        # privileged ($Script:PrivilegedRIDSuffixes) but not enumerated: every domain
+        # controller is a member of -516, so listing the members would be pages of noise.
+        # What is asked is the other case: a USER account whose primaryGroupID is 516
+        # carries the Domain Controllers SID in its token and therefore every access a DACL
+        # grants to domain controllers. It is in no member attribute, it is not a computer,
+        # and it survives a review of group memberships untouched.
         $Script:DCPrimaryGroupRIDs = @{
             '516' = 'Domain Controllers'
             '521' = 'Read-only Domain Controllers'
@@ -120469,13 +120202,12 @@ function Get-PrivilegedGroupMembers {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged which is not a connection parameter)
+            # Not $PSBoundParameters: IncludePrivileged is no connection parameter
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 # Return without output to avoid redundant error display
                 return
@@ -120524,15 +120256,11 @@ function Get-PrivilegedGroupMembers {
                     [object]$GroupObject = $null  # Pass already-fetched group to avoid duplicate query
                 )
 
-                # Prevent infinite loops
-                # The guard has to describe the current PATH, not everything visited so far. $Visited is
-    # a hashtable and goes into every branch by reference: if group A contains both B and C
-    # and both contain D, then D is expanded under B, and under C the entry is already there
-    # - so the second branch stops with "circular reference detected" on a group that is not
-    # a cycle at all. TotalMemberCount per group then undercounts, and the second route by
-    # which an account is a Domain Admin is missing from the display, which is the one thing
-    # the "how do I get to Domain Admin" section is for. The entry is removed again on the
-    # way out, below.
+                # Cycle guard. $Visited holds the current PATH, not everything visited: it goes
+                # into every branch by reference, and if A contains B and C and both contain D,
+                # a table of everything seen stops the second branch at D, which is no cycle -
+                # the group undercounts and the second route to Domain Admin is missing. The
+                # entry is removed again on the way out, below.
     if ($Visited.ContainsKey($GroupDN)) {
                     Write-Log "[Get-PrivilegedGroupMembers] Circular reference detected: $GroupDN"
                     return @{
@@ -120572,7 +120300,6 @@ function Get-PrivilegedGroupMembers {
                             # Skip empty/null member DNs (can occur with GC multi-domain results)
                             if ([string]::IsNullOrWhiteSpace($MemberDN)) { continue }
 
-                            # Get member object using Get-DomainObject
                             $Member = @(Get-DomainObject -Identity $MemberDN @CredentialParams)[0]
 
                             # Cross-domain member resolution: If member not found locally and DN belongs
@@ -120597,7 +120324,6 @@ function Get-PrivilegedGroupMembers {
                             }
 
                             if ($Member) {
-                                # Check if member is a group
                                 if ($Member.objectClass -icontains "group") {
                                     # Nested group - recurse with updated path
                                     $NewPath = if ($MembershipPath -eq "Direct Member") {
@@ -120679,10 +120405,9 @@ function Get-PrivilegedGroupMembers {
                                             $detectedClass = 'msDS-ManagedServiceAccount'
                                         }
                                         # A delegated managed service account derives from
-                                        # computer directly. Filed as a computer, it was
-                                        # counted as one and left out of the account ACL
-                                        # review, where msDS-GroupMSAMembership decides who
-                                        # may use it.
+                                        # computer directly, so it is tested first: the
+                                        # account ACL review skips computers, and there
+                                        # msDS-GroupMSAMembership decides who may use it.
                                         elseif ($objectClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
                                             $detectedClass = 'msDS-DelegatedManagedServiceAccount'
                                         }
@@ -120728,15 +120453,12 @@ function Get-PrivilegedGroupMembers {
                 } catch {
                     Write-Log "[Get-PrivilegedGroupMembers] Error resolving members for $GroupDN : $_"
                 } finally {
-                    # Out of this branch again, so $Visited describes the current path rather
-                    # than everything the walk has seen. A real cycle is still caught: an
-                    # ancestor of this group is still in the table while we are below it.
-                    #
-                    # Not memoised on purpose. A group reachable by two routes is expanded
-                    # twice now, and the result cannot simply be cached per DN because
-                    # NestingLevel and MembershipPath are baked into the objects it returns -
-                    # a cache would hand the second route the first route's path, which is
-                    # the very thing this fix is about.
+                    # Out of this branch again, so $Visited describes the current path. A real
+                    # cycle is still caught: an ancestor of this group stays in the table while
+                    # we are below it.
+                    # Not memoised: a group reachable by two routes is expanded twice, because
+                    # NestingLevel and MembershipPath are baked into the objects it returns - a
+                    # per-DN cache would hand the second route the first route's path.
                     [void]$Visited.Remove($GroupDN)
                 }
 
@@ -120839,7 +120561,6 @@ function Get-PrivilegedGroupMembers {
             if ($PSBoundParameters.ContainsKey('Credential')) { $CredParams['Credential'] = $Credential }
 
             # ===== Primary group members, which "member" does not list =====
-            #
             # An account whose primaryGroupID is 512 is a Domain Admin - the RID is in its
             # token - but Active Directory does not write that relation into the group's
             # member attribute, and the account carries no memberOf pointing back. The
@@ -120883,7 +120604,6 @@ function Get-PrivilegedGroupMembers {
 
                     Write-Log "[Get-PrivilegedGroupMembers] Checking group: $GroupNameEN (SID: $GroupSID)"
 
-                    # Find group by SID using Get-DomainGroup
                     $Group = Select-LocalDomainGroup (Get-DomainGroup -Identity $GroupSID @CredParams)
 
                     if ($Group) {
@@ -120902,10 +120622,8 @@ function Get-PrivilegedGroupMembers {
                         # their token - and the path says "Primary group" rather than "Direct
                         # Member", because the latter would send a reader looking for them in
                         # an attribute that does not list them.
-                        #
-                        # Only this loop needs it: a primaryGroupID is a RID relative to the
-                        # domain, so it can never point at a BUILTIN group, which is what the
-                        # two loops below enumerate.
+                        # A primaryGroupID is a RID relative to the domain, so it can never
+                        # point at a BUILTIN group (step 2).
                         foreach ($primaryMember in @($PrimaryGroupMembers["$RID"])) {
                             if (-not $primaryMember) { continue }
 
@@ -121144,11 +120862,6 @@ function Get-PrivilegedGroupMembers {
             $ComputerCount = 0
             $gMSACount = 0
             $dMSACount = 0
-            # Foreign Security Principals get a count of their own. They used to be added to
-            # $UserCount, so "Found 7 user(s) across 5 privileged group(s)" could mean six
-            # users and one principal from a trusted domain - and if that principal names a
-            # group over there, its members are not enumerated either. The number the
-            # section opens with has to be a number the reader can trust.
             $ForeignCount = 0
             $totalMembers = @($TotalUniqueMembers.Values).Count
             $currentIndex = 0
@@ -121180,11 +120893,9 @@ function Get-PrivilegedGroupMembers {
                     $ComputerCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as Computer"
                 }
-                # A principal from a trusted domain or forest. Counted apart from the users:
-                # adPEAS resolves the SID to a name but cannot read the object behind it, so
-                # it does not know whether that SID names a user or a group over there - and
-                # if it is a group, the members this report should have listed are on the
-                # other side of the trust and were never enumerated.
+                # A principal from a trusted domain or forest, counted apart from the users:
+                # adPEAS resolves the SID to a name but cannot read the object behind it, so it
+                # may be a group whose members, across the trust, were never enumerated.
                 elseif ($objClass -ieq 'foreignSecurityPrincipal') {
                     $ForeignCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as foreign principal"
@@ -121196,7 +120907,7 @@ function Get-PrivilegedGroupMembers {
                 }
                 # Fallback: Check sAMAccountName for $ suffix (computer/gMSA indicator)
                 elseif ($samName -and $samName.EndsWith('$')) {
-                    # Could be computer or gMSA - check for gMSA pattern (often has specific naming)
+                    # Could be a computer or a gMSA; counted as a computer
                     $ComputerCount++
                     Write-Log "[Get-PrivilegedGroupMembers]   -> Counted as Computer ($ suffix fallback)"
                 }
@@ -121313,17 +121024,11 @@ function Get-PrivilegedGroupMembers {
                 Show-Line "Found $summaryText across $TotalGroups privileged group(s):" -Class Finding
             }
 
-            # What those foreign principals are, said once. $Script:AllForeignMembers was
-            # filled in the recursion under the comment "Track foreign members for summary"
-            # and then read nowhere - the summary it was collected for did not exist. A SID
-            # from across a trust can name a group as easily as a user, and in that case the
-            # members this section is about are on the other side and were not enumerated.
-            # Grouped by SID, not one row per collected entry. The recursion appends to
-            # $Script:AllForeignMembers once per path it reaches the principal on, so a
-            # principal that is a member of two privileged groups - or of one group through
-            # two routes - was in there twice, and the count above it said two where
-            # $ForeignCount, which counts unique members, said one. One line per principal,
-            # naming every group it reaches.
+            # What those foreign principals are, said once: a SID from across a trust can name
+            # a group as easily as a user, and then its members were not enumerated.
+            # Grouped by SID: the recursion appends to $Script:AllForeignMembers once per path,
+            # so a principal in two privileged groups, or in one through two routes, is in it
+            # twice. One line per principal, naming every group it reaches.
             if (@($Script:AllForeignMembers).Count -gt 0) {
                 $foreignBySID = @{}
                 foreach ($foreign in $Script:AllForeignMembers) {
@@ -121446,7 +121151,6 @@ function Get-PrivilegedGroupMembers {
             }
 
             # ===== Accounts that are not computers but hold a DC group as primary =====
-            #
             # Its own block rather than part of the enumeration above, because the groups
             # themselves stay out: -516 holds every domain controller and listing it would
             # bury everything else. What is asked here is the inverse - who holds one of
@@ -121509,13 +121213,10 @@ function Get-PrivilegedGroupMembers {
                     # The dangerous rights of each trustee, gathered over all of its ACEs
                     $trusteeRights = [ordered]@{}
 
-                    # GetAccessRules with SecurityIdentifier, not .Access. .Access asks for
-                    # the rules as NTAccount, which makes the local machine name-resolve
-                    # every SID and silently drops the ones it cannot. Against a domain
-                    # this host is not joined to that is every domain principal, so the
-                    # AdminSDHolder DACL came back holding only built-in identities - and
-                    # a dangerous ACE on AdminSDHolder is a persistence mechanism that has
-                    # to be seen.
+                    # GetAccessRules with SecurityIdentifier, not .Access: .Access asks for
+                    # NTAccount, so the local machine name-resolves every SID and silently
+                    # drops the ones it cannot - against a domain this host is not joined
+                    # to, every domain principal, leaving only built-in identities.
                     $AdminSDHolderRules = $SecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
                     foreach ($ACE in $AdminSDHolderRules) {
@@ -121534,13 +121235,11 @@ function Get-PrivilegedGroupMembers {
 
                         # An inherit-only ACE grants nothing on AdminSDHolder, and nothing on
                         # the objects SDProp copies it onto - it reaches only their children.
-                        #
-                        # An InheritedObjectType does not take an ACE off the object either:
-                        # it names the class of the children that may inherit the ACE (MS-DTYP,
-                        # ACE), and the access check reads the ObjectType alone and skips only
-                        # INHERIT_ONLY_ACE. "This object and descendant user objects" is full
-                        # control over AdminSDHolder and, copied by SDProp, over every
-                        # protected group and account. This skipped every ACE with a class.
+                        # An InheritedObjectType does not take an ACE off the object: it names
+                        # the class of the children that may inherit (MS-DTYP, ACE), and the
+                        # access check skips only INHERIT_ONLY_ACE. "This object and descendant
+                        # user objects" is full control over AdminSDHolder and, copied by
+                        # SDProp, over every protected group and account.
                         if (([string]$ACE.PropagationFlags) -match 'InheritOnly') {
                             Write-Log "[Get-PrivilegedGroupMembers] Skipping inherit-only ACE on AdminSDHolder: Trustee=$TrusteeSID"
                             continue
@@ -121549,12 +121248,11 @@ function Get-PrivilegedGroupMembers {
                         # Check for dangerous permissions
                         $objectType = $ACE.ObjectType
 
-                        # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands generic access bits
-                        # (GA/GR/GW/GX) before testing and requires an exact match for GenericAll,
-                        # not just an overlap - a raw "-band" against $ACE.ActiveDirectoryRights
-                        # would miss an ACE that grants full control only via the GA generic bit
-                        # (e.g. the RBCD-style "O:BAD:(A;;GA;;;<sid>)" form), GenericAll included.
-                        # Also, GenericAll only applies to the whole object if ObjectType is empty.
+                        # Test-ADRightsMask (adPEAS-GUIDs.ps1) expands the generic bits
+                        # (GA/GR/GW/GX) and requires an exact match for GenericAll, not an
+                        # overlap - a raw -band against ActiveDirectoryRights misses full control
+                        # granted only through GA ("O:BAD:(A;;GA;;;<sid>)"). GenericAll applies
+                        # to the whole object only with an empty ObjectType.
                         $HasGenericAll = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)) -and
                                          (-not $objectType -or $objectType -eq [Guid]::Empty)
 
@@ -121564,22 +121262,18 @@ function Get-PrivilegedGroupMembers {
                         $HasWriteOwner = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteOwner)) -and
                                          (-not $objectType -or $objectType -eq [Guid]::Empty)
 
-                        # The rights that add a MEMBER without controlling the object, which
-                        # the three above do not cover. This is the heaviest consequence an
-                        # ACE on AdminSDHolder can have: SDProp writes this descriptor onto
-                        # every adminCount=1 object hourly, so one of these here means the
-                        # trustee may add itself to Domain Admins, Enterprise Admins, Schema
-                        # Admins and every other protected group - and keep that right,
-                        # because a right granted here is the one that survives SDProp.
-                        #
+                        # The rights that add a MEMBER without controlling the object. SDProp
+                        # writes this descriptor onto every adminCount=1 object hourly, so one
+                        # of these here lets the trustee add itself to Domain Admins and every
+                        # other protected group - and keep the right, because a right granted
+                        # here is the one that survives SDProp.
                         # Three forms, and the ObjectType decides which is which:
                         #   WriteProperty on the member GUID  - write the attribute directly
                         #   WriteProperty with no ObjectType  - write every attribute
                         #   Self on the member GUID           - the "add/remove self as
                         #                                       member" validated write
-                        # GenericWrite with no ObjectType expands to WriteProperty over all
-                        # attributes, which includes member; Test-ADRightsMask expands the
-                        # generic bits, so it is caught by the WriteProperty test.
+                        # GenericWrite with no ObjectType is WriteProperty over all attributes,
+                        # member included; Test-ADRightsMask expands it for the WriteProperty test.
                         $memberGUID = $Script:PropertyGUIDs['member']
                         $objectTypeIsMember = ($objectType -and $memberGUID -and $objectType -eq $memberGUID)
                         $objectTypeIsEmpty = (-not $objectType -or $objectType -eq [Guid]::Empty)
@@ -121589,12 +121283,11 @@ function Get-PrivilegedGroupMembers {
                         $HasSelfMember = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)) -and
                                          ($objectTypeIsMember -or $objectTypeIsEmpty)
 
-                        # The rights that take over the protected ACCOUNTS, which the member
-                        # rights above do not cover: SDProp writes this descriptor onto every
-                        # protected user as well, so a write on one of these attributes here
-                        # is that write on every administrator. Named attributes only - a
-                        # WriteProperty without an ObjectType is already the member line
-                        # above, and GenericAll covers everything.
+                        # The rights that take over the protected ACCOUNTS: SDProp writes this
+                        # descriptor onto every protected user as well, so a write on one of
+                        # these attributes here is that write on every administrator. Named
+                        # attributes only - a WriteProperty without an ObjectType is already
+                        # the member line above, and GenericAll covers everything.
                         #   msDS-KeyCredentialLink - add a key and authenticate as the account
                         #   servicePrincipalName   - give the account an SPN and roast it
                         #   altSecurityIdentities  - map a certificate onto the account (ESC14)
@@ -121621,11 +121314,9 @@ function Get-PrivilegedGroupMembers {
 
                         if (-not $HasDangerousPermission) { continue }
 
-                        # Collected per trustee and judged once, below. The descriptor hands
-                        # the ACEs back in an order nobody controls - measured, it re-sorts
-                        # them on load - and the loop used to take the first dangerous ACE of
-                        # a trustee and skip the others, so which of its rights the row named
-                        # depended on that order.
+                        # Collected per trustee and judged once, below: the descriptor re-sorts
+                        # the ACEs on load (measured), so a trustee's first dangerous ACE alone
+                        # would name rights by an order nobody controls.
                         if (-not $trusteeRights.Contains($TrusteeSID)) {
                             $trusteeRights[$TrusteeSID] = @{
                                 GenericAll = $false; WriteDacl = $false; WriteOwner = $false
@@ -121665,13 +121356,10 @@ function Get-PrivilegedGroupMembers {
                             elseif ($holderRID -and $holderTable.ContainsKey($holderRID)) { $defaultRights = @($holderTable[$holderRID]) }
                         }
 
-                        # Each right by name and by what it does. Named for the consequence
-                        # rather than for the bit, because that is what a reader has to see:
-                        # this propagates to every protected group and account.
-                        #
-                        # Only GenericAll, WriteDacl and WriteOwner when GenericAll is on the
-                        # row: full control over the whole object expands to every right
-                        # below, so listing them beside it says the same thing several times.
+                        # Each right by name and by its consequence, which is what a reader has
+                        # to see: this propagates to every protected group and account.
+                        # With GenericAll on the row only GenericAll, WriteDacl and WriteOwner:
+                        # full control over the whole object contains every right below.
                         $entries = New-Object System.Collections.ArrayList
                         if ($collected.GenericAll) { [void]$entries.Add(@('GenericAll', 'GenericAll')) }
                         if ($collected.WriteDacl) { [void]$entries.Add(@('WriteDacl', 'WriteDacl')) }
@@ -121702,7 +121390,6 @@ function Get-PrivilegedGroupMembers {
                         # Resolve name for display
                         $TrusteeName = ConvertFrom-SID -SID $TrusteeSID
 
-                        # Determine severity
                         $severity = 'Finding'
 
                         if (-not $IncludePrivileged) {
@@ -121742,18 +121429,13 @@ function Get-PrivilegedGroupMembers {
                         Show-Object $finding -Class $(if ([string]$finding.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
 
-                    # Two questions, and the loop above answers only the first.
-                    #
-                    # "What does SDProp propagate" is about the EXPLICIT Allow ACEs: those
-                    # are the descriptor that gets written onto every protected object, and
-                    # that is why the loop skips inherited and Deny.
-                    #
-                    # "Who can change AdminSDHolder itself" is a different question with a
-                    # different answer. A GenericAll inherited onto CN=AdminSDHolder from
-                    # CN=System or from the domain root is enough to rewrite the template,
-                    # and the domain root is covered by Get-DangerousACLs while CN=System is
-                    # covered by nobody. Said as its own line, because the remediation is a
-                    # different one - the ACE has to be removed at the parent.
+                    # Two questions, and the loop above answers only the first. "What does
+                    # SDProp propagate" is about the EXPLICIT Allow ACEs - the descriptor
+                    # written onto every protected object - so that loop skips inherited and
+                    # Deny. "Who can change AdminSDHolder itself" includes a GenericAll
+                    # inherited from CN=System or the domain root, which is enough to rewrite
+                    # the template; Get-DangerousACLs covers the domain root, nothing covers
+                    # CN=System. Its own line: the ACE has to be removed at the parent.
                     $inheritedControllers = @()
                     $denyTrustees = @()
                     foreach ($ACE in $AdminSDHolderRules) {
@@ -121770,13 +121452,12 @@ function Get-PrivilegedGroupMembers {
                             # the template from the very administrators who would audit it:
                             # one on ReadControl keeps them from reading its DACL, one on reading
                             # or listing the whole object keeps them from seeing it at all.
-                            #
                             # A Deny on writing one attribute hides nothing. Exchange setup
                             # writes four - Exchange Servers and Exchange Trusted Subsystem
                             # denied WriteProperty on userCertificate, altSecurityIdentities and
                             # servicePrincipalName, measured - so that a compromised Exchange
                             # server cannot plant a certificate mapping or an SPN on a
-                            # protected account. They were listed as hiding the template.
+                            # protected account.
                             $denyType = $ACE.ObjectType
                             $denyWholeObject = (-not $denyType -or $denyType -eq [Guid]::Empty)
                             $hidesTemplate = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadControl)) -or
@@ -121820,9 +121501,8 @@ function Get-PrivilegedGroupMembers {
 
                     # The owner of AdminSDHolder may rewrite its DACL whatever the DACL says,
                     # and the rewritten template is copied onto every protected object within
-                    # the hour. Not asked before; the four default owners - Administrators,
-                    # SYSTEM, Domain Admins, Enterprise Admins - are expected, as on the domain
-                    # object.
+                    # the hour. The four default owners - Administrators, SYSTEM, Domain
+                    # Admins, Enterprise Admins - are expected, as on the domain object.
                     $holderOwnerSID = $null
                     try { $holderOwnerSID = $SecurityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch {
                         Write-Log "[Get-PrivilegedGroupMembers] Could not read the AdminSDHolder owner: $_"
@@ -121865,8 +121545,7 @@ function Get-PrivilegedGroupMembers {
             }
 
             if (-not $adminSDHolderRead) {
-                # Without this branch a failed read fell through to the Secure message
-                # below, so a blind check was indistinguishable from a clean one.
+                # Not the Secure message below: a blind check must not look like a clean one.
                 Show-Line "AdminSDHolder could not be read - its ACLs were not evaluated" -Class Finding
             }
             elseif (@($AdminSDHolderFindings).Count -eq 0) {
@@ -121947,11 +121626,10 @@ function Get-PrivilegedGroupMembers {
                     foreach ($MemberDN in @($PreWin2000Group.member)) {
                         if ([string]::IsNullOrWhiteSpace($MemberDN)) { continue }
 
-                        # The SID out of the DN first, and only then a query. A well-known
+                        # The SID out of the DN first, and only then a query: a well-known
                         # principal added to a domain group becomes a
-                        # foreignSecurityPrincipal whose CN *is* its SID, so the lookup is
-                        # not needed at all - and the module already reads FSPs this way
-                        # where it walks the privileged groups above.
+                        # foreignSecurityPrincipal whose CN *is* its SID - read the same way
+                        # where the module walks the privileged groups above.
                         $MemberSID = $null
                         if ($MemberDN -match '^CN=(S-1-[0-9-]+?)(?:,|$)') {
                             $MemberSID = $Matches[1]
@@ -121963,9 +121641,7 @@ function Get-PrivilegedGroupMembers {
                             # objects are named by their display name rather than by SID.
                             # That is a different naming context, and a subtree search
                             # under the domain DN does not reach it - so the search base
-                            # comes from the member's own DN. Without it the lookup
-                            # returned nothing, the member was skipped in silence, and the
-                            # check reported a clean group.
+                            # comes from the member's own DN.
                             $memberParams = @{}
                             foreach ($key in $CredParams.Keys) { $memberParams[$key] = $CredParams[$key] }
                             if ($MemberDN -match ',(CN=Configuration,.+)$') {
@@ -121984,36 +121660,28 @@ function Get-PrivilegedGroupMembers {
                             continue
                         }
 
-                        # The central lists, not a private copy of three of them. The copy
-                        # knew Everyone, Anonymous Logon and Authenticated Users, so
-                        # Domain Users - the ordinary result of installing the domain with
-                        # pre-Windows 2000 compatible permissions - was reported as
-                        # "No dangerous members".
+                        # The central lists, not a private copy: they include Domain Users,
+                        # the ordinary result of installing the domain with pre-Windows 2000
+                        # compatible permissions.
                         if (-not (Test-IsBroadTrustee -SID $MemberSID)) { continue }
 
                         $MemberName = ConvertFrom-SID -SID $MemberSID
                         if ([string]::IsNullOrWhiteSpace($MemberName)) { $MemberName = $MemberSID }
 
                         # Name carries the card title ({Name} in the ObjectType's
-                        # TitleFormat). Without it the title resolved to
-                        # "Pre-Windows 2000 Compatible Access: Unknown", because none of
-                        # the properties Get-ObjectTypeTitle looks for were present.
+                        # TitleFormat): none of the other properties Get-ObjectTypeTitle
+                        # looks for is present, and the title would read "...: Unknown".
                         $finding = [PSCustomObject]@{
                             Name       = $MemberName
                             MemberName = $MemberName
                             MemberSID  = $MemberSID
                         }
 
-                        # One of two statements, each on an attribute of its own. The
-                        # object used to carry Severity = 'Critical' or 'High', which are
-                        # not adPEAS severity classes: META_SEVERITY_PASSTHROUGH matches
-                        # only Finding, Hint, Note and Secure, so the row stayed colourless
-                        # and named no finding card for one of the classic legacy findings
-                        # there is.
-                        # Three cases, because three different things are true. The
-                        # value is the member name: the sentence these attributes used to
-                        # carry is the card's Description word for word, so the console
-                        # was repeating the tooltip in 160 characters.
+                        # Three cases, each on an attribute of its own that names its card.
+                        # No Severity property: 'Critical' or 'High' are no adPEAS classes,
+                        # and META_SEVERITY_PASSTHROUGH matches only Finding, Hint, Note and
+                        # Secure. The value is the member name - what it means is the
+                        # card's Description.
                         $memberClass = 'Finding'
                         if ($MemberSID -eq 'S-1-5-7') {
                             # No credentials at all - the strongest of the three.
@@ -122036,10 +121704,8 @@ function Get-PrivilegedGroupMembers {
                         $PreWin2000Rows += [PSCustomObject]@{ Finding = $finding; Class = $memberClass }
                     }
 
-                    # One line for the group, then its members. Each member used to get a
-                    # line of its own - "<name> is a member" - directly above an object
-                    # whose only row named the same member again. The object carries the
-                    # member and its class; the line says how many there are.
+                    # One line for the group, then its members: the object carries the
+                    # member and its class, the line says how many there are.
                     if (@($PreWin2000Rows).Count -gt 0) {
                         $headerClass = 'Hint'
                         if (@($PreWin2000Rows | Where-Object { $_.Class -eq 'Finding' }).Count -gt 0) { $headerClass = 'Finding' }
@@ -122051,8 +121717,7 @@ function Get-PrivilegedGroupMembers {
                 }
 
                 if (-not $preWin2000Read) {
-                    # A failed read used to fall through to the Secure message below, so a
-                    # blind check looked exactly like a clean one.
+                    # Not the Secure message below: a blind check must not look like a clean one.
                     Show-Line "Pre-Windows 2000 Compatible Access group could not be read - its membership was not assessed" -Class Finding
                 }
                 elseif (@($PreWin2000Findings).Count -eq 0 -and @($PreWin2000Unresolved).Count -eq 0) {
@@ -122091,7 +121756,7 @@ function Get-PrivilegedGroupMembers {
 
     The attribute is read here rather than handed over, so the check keeps working on its
     own. A read that fails is logged and returns nothing excluded: step 5b then measures by
-    adminCount alone, as it did before it knew of the setting.
+    adminCount alone.
 
 .PARAMETER ConnectionParams
     Domain/Server/Credential hashtable, passed through unchanged.
@@ -122130,15 +121795,14 @@ function Get-AdminSDHolderExcludedGroup {
     What taking over a privileged group is worth: Finding or Hint.
 
 .DESCRIPTION
-    Step 5b reported every principal that may change an unprotected privileged group as a
-    finding, and the groups it reads are not equally privileged. A Tier-0 group - one
-    Test-IsPrivileged files as Privileged - is the domain: Finding. Everything else it is
-    asked about is a foothold short of it: the operator groups (Group Policy Creator Owners
-    creates policies and links none, Cert Publishers writes certificates, an operator group
-    dsHeuristics excludes), Remote Management Users (WinRM on the domain controllers) and
-    Hyper-V Administrators (Hyper-V on the domain controllers): Hint. DnsAdmins, ESX Admins
-    and the Exchange groups are given Finding by their callers - Test-IsPrivileged does not
-    know them by SID.
+    The groups step 5b reads are not equally privileged, so a principal that may change one
+    is not a finding for each of them alike. A Tier-0 group - one Test-IsPrivileged files
+    as Privileged - is the domain: Finding. Everything else it is asked about is a foothold
+    short of it: the operator groups (Group Policy Creator Owners creates policies and links
+    none, Cert Publishers writes certificates, an operator group dsHeuristics excludes),
+    Remote Management Users (WinRM on the domain controllers) and Hyper-V Administrators
+    (Hyper-V on the domain controllers): Hint. DnsAdmins, ESX Admins and the Exchange groups
+    are given Finding by their callers - Test-IsPrivileged does not know them by SID.
 
 .PARAMETER GroupSID
     The SID of the privileged group a group was reached from. Without one: Finding, the
@@ -122166,7 +121830,7 @@ function Get-GroupTakeoverWeight {
     Reports who may change a privileged group that AdminSDHolder does not protect.
 
 .DESCRIPTION
-    Step 5b of Get-PrivilegedGroupMembers (review accounts 22, user decision 2026-10-16).
+    Step 5b of Get-PrivilegedGroupMembers.
     AdminSDHolder protects a fixed set of groups - Microsoft lists Account Operators,
     Administrators, Backup Operators, Domain Admins, Domain Controllers, Enterprise Admins,
     Enterprise Key Admins, Key Admins, Print Operators, Read-only Domain Controllers,
@@ -122204,11 +121868,11 @@ function Get-GroupTakeoverWeight {
     ESX Admins, the Exchange groups, a Tier-0 group - and a hint where all of them are
     operator-level, such as Group Policy Creator Owners or Cert Publishers: the weight each
     group carries from the privileged group it was reached from (Get-GroupTakeoverWeight).
-    Every one of them was a finding, which put a group that creates policies beside one
-    that runs code on the domain controllers.
+    A group that creates policies does not weigh as much as one that runs code on the
+    domain controllers.
 
     What was read goes out as one UnprotectedPrivilegedGroups object, not as lines of group
-    names that ran past the width of the console.
+    names that would run past the width of the console.
 
 .PARAMETER Groups
     The groups to read: DistinguishedName, Name and Source ("privileged group", "nested in
@@ -122394,7 +122058,7 @@ function Show-UnprotectedGroupACL {
                 if ($entry.Rights -notcontains $right) { $entry.Rights += $right }
             }
             # Whether the ACE is inherited is not said here: the card says where an
-            # inherited one has to be removed, and the suffix pushed the row past the line.
+            # inherited one has to be removed, and the suffix would push the row past the line.
             $entry.Groups += "$($group.Name) ($($group.Source))"
             # The heaviest group decides; one without a weight counts as Finding.
             $groupWeight = 'Finding'
@@ -122403,8 +122067,8 @@ function Show-UnprotectedGroupACL {
         }
     }
 
-    # What was read, as an object rather than as lines of group names, which ran past the
-    # width of the console. Group names only where the group was found as itself, with
+    # What was read, as an object rather than as lines of group names, which would run past
+    # the width of the console. Group names only where the group was found as itself, with
     # where it came from for a nested or an Exchange group.
     if ($examinedGroups.Count -gt 0 -or $unreadGroups.Count -gt 0) {
         $scope = [PSCustomObject]@{ groupsRead = @($examinedGroups) }
@@ -122598,12 +122262,12 @@ function Get-AccountTakeoverRight {
     Reports who may take over a privileged account through the account's own DACL.
 
 .DESCRIPTION
-    Step 5c of Get-PrivilegedGroupMembers (coverage gap A1, 2026-10-17). Step 5 reads the
-    AdminSDHolder template and step 5b the DACL of the privileged groups it does not
-    protect; the DACL of the privileged accounts themselves was read by nobody. A password
-    reset right put on a DnsAdmins member, a key credential write on the group managed
-    service account in Domain Admins, an OU delegation that reaches an administrator whose
-    account still inherits - each takes the account, and with it the group, over.
+    Step 5c of Get-PrivilegedGroupMembers. Step 5 reads the AdminSDHolder template and
+    step 5b the DACL of the privileged groups it does not protect; this step reads the
+    DACL of the privileged accounts themselves. A password reset right put on a DnsAdmins
+    member, a key credential write on the group managed service account in Domain Admins,
+    an OU delegation that reaches an administrator whose account still inherits - each
+    takes the account, and with it the group, over.
 
     Read are the privileged users and managed service accounts of this domain the steps
     above found. Computers are not: Get-NonDefaultComputerOwners reports the explicit
@@ -122611,8 +122275,8 @@ function Get-AccountTakeoverRight {
     connection. Explicit and inherited ACEs alike - both apply to the account - but not an
     inherit-only one, and not an Allow that an explicit Deny for the same trustee cancels
     completely. Whether an ACE is inherited is not said on the row: the card says that an
-    inherited one has to be removed at the container it comes from, and the suffix pushed
-    the row past the width of the console.
+    inherited one has to be removed at the container it comes from, and the suffix would
+    push the row past the width of the console.
 
     A holder is a Finding where one account it can take over is in a group worth the
     domain, and a Hint, under a yellow line of its own, where every one is in operator-level
@@ -122818,8 +122482,8 @@ function Show-PrivilegedAccountACL {
         }
     }
 
-    # What was read, as an object rather than as a line of counts that ran past the width of
-    # the console. That the template's grants on a protected account are reported with
+    # What was read, as an object rather than as a line of counts that would run past the
+    # width of the console. That the template's grants on a protected account are reported with
     # AdminSDHolder is the card's.
     if ($examinedAccounts -gt 0 -or $unreadAccounts.Count -gt 0) {
         $scope = [PSCustomObject]@{ accountsRead = $examinedAccounts }
@@ -129051,10 +128715,7 @@ function Get-CriticalObjectACLs {
     Only checks for password reset and full control rights, excluding inherited ACEs.
 
 .OUTPUTS
-    Hashtable with:
-    - FindingsDetected: Boolean
-    - Findings: Array of dangerous permission findings
-    - Summary: Statistics by check type and severity
+    None. Writes the findings through Show-Line and Show-Object.
 
 .NOTES
     Category: Rights
@@ -129106,13 +128767,12 @@ function Get-DangerousOUPermissions {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged, ExcludeInherited and CheckType which are not connection parameters)
+            # Not $PSBoundParameters: the switches and CheckType are no connection parameters
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -129123,15 +128783,14 @@ function Get-DangerousOUPermissions {
             #
             # CN=Users and CN=Computers are containers rather than organizational units, and
             # in a great many domains they hold most of the accounts - everything nobody
-            # deliberately moved. A delegation granting GenericAll over CN=Users used to be
-            # invisible here while the same delegation one OU further along was reported.
+            # deliberately moved.
             $OUs = @(Get-DomainObject -LDAPFilter "(objectClass=organizationalUnit)" @connectionParams) +
                    @(Get-PrincipalContainer @connectionParams)
 
             if (@($OUs).Count -eq 0) {
                 Write-Log "[Get-DangerousOUPermissions] No organizational units or containers found"
-                # Say what actually happened. "No dangerous OU permissions detected" here
-                # claimed a result for a scan that never examined a single object.
+                # Not "No dangerous OU permissions detected": that would claim a result for
+                # a scan that examined no object.
                 Show-Line "No organizational units or containers returned - permissions were not evaluated" -Class Note
                 return
             }
@@ -129160,8 +128819,8 @@ function Get-DangerousOUPermissions {
             $ouCount = 0
             $unreadOUs = @()
             # Delegations an explicit Deny ACE cancels. Get-OUPermissions drops them
-            # now rather than reporting access nobody has, and the total is named in
-            # the conclusion: a Deny is a fragile control, so a reader who knows the
+            # rather than reporting access nobody has, and the total is named in the
+            # conclusion: a Deny is a fragile control, so a reader who knows the
             # delegation exists should not have to wonder why it is missing.
             $neutralisedByDeny = 0
 
@@ -129187,10 +128846,10 @@ function Get-DangerousOUPermissions {
                 $ouPermissions = Get-OUPermissions @ouParams
 
                 # An OU whose descriptor could not be read has no findings either, and
-                # the conclusion below used to count it as analyzed. Only an explicit
+                # must not count as analyzed in the conclusion below. Only an explicit
                 # $false counts as unread: a result without the property did not come
-                # through Get-OUPermissions' own return paths, and inventing a failure
-                # for it would be as wrong as the silence this replaces.
+                # through Get-OUPermissions' own return paths, and a failure is not
+                # invented for it.
                 if (-not $ouPermissions -or $ouPermissions.Read -eq $false) {
                     $unreadOUs += $ouDN
                 }
@@ -129203,16 +128862,12 @@ function Get-DangerousOUPermissions {
                     continue
                 }
 
-                # Medium belongs in this list. Get-OUPermissions rates the gPLink
-                # delegation and CreateChild on user and group as Medium, so dropping that
-                # severity meant this module's own documentation ("GPO Linking - Link
-                # malicious GPOs") and the OU_PERM_GPLINK definition described a finding
-                # the report could not contain. "Manage Group Policy links" is the second
-                # most common delegation the ADUC wizard writes, and it leads to code
-                # execution on every machine below the OU; creating an account in a
-                # privileged OU is the other half of that loss.
+                # Medium belongs in this list: Get-OUPermissions rates the gPLink
+                # delegation and CreateChild on user and group as Medium. "Manage Group
+                # Policy links" is the second most common delegation the ADUC wizard
+                # writes, and it leads to code execution on every machine below the OU.
                 #
-                # LAPS, CredentialRoaming and BitLocker are taken out instead: each has a
+                # LAPS, CredentialRoaming and BitLocker are taken out: each has a
                 # module of its own - Get-LAPSPermissions, Get-CredentialRoaming and
                 # Get-BitLockerRecoveryKeyAccess - which reports them with the context this
                 # one cannot give, above all whether the confidential flag lets the right
@@ -129221,13 +128876,11 @@ function Get-DangerousOUPermissions {
                 $ownModuleCheckTypes = @('LAPS', 'CredentialRoaming', 'BitLocker')
 
                 # Account Operators hold CreateChild and DeleteChild on user, group and
-                # computer by default, inherited from the domain root. That one
-                # combination is filtered, and nothing else: the old filter dropped every
-                # finding carrying this SID, whatever the right and whether the ACE was
-                # explicit or inherited, and it did so under -IncludePrivileged as well.
-                # An explicit GenericAll, WriteDacl or Reset Password for Account
-                # Operators on a Tier-0 OU is no default, and it is an escalation path in
-                # every pentest.
+                # computer by default, inherited from the domain root, and Print Operators
+                # on printQueue. Those combinations ($Script:DefaultObjectCreators) are
+                # filtered, and nothing else: an explicit GenericAll, WriteDacl or Reset
+                # Password for Account Operators on a Tier-0 OU is no default, and it is
+                # an escalation path in every pentest.
                 $dangerousFindings = $ouPermissions.Findings | Where-Object {
                     $_.Severity -in $allowedSeverities -and
                     $_.CheckType -notin $ownModuleCheckTypes -and
@@ -129248,7 +128901,7 @@ function Get-DangerousOUPermissions {
                         # Determine display severity:
                         # - Exchange service groups -> 'Attention' (yellow, by-design)
                         # - Privileged accounts (Info from Get-OUPermissions) with -IncludePrivileged -> 'Attention' (yellow)
-                        # - Non-privileged -> original severity (Critical/High)
+                        # - Non-privileged -> original severity (Critical/High/Medium)
                         $isPrivilegedAccount = $finding.Severity -eq 'Info'
                         $displaySeverity = if ($isExchangeService) { 'Attention' }
                             elseif ($isPrivilegedAccount) { 'Attention' }
@@ -129279,9 +128932,8 @@ function Get-DangerousOUPermissions {
             }
             if ($totalOUs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing OU permissions" -Completed }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # Note, not Secure, where a descriptor could not be read.
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($OUs | ForEach-Object { [string]$_.distinguishedName }) | Where-Object { $unreadOUs -notcontains $_ })
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
@@ -129340,11 +128992,9 @@ function Get-DangerousOUPermissions {
             if (@($nonExchangeFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($nonExchangeFindings).Count) account(s)" } else { "$(@($nonExchangeFindings).Count) non-privileged account(s)" }
 
-                # The places the accounts below hold their rights, and no others. This used
-                # to count every OU with any finding, so one where only an Exchange service
-                # group holds rights - hidden without -IncludePrivileged, and on a line of its
-                # own with it - was counted for accounts that hold nothing there: a single
-                # delegation on one OU read "in 5 OU(s) and 8 container(s)" (measured).
+                # The places the accounts below hold their rights, and no others: an OU where
+                # only an Exchange service group holds rights is hidden without
+                # -IncludePrivileged, and on a line of its own with it.
                 $findingOUDNs = @($nonExchangeFindings | ForEach-Object { $_.Group } |
                     ForEach-Object { [string]$_.DistinguishedName } | Select-Object -Unique)
                 Show-Line "Found $countText with dangerous OU permissions in $(Format-OUContainerCount -DistinguishedName $findingOUDNs)" -Class Finding
@@ -129352,16 +129002,15 @@ function Get-DangerousOUPermissions {
                 foreach ($principalGroup in $nonExchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
-                    # The strongest right per element, OU by OU: one Full Control ACE used
-                    # to read as GenericAll, GenericWrite, WriteDacl, WriteOwner and Reset
-                    # Password. Per OU before the merge, so a right that is the strongest on
-                    # one OU is not lost to a stronger one on another.
+                    # The strongest right per element, OU by OU: one Full Control ACE would
+                    # otherwise read as GenericAll, GenericWrite, WriteDacl, WriteOwner and
+                    # Reset Password. Per OU before the merge, so a right that is the
+                    # strongest on one OU is not lost to a stronger one on another.
                     $ouFindings = @($principalGroup.Group | Group-Object -Property DistinguishedName |
                         ForEach-Object { Select-OUStrongestFinding -Finding $_.Group })
 
-                    # Collect all rights for this principal, and the places they are set:
-                    # every OU used to be listed, the one an ACE is set on and every OU that
-                    # inherits it alike, with the sources in a separate row at the end.
+                    # Collect all rights for this principal, and the places they are set
+                    # rather than every OU that inherits them (Format-OUPermissionLocation).
                     $dangerousRightsList = @()
                     foreach ($finding in $ouFindings) {
                         if ($dangerousRightsList -notcontains $finding.Right) {
@@ -129464,10 +129113,9 @@ function Get-DangerousOUPermissions {
             }
 
         } catch {
-            # Say so on the console, not only in the log. Logging alone made an aborted
-            # check indistinguishable from a domain with nothing to report: the section
-            # simply ended, and an empty section reads as a clean one. Same wording as
-            # the catch in Get-DangerousACLs.
+            # On the console, not only in the log: an aborted check would otherwise look
+            # like a domain with nothing to report, since an empty section reads as a
+            # clean one. Same wording as the catch in Get-DangerousACLs.
             Write-Log "[Get-DangerousOUPermissions] Error: $_" -Level Error
             Show-Line "Error during check - OU permissions could not be evaluated: $_" -Class Finding
         }
@@ -129484,7 +129132,7 @@ function Get-DangerousOUPermissions {
 
 .DESCRIPTION
     Get-OUPermissions tests every right of an ACE on its own, so one "Full Control on
-    descendant user objects" ACE came out as GenericAll, GenericWrite, WriteDacl,
+    descendant user objects" ACE comes out as GenericAll, GenericWrite, WriteDacl,
     WriteOwner and Reset Password - five rows for one grant, and eleven for a delegation
     the ADUC wizard writes in two ACEs. A finding is dropped when another finding of the
     set holds a right that contains it, on an element that contains its own:
@@ -129582,9 +129230,9 @@ function Select-OUStrongestFinding {
     Names the places a principal's OU rights are set, with how many objects inherit each.
 
 .DESCRIPTION
-    affectedOUs used to list every OU a right turned up in, so one delegation on an OU
-    high in the tree came out as every OU below it - hundreds of lines, with the place it
-    is set lost among them and named only in a separate inheritedFrom row at the end.
+    A list of every OU a right turns up in would show one delegation on an OU high in
+    the tree as every OU below it - hundreds of lines, with the place it is set lost
+    among them and named only in a separate inheritedFrom row at the end.
 
     Get-OUPermissions tags each finding with _SourceDN: the object an explicit ACE is set
     on, the source Get-ACEInheritanceSource found for an inherited one, or $null where it
@@ -129596,7 +129244,7 @@ function Select-OUStrongestFinding {
     - "<DN> (inherited, source not found)" for an inherited right without a source.
 
     A finding without the tag - the owner of an OU, which is no ACE - is listed by the DN
-    it was found on, as before.
+    it was found on.
 
 .PARAMETER Finding
     The findings of one principal, OU by OU.
@@ -129784,13 +129432,12 @@ function Get-PasswordResetRights {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged and IncludeAllOUs which are not connection parameters)
+            # Not $PSBoundParameters: the switches are no connection parameters
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -129802,12 +129449,12 @@ function Get-PasswordResetRights {
             # into scope and must not be named as reachable - but the reader is told how
             # many there were, because a smaller scope needs its reason.
             #
-            # Declared here rather than beside $allFindings: that runs after the loop
-            # that increments this, so the count was reset to zero before it was read.
+            # Declared here rather than beside $allFindings, which comes after the loop
+            # that fills it.
             #
             # Keyed by DN: the member query runs once per privileged group and is recursive,
             # so one Domain Admin comes back for Domain Admins, Administrators, Enterprise
-            # Admins and the rest - measured, one account was "5 privileged account(s)".
+            # Admins and the rest - measured, five times for one account.
             $protectedTargetDNs = @{}
             $protectedTargets = 0
 
@@ -129815,11 +129462,9 @@ function Get-PasswordResetRights {
 
             if ($IncludeAllOUs) {
                 # Every organizational unit, and the containers directly under the domain
-                # root. The default path below reaches containers already, because it takes
-                # the parent of each privileged account and CN=Users is such a parent. This
-                # one asked for the organizational unit class alone, so -IncludeAllOUs -
-                # the switch whose whole purpose is to widen the scan - was the narrower of
-                # the two wherever no privileged account happened to live in a container.
+                # root. The default path below reaches containers too, because it takes the
+                # parent of each privileged account and CN=Users is such a parent, and
+                # -IncludeAllOUs exists to widen the scan, not to narrow it.
                 $allOUs = @(Get-DomainObject -LDAPFilter "(objectClass=organizationalUnit)" @connectionParams) +
                           @(Get-PrincipalContainer @connectionParams)
 
@@ -129886,11 +129531,10 @@ function Get-PasswordResetRights {
                     #
                     # Disabled members are filtered out server-side. Without that filter the
                     # built-in Administrator account, which is disabled in many domains, and
-                    # every retired admin account counted towards the scope and pulled their
-                    # container - usually CN=Users - into it. Every default delegation there
-                    # then became a finding justified by "contains privileged users", while
-                    # the only administrator found had been disabled for years. Somebody who
-                    # wants every OU regardless has -IncludeAllOUs.
+                    # every retired admin account would pull their container - usually
+                    # CN=Users - into scope, and every default delegation there would become
+                    # a finding justified by "contains privileged users". Somebody who wants
+                    # every OU regardless has -IncludeAllOUs.
                     #
                     # nTSecurityDescriptor and -Raw: the descriptor is needed per member for
                     # the inheritance test below, it is not loaded unless it is asked for,
@@ -129909,16 +129553,14 @@ function Get-PasswordResetRights {
 
                             # These are the accounts SDProp protects: AdminSDHolder
                             # overwrites their ACL hourly and switches inheritance off while
-                            # doing it, so a delegation at their OU never reaches them. The
-                            # check derived its OUs from exactly these accounts and then
-                            # named them in targetablePrivilegedUsers as reachable.
+                            # doing it, so a delegation at their OU never reaches them and
+                            # they are not targetablePrivilegedUsers.
                             #
                             # Measured rather than inferred from adminCount: that flag is
                             # set when an account joins a protected group and is not
                             # cleared when it leaves, and the inheritance block can be
-                            # switched back on by hand - the project says so itself in
-                            # Get-WeakCertificateMapping. AreAccessRulesProtected is the
-                            # state that decides it.
+                            # switched back on by hand (see Get-WeakCertificateMapping).
+                            # AreAccessRulesProtected is the state that decides it.
                             #
                             # A descriptor that cannot be read leaves the account in scope.
                             # Unreadable is not protected, and assuming otherwise is how a
@@ -129953,8 +129595,7 @@ function Get-PasswordResetRights {
                             # Extract parent OU/Container from member DN.
                             # The separator is the first comma that is NOT escaped: a common
                             # name like "Doe\, Jane" contains a literal comma, and splitting
-                            # on it produced a DN that does not exist ("Jane,OU=..."), so that
-                            # user's real OU was never analyzed.
+                            # on it would produce a DN that does not exist ("Jane,OU=...").
                             if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
                                 $parentDN = $Matches[1]
 
@@ -130007,7 +129648,7 @@ function Get-PasswordResetRights {
                 $ouPermissions = Get-OUPermissions -DistinguishedName $ouDN -CheckType 'PasswordReset'
 
                 # An OU whose descriptor could not be read has no findings either, and
-                # the conclusion below used to count it as analyzed. Only an explicit
+                # must not count as analyzed in the conclusion below. Only an explicit
                 # $false counts as unread - see Get-DangerousOUPermissions.
                 if (-not $ouPermissions -or $ouPermissions.Read -eq $false) {
                     $unreadOUs += $ouDN
@@ -130059,9 +129700,8 @@ function Get-PasswordResetRights {
                 }
             }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # Note, not Secure, where a descriptor could not be read.
             $totalOUs = @($privilegedOUs.Keys).Count
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($privilegedOUs.Keys) | Where-Object { $unreadOUs -notcontains $_ })
@@ -132024,13 +131664,12 @@ function Get-LAPSPermissions {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged which is not a connection parameter)
+            # Not $PSBoundParameters: IncludePrivileged is no connection parameter
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -132057,26 +131696,18 @@ function Get-LAPSPermissions {
             }
 
             # Every enabled computer, and the activity measured per OU rather than used
-            # to build the scope. The scope used to be the output of
-            # Test-AccountActivity -IsActive, which drops a machine that has not logged
-            # on within $Script:DefaultInactiveDays and drops one that never logged on
-            # outright - so an OU whose machines are all dormant or pre-staged was never
-            # analysed at all.
+            # to build the scope. Test-AccountActivity -IsActive drops a machine that has
+            # not logged on within $Script:DefaultInactiveDays and one that never logged
+            # on, and for LAPS those are the interesting ones: the password rotates when
+            # the machine checks in, so a dormant machine is precisely the one whose
+            # stored password is still the current local administrator password, and a
+            # staging or imaging OU of pre-staged machines is the most convenient route
+            # to a golden image.
             #
-            # That is the wrong way round for LAPS specifically. The password rotates
-            # when the machine checks in, so a dormant machine is precisely the one
-            # whose stored password is still the current local administrator password. A
-            # staging or imaging OU, where machines are created in advance and have
-            # never logged on, is the most convenient route to a golden image, and it
-            # was invisible.
-            #
-            # The reason this filter was added - a decommissioned computer would invent
-            # an OU nobody has to clean up any more - is already served by -Enabled,
-            # which filters server-side: a decommissioned machine is a disabled one. On
-            # top of -Enabled, the activity test removes exactly the enabled-but-quiet
-            # machines, which are the interesting ones here. Activity now shapes the
-            # text instead of the scope, so a reader can still tell a live OU from a
-            # graveyard.
+            # A decommissioned computer, which would invent an OU nobody has to clean up
+            # any more, is a disabled one, and -Enabled filters it server-side. Activity
+            # shapes the text instead of the scope, so a reader can still tell a live OU
+            # from a graveyard.
             $allComputers = @(Get-DomainComputer -Enabled -Properties "distinguishedName","lastLogonTimestamp" @connectionParams)
             $activeDNs = @{}
             foreach ($active in @($allComputers | Test-AccountActivity -IsActive)) {
@@ -132120,7 +131751,7 @@ function Get-LAPSPermissions {
                     $ouPerms = Get-OUPermissions -DistinguishedName $ouDN -CheckType 'LAPS'
 
                     # An OU whose descriptor could not be read has no findings either, and
-                    # the conclusion below used to count it as analyzed. Only an explicit
+                    # must not count as analyzed in the conclusion below. Only an explicit
                     # $false counts as unread - see Get-DangerousOUPermissions.
                     if (-not $ouPerms -or $ouPerms.Read -eq $false) {
                         $unreadOUs += $ouDN
@@ -132137,9 +131768,9 @@ function Get-LAPSPermissions {
                         # two findings for the same principal, only the second of which has
                         # GrantsControlAccess. They are also sorted into different lists, and
                         # the legacy list keeps the first entry per SID, so the attribute
-                        # finding would never have seen the other one. Judging it alone
-                        # downgrades the standard LAPS delegation - the common case, and a
-                        # real finding - to a hint.
+                        # finding never sees the other one. Judging it alone downgrades the
+                        # standard LAPS delegation - the common case, and a real finding -
+                        # to a hint.
                         $controlAccessBySID = @{}
                         foreach ($caFinding in $ouPerms.Findings) {
                             if ($caFinding.GrantsControlAccess -ne $true) { continue }
@@ -132152,16 +131783,16 @@ function Get-LAPSPermissions {
                             $sid = $finding.SID
                             $severity = $finding.Severity
 
-                            # A blanket "read all properties" ACE does not reach a LAPS
-                            # password while the attribute is confidential in the schema:
-                            # MS-ADTS requires READ_PROPERTY *and* CONTROL_ACCESS for such
-                            # an attribute, which is why Set-AdmPwdReadPasswordPermission
-                            # writes two ACEs. Every one of those delegations used to be
-                            # reported as "LAPS Password Read" at finding severity, so a
-                            # helpdesk or monitoring read on a computer OU came out as
-                            # "can read every local administrator password here" - and the
-                            # customer removed a permission that grants nothing while
-                            # believing LAPS was compromised.
+                            # A read short of CONTROL_ACCESS does not reach a LAPS password
+                            # while the attribute is confidential in the schema: MS-ADTS
+                            # requires READ_PROPERTY *and* CONTROL_ACCESS for such an
+                            # attribute, which is why Set-AdmPwdReadPasswordPermission writes
+                            # two ACEs. That holds for a blanket "read all properties" ACE and
+                            # for a ReadProperty ACE on the attribute itself, which the ADUC
+                            # checkbox "Read ms-Mcs-AdmPwd" without "All extended rights"
+                            # produces. Reported as a password read, a helpdesk or monitoring
+                            # read on a computer OU would have the customer remove a
+                            # permission that grants nothing, believing LAPS compromised.
                             #
                             # Three states, not two. The right is live when the ACE carries
                             # CONTROL_ACCESS, live as well when the attribute is NOT
@@ -132174,19 +131805,13 @@ function Get-LAPSPermissions {
                             # change. Dropping the severity instead would take the row out
                             # of the output altogether, which is the other way to be wrong
                             # about it.
-                            # Any read short of CONTROL_ACCESS, not just an all-properties
-                            # one. A ReadProperty ACE on the confidential attribute itself is
-                            # equally short of what MS-ADTS requires, and the ADUC checkbox
-                            # "Read ms-Mcs-AdmPwd" without "All extended rights" produces
-                            # exactly that - it was reported as a live password read.
                             $holdsControlAccess = ($finding.GrantsControlAccess -eq $true) -or
                                                   ($controlAccessBySID.ContainsKey([string]$finding.SID))
                             $blockedByConfidentialFlag = ((-not $holdsControlAccess) -and
                                                           ($Script:LAPSSchemaInfo.PasswordConfidential -eq $true))
 
                             # Which generation this right reads is decided here, where the
-                            # Right string is still at hand, and carried on the reader. The
-                            # output used to say "LAPS Password Read" for either, and in a
+                            # Right string is still at hand, and carried on the reader: in a
                             # domain part way through the migration that is the difference
                             # between reading the password of the machines already moved
                             # and of the ones still on the legacy attribute.
@@ -132296,20 +131921,17 @@ function Get-LAPSPermissions {
             }
             if ($totalOUs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking LAPS permissions" -Completed }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # not Secure where an OU or the LAPS attribute GUIDs could not be read.
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($computersByOU.Keys) | Where-Object { $unreadOUs -notcontains $_ })
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
             if ($coverageIncomplete -or $lapsGUIDsMissing) { $conclusionClass = 'Note' }
 
-            # Names the right and which LAPS generation it reads. Without the suffix a
-            # delegation on the legacy attribute and one on the Windows LAPS attribute
-            # printed identically, and the reader had no way to tell whether the principal
-            # can read the password of the machines already migrated, of the ones still on
-            # the old attribute, or of both.
+            # Names the right and which LAPS generation it reads, so the reader can tell
+            # whether the principal can read the password of the machines already migrated,
+            # of the ones still on the old attribute, or of both.
             function Get-LAPSRightLabel {
                 param($ReaderInfo)
 
@@ -132747,8 +132369,8 @@ function New-LAPSGPOConfigObject {
     }
 
     # Windows LAPS calls it PasswordExpirationProtectionEnabled, Legacy LAPS
-    # PwdExpirationProtectionEnabled. Same setting, same consequence, and the row was
-    # gated on the native generation - so a legacy policy that turns it off said nothing.
+    # PwdExpirationProtectionEnabled. Same setting, same consequence, so both generations
+    # get the row.
     $expirationField = if ($isNative) { 'PasswordExpirationProtectionEnabled' } else { 'PwdExpirationProtectionEnabled' }
     if ($Metadata.ContainsKey($expirationField)) {
         $expText = if ([int]$Metadata[$expirationField] -eq 0) {
@@ -132807,7 +132429,7 @@ function New-LAPSGPOConfigObject {
         # It cannot hang off LinkedOUs: twelve check modules write that attribute, and a
         # card reading "The LAPS settings in this GPO apply to no computer at all" would
         # attach itself to printer driver policies and SMB signing policies too - which is
-        # why both LinkedOUs triggers are SeverityOnly, and why the card was unreachable.
+        # why both LinkedOUs triggers are SeverityOnly.
         #
         # Guarded on the lookup having worked. A failed one is the other branch above, and
         # inferring "applies nowhere" from a query that did not answer is the mistake this
@@ -132823,9 +132445,9 @@ function New-LAPSGPOConfigObject {
     # The other half of "does this policy reach a machine". LAPS is a computer policy, so
     # a GPO whose computer configuration is switched off carries every setting above into
     # the report while delivering none of them - and the links can be perfectly healthy
-    # while that is true. flags was never read here; Get-DomainGPO decodes it, and
-    # Get-GPOEffectiveStatus answers $null when the policy does apply, so the row exists
-    # only when there is something to say. GPO_NOT_CURRENTLY_EFFECTIVE hangs off it.
+    # while that is true. Get-DomainGPO decodes flags, and Get-GPOEffectiveStatus answers
+    # $null when the policy does apply, so the row exists only when there is something to
+    # say. GPO_NOT_CURRENTLY_EFFECTIVE hangs off it.
     $gpoStatus = Get-GPOEffectiveStatus `
         -StatusEntry $(if ($GPOStatusMap -and $gpoGuid) { $GPOStatusMap[$gpoGuid] } else { $null }) `
         -Scope 'Machine' `
@@ -132885,10 +132507,10 @@ function Get-LAPSGPOConfigObjects {
 
     $objects = @()
 
-    # The tables are keyed by GPO GUID, because display names are not unique and the key
-    # used to decide which of two same-named policies survived. The name a reader sees
-    # comes out of the metadata; the key is the fallback for a record that has none, and
-    # the sort is still by name so the report reads in the same order as before.
+    # The tables are keyed by GPO GUID: display names are not unique, and keyed by name
+    # only one of two same-named policies would survive. The name a reader sees comes out
+    # of the metadata; the key is the fallback for a record that has none. Sorted by name,
+    # so the report reads in name order.
     foreach ($generation in @('Windows LAPS', 'LAPS Legacy')) {
         $table = if ($generation -eq 'Windows LAPS') { $LAPSGPOSettings.Native } else { $LAPSGPOSettings.Legacy }
         if (-not $table) { continue }
@@ -133051,15 +132673,15 @@ function Get-DSRMPasswordManagement {
     section measured.
 
 .DESCRIPTION
-    The figures were loose lines: how many computers were active and which were left out,
+    The figures of the section: how many computers were active and which were left out,
     how many have LAPS and of which generation, whether the passwords rotate, how many have
-    none, and what the domain controllers show about their DSRM password. None of them had
-    a card behind it in the report, the line that announced the unprotected OUs read
-    "1 computers", and the DSRM line came after every object of the section.
+    none, and what the domain controllers show about their DSRM password. As loose lines
+    none of them would have a card behind it in the report, and the DSRM line would come
+    after every object of the section.
 
-    Each figure is a row now, and only rows that apply are added. The objects that name
+    Each figure is a row, and only rows that apply are added. The objects that name
     machines - the passwords that stopped rotating, the computers without LAPS per OU -
-    still follow the summary.
+    follow the summary.
 
 .PARAMETER ActiveCount
     The active computers the figures are measured against, domain controllers left out.
@@ -133295,7 +132917,7 @@ function Get-LAPSConfiguration {
     coverage figure, and it is reported where the other policy settings are: on the GPO
     object in the section above, as DsrmPasswordBackup. Whether Windows LAPS actually
     manages a domain controller's DSRM password is read from the domain controller, and is
-    the last line of the coverage section.
+    the last row of the coverage summary.
 
     LAPS Versions Supported:
     - Legacy LAPS: Original Microsoft LAPS (ms-Mcs-* attributes)
@@ -133317,8 +132939,8 @@ function Get-LAPSConfiguration {
     .PARAMETER OPSEC
     Skips the check. It is the loudest one in the Computer module: every enabled computer,
     a second query for the LAPS-carrying ones, the domain controllers, and a full SYSVOL
-    walk over every Registry.pol. Its two siblings already abstain under -OPSEC and say so
-    in the report; this one ran at full volume without a line.
+    walk over every Registry.pol. Like Get-OutdatedComputers and Get-NonDefaultComputerOwners
+    under -OPSEC, it abstains and says so in the report.
 
     .EXAMPLE
     Get-LAPSConfiguration
@@ -133364,25 +132986,21 @@ function Get-LAPSConfiguration {
 
     process {
         try {
-            # Built explicitly rather than splatting $PSBoundParameters: that carries
-            # every bound parameter, and neither Ensure-LDAPConnection nor
-            # Get-LAPSSchemaPresence nor Get-DomainComputer has a parameter named OPSEC.
-            # The binding error would land in this function's own try/catch and the check
-            # would report nothing at all - silently, which is how it was found elsewhere.
+            # Not $PSBoundParameters: neither Ensure-LDAPConnection nor
+            # Get-LAPSSchemaPresence nor Get-DomainComputer has a parameter named OPSEC, and
+            # the binding error would end the check in its own catch block.
             $connectionParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
             if ($PSBoundParameters.ContainsKey('Credential')) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
 
             # The loudest check in the module: every enabled computer, a second query for
             # the ones carrying LAPS, the domain controllers, and a SYSVOL walk over every
-            # Registry.pol. Its two siblings abstain under -OPSEC and say so; this one ran
-            # at full volume without a word.
+            # Registry.pol.
             if ($OPSEC) {
                 Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
                 return
@@ -133416,13 +133034,12 @@ function Get-LAPSConfiguration {
             # Where Windows LAPS escrows the password it manages. BackupDirectory 2 is
             # Active Directory, 1 is Microsoft Entra ID, 0 is disabled.
             #
-            # The coverage figure further down is computed from AD attributes alone, and
-            # these settings were read for the GPO section above and then never consulted
-            # again. With BackupDirectory 1 the password IS managed and IS rotated - it
-            # just goes to Entra ID, so by design no msLAPS attribute appears in AD. A
-            # hybrid-joined fleet therefore read as 0 per cent coverage, with one red
-            # finding per OU saying the local administrator passwords are unmanaged, and a
-            # remediation ("deploy LAPS") that was already done.
+            # The coverage figure further down is computed from AD attributes alone. With
+            # BackupDirectory 1 the password IS managed and IS rotated - it just goes to
+            # Entra ID, so by design no msLAPS attribute appears in AD. Without this a
+            # hybrid-joined fleet would read as 0 per cent coverage, with one finding per OU
+            # saying the local administrator passwords are unmanaged, and a remediation
+            # ("deploy LAPS") that is already done.
             $lapsEntraPolicies = @()
             if ($lapsGPOHasNative) {
                 foreach ($nativeEntry in $lapsGPOSettings.Native.GetEnumerator()) {
@@ -133456,15 +133073,14 @@ function Get-LAPSConfiguration {
             # A domain controller has no local SAM, so the built-in Administrator account
             # LAPS manages on every other machine does not exist there. Legacy LAPS never
             # touched a DC at all, and Windows LAPS reaches one only through the DSRM
-            # account, and only when BackupDsrmPassword is turned on. Counting DCs in the
-            # denominator meant every single domain reported its domain controllers as
-            # unprotected and put OU=Domain Controllers in the list of exposed OUs - a
-            # finding no domain could ever clear.
+            # account, and only when BackupDsrmPassword is turned on. Counted in the
+            # denominator, every domain would report its domain controllers as unprotected
+            # and OU=Domain Controllers as exposed - a finding no domain can clear.
             #
             # They are taken out of the coverage numbers and reported on their own terms
             # below. A failed lookup leaves the set empty, which puts the DCs back into the
-            # coverage numbers - the old behaviour, and better than dropping real machines
-            # because one query did not answer.
+            # coverage numbers - better than dropping real machines because one query did
+            # not answer.
             $domainControllerDNs = @{}
             $domainControllers = @()
             $domainControllerCount = 0
@@ -133600,10 +133216,10 @@ function Get-LAPSConfiguration {
             # there is an active computer to divide by.
             $withAnyLAPS = $withLegacyLAPS + $withWindowsLAPS + $withBothLAPS
 
-            # What was measured and what was left out of it. The domain controllers once
-            # took a line of their own carrying a sentence about why a DC is excluded; the
-            # count is the part a reader needs, and the reason is the same on every run of
-            # every domain. A failed domain controller lookup still needs saying: the DCs
+            # What was measured and what was left out of it. The domain controllers get a
+            # count and no reason: the count is the part a reader needs, and the reason is
+            # the same on every run of every domain. A failed domain controller lookup still
+            # needs saying: the DCs
             # are then counted as ordinary computers, which understates the coverage
             # figure. The DSRM backup policy setting is on the GPO object above; what the
             # domain controllers themselves show about their DSRM password is the last row
@@ -133737,8 +133353,7 @@ function Get-LAPSConfiguration {
 
         } catch {
             # Say so on the console, not only in the log - an aborted check is otherwise
-            # indistinguishable from a domain with nothing to report: the output just
-            # stopped, and no line said the coverage figure was never computed.
+            # indistinguishable from a domain with nothing to report.
             Write-Log "[Get-LAPSConfiguration] Error: $_" -Level Error
             Show-Line "Error during check - the LAPS configuration could not be evaluated: $_" -Class Finding
         }
@@ -137815,15 +137430,9 @@ function Get-GPOLocalGroupMembership {
     begin {
         Write-Log "[Get-GPOLocalGroupMembership] Starting check"
 
-        # The local groups this check reports a membership assignment for.
-        #
-        # Five entries used to be in here, and all three parsers filter hard on the table:
-        # a Restricted Groups entry or a Group Policy Preferences item naming any other
-        # group produced no output at all. The three operator groups are the gap that
-        # matters - on a domain controller they are a direct path to the domain, and a
-        # policy linked to the Domain Controllers OU that puts a principal in Server
-        # Operators is domain compromise in one step, with nothing in the report.
-        #
+        # The local groups this check names and rates; a BUILTIN group outside the table is
+        # still reported (Resolve-LocalGroupTargetName). On a domain controller the three
+        # operator groups are a direct path to the domain:
         # Server Operators: may configure services, and a service runs as SYSTEM on the DC.
         # Account Operators: may create and modify users, groups and computers domain-wide.
         # Print Operators: may load printer drivers, which is code as SYSTEM.
@@ -137845,10 +137454,7 @@ function Get-GPOLocalGroupMembership {
 
         # The canonical names of the well-known broad groups, so a member is shown the same
         # way whatever language the policy was written in. Whether a member is broad is
-        # not decided here but by Test-IsBroadTrustee (Resolve-GroupMemberRisk): this
-        # table used to be the test as well, with '-513' beside it, and so Domain
-        # Computers, Domain Guests, BUILTIN\Users, Interactive and Network in a local
-        # Administrators group did not escalate.
+        # decided by Test-IsBroadTrustee (Resolve-GroupMemberRisk), not by this table.
         $Script:RiskySIDs = @{
             'S-1-1-0' = 'Everyone'
             'S-1-5-11' = 'Authenticated Users'
@@ -137878,25 +137484,22 @@ function Get-GPOLocalGroupMembership {
             'S-1-5-32-574' = @{ Severity = "Hint"; Risk = "Domain accounts added to Certificate Service DCOM Access - permits requesting certificates from the enterprise CA over DCOM" }
             'S-1-5-32-578' = @{ Severity = "Hint"; Risk = "Domain accounts added to Hyper-V Administrators - full control over every virtual machine on the host, which includes its disks" }
             'S-1-5-32-580' = @{ Severity = "Hint"; Risk = "Domain accounts added to Remote Management Users" }
-            # A Hint like the other Users groups (decided 2026-10-21). It was a Note - the
-            # group grants nothing beyond Users since Windows Vista - and a Note is green,
-            # which read as a secure state once the target group and its members were
-            # coloured.
+            # A Hint (user decision), although the group grants nothing beyond Users since
+            # Windows Vista: a Note is green and reads as a secure state on the coloured
+            # member rows.
             'S-1-5-32-547' = @{ Severity = "Hint"; Risk = "Domain accounts added to Power Users" }
         }
     }
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and
-            # neither callee has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output.
+            # Not $PSBoundParameters: -IncludeInactive is no connection parameter and does
+            # not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -137915,18 +137518,16 @@ function Get-GPOLocalGroupMembership {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Build GPO GUID to name mapping for later lookup
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
             }
             $gpoPathMap = Get-GPOPathMap -GPO $gpos
 
-            # Track SYSVOL access status
             $Script:sysvolAccessible = $false
 
             # SYSVOL Access with Credential Support
@@ -137958,12 +137559,10 @@ function Get-GPOLocalGroupMembership {
                             $restrictedGroupsFindings = Parse-RestrictedGroups -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
 
                             if ($restrictedGroupsFindings) {
-                                # $null-guarded, and three-valued. Get-GPOLinkage returns $null
-                                # when the linkage could not be resolved, and .ContainsKey on
-                                # that throws - inside a try/catch that logs and moves on, so
-                                # every finding was dropped and the check closed with "No
-                                # vulnerable GPO local group assignments found". A transient
-                                # LDAP failure reported the quietest result as the truth.
+                                # Three-valued: Get-GPOLinkage returns $null when the linkage
+                                # could not be resolved, @() is resolved and linked nowhere.
+                                # .ContainsKey on $null throws, and the catch below would drop
+                                # every finding of the file.
                                 $linkedOUs = $null
                                 if ($null -ne $gpoLinkage) {
                                     $linkedOUs = @()
@@ -137997,10 +137596,9 @@ function Get-GPOLocalGroupMembership {
                                     $finding | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
                                     Add-GPODomainControllerReach -Object $finding -Reach $gpoDCReach
                                     Add-GPOConditionRow -Object $finding -GPOGUID $gpoGUID
-                                    # Restricted Groups is a computer-side section, so the
-                                    # half is Machine - stated per finding because the
-                                    # suppression decision reads it from the row now, and
-                                    # the GPP branch below answers differently.
+                                    # Machine, as above - per finding, because
+                                    # Split-GPOFindingByReach reads it from the row and the
+                                    # GPP branch below answers per file.
                                     $finding | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue 'Machine' -Force
                                     if ($gpoStatus) {
                                         $finding | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
@@ -138046,10 +137644,8 @@ function Get-GPOLocalGroupMembership {
                                         $linkedOUs = @($gpoLinkage[$gpoGUID])
                                     }
                                 }
-                                # Plain assignment, then an override. An "if" whose branch
-                                # yields @() writes nothing to the output stream, so
-                                # "$x = if (...) { ... } else { $empty }" lands $x as $null -
-                                # and @() is precisely the value that means "linked nowhere".
+                                # Plain assignment, then an override - as in the Restricted
+                                # Groups branch above.
                                 $linkedOUsDisplay = $linkedOUs
                                 if ($null -eq $linkedOUs) {
                                     $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
@@ -138092,7 +137688,6 @@ function Get-GPOLocalGroupMembership {
             $vulnerableGPOs = $Script:vulnerableGPOs
             $Script:vulnerableGPOs = $null
 
-            # Check if SYSVOL was accessible
             $sysvolAccessible = $Script:sysvolAccessible
             $Script:sysvolAccessible = $null
 
@@ -138109,14 +137704,8 @@ function Get-GPOLocalGroupMembership {
                 # A local group assignment made by a policy that is not linked or not
                 # enabled adds nobody to any group. Held back rather than dropped - see
                 # Show-GPOInactiveSummary.
-                #
-                # Per finding, from the half it came out of. "Machine throughout" claimed
-                # that the GPP Groups variant is read from the machine half as well, which
-                # contradicted the GPOStatus computation two dozen lines above it: a
-                # Preferences item under User\ is applied during user policy processing. A
-                # GPO with its user half disabled therefore reported "User configuration
-                # disabled" on the row and counted the finding as active, and one with its
-                # computer half disabled held back a finding that does apply.
+                # Per finding, from the half it came out of (_ReachScope): a Preferences
+                # item under User\ is applied during user policy processing.
                 $split = Split-GPOFindingByReach -Finding $vulnerableGPOs -GPOStatusMap $gpoStatusMap `
                     -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 
@@ -138129,9 +137718,7 @@ function Get-GPOLocalGroupMembership {
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
                 # The headline takes the most severe assignment that applies, not Finding
-                # whatever the rows say. Three assignments to Power Users, each rated Note by
-                # this check at the time, were announced in red as "vulnerable" - and the HTML
-                # card takes its colour from that line.
+                # whatever the rows say: the HTML card takes its colour from that line.
                 $severityRank = @{ 'Note' = 1; 'Hint' = 2; 'Finding' = 3 }
                 $headlineClass = 'Note'
                 foreach ($candidate in @($shown | Where-Object { @($split.Inactive) -notcontains $_ })) {
@@ -138157,11 +137744,9 @@ function Get-GPOLocalGroupMembership {
                 foreach ($finding in $shown) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLocalGroup' -Force
 
-                    # The reason the row is there, on the row. Get-GroupAssignmentSeverity
-                    # computes it per target group and names a broad member in it, and it went
-                    # to Risk - which $Script:ExcludeAttributes drops, so it reached neither
-                    # the console nor a report row. RiskReason is what the scheduled task rows
-                    # carry for the same purpose.
+                    # The reason the row is there, on the row: Risk is in
+                    # $Script:ExcludeAttributes, RiskReason is shown (as on the scheduled
+                    # task rows).
                     if ($finding.Risk) {
                         $finding | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue ([string]$finding.Risk) -Force
                     }
@@ -138169,11 +137754,8 @@ function Get-GPOLocalGroupMembership {
                     if (@($split.Inactive) -contains $finding) {
                         Show-Object $finding -Class Note
                     } else {
-                        # The computed severity decides the class. Show-Object defaults to
-                        # Standard, so the whole severity pipeline of this module - Finding for
-                        # Administrators and the operator groups, Hint for the rest, escalated
-                        # by a broad member - ended at the renderer's default, and every
-                        # assignment looked alike.
+                        # The computed severity decides the class; Show-Object would
+                        # default to Standard.
                         $assignmentClass = [string]$finding.Severity
                         if (-not $severityRank.ContainsKey($assignmentClass)) { $assignmentClass = 'Hint' }
                         Show-Object $finding -Class $assignmentClass
@@ -138200,23 +137782,23 @@ function Get-GPOLocalGroupMembership {
     }
 }
 
-# Helper Function: Get severity and risk for a group assignment
 <#
 .SYNOPSIS
     The display name of a target local group, for any BUILTIN group.
 
 .DESCRIPTION
-    All three parsers used to gate on $Script:LocalGroupSIDs.ContainsKey() and drop the
-    entry otherwise, so a group that is not in the table produced no finding and no note -
-    and the next gap in the table would be just as invisible as the operator groups were.
+    $Script:LocalGroupSIDs is not a gate for the three parsers: a group that is not in the
+    table would otherwise produce no finding and no note, and every gap in the table would
+    be invisible.
 
     A BUILTIN group (S-1-5-32-*) that is not in the table is resolved through
     ConvertFrom-SID and reported anyway; Get-GroupAssignmentSeverity gives it a Hint. An
     unresolvable one is reported under its raw SID, which is still enough to look up.
 
-    Anything that is not a BUILTIN group returns $null and is skipped, as before: this
-    check is about local group membership, and a domain group on the left-hand side of a
-    Restricted Groups entry is a different question.
+    Anything that is not a BUILTIN group returns $null, and Parse-RestrictedGroups skips
+    it: this check is about local group membership, and a domain group on the left-hand
+    side of a Restricted Groups entry is a different question. Parse-GPPGroups reports
+    such a group (a custom local group) only when a broad principal is added to it.
 
 .PARAMETER SID
     The target group's SID.
@@ -138253,6 +137835,7 @@ function Resolve-LocalGroupTargetName {
     return $trimmed
 }
 
+# Helper Function: Get severity and risk for a group assignment
 function Get-GroupAssignmentSeverity {
     param(
         [string]$GroupSID,
@@ -138264,8 +137847,8 @@ function Get-GroupAssignmentSeverity {
     )
 
     # An assignment that adds Tier 0 only grants nobody anything: Domain Admins in the local
-    # Administrators was a red "vulnerable" finding although it is the default. One that
-    # empties the group first is still judged as before - it removes everybody else.
+    # Administrators is the default. One that empties the group first is judged by the
+    # group - it removes everybody else.
     $verdicts = @($MemberVerdicts | Where-Object { $_ })
     if ($verdicts.Count -gt 0 -and -not $EmptiesGroup -and
         @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
@@ -138278,11 +137861,7 @@ function Get-GroupAssignmentSeverity {
         # table, or a custom local group that is reported because of its members. Hint,
         # and it stays Hint even with a broad principal among them - without knowing what
         # the group is, "Everyone was added to it" is a reason to look rather than a
-        # verdict.
-        #
-        # The members are named in the risk text all the same. This path used to return
-        # before the escalation block below, so the one line an operator reads never said
-        # why the row was there.
+        # verdict. The broad members are named in the risk text all the same.
         $fallbackRisk = "Domain accounts added to local group"
         if (@($RiskyMembers).Count -gt 0) {
             $fallbackRisk = "$fallbackRisk (includes: $(@($RiskyMembers) -join ', '))"
@@ -138293,12 +137872,10 @@ function Get-GroupAssignmentSeverity {
     $severity = $config.Severity
     $risk = $config.Risk
 
-    # Escalate severity if risky members (Everyone, Domain Users, etc.) are present
-    # Using standard adPEAS severity values: Note -> Hint -> Finding
+    # A broad member (Everyone, Domain Users, ...) escalates one step: Note -> Hint -> Finding
     if (@($RiskyMembers).Count -gt 0) {
         $riskyList = $RiskyMembers -join ', '
 
-        # Escalate: Note->Hint, Hint->Finding, Finding stays Finding
         $severity = switch ($severity) {
             "Note"     { "Hint" }
             "Hint"     { "Finding" }
@@ -138339,9 +137916,9 @@ function Get-LocalGroupBaseSeverity {
 
 .DESCRIPTION
     A [Group Membership] entry may name its principal either as a SID with the GptTmpl.inf
-    '*' prefix or as a plain account name. Only the SID form used to be parsed, so a
-    name-keyed entry - which the Group Policy editor writes for a group it cannot resolve
-    to a SID, and which is common on localized domains - produced no finding at all.
+    '*' prefix or as a plain account name. Both forms are parsed: a name-keyed entry is
+    what the Group Policy editor writes for a group it cannot resolve to a SID, and it is
+    common on localized domains.
 
     A name is resolved through ConvertTo-SID so every downstream comparison stays SID based
     and language independent. An unresolvable name is returned unchanged, which simply fails
@@ -138381,10 +137958,9 @@ function Resolve-RestrictedGroupSID {
     that holds most of the domain.
 
 .DESCRIPTION
-    The three parsers wrote this test three times, each with the private list in
-    $Script:RiskySIDs and a '-513' beside it. Test-IsBroadTrustee asks both of the
+    The one broad-member test of all three parsers. Test-IsBroadTrustee asks both of the
     project's lists, which is what lets Domain Computers, Domain Guests, BUILTIN\Users,
-    Interactive and Network escalate an assignment as Domain Users always did.
+    Interactive and Network escalate an assignment as Domain Users does.
 
     A broad group is shown under its canonical English name; any other member under
     -FallbackName when the caller has one, and otherwise under its resolved name.
@@ -138465,35 +138041,22 @@ function Parse-RestrictedGroups {
 
                 if ($line -match '^\*?(.+?)__Members\s*=\s*(.*)$') {
                     # Variant 1: *LOCAL_GROUP_SID__Members = *SID1, *SID2
-                    # The local group is on the LEFT, members are on the RIGHT
-                    #
-                    # The leading * is optional because real GptTmpl.inf files also key the
-                    # entry by group NAME. Requiring the * dropped those lines without a
-                    # word, which was a silent detection gap on localized domains.
-                    #
-                    # (.*) rather than (.+): "*S-1-5-32-544__Members =" with nothing after
-                    # it is the authoritative instruction to EMPTY the local
-                    # administrators, and it used to match neither branch and vanish. That
-                    # is an operational risk and a sabotage mechanism, and it was the one
-                    # line in the file that said so.
+                    # The local group is on the LEFT, members are on the RIGHT.
+                    # The leading * is optional: real GptTmpl.inf files also key the entry by
+                    # group NAME, which is common on localized domains.
+                    # (.*) rather than (.+): "*S-1-5-32-544__Members =" with nothing after it
+                    # is the authoritative instruction to EMPTY the local administrators -
+                    # an operational risk and a sabotage mechanism.
                     $groupSID = Resolve-RestrictedGroupSID -Identity $Matches[1]
 
-                    # Both sides through the resolver. Only the group was, so a
-                    # name-keyed entry like "Administrators__Members = CONTOSO\Domain
-                    # Users" left the member as a literal name: $Script:RiskySIDs never
-                    # matched it, '-513$' never matched it, $riskyMembers stayed empty and
-                    # Get-GroupAssignmentSeverity did not escalate. "Domain Users in
-                    # Remote Desktop Users on every machine" came out yellow, with no
-                    # coloured member and no finding card. The Memberof branch below
-                    # resolved both sides all along.
+                    # Both sides through the resolver: a name-keyed member such as
+                    # "CONTOSO\Domain Users" is recognised as broad by its SID only.
                     $memberSIDs = $Matches[2] -split ',' |
                         ForEach-Object { Resolve-RestrictedGroupSID -Identity $_ }
 
                     # Resolve-LocalGroupTargetName rather than a lookup in the table: a
                     # BUILTIN group that is not in the table is reported too, under its
-                    # resolved name and as a Hint. The table used to be the gate, so the
-                    # next group missing from it would be as invisible as Server Operators
-                    # was - and that one is domain compromise on a domain controller.
+                    # resolved name and as a Hint.
                     $groupName = Resolve-LocalGroupTargetName -SID $groupSID
                     if ($groupName) {
 
@@ -138517,12 +138080,10 @@ function Parse-RestrictedGroups {
                         $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
                             -MemberVerdicts $memberVerdicts
 
-                        # A Members list REPLACES the group on every policy refresh, which
-                        # the report never said: the attribute was called MembersAdded and
-                        # the risk text read "added to local Administrators" for both
-                        # keywords. A list naming one group therefore removes the local
-                        # administrator account and Domain Admins from every machine in
-                        # scope, and an empty list removes everybody - operationally
+                        # A Members list REPLACES the group on every policy refresh (Mode
+                        # says so; Memberof only adds). A list naming one group removes the
+                        # local administrator account and Domain Admins from every machine
+                        # in scope, and an empty list removes everybody - operationally
                         # relevant, and a persistence and sabotage mechanism too.
                         $membersMode = 'Members (replaces the group on every refresh)'
                         $emptiesGroup = (@($memberNames).Count -eq 0)
@@ -138572,7 +138133,6 @@ function Parse-RestrictedGroups {
                     $memberName = $memberRisk.Name
                     if ($memberRisk.IsBroad) { $riskyMembers += $memberName }
 
-                    # Create one finding per target local group
                     foreach ($groupSID in $targetGroupSIDs) {
                         if ([string]::IsNullOrWhiteSpace($groupSID)) { continue }
 
@@ -138653,12 +138213,8 @@ function Parse-GPPGroups {
             $groupSID = [string]$group.Properties.groupSid
             $groupNameAttr = [string]$group.Properties.groupName
 
-            # A <Group> element without groupSid used to be dropped where it stood. GPMC
-            # writes the attribute for the builtins, but a Groups.xml written by hand, one
-            # produced by a migration and every custom local group do not have it - and
-            # the Restricted Groups parser has had Resolve-RestrictedGroupSID for exactly
-            # this case all along. The asymmetry meant an item adding Everyone to a group
-            # called "LocalAdmins" was never read at all.
+            # GPMC writes groupSid for the builtins, but a Groups.xml written by hand, one
+            # produced by a migration and every custom local group lack it.
             if (-not $groupSID -and $groupNameAttr) {
                 $groupSID = [string](Resolve-RestrictedGroupSID -Identity $groupNameAttr)
             }
@@ -138670,8 +138226,7 @@ function Parse-GPPGroups {
                 # Parsed anyway, and held to the end: an item that adds Everyone to a
                 # group this check cannot classify is still worth a line, because whether
                 # that group is privileged depends on a nesting another policy may well
-                # establish - which the old code did not even look for. Without a risky
-                # member such an item is dropped at the bottom of this loop.
+                # establish. Without a risky member such an item is dropped further down.
                 $canonicalGroupName = if ($groupNameAttr) { $groupNameAttr } elseif ($groupSID) { $groupSID } else { 'Unknown group' }
             }
 
@@ -138681,14 +138236,12 @@ function Parse-GPPGroups {
             $memberVerdicts = @()
             $removedMembers = @()
 
-            # The item-level semantics, which used to be dropped: action C/R/U/D on the
-            # item, and the two flags that clear the group before the members are applied.
-            # A Replace item with deleteAllUsers and deleteAllGroups empties the local
-            # administrators on every machine in scope and then adds its own list - the
-            # report showed only the addition, so the most dangerous half of the
-            # configuration ("Domain Admins is removed from the local administrators of
-            # every machine in scope") was not in it at all. That is both an operational
-            # risk and a classic persistence mechanism.
+            # The item-level semantics: action C/R/U/D on the item, and the two flags that
+            # clear the group before the members are applied. A Replace item with
+            # deleteAllUsers and deleteAllGroups empties the local administrators on every
+            # machine in scope and then adds its own list - the removal of Domain Admins is
+            # the dangerous half, both an operational risk and a classic persistence
+            # mechanism.
             $itemAction = [string]$group.Properties.action
             if ([string]::IsNullOrWhiteSpace($itemAction)) { $itemAction = 'U' }
             $itemAction = $itemAction.ToUpper()
@@ -138697,14 +138250,13 @@ function Parse-GPPGroups {
             $deleteAllUsers = ([string]$group.Properties.deleteAllUsers -eq '1')
             $deleteAllGroups = ([string]$group.Properties.deleteAllGroups -eq '1')
 
-            # A disabled item is never applied, and a Delete item removes the group rather
-            # than configuring its membership.
+            # A disabled item is never applied.
             if ($itemDisabled) { continue }
 
             if ($group.Properties.Members) {
                 foreach ($member in $group.Properties.Members.Member) {
-                    # REMOVE is the other half of the configuration and was skipped
-                    # silently. It is reported separately below.
+                    # REMOVE is the other half of the configuration, reported as
+                    # MembersRemoved below.
                     if ($member.action -eq 'REMOVE') {
                         $removedName = [string]$member.name
                         if ($removedName -match '(?i)%LogonUser%') {
@@ -138726,7 +138278,7 @@ function Parse-GPPGroups {
 
                     # The logged-on user, written as a variable: whoever logs on to a
                     # computer in scope is added on it - broad, as Everyone is. There is no
-                    # SID to ask, and asking for one put a warning on the console.
+                    # SID to ask, and asking for one puts a warning on the console.
                     if ([string]$memberName -match '(?i)%LogonUser%') {
                         if ($members -notcontains $currentUserName) {
                             $members += $currentUserName
@@ -138736,24 +138288,17 @@ function Parse-GPPGroups {
                         continue
                     }
 
-                    # A Member with a name but no SID used to skip the whole risk
-                    # classification, so "Domain Users" written without its SID was not
-                    # recognised as a risky principal.
+                    # A Member with a name but no SID: the risk classification is by SID.
                     if (-not $memberSID -and $memberName) {
                         $memberSID = ConvertTo-SID -Identity ([string]$memberName)
                     }
 
                     # A risky principal is displayed under its canonical English name, not
-                    # under the name this XML happens to carry. Groups.xml is written by
+                    # under the name this XML happens to carry: Groups.xml is written by
                     # whichever console authored it, so Everyone arrives as "Alla" on a
-                    # Swedish domain - and the report then named the same principal twice
-                    # under two different names, "Alla" in MembersAdded and "Everyone" in
-                    # RiskyMembers. Classification is SID based either way; this decides
-                    # only which of the two names is shown, and canonicalizing is what lets
-                    # the risky entries be recognized inside the member list itself.
-                    #
-                    # The two Restricted Groups parsers above already name their members
-                    # this way; only the preferences parser did not.
+                    # Swedish domain. Classification is SID based either way; one name in
+                    # MembersAdded and RiskyMembers is what lets the risky entries be
+                    # recognized inside the member list itself.
                     # A member no SID is known for is Other: nothing says it is Tier 0.
                     $memberVerdict = 'Other'
                     if ($memberSID) {
@@ -138777,9 +138322,8 @@ function Parse-GPPGroups {
 
             # "Add the current user" and "Remove the current user" of an item under User
             # Configuration: userAction ADD or REMOVE (MS-GPPREF 2.2.1.11.1), unless
-            # removeAccounts=1 says to leave the current user alone. Never read, so the
-            # item that makes every user local administrator of the computer they log on
-            # to was reported with no member at all, or not at all.
+            # removeAccounts=1 says to leave the current user alone. ADD puts every user
+            # into the group on the computer they log on to.
             if ([string]$group.Properties.removeAccounts -ne '1') {
                 # -eq ignores case, so "add" is read as ADD.
                 $userAction = [string]$group.Properties.userAction
@@ -138793,8 +138337,7 @@ function Parse-GPPGroups {
             }
 
             # An item that only removes members, or only clears the group, carries no
-            # MembersAdded and used to be dropped here - which is where the removal half
-            # of a Replace item disappeared.
+            # MembersAdded and is reported all the same.
             $clearsGroup = ($deleteAllUsers -or $deleteAllGroups)
             if (@($members).Count -eq 0 -and @($removedMembers).Count -eq 0 -and -not $clearsGroup) {
                 continue
@@ -138878,8 +138421,8 @@ function Get-GPOScheduledTasks {
     Focuses on security-critical configurations:
     - Tasks running as SYSTEM or privileged accounts
     - Tasks that name a UNC path (whoever can write the share controls what runs). Who
-      may write it is not read: that read broke on host names, tickets, wildcards and
-      copy sources in too many places (removed 2026-10-21)
+      may write it is not read: such a read breaks on host names, tickets, wildcards
+      and copy sources in too many places
     - Tasks starting code from a directory in which every user may change or add files
       by Windows default (the permissions on the hosts themselves are not read)
     - Every Exec action of a task, not only the first one
@@ -138931,8 +138474,8 @@ function Get-GPOScheduledTasks {
         Write-Log "[Get-GPOScheduledTasks] Starting check"
 
         # Directories in which an ordinary user can put a file that a task then runs, as
-        # measured with icacls on a default Windows 11 install (2026-10-16). Two different
-        # rights, and which one it is decides what the attack looks like:
+        # measured with icacls on a default Windows 11 install. Two different rights, and
+        # which one it is decides what the attack looks like:
         #
         #   Change - files there are writable for every user, so the file the task starts
         #            can be replaced
@@ -138946,12 +138489,11 @@ function Get-GPOScheduledTasks {
         # subfolder that keeps inheriting, so a vendor directory below it is Add - not the
         # harmless case it is often taken for.
         #
-        # Removed, because a default install gives ordinary users read access at most:
+        # Not listed, because a default install gives ordinary users read access at most:
         # C:\Users\Default, C:\Windows\Installer, C:\Windows\System32\LogFiles,
         # C:\Windows\Downloaded Program Files, C:\PerfLogs and C:\inetpub. Of
         # C:\Windows\debug and C:\Windows\System32\spool\drivers only the subfolder named
-        # below is writable. Listing them made a finding out of permissions nobody had
-        # read - and for those directories, wrong ones.
+        # below is writable.
         #
         # The first entry that matches decides the text, so Change comes before Add.
         # PerAccount marks the two variables that resolve into the profile of the account
@@ -138979,16 +138521,13 @@ function Get-GPOScheduledTasks {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check
-            # and neither of the two callees below has a parameter by those names, so splatting
-            # $PSBoundParameters failed to bind - a terminating error before the first line
-            # of output, which showed up as a check that silently produced nothing.
+            # Not $PSBoundParameters: -IncludeInactive is no connection parameter and does
+            # not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -139007,14 +138546,12 @@ function Get-GPOScheduledTasks {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Track SYSVOL access status
             $Script:sysvolAccessible = $false
 
-            # Build GPO GUID to name mapping for later lookup
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
@@ -139056,12 +138593,10 @@ function Get-GPOScheduledTasks {
                             $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
 
                             if ($taskFindings) {
-                                # $null-guarded, and three-valued. Get-GPOLinkage returns $null
-                                # when the linkage could not be resolved, and .ContainsKey on
-                                # that throws - inside a try/catch that logs and moves to the
-                                # next file, so every task was dropped and the check closed
-                                # with "No scheduled tasks distributed via GPO". A transient
-                                # LDAP failure reported the quietest result as the truth.
+                                # Three-valued: Get-GPOLinkage returns $null when the linkage
+                                # could not be resolved, @() is resolved and linked nowhere.
+                                # .ContainsKey on $null throws, and the catch below would drop
+                                # every task of the file.
                                 $linkedOUs = $null
                                 if ($null -ne $gpoLinkage) {
                                     $linkedOUs = @()
@@ -139095,9 +138630,8 @@ function Get-GPOScheduledTasks {
                                     Add-GPOConditionRow -Object $task -GPOGUID $gpoGUID
 
                                     # A task in a policy whose relevant half is switched off
-                                    # does not run, and it used to read exactly like one that
-                                    # does. The scope comes off the task itself: the file's
-                                    # path decided it during parsing.
+                                    # does not run. The scope comes off the task itself: the
+                                    # file's path decided it during parsing.
                                     $gpoStatus = Get-GPOEffectiveStatus `
                                         -StatusEntry $gpoStatusMap[$gpoGUID] `
                                         -Scope $(if ($task.Context -eq 'Machine') { 'Machine' } else { 'User' }) `
@@ -139134,10 +138668,7 @@ function Get-GPOScheduledTasks {
             }
 
             if ($scheduledTasks.Count -gt 0) {
-                # Most severe first, and the computed risk actually reaches the reader.
-                # The whole severity analysis used to be discarded right before output:
-                # a SYSTEM task running from a UNC path rendered exactly like a benign one
-                # and the section was always announced in yellow.
+                # Most severe first; the severity also decides the headline and each row.
                 $severityRank = @{ 'Finding' = 0; 'Hint' = 1; 'Note' = 2 }
                 $scheduledTasks = @($scheduledTasks | Sort-Object -Property `
                     @{ Expression = { if ($severityRank.ContainsKey([string]$_._Severity)) { $severityRank[[string]$_._Severity] } else { 9 } } }, `
@@ -139146,16 +138677,10 @@ function Get-GPOScheduledTasks {
                 # A task defined by a policy that is not linked or not enabled is never
                 # registered on any machine. Held back rather than dropped - see
                 # Show-GPOInactiveSummary.
-                #
                 # Per task, from the half it came out of - the same half the GPOStatus line
-                # above is computed from. "Machine throughout" was the previous reading,
-                # with the argument that a task defined under User\ still runs on the
-                # computer the user logs on to. That is true of where it runs and says
-                # nothing about whether it is created: a Preferences item in the User
-                # configuration is applied during user policy processing, so with the user
-                # half switched off the task never exists. The module therefore said
-                # "User configuration disabled" on the row and counted the finding as
-                # active in the same breath.
+                # above is computed from. A task under User\ runs on the computer the user
+                # logs on to, but it is created during user policy processing: with the
+                # user half switched off it never exists.
                 # Items that delete their task run nothing - see Parse-ScheduledTasksXML. Held
                 # back like a dormant policy, and listed with -IncludeInactive.
                 $deleteTasks = @($scheduledTasks | Where-Object { $_.PSObject.Properties['_DeletesTask'] })
@@ -139278,14 +138803,14 @@ function Parse-ScheduledTasksXML {
 
         foreach ($taskNode in $taskNodes) {
             # GetAttribute, not property access: $node.name returns the XmlElement's own Name
-            # member ("Properties") when the attribute is absent, so the fallback below was
-            # unreachable and such a task was reported under the name "Properties".
+            # member ("Properties") when the attribute is absent, and the fallback below would
+            # never apply.
             $taskNameAttribute = if ($taskNode.Properties) { [string]$taskNode.Properties.GetAttribute('name') } else { '' }
             $taskName = if (-not [string]::IsNullOrWhiteSpace($taskNameAttribute)) { $taskNameAttribute } else { "Unnamed Task" }
             $runAs = if ($taskNode.Properties.runAs) { $taskNode.Properties.runAs } else { "Unknown" }
             # C, R, U or D - Create, Replace, Update, Delete (MS-GPPREF 2.2.1.18) - and U where
-            # the attribute is missing. The letter was printed as it stood, so "Action: D"
-            # left the reader to work out that the item deletes the task.
+            # the attribute is missing. Spelled out: "Action: D" alone does not say that the
+            # item deletes the task.
             $actionCode = ([string]$taskNode.Properties.action).Trim()
             if (-not $actionCode) { $actionCode = 'U' }
             $action = switch ($actionCode) {
@@ -139296,11 +138821,10 @@ function Parse-ScheduledTasksXML {
                 default { $actionCode }
             }
 
-            # Every Exec action, not the first one. A task may carry several, and
-            # $taskXml.Actions.Exec then hands over all of them at once: taking .Command off
-            # that collection yields an array, and "$command $arguments" glued the programs
-            # and the argument lines into a single string that reads like one command line -
-            # with the severity decided on the concatenation.
+            # Every Exec action, as a pair each. A task may carry several, and
+            # $taskXml.Actions.Exec then hands over all of them at once: .Command off that
+            # collection is an array, and "$command $arguments" would glue the programs and
+            # the argument lines into a single string that reads like one command line.
             $execPairs = @()
 
             if ($taskNode.Properties.Task) {
@@ -139319,10 +138843,7 @@ function Parse-ScheduledTasksXML {
                 }
 
                 # The account the inner task names, where the Preferences wrapper says
-                # nothing. A v2 task carries it in Principals/Principal/UserId, and without
-                # this fallback runAs stayed "Unknown": a task running as SYSTEM through its
-                # inner principal was rated neither as SYSTEM nor as privileged, and the row
-                # said the account was unknown while the file names it.
+                # nothing: a v2 task carries it in Principals/Principal/UserId (or GroupId).
                 if (($runAs -eq 'Unknown' -or [string]::IsNullOrWhiteSpace($runAs)) -and $taskXml.Principals) {
                     $innerPrincipal = @($taskXml.Principals.Principal)[0]
                     if ($innerPrincipal) {
@@ -139359,9 +138880,8 @@ function Parse-ScheduledTasksXML {
 
             # A Delete item removes the task it names from the computers in scope. Nothing
             # runs: the account and the program apply only to Create, Replace and Update
-            # (MS-GPPREF 2.2.1.18). It was rated like a task that runs - "runs as SYSTEM and
-            # uses UNC path", in red - and the share it names was connected to for nothing.
-            # Handed back as a Note, marked, for the caller to hold back.
+            # (MS-GPPREF 2.2.1.18). Handed back as a Note, marked, for the caller to hold
+            # back.
             if ($actionCode -eq 'D') {
                 $tasks += [PSCustomObject][ordered]@{
                     GPOName      = $GPOName
@@ -139385,14 +138905,11 @@ function Parse-ScheduledTasksXML {
             $risk = ""
 
             # Check for SYSTEM account (well-known SID S-1-5-18 or common string patterns)
-            #
             # The SID tests are the reliable half and come first. The name patterns are the
             # fallback for a Scheduled Tasks XML that carries a name instead, and every one
-            # of them is anchored: 'LocalSystem' unanchored also matched an ordinary account
-            # called svc-LocalSystemBackup, and '\\SYSTEM$' on its own would take any
-            # domain account named SYSTEM for the machine account. Both would have filed a
-            # user task as running with full machine rights.
-            #
+            # of them is anchored: unanchored, 'LocalSystem' would match an ordinary account
+            # called svc-LocalSystemBackup. The domain part of DOMAIN\SYSTEM is any name, for
+            # the localized spellings of NT AUTHORITY.
             # SYSTEM itself is kept apart from the two service accounts for one question
             # only: %TEMP% is C:\Windows\Temp for SYSTEM, and a profile of their own for
             # LOCAL SERVICE and NETWORK SERVICE.
@@ -139415,21 +138932,14 @@ function Parse-ScheduledTasksXML {
             $runAsCategory = $null
             if (-not $isSystemAccount -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
-                    # Try to resolve account name to SID
                     $accountSID = $null
                     if ($runAs -match '^S-1-') {
-                        # Already a SID
                         $accountSID = $runAs
                     } else {
-                        # Try to resolve name to SID.
-                        # ConvertTo-SID declares -Identity, not -Name. The wrong parameter name
-                        # threw a binding error that the surrounding catch swallowed, so a task
-                        # running as a named privileged account was never rated privileged.
                         $accountSID = ConvertTo-SID -Identity $runAs
                     }
 
                     if ($accountSID) {
-                        # Check if account is in a privileged category
                         $runAsCategory = [string](Test-IsPrivileged -Identity $accountSID).Category
                         $isPrivilegedAccount = $runAsCategory -in @('Privileged', 'Operator')
                     }
@@ -139439,17 +138949,14 @@ function Parse-ScheduledTasksXML {
             }
 
             # Every UNC path of every action, from the program field and out of the
-            # arguments. The test used to be a pattern on the joined line, which also took
-            # \\?\C:\... and \\.\pipe\... - a local file and a pipe - for a share.
+            # arguments; device paths are no share (Get-TaskUNCPaths).
             $uncPaths = @(Get-TaskUNCPaths -Pairs $execPairs)
             $hasUNCPath = $uncPaths.Count -gt 0
             $riskyPath = $null
 
-            # At a path boundary, not anywhere in the string. Unanchored, "C:\Temp" matched
-            # C:\TempBackup and "C:\Scripts" matched C:\Scriptsammlung - and the severity
-            # that followed claimed a writable directory about a path that is not in the
-            # list at all. The prefix has to end at a separator, and start at a boundary of
-            # its own so that "D:\Data\C:\Temp" is not a hit either.
+            # At a path boundary, not anywhere in the string: unanchored, "C:\Temp" would
+            # match C:\TempBackup. The prefix has to end at a separator, and start at a
+            # boundary of its own so that "D:\Data\C:\Temp" is not a hit either.
             foreach ($candidate in $Script:RiskyPaths) {
                 $escapedRisky = [regex]::Escape([string]$candidate.Path)
                 if ($fullCommand -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
@@ -139462,10 +138969,9 @@ function Parse-ScheduledTasksXML {
             # for anyone else - which nobody but that account can write.
             $riskyPathApplies = ($null -ne $riskyPath) -and ($isLocalSystem -or -not $riskyPath.PerAccount)
 
-            # Named, and with the right a user really holds there. The old text said
-            # "world-writable location" for every entry: a claim about an ACL nobody had
-            # read, and not even true of C:\Windows\Temp, the most common case - a user may
-            # add files there but not change the ones an administrator put down.
+            # Named, and with the right a user really holds there: "world-writable" is not
+            # even true of C:\Windows\Temp, the most common case - a user may add files there
+            # but not change the ones an administrator put down.
             $riskyPathText = ''
             if ($riskyPathApplies) {
                 if ($riskyPath.Access -eq 'Change') {
@@ -139488,7 +138994,7 @@ function Parse-ScheduledTasksXML {
             # Who may create the truncated program where cmd.exe looks for it. The root of
             # the system drive is measured: ordinary users may create folders there, not
             # files. A directory of $Script:RiskyPaths carries its own right. Anything else
-            # was not checked and is left $null.
+            # is not checked and is left $null.
             $cmdTruncationAccess = $null
             if ($cmdTruncation) {
                 if ($cmdTruncation.Directory -ieq 'C:\') {
@@ -139504,16 +139010,14 @@ function Parse-ScheduledTasksXML {
                 }
             }
 
-            # Who may write a share a task starts from is not read. The read - NTFS over SMB,
-            # on the host the path names - broke on host names, tickets, wildcards and copy
-            # sources in too many places to be worth its connections (user decision
-            # 2026-10-21).
-            #
+            # Who may write a share a task starts from is not read: the read - NTFS over SMB,
+            # on the host the path names - breaks on host names, tickets, wildcards and copy
+            # sources in too many places to be worth its connections (user decision).
             # A Tier 0 account is a finding of its own; SYSTEM and the operator accounts make
             # a task a finding only where something every user may write by Windows default
             # decides what runs. Every finding shows a red row - RunAs for the account,
             # Command for the directory - so that the headline is never red over yellow rows
-            # (user decision 2026-10-21).
+            # (user decision).
             $isTier0Account = $runAsCategory -eq 'Privileged'
             $isElevatedAccount = $isSystemAccount -or $isPrivilegedAccount
             $riskyPathFinding = $isElevatedAccount -and $riskyPathApplies
@@ -139547,33 +139051,31 @@ function Parse-ScheduledTasksXML {
                 $severity = "Finding"
                 $risk = "Task runs as privileged account"
             } elseif ($isElevatedAccount -and $hasUNCPath) {
-                # A hint (user decision 2026-10-21): who may write the share is not read, as
-                # the permissions of a local script below are not.
+                # A hint (user decision): who may write the share is not read, as the
+                # permissions of a local script below are not.
                 $severity = "Hint"
                 $risk = $uncRisk
             } elseif ($isSystemAccount -and $isScript) {
-                # A hint, by user decision 2026-10-16: the risk is real but unread. Who may
-                # change a local script sits in the file system of every computer in scope,
-                # which the directory does not show - and the risky directories this check can
-                # judge are rated above.
+                # A hint (user decision): the risk is real but unread. Who may change a local
+                # script sits in the file system of every computer in scope, which the
+                # directory does not show - and the risky directories this check can judge
+                # are rated above.
                 $severity = "Hint"
                 $risk = "Task runs a script as SYSTEM - whoever can change the script controls what runs as SYSTEM on every computer in scope. Its permissions on those computers were not checked"
             } elseif ($isSystemAccount -and $isPowerShell) {
                 # The command line itself sits in the policy and is protected by its
-                # permissions; what can change is a script it loads. "Check command for
-                # injection vulnerabilities" claimed a surface a static line does not have.
+                # permissions; what can change is a script it loads. A static line has no
+                # injection surface.
                 $severity = "Hint"
                 $risk = "Task runs PowerShell as SYSTEM - whoever can change a script it loads controls what runs as SYSTEM on every computer in scope. That was not checked"
             } elseif ($isPrivilegedAccount) {
-                # An operator account: a hint, as an operator is elsewhere (user decision
-                # 2026-10-21).
+                # An operator account: a hint, as an operator is elsewhere (user decision).
                 $severity = "Hint"
                 $risk = "Task runs as $accountSubject"
             } elseif ($riskyPathApplies) {
-                # Any other account. A task running as a named account out of C:\Temp fell
-                # through every branch to a Note with an empty reason, although whoever puts
-                # a file there runs code as that account on every computer in scope - and as
-                # whoever logs on, for a task that runs as the user.
+                # Any other account: whoever puts a file there runs code as that account on
+                # every computer in scope - and as whoever logs on, for a task that runs as
+                # the user.
                 $severity = "Hint"
                 $risk = "Task runs as $runAsLabel $riskyPathText as that account"
             } elseif ($hasUNCPath) {
@@ -139590,9 +139092,7 @@ function Parse-ScheduledTasksXML {
             }
 
             # When the task runs, one line per trigger: time, interval, days, repetition and
-            # end - see ConvertTo-GPOTaskTriggerText. It used to say only which kind the first
-            # trigger was ("Scheduled (Calendar)"), and Unknown for a v1 task, an immediate
-            # task and a task without triggers alike.
+            # end - see ConvertTo-GPOTaskTriggerText.
             $trigger = @(ConvertTo-GPOTaskTriggerText -TaskNode $taskNode)
 
             # Build display object with only user-relevant properties
@@ -139600,9 +139100,7 @@ function Parse-ScheduledTasksXML {
             # _Severity and _Risk are internal transport properties (removed before Show-Object)
             $taskProps = [ordered]@{
                 GPOName    = $GPOName
-                # The GUID arrived as a parameter from the start but was never written onto
-                # the object, so a reader had the policy's display name and no way to find
-                # the folder it lives in.
+                # The display name alone does not find the policy's folder.
                 GPOGUID    = $GPOGUID
                 GPOPath    = $GPOPath
                 SourceFile = Get-GPORelativePath -Path $FilePath
@@ -139648,18 +139146,14 @@ function Parse-ScheduledTasksXML {
                 $taskProps['_RunAsSeverity'] = 'Hint'
             }
 
-            # A fact about the program path, and no longer a severity. Measured on Windows 11
-            # (2026-10-16): the Task Scheduler service quotes the program path itself when it
-            # builds the command line. A task whose Exec action named "...\a b\real.exe"
-            # without quotes started real.exe with the command line "...\a b\real.exe", with
-            # and without arguments, and an a.exe planted at the truncated path never ran. The
-            # truncation hijack of an unquoted service ImagePath does not happen here, so this
-            # used to colour practically every vendor task under C:\Program Files yellow with
-            # "potential command injection".
-            #
+            # A fact about the program path, not a severity. Measured on Windows 11: the Task
+            # Scheduler service quotes the program path itself when it builds the command
+            # line. A task whose Exec action named "...\a b\real.exe" without quotes started
+            # real.exe with the command line "...\a b\real.exe", with and without arguments,
+            # and an a.exe planted at the truncated path never ran - the truncation hijack of
+            # an unquoted service ImagePath does not happen here.
             # The statement is written only when it holds, so the attribute is absent on every
-            # other task and the card cannot attach itself to one. Every action is asked, not
-            # the first one.
+            # other task and the card cannot attach itself to one. Every action is asked.
             $unquotedPrograms = @($allCommands | Where-Object { $_ -match '\s' -and $_ -notmatch '^".*"$' })
             if ($unquotedPrograms.Count -gt 0) {
                 $taskProps['gpoTaskUnquotedPath'] = 'The program path contains a space and is not quoted. The Task Scheduler quotes the program path itself when it starts the task, so this is not the truncation hijack of an unquoted service ImagePath - it only matters where the same string is handed to a shell, for example copied into a cmd.exe command line or a service definition'
@@ -139669,10 +139163,8 @@ function Parse-ScheduledTasksXML {
             # whatever the severity ladder chose as the headline, like the statement above,
             # and with the right a user holds where the truncated program would have to go -
             # GPO_TASK_CMD_UNQUOTED_PATH reads the colour off that wording.
-            #
             # Short, as a row on the console: the program is on the Command row above, and the
-            # right is the Windows default of the directory - the card says so. It was a
-            # sentence of two lines that repeated the program path.
+            # right is the Windows default of the directory - the card says so.
             if ($cmdTruncation) {
                 $cmdWhere = 'who may create it was not checked'
                 if ($cmdTruncationAccess -eq 'None') {
@@ -139765,7 +139257,7 @@ function Get-CmdUnquotedTruncation {
     -File:\\fs01\x.ps1 or /config=\\fs01\x.xml is cut out of it.
 
     Device paths are not network paths. \\?\C:\... names a local file and \\.\pipe\... a
-    pipe; both used to count as a UNC path, which put a SYSTEM task with a long local path
+    pipe; neither counts as a UNC path, or a SYSTEM task with a long local path would fall
     under the share-write finding. \\?\UNC\server\share\... is the long form of
     \\server\share\... and comes back in the short one.
 
@@ -140265,16 +139757,13 @@ function Get-GPOScriptPaths {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive and -OPSEC belong to this check and neither
-            # callee below has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output, which looks like a
-            # check that silently produced nothing.
+            # Not $PSBoundParameters: -IncludeInactive and -OPSEC are no connection
+            # parameters and do not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -140297,18 +139786,16 @@ function Get-GPOScriptPaths {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Build GPO GUID to name mapping
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
             }
             $gpoPathMap = Get-GPOPathMap -GPO $gpos
 
-            # Track SYSVOL access status
             $Script:sysvolAccessible = $false
 
             # SYSVOL Access with Credential Support
@@ -140341,7 +139828,6 @@ function Get-GPOScriptPaths {
                         $gpoGUID = $Matches[1]
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
-                        # Determine context from path
                         $context = if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }
                         $isPowerShell = $file.Name -eq 'psscripts.ini'
 
@@ -140350,18 +139836,13 @@ function Get-GPOScriptPaths {
                             $findings = Parse-ScriptIni -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] -Context $context -IsPowerShell $isPowerShell
 
                             if ($findings) {
-                                # $null-guarded, and three-valued. Get-GPOLinkage returns
-                                # $null when the linkage could not be resolved at all, and
-                                # calling .ContainsKey on that throws - inside a try/catch
-                                # that logs and moves to the next file, so every finding was
-                                # dropped and the check closed with "No scripts distributed
-                                # via GPO". A transient LDAP failure therefore reported the
-                                # quietest possible result as the truth.
-                                #
-                                # $null now means unresolved and @() means resolved-to-none;
-                                # the LinkedOUs transformer renders the latter as "Not
-                                # linked", and Get-GPOEffectiveStatus declines to judge the
-                                # former rather than asserting the policy is linked nowhere.
+                                # Three-valued: Get-GPOLinkage returns $null when the linkage
+                                # could not be resolved, and .ContainsKey on $null throws into
+                                # the catch below, which would drop every finding of the file.
+                                # $null means unresolved and @() means resolved-to-none; the
+                                # LinkedOUs transformer renders the latter as "Not linked", and
+                                # Get-GPOEffectiveStatus declines to judge the former rather
+                                # than asserting the policy is linked nowhere.
                                 $linkedOUs = $null
                                 if ($null -ne $gpoLinkage) {
                                     $linkedOUs = @()
@@ -140371,10 +139852,9 @@ function Get-GPOScriptPaths {
                                 }
 
                                 # Whether the GPO's half that carries this script is switched
-                                # on at all. A startup script in a policy whose computer
-                                # configuration is disabled used to read exactly like one
-                                # that runs on every boot. Where it applies is LinkedOUs'
-                                # subject and is not repeated here.
+                                # on at all: a startup script in a policy whose computer
+                                # configuration is disabled never runs. Where it applies is
+                                # LinkedOUs' subject and is not repeated here.
                                 $gpoStatus = Get-GPOEffectiveStatus `
                                     -StatusEntry $gpoStatusMap[$gpoGUID] -Scope $context `
                                     -Link $linkedOUs
@@ -140468,14 +139948,12 @@ function Get-GPOScriptPaths {
                 foreach ($finding in $shown) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
 
-                    # This check announces everything as a hint and renders its rows in the
-                    # default class, so a dormant one only needs the grey.
+                    # A dormant script is grey whatever its verdict.
                     if (@($split.Inactive) -contains $finding) {
                         Show-Object $finding -Class Note
                     } else {
-                        # The computed verdict decides the colour. Without it every script
-                        # was printed at the default class, so a SYSTEM startup script
-                        # pulled off a file share sat among the logon scripts in SYSVOL.
+                        # The computed verdict decides the colour: a SYSTEM startup script
+                        # pulled off a file share must not look like a logon script in SYSVOL.
                         $scriptClass = if ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
                         Show-Object $finding -Class $scriptClass
                     }
@@ -140584,9 +140062,8 @@ function Parse-ScriptIni {
             }
 
             # Hand-edited scripts.ini files quote paths that contain spaces. The quotes are
-            # not part of the path, and leaving them on made an absolute path fail both
-            # tests below, so it was rewritten as if it were relative and the extension
-            # based language detection fell through to Unknown.
+            # not part of the path: left on, an absolute path fails both tests below and is
+            # rewritten as if it were relative.
             $cmdLine = $cmdLine.Trim().Trim('"')
 
             # Resolve relative paths to full SYSVOL path
@@ -140633,21 +140110,16 @@ function Parse-ScriptIni {
             # the policy store itself, and the GPO's permissions are what its folder's ACL
             # follows - the ones the GPO permission findings speak about. NETLOGON, and
             # SYSVOL outside a GPO folder, are not: that is the domain's scripts folder,
-            # whose file permissions no GPO decides, and they used to be counted as the
-            # policy store. Anything else is a file on a share or a local disk whose
-            # permissions nobody here has seen.
+            # whose file permissions no GPO decides. Anything else is a file on a share or a
+            # local disk whose permissions this parser has not seen
+            # (Set-GPOScriptWriteAccess reads those of a share).
             $pathIsInsidePolicyStore = ($cmdLine -match '(?i)\\Policies\\\{')
             $pathIsInSysvolShare = (-not $pathIsInsidePolicyStore) -and
                                    ($cmdLine -match '(?i)\\(SYSVOL|NETLOGON)\\')
 
-            # And what that is worth. This check used to compute nothing: every script was
-            # printed at the renderer's default class, and the only card a row could reach
-            # was SCRIPTPATH_HARDCODED - a definition written about the scriptPath attribute
-            # of a user account, which described the GPO's script as somebody's logon script
-            # attribute being backdoored.
-            #
-            # NETLOGON is a hint under SYSTEM and a note otherwise: its default permissions
-            # let administrators write, but they are not the GPO's and were not read.
+            # And what that is worth. NETLOGON is a hint under SYSTEM and a note otherwise:
+            # its default permissions let administrators write, but they are not the GPO's
+            # and are not read here.
             $scriptRisk = ''
             if ($pathIsInSysvolShare -and $runsAsSystem) {
                 $scriptRisk = 'Runs as SYSTEM from NETLOGON or SYSVOL outside a GPO folder - the file permissions there decide who may change it, not the GPO permissions, and they were not checked'
@@ -140720,7 +140192,7 @@ function Parse-ScriptIni {
     Coverage item A9. A script in the policy's own Scripts folder follows the GPO's
     permissions, which the GPO permission checks report. One in NETLOGON, in SYSVOL outside
     a GPO folder or on a file share follows the NTFS permissions of the file and of the
-    folder it is in, and Parse-ScriptIni could only say they were not checked.
+    folder it is in, and Parse-ScriptIni can only say they were not checked.
     Get-UNCWriteAccess reads them where adPEAS may connect - the domain's own name and the
     enabled computers of the domain, never under -OPSEC - past the identity gates a GPO is
     judged by.
@@ -140812,12 +140284,12 @@ function Get-GPORegistrySettings {
       - Group Policy Preferences -> Registry.xml  (XML format)
       - Security Options         -> GptTmpl.inf   ([Registry Values] section)
 
-    The third one used to be missing, and for a number of entries in the table it is the
-    normal path rather than an alternative: the LAN Manager authentication level, the two
-    anonymous-enumeration restrictions, the Everyone-includes-anonymous switch, both UAC
-    switches and the two machine-password settings all have a Security Option in the GPMC,
-    and that is where an administrator sets them. A domain with "Send LM & NTLM responses"
-    configured that way produced no finding at all, under a line saying no vulnerable
+    For a number of entries in the table the third one is the normal path rather than an
+    alternative: the LAN Manager authentication level, the two anonymous-enumeration
+    restrictions, the Everyone-includes-anonymous switch, both UAC switches and the two
+    machine-password settings all have a Security Option in the GPMC, and that is where an
+    administrator sets them. Without GptTmpl.inf, a domain with "Send LM & NTLM responses"
+    configured that way would produce no finding at all, under a line saying no vulnerable
     registry settings were deployed via GPO.
 
     Matched values are defined centrally in adPEAS-RegistryKeys.ps1
@@ -140898,18 +140370,13 @@ function Get-GPORegistrySettings {
 
     process {
         try {
-            # Connection parameters only, built by hand rather than splatting
-            # $PSBoundParameters. -IncludeInactive belongs to this check and neither
-            # Ensure-LDAPConnection nor Get-DomainGPO has a parameter by that name, so
-            # splatting the lot made the call fail to bind - and the failure is a
-            # terminating error before the first line of output, so the check produced
-            # nothing at all rather than an error anybody could read.
+            # Not $PSBoundParameters: -IncludeInactive and -IncludeUnknown are no connection
+            # parameters and do not bind on Ensure-LDAPConnection or Get-DomainGPO.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -140928,11 +140395,10 @@ function Get-GPORegistrySettings {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
-            # Build GPO GUID to name mapping
             $gpoNameMap = @{}
             foreach ($gpo in $gpos) {
                 $gpoNameMap[$gpo.Name] = $gpo.DisplayName
@@ -140992,9 +140458,9 @@ function Get-GPORegistrySettings {
                             $records = @(Parse-RegistryXml -XmlFilePath $file.FullName)
                         }
                         # The path inside the GPO folder, not the bare file name. Both
-                        # halves of a policy carry a file called Registry.pol, so a bare
-                        # name left the reader unable to tell Machine\ from User\ - and
-                        # those reach different targets.
+                        # halves of a policy carry a file called Registry.pol, and a bare
+                        # name does not tell Machine\ from User\ - which reach different
+                        # targets.
                         $source = Get-GPORelativePath -Path $file.FullName
                         if ($records.Count -gt 0) {
                             Write-Log "[Get-GPORegistrySettings] Analyzing GPO '$gpoName' - $source ($hive): $($records.Count) registry value(s)"
@@ -141054,7 +140520,7 @@ function Get-GPORegistrySettings {
             # What the table does not cover, counted over the policies that apply - see
             # Test-RegistryRecordUnjudged. First, like what the other GPO checks hold back:
             # it is a statement about what was left out, and the "Found ..." headline below
-            # heads the settings that are reported. It came last, under the last finding.
+            # heads the settings that are reported.
             $unjudgedSplit = Split-GPOFindingByReach -Finding $unjudged -GPOStatusMap $gpoStatusMap `
                 -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
             # Wrapped as a whole: an if-expression unrolls a one-element array, and .Count of
@@ -141076,7 +140542,7 @@ function Get-GPORegistrySettings {
             if ($findings.Count -gt 0) {
                 # Most severe first. Resolve-RegistryFindings appends the correlated
                 # AlwaysInstallElevated findings after the loop, so without sorting a
-                # Critical one landed behind the Medium ones in the console.
+                # Critical one would land behind the Medium ones.
                 $severityRank = @{ 'Critical' = 0; 'High' = 1; 'Medium' = 2; 'Low' = 3; 'Info' = 4 }
                 $findings = @($findings | Sort-Object -Property `
                     @{ Expression = { if ($severityRank.ContainsKey($_.Severity)) { $severityRank[$_.Severity] } else { 9 } } }, `
@@ -141084,15 +140550,11 @@ function Get-GPORegistrySettings {
 
                 # Which half of the policy each value depends on. Read from the folder the
                 # file came out of, not from the hive it writes.
-                #
                 # For Registry.pol the two agree, because the hive is derived from the folder
                 # in the first place. For a Group Policy Preference item they do not: GPP
                 # carries the hive per item in the XML, and an item under
-                # User\Preferences\Registry can write HKEY_LOCAL_MACHINE - that is a choice
-                # in the GPP editor. Such a value was tested against the computer half of the
-                # GPO: with the user half switched off it was reported at full severity
-                # although it reaches nothing, and with the computer half switched off it was
-                # held back as dormant although it is live - the worse of the two directions.
+                # User\Preferences\Registry can write HKEY_LOCAL_MACHINE - a choice in the
+                # GPP editor - while it is applied during user policy processing.
                 foreach ($finding in $findings) {
                     $finding | Add-Member -NotePropertyName '_ReachScope' `
                         -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $finding.SourceFile -RegistryKey $finding.RegistryKey) -Force
@@ -141125,11 +140587,10 @@ function Get-GPORegistrySettings {
                 }
 
                 foreach ($finding in $shown) {
-                    # $null-guarded, and three-valued. Get-GPOLinkage returns $null when the
-                    # linkage could not be resolved, and .ContainsKey on that throws. This
-                    # loop is the display loop, so the throw was caught check-wide: the
-                    # "Found N vulnerable registry setting(s)" header printed and then not a
-                    # single row followed it.
+                    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
+                    # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
+                    # throws, and in this display loop the check-wide catch would leave the
+                    # "Found ..." header without a single row.
                     $linkedOUs = $null
                     if ($null -ne $gpoLinkage) {
                         $linkedOUs = @()
@@ -141169,10 +140630,7 @@ function Get-GPORegistrySettings {
                         $finding | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
                     }
 
-                    # ConsoleClass is what the central table documents per entry. It was
-                    # carried all the way here and then never used, so the Finding/Hint
-                    # distinction the table defines had no effect on the output.
-                    #
+                    # ConsoleClass is the class the central table defines per entry.
                     # A dormant one is printed as a note whatever the table says: the class
                     # describes the setting, the colour has to describe today's risk, and
                     # LinkedOUs and GPOStatus on the row say why it is grey.
@@ -141190,15 +140648,14 @@ function Get-GPORegistrySettings {
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken
                 # for "all settings were examined".
                 $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf')
-                # "Known": the table is a list, not the registry. It read "No vulnerable
-                # registry settings deployed via GPO" over every value it has no rule for.
+                # "Known": the table is a list, not the registry.
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
             }
 
             # The values the count at the top stands for, with -IncludeUnknown: after the
             # findings, which are what the check reports. One object per policy file, its
             # values a row each - a domain's Administrative Templates run to hundreds of
-            # values, and an object per value buried the few that matter. No colour -
+            # values, and an object per value would bury the few that matter. No colour -
             # nothing here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
@@ -141349,17 +140806,14 @@ function Test-RegistryRecordApplies {
 
     # The GPP semantics, which this check's own design principle requires: "only
     # POSITIVELY SET values are flagged". action="D" deletes the value and disabled="1"
-    # means Group Policy never applies the item, and both used to arrive here as ordinary
-    # configured values - so a GPO that REMOVES EnableLUA, the cleanup an administrator
-    # performs after an audit, was reported as "User Account Control disabled" with
-    # severity High, and a preference item switched off in the editor read as an active
-    # misconfiguration.
+    # means Group Policy never applies the item. A GPO that REMOVES EnableLUA is the cleanup
+    # an administrator performs after an audit, not "User Account Control disabled".
     if ($Record.PSObject.Properties['Action'] -and [string]$Record.Action -eq 'D') { return $false }
     if ($Record.PSObject.Properties['Disabled'] -and $Record.Disabled) { return $false }
 
     # Registry.pol says the same with pseudo-values - "**del.<name>", "**delvals.",
-    # "**DeleteValues" and the like. Parse-PRegRecords hands them on; a rule never matched
-    # one only because no rule names a value starting with "**".
+    # "**DeleteValues" and the like. Parse-PRegRecords hands them on; without this test a
+    # rule would miss one only because no rule names a value starting with "**".
     if (([string]$Record.ValueName).StartsWith('**')) { return $false }
 
     # A key without a value name and without data creates the key and sets nothing.
@@ -141533,7 +140987,7 @@ function New-RegistryFinding {
         RiskReason        = $entry.RiskReason
         Severity          = $entry.Severity
         # Carried through so the caller can render the row in the class the central table
-        # defines for it. Without it the field existed only in the table and nowhere else.
+        # defines for it.
         ConsoleClass      = $entry.ConsoleClass
     }
 
@@ -141629,10 +141083,10 @@ function Get-GPOPointAndPrint {
 
     A configuration that exposes nothing is counted rather than printed. Two verdicts qualify:
     driver installation limited to Administrators, which overrides every prompt setting in the
-    same GPO, and a GPO that controls driver installation at all. Both carry severity Info,
-    and printing one meant eight rows agreeing with the Exploitability line above them - a
-    hardened policy linked to seventeen OUs produced thirty lines saying the same thing, ahead
-    of the policy that was not hardened. -IncludeDefaults lists them.
+    same GPO, and a GPO that controls no driver installation at all. Both carry severity Info,
+    and printing one means eight rows agreeing with the Exploitability line above them - a
+    hardened policy linked to seventeen OUs would produce thirty lines saying the same thing,
+    ahead of the policy that is not hardened. -IncludeDefaults lists them.
 
     The User Configuration case stays visible. Windows ignores it (KB2307161), so it is not an
     exposure either - but somebody hardened and it does not take effect, and an ineffective
@@ -141697,9 +141151,8 @@ function Get-GPOPointAndPrint {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and
-            # neither callee has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output.
+            # Not $PSBoundParameters: -IncludeInactive and -IncludeDefaults are no connection
+            # parameters and do not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
@@ -141726,8 +141179,8 @@ function Get-GPOPointAndPrint {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
             # Both Script-scoped variables below are written inside the Invoke-SMBAccess
@@ -141839,12 +141292,10 @@ function Get-GPOPointAndPrint {
 
             # A driver policy in a GPO that is not linked or not enabled installs nothing.
             # Held back rather than dropped - see Show-GPOInactiveSummary.
-            #
             # Which half has to be enabled is the half the file came out of, which is not the
             # same question as which hive the value lands in: a Group Policy Preference item
             # under User\Preferences\Registry may write HKLM, and that item needs the user
-            # half of the GPO. Taking it from the bucket's hive put such a value in the
-            # computer bucket and then tested it against the computer half.
+            # half of the GPO.
             foreach ($object in $objects) {
                 $object | Add-Member -NotePropertyName '_ReachScope' `
                     -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $object.SourceFile `
@@ -141861,7 +141312,7 @@ function Get-GPOPointAndPrint {
             # are not there.
             # A configuration whose verdict is Info exposes nothing: either driver
             # installation is limited to Administrators, which overrides every prompt setting
-            # in the same GPO, or the GPO controls driver installation at all. Printing it
+            # in the same GPO, or the GPO controls no driver installation at all. Printing it
             # restates the Exploitability line eight more times in green, and a hardened
             # policy linked to seventeen OUs buries the one that is not hardened under thirty
             # lines of agreement.
@@ -141999,11 +141450,9 @@ function Add-PointAndPrintRecords {
         # disabled policy as a configured one.
         if ($valueName.StartsWith('**')) { continue }
 
-        # The same statement on the Preferences side, which used to have no equivalent
-        # here: action="D" deletes the value and disabled="1" means the item is never
-        # applied at all. A GPP item that REMOVES
-        # RestrictDriverInstallationToAdministrators was read as one that sets it to 0,
-        # which is the opposite verdict.
+        # The same statement on the Preferences side: action="D" deletes the value and
+        # disabled="1" means the item is never applied at all. A GPP item that REMOVES
+        # RestrictDriverInstallationToAdministrators must not read as one that sets it to 0.
         if ($record.PSObject.Properties['Action'] -and [string]$record.Action -eq 'D') { continue }
         if ($record.PSObject.Properties['Disabled'] -and $record.Disabled) { continue }
 
@@ -142057,17 +141506,14 @@ function Read-PrintSecurityOption {
     )
 
     try {
-        # Through the content cache, which holds GptTmpl.inf already - Get-Content fetched
-        # every one of them over SMB a second time.
+        # Through the content cache, which holds GptTmpl.inf already - no second SMB read.
         $content = Get-CachedSYSVOLContent -Path $FilePath
         if (-not $content) { return }
 
         # Get-GptTmplRegistrySection cuts the section at the next line that starts with
-        # '[', not at the next '[' character. The pattern here used to be
-        # '(?s)\[Registry Values\](.*?)(\[|$)', and the section is sorted by key: a logon
-        # banner reading "Access for [authorized] users only" sits under
-        # MACHINE\Software\... and truncated the section before
-        # MACHINE\System\...\AddPrinterDrivers, so the Security Option simply vanished.
+        # '[', not at the next '[' character: the section is sorted by key, and a logon
+        # banner reading "Access for [authorized] users only" under MACHINE\Software\...
+        # comes before MACHINE\System\...\AddPrinterDrivers.
         $registrySection = Get-GptTmplRegistrySection -Content $content
         if (-not $registrySection) { return }
 
@@ -142167,10 +141613,8 @@ function Get-PointAndPrintAssessment {
         }
     }
 
-    # High, against Low for the latent case below. Both carried Medium, so the console
-    # sorted and coloured them alike and only the Exploitability sentence told them apart -
-    # while the cards behind them already differ (45 against 30). This one is the active
-    # rollback of the PrintNightmare countermeasure on every machine in scope.
+    # High, against Low for the latent case below: this one is the active rollback of the
+    # PrintNightmare countermeasure on every machine in scope.
     if ($driverInstallOpen) {
         return @{
             Exploitability = 'Weakened - non-administrators may install printer drivers, an elevation prompt is still shown'
@@ -142178,14 +141622,11 @@ function Get-PointAndPrintAssessment {
         }
     }
 
-    # The secondary printer values, evaluated before the two verdicts that end in Info.
-    # A GPO that set nothing but one of these fell through to the "Not applicable" return
-    # below, and the caller suppresses Info by default and counts it among the
-    # configurations that are "hardened or control no driver installation" - so three
-    # findings that have definitions of their own could not reach a report at all, and
-    # were summarised as the opposite of what they are: CopyFilesPolicy = 2 is
-    # CVE-2021-36958, RegisterSpoolerRemoteRpcEndPoint = 1 is the PrinterBug surface, and
-    # AddPrinterDrivers = 0 means literally "any user may install printer drivers".
+    # The secondary printer values, evaluated before the two verdicts that end in Info: the
+    # caller suppresses Info by default and counts it as "hardened or control no driver
+    # installation". CopyFilesPolicy = 2 is CVE-2021-36958, RegisterSpoolerRemoteRpcEndPoint
+    # = 1 is the PrinterBug surface, and AddPrinterDrivers = 0 means literally "any user may
+    # install printer drivers".
     $secondary = @()
     $secondarySeverity = 'Info'
     $severityRank = @{ 'Info' = 0; 'Low' = 1; 'Medium' = 2; 'High' = 3; 'Critical' = 4 }
@@ -142225,10 +141666,8 @@ function Get-PointAndPrintAssessment {
     # Checked before the prompt settings on purpose: an explicit 1 blocks the install, so any
     # prompt suppression in the same GPO is dead configuration rather than a latent risk. The
     # Latent verdict below is reserved for the case where the block rests on the default.
-    # Any non-zero value, not the exact 1. The spooler reads this as a flag, and the display
-    # attribute next to the verdict already said "Limited to Administrators" for anything
-    # but 0 - so a GPO setting 2 was shown as restrictive and assessed as "configures no
-    # printer driver installation control" in the same card.
+    # Any non-zero value, not the exact 1: the spooler reads this as a flag, and the display
+    # attribute next to the verdict says "Limited to Administrators" for anything but 0.
     if ($null -ne $restrictToAdmins -and [int64]$restrictToAdmins -ne 0) {
         if (@($secondary).Count -gt 0) {
             # Both statements hold, and the second one decides the severity: hardening the
@@ -142547,8 +141986,6 @@ function New-PointAndPrintObject {
     }
 
     # Hidden from display (see $Script:ExcludeAttributes) - used for sorting and correlation.
-    # GPOGUID is no longer added here: it is a displayed row now and is set in the ordered
-    # constructor above, which is what fixes its position next to the GPO name.
     $obj | Add-Member -NotePropertyName 'Severity' -NotePropertyValue $assessment.Severity -Force
     $obj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PointAndPrintPolicy' -Force
 
@@ -145808,7 +145245,6 @@ function Get-ExchangeInfrastructure {
             return "Unknown Exchange Version"
         }
 
-        # Helper function to get version severity class
         function Get-ExchangeVersionClass {
             param([string]$BuildNumber)
 
@@ -145817,10 +145253,9 @@ function Get-ExchangeInfrastructure {
             return Get-ExchangeSeverity -BuildNumber $BuildNumber
         }
 
-        # Collapses repeated lines into one carrying a count, preserving first-seen order.
-        # Two rows of identical text read as a fault in the renderer; the same row with
-        # "(x2)" says what is actually there, which for an ACE list is two grants of the
-        # same rights to the same trustee.
+        # Collapses repeated lines into one with a count, in first-seen order. Two identical
+        # rows look like a renderer fault; "(x2)" says what is there - for an ACE list, two
+        # grants of the same rights to the same trustee.
         function Merge-DuplicateLine {
             param([string[]]$Line)
 
@@ -145840,12 +145275,10 @@ function Get-ExchangeInfrastructure {
         }
 
         try {
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
                 return
             }
 
-            # Get Configuration DN from context
             $configDN = $Script:LDAPContext.ConfigurationNamingContext
 
             # ===== Step 1: Check for Exchange Organization (internal, no output) =====
@@ -145853,7 +145286,6 @@ function Get-ExchangeInfrastructure {
             $organizationName = $null
 
             try {
-                # Use Get-DomainObject to check for Exchange Organization container
                 $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @PSBoundParameters
 
                 if ($exchangeOrgs) {
@@ -145947,12 +145379,10 @@ function Get-ExchangeInfrastructure {
             }
 
             # Every organization has an accepted domain: setup creates the default one, and
-            # Exchange refuses to remove the default. None readable is a configuration this
-            # account may not see, not an empty one. Measured with a domain user against an
-            # Exchange SE organization: the organization, its servers and its address lists
-            # are readable; its accepted domains, connectors, virtual directories, role
-            # assignments and hybrid configuration are not - and the sections below read
-            # "none found" for every one of them.
+            # Exchange refuses to remove it. None readable means this account cannot see the
+            # configuration, not that it is empty. Measured with a domain user on Exchange SE:
+            # the organization, its servers and address lists are readable; accepted domains,
+            # connectors, virtual directories, role assignments and hybrid configuration are not.
             $orgConfigHidden = (@($allAcceptedDomains).Count -eq 0)
 
             # --- Phase 2: Global Organization Card ---
@@ -145968,9 +145398,8 @@ function Get-ExchangeInfrastructure {
             if ($orgConfigHidden) {
                 $orgObj | Add-Member -NotePropertyName 'ConfigurationVisibility' -NotePropertyValue 'Not readable by this account - no accepted domain is visible, and every organization has one' -Force
 
-                # What came back empty because of it, named once on the card the reason is
-                # on. The hybrid and receive connector sections each said it again in a
-                # line of their own, with no card behind it in the report.
+                # What came back empty because of it, named once, on the card that carries the
+                # reason; Steps 3 and 4 then add no line of their own.
                 $notReadable = @('Accepted domains')
                 if (@($allVDirs).Count -eq 0) { $notReadable += 'Virtual directories' }
                 if (@($allRecvConnectors).Count -eq 0) { $notReadable += 'SMTP receive connectors - their permissions are unknown, not clean' }
@@ -146005,7 +145434,6 @@ function Get-ExchangeInfrastructure {
             Show-Object $orgObj -Class Hint
 
             # --- Phase 3: Per-Server Config Cards ---
-            #
             # Server name -> build number, for the domain-partition rows further down: a
             # computer object carries no version attribute, and msExchVersion is the object
             # format version rather than the product one.
@@ -146024,11 +145452,10 @@ function Get-ExchangeInfrastructure {
                 }
 
                 # The version from serialNumber: "Version 15.2 (Build 32562.17)" is build
-                # 15.2.2562.17, see ConvertFrom-ExchangeSerialNumber. The card showed the
-                # value as written, a build no Microsoft list carries. Setup writes it, so it
-                # names the release or cumulative update last installed and not the security
-                # updates since - measured 15.2.2562.17 on a server whose OWA answers with
-                # 15.2.2562.56.
+                # 15.2.2562.17 (ConvertFrom-ExchangeSerialNumber); as written it is a build no
+                # Microsoft list carries. Setup writes it, so it names the release or
+                # cumulative update last installed, not the security updates since - measured
+                # 15.2.2562.17 on a server whose OWA answers with 15.2.2562.56.
                 $sn = $srv.serialNumber
                 $exchBuildNumber = ConvertFrom-ExchangeSerialNumber -SerialNumber ([string]$sn)
                 $exchVersion = if ($exchBuildNumber) {
@@ -146175,20 +145602,11 @@ function Get-ExchangeInfrastructure {
                     if ($rolesValue -band 32) { $roles += "HubTransport" }
                     if ($rolesValue -band 64) { $roles += "EdgeTransport" }
 
-                    # The version comes from the Configuration partition, where
-                    # serialNumber carries it as "Version 15.2 (Build 1544.4)" - the
-                    # attribute that holds the product version, matched to this computer by
-                    # its own name. A computer object in the domain partition has no version
-                    # attribute at all.
-                    #
-                    # The bit arithmetic that stood here decoded msExchVersion, which is the
-                    # object format version: every build from Exchange 2013 on stores the
-                    # same value (2^50), so the result was empty for all of them, and for
-                    # Exchange 2010 it produced 0.8.23552.0 - a number that is no Microsoft
-                    # build, displayed as the server's build and carrying no EOL verdict, so
-                    # an Exchange 2010 with no reachable HTTPS looked unremarkable.
-                    # Defensive: the Configuration partition may not have been readable at
-                    # all, and then this block still has to run.
+                    # The version comes from serialNumber in the Configuration partition
+                    # (Phase 3), matched to this computer by name: a computer object has no
+                    # version attribute. msExchVersion is the object format version - the
+                    # same 2^50 for every build from Exchange 2013 on - not the product's.
+                    # Defensive: the Configuration partition may not have been readable.
                     if (-not $configVersionByName) { $configVersionByName = @{} }
 
                     $versionString = ''
@@ -146289,13 +145707,11 @@ function Get-ExchangeInfrastructure {
                                             $httpVersion = Convert-ExchangeBuildToVersion -BuildNumber $httpBuildNumber
                                             Write-Log "[Get-ExchangeInfrastructure] HTTP detection successful: $httpBuildNumber"
 
-                                            # Add ExchangeVersion and ExchangeBuildNumber as properties to the object
                                             if ($httpBuildNumber) {
                                                 $serverObject | Add-Member -NotePropertyName "ExchangeVersion" -NotePropertyValue $httpVersion -Force
                                                 $serverObject | Add-Member -NotePropertyName "ExchangeBuildNumber" -NotePropertyValue $httpBuildNumber -Force
                                             }
 
-                                            # Log EPA detection result
                                             if ($null -ne $httpResult.EPAEnabled) {
                                                 Write-Log "[Get-ExchangeInfrastructure] EPA detection: Enabled=$($httpResult.EPAEnabled), Confidence=$($httpResult.EPAConfidence)"
                                             }
@@ -146363,12 +145779,12 @@ function Get-ExchangeInfrastructure {
                                         if ($authMethods) {
                                             $epString += " ($authMethods)"
                                         }
-                                        # Add EPA status only for HTTPS (EPA is TLS-based).
+                                        # EPA status only for HTTPS (EPA is TLS-based).
                                         # "Untested" is its own answer: EPA is probed only
-                                        # where NTLM is on offer, so on a Negotiate-only
-                                        # endpoint a missing marker read as "nothing found"
-                                        # instead of "not asked". "Undetermined" is the
-                                        # answer of a probe that could not tell.
+                                        # where NTLM is on offer, and on a Negotiate-only
+                                        # endpoint no marker would read as "nothing found"
+                                        # instead of "not asked". "Undetermined": the probe
+                                        # could not tell.
                                         $epaStatus = Get-EPAStatusLabel -EPAEnabled $epData.EPAEnabled -EPAConfidence $epData.EPAConfidence -EPAMode $epData.EPAMode
                                         $epString += " [EPA: $epaStatus]"
                                         $endpointsWithAuth += $epString
@@ -146378,15 +145794,10 @@ function Get-ExchangeInfrastructure {
                                 $serverObject | Add-Member -NotePropertyName 'WebEndpoints' -NotePropertyValue $endpointsWithAuth -Force
                             }
 
-                            # MRSProxy deliberately gets no attribute of its own. It is one
-                            # endpoint among the eight above and is reported the same way
-                            # they are - as a WebEndpoints line carrying its own auth
-                            # methods and its own EPA verdict, which is the point: Extended
-                            # Protection is configured per endpoint, so MRSProxy appearing
-                            # there with [EPA: Disabled] is the finding, whatever the EWS
-                            # root it lives in reports. A separate summary row repeated
-                            # that line in other words and singled out one endpoint for
-                            # treatment none of the others get.
+                            # MRSProxy gets no attribute of its own: it is a WebEndpoints line
+                            # like the others, with its own auth methods and EPA verdict.
+                            # Extended Protection is configured per endpoint, so MRSProxy
+                            # with [EPA: Disabled] is the finding, whatever its EWS root reports.
 
                             # Add legacy EPA properties (for quick reference)
                             if ($null -ne $webEnrollmentResult.EPAEnabled) {
@@ -146411,7 +145822,6 @@ function Get-ExchangeInfrastructure {
                             $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
                         }
 
-                        # Output the enriched server object via Show-Object
                         Show-Object $serverObject -Class Hint
                     } else {
                         # Fallback: show basic info if RawObject not available
@@ -146426,27 +145836,18 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 3: Hybrid deployment with Exchange Online =====
-            #
             # A hybrid organization shares one service principal between the on-premises
-            # servers and the Exchange Online tenant. That shared trust is what
-            # CVE-2025-53786 abuses: administrative access to an on-premises Exchange
-            # server reaches the cloud tenant through it, and does so without leaving the
-            # kind of trace the tenant's own audit trail would show. Whether the dedicated
-            # hybrid application has been deployed since cannot be read from AD, so what is
-            # reported here is the exposure, not the patch state.
+            # servers and the Exchange Online tenant. CVE-2025-53786 abuses that trust:
+            # administrative access to an on-premises Exchange server reaches the tenant
+            # without the trace the tenant's own audit trail would show. Whether the
+            # dedicated hybrid application has been deployed cannot be read from AD, so this
+            # reports the exposure, not the patch state.
             #
-            # The coexistence relationship object is the only signal, because it is the
-            # only one the Hybrid Configuration Wizard creates. In particular the account
-            # named "Exchange Online-ApplicationAccount" is NOT evidence of hybrid, however
-            # much the name suggests it: Exchange setup creates that account on every
-            # /PrepareAD and every cumulative update, in every organization. Treating it as
-            # a signal reported a purely on-premises organization as hybrid, on an object
-            # that is present in all of them.
-            #
-            # The relationship is read in Phase 1. Where the organization's configuration
-            # is hidden and nothing came back, the organization card names the hybrid
-            # configuration among what this account cannot read, and this section has
-            # nothing to add.
+            # The coexistence relationship (read in Phase 1) is the only signal: only the
+            # Hybrid Configuration Wizard creates it. "Exchange Online-ApplicationAccount" is
+            # NOT one - setup creates that account on every /PrepareAD and cumulative update,
+            # in every organization. With the configuration hidden and nothing read, the
+            # organization card already names the hybrid configuration as not readable.
             $hybridOnOrgCard = ($orgConfigHidden -and -not $hybridQueryFailed -and @($hybridRelationships).Count -eq 0)
             if (-not $hybridOnOrgCard) {
                 Show-SubHeader "Checking for an Exchange hybrid deployment..." -ObjectType "ExchangeHybridConfiguration"
@@ -146488,9 +145889,8 @@ function Get-ExchangeInfrastructure {
                 Show-Object $hybridObj -Class Hint
             }
             elseif ($hybridQueryFailed) {
-                # Same reasoning as everywhere else in this check: a query that failed
-                # produces the same empty result as a query that found nothing, and only
-                # one of the two justifies the sentence below.
+                # A failed query returns the same empty result as one that found nothing;
+                # only the latter justifies "purely on-premises".
                 Show-Line "Hybrid configuration could not be read - result unknown, not absent" -Class Hint
             }
             elseif (-not $hybridOnOrgCard) {
@@ -146498,20 +145898,14 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 4: SMTP receive connector permissions =====
-            #
             # The connector object's own DACL decides what an unauthenticated SMTP session
-            # is allowed to do, and it is readable from here. The ms-Exch-SMTP-* extended
-            # rights granted to ANONYMOUS LOGON say whether the connector relays to
-            # arbitrary recipients and whether an anonymous sender may claim an internal
-            # address.
-            #
-            # The msExchSMTPReceive* bitmask attributes describe the same configuration in
-            # a numeric encoding Microsoft does not publish, so every verdict below is
-            # taken from the DACL alone. Guessing a bit value would produce a confidently
-            # worded label that happens to be wrong.
-            #
+            # may do: the ms-Exch-SMTP-* extended rights granted to ANONYMOUS LOGON say
+            # whether it relays to any recipient and whether an anonymous sender may claim
+            # an internal address. The msExchSMTPReceive* bitmask attributes encode the same
+            # configuration in a format Microsoft does not publish, so every verdict comes
+            # from the DACL alone.
             # None readable in a hidden configuration is named on the organization card,
-            # like the hybrid configuration above, and the section is left out.
+            # like the hybrid configuration, and the section is left out.
             $recvConnectorsOnOrgCard = ($orgConfigHidden -and @($allRecvConnectors).Count -eq 0)
             if (-not $recvConnectorsOnOrgCard) {
                 Show-SubHeader "Checking SMTP receive connector permissions..." -ObjectType "ExchangeReceiveConnector"
@@ -146596,31 +145990,21 @@ function Get-ExchangeInfrastructure {
                     $descriptorBytes = $connectorDescriptors[$connectorDN]
                     if ($descriptorBytes) {
                         try {
-                            # Allow and Deny alike: with -AllowOnly a Deny of relay for
-                            # ANONYMOUS LOGON never reached the verdict, and the connector it
-                            # hardens was reported as an open relay.
+                            # Allow and Deny alike, no -AllowOnly: a Deny of relay for
+                            # ANONYMOUS LOGON hardens the connector.
                             $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @PSBoundParameters
                             if ($connectorACL) {
                                 $descriptorRead = $true
 
                                 # The ms-Exch-SMTP-* rights an ACE holds on the connector.
-                                #
-                                # An ACE with no ObjectType is not scoped to one extended
-                                # right - it grants all of them, and that includes every
-                                # ms-Exch-SMTP-* right the ladder below looks for. This used
-                                # to skip exactly those: "if (-not $ace.ObjectType)
-                                # { continue }". A connector with (A;;GA;;;S-1-1-0) in its
-                                # DACL - Everyone, full control - was then reported as
-                                # "Authenticated senders only" with a Secure class. GenericAll
-                                # and a bare ExtendedRight are both read as the full set;
-                                # RightsRaw is already expanded, so the generic bit (GA)
-                                # arrives as GenericAll.
-                                #
+                                # An ACE with no ObjectType is not scoped to one extended right:
+                                # GenericAll or a bare ExtendedRight grants all of them, so
+                                # (A;;GA;;;S-1-1-0) is an open relay. RightsRaw is already
+                                # expanded, so the generic bit (GA) arrives as GenericAll.
                                 # A scoped ACE grants its right only with the control access
-                                # bit - ExtendedRight, or the right's name where Get-ObjectACL
-                                # resolved it, or GenericAll; the GUID alone was taken for the
-                                # grant, whatever the mask. And an inherit-only ACE grants
-                                # nothing on the connector at all.
+                                # bit - ExtendedRight, the right's name where Get-ObjectACL
+                                # resolved it, or GenericAll - not by its GUID alone. An
+                                # inherit-only ACE grants nothing on the connector.
                                 $smtpRightsOfACE = {
                                     param($ConnectorACE)
                                     if (-not (Test-ACEAppliesToSelf -ACE $ConnectorACE)) { return }
@@ -146671,9 +146055,8 @@ function Get-ExchangeInfrastructure {
 
                                     foreach ($rightName in $grantedRights) {
                                         $meaning = $smtpRightMeaning[$rightName]
-                                        # Named for what the ACE actually says, so the row
-                                        # is not six separate-looking grants with no
-                                        # explanation of where they come from.
+                                        # An unrestricted ACE yields one row per right; the
+                                        # suffix says they all come from that one grant.
                                         $grant = if ($allRights) {
                                             "$($ace.Trustee): $meaning (through an unrestricted grant on the connector)"
                                         } else {
@@ -146687,10 +146070,7 @@ function Get-ExchangeInfrastructure {
                                             # Test-IsBroadTrustee, not a -contains against
                                             # $Script:BroadGroupSIDs: that list holds the
                                             # static SIDs only, and Domain Users is domain
-                                            # relative - RID 513, with no entry there. A
-                                            # connector that grants relay to Domain Users
-                                            # fell through both branches and came out as
-                                            # "Authenticated senders only", in green.
+                                            # relative (RID 513).
                                             $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant }
                                         }
                                     }
@@ -146727,10 +146107,9 @@ function Get-ExchangeInfrastructure {
                         $consoleClass = 'Finding'
                     }
                     elseif ($anonymousRights -contains 'ms-exch-smtp-accept-authentication-flag') {
-                        # The rights above were the only anonymous ones read. Granted to an
-                        # unauthenticated session, this one has Exchange treat its mail as
-                        # authenticated: it reaches distribution groups that accept internal
-                        # senders only, and loses the marking as external.
+                        # Granted to an unauthenticated session, this has Exchange treat its
+                        # mail as authenticated: it reaches distribution groups that accept
+                        # internal senders only, and loses the marking as external.
                         $verdict = 'Unauthenticated mail treated as authenticated - anonymous senders reach recipients that accept internal senders only'
                         $consoleClass = 'Finding'
                     }
@@ -146740,19 +146119,15 @@ function Get-ExchangeInfrastructure {
                     }
                     elseif (($broadRights -contains 'ms-exch-smtp-accept-authoritative-domain-sender') -or
                             ($broadRights -contains 'ms-exch-smtp-accept-any-sender')) {
-                        # The sender rights were examined for anonymous grants and not for
-                        # broad ones, so a connector that lets every domain user send as the
-                        # board of directors fell through to "Authenticated senders only" -
-                        # with the evidence row sitting right underneath it.
+                        # A Finding where broad relay is a Hint: every domain user can send as
+                        # anyone in the organization, the board of directors included.
                         $verdict = 'Broad sender spoofing - every authenticated domain principal can claim an internal sender address'
                         $consoleClass = 'Finding'
                     }
                     elseif ($anonymousRights -contains 'ms-exch-bypass-anti-spam') {
-                        # The catch-all below called this "expected on an internet-facing
-                        # connector". Granting an unauthenticated session the right to
-                        # bypass anti-spam means the message skips the filtering that
-                        # exists for exactly this path, and Exchange then handles it like
-                        # internally classified mail - which is the opposite of expected.
+                        # Not the "expected" catch-all below: an unauthenticated session that
+                        # bypasses anti-spam skips the filtering that exists for exactly this
+                        # path, and Exchange handles its mail like internally classified mail.
                         $verdict = 'Anonymous anti-spam bypass - unauthenticated mail skips the spam and malware filters on this connector'
                         $consoleClass = 'Finding'
                     }
@@ -146796,9 +146171,8 @@ function Get-ExchangeInfrastructure {
 
                     $allGrants = @($anonymousGrants + $broadGrants | ForEach-Object { $_.Display })
                     if (@($allGrants).Count -gt 0) {
-                        # Named for what it holds: every SMTP right the connector grants to
-                        # an anonymous or a broad principal. Called AnonymousPermissions, it
-                        # labelled a grant to Domain Users as anonymous.
+                        # Every SMTP right the connector grants to an anonymous or a broad
+                        # principal - a grant to Domain Users is not anonymous.
                         $connectorObj | Add-Member -NotePropertyName 'GrantedSMTPRights' -NotePropertyValue $allGrants -Force
                     }
 
@@ -146816,9 +146190,8 @@ function Get-ExchangeInfrastructure {
                     Show-Line "Found $(@($riskyConnectors).Count) of $(@($connectorResults).Count) receive connector(s) granting SMTP rights to unauthenticated senders" -Class Finding
                 }
                 elseif (@($unreadConnectors).Count -gt 0) {
-                    # A connector whose descriptor did not come back was not assessed. The
-                    # secure line below would claim a result for it, which is the one thing
-                    # an unread object must never produce.
+                    # A connector whose descriptor did not come back was not assessed; the
+                    # Secure line below would claim a result for it.
                     Show-Line "$(@($unreadConnectors).Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
                 }
                 else {
@@ -146831,20 +146204,14 @@ function Get-ExchangeInfrastructure {
             }
 
             # ===== Step 5: Exchange permissions model on the domain object =====
-            #
-            # In the shared permissions model Exchange setup places an ACE on the domain
-            # object granting Exchange Windows Permissions WriteDACL. A member of that
-            # group can therefore rewrite the domain DACL and give itself the replication
-            # rights DCSync needs - the payoff half of PrivExchange, and the reason the
-            # group's membership matters at all.
-            #
-            # Microsoft's own guidance narrows that ACE by adding the inherit-only flag, so
-            # it no longer applies to the domain object itself, and AD split permissions
-            # removes the model entirely. Both are visible here, which is why this is
-            # reported instead of being filtered away: the generic ACL check classifies
-            # every Exchange group as an expected trustee and drops it unless
-            # -IncludePrivileged is set, on the grounds that Exchange permissions are
-            # by design. For this one ACE that is not true - it is documented as removable.
+            # In the shared permissions model Exchange setup grants Exchange Windows
+            # Permissions WriteDACL on the domain object, so a member can give itself the
+            # replication rights DCSync needs - the payoff half of PrivExchange.
+            # Microsoft's mitigation makes that ACE inherit-only, so it no longer applies to
+            # the domain object, and AD split permissions removes the model. Reported here
+            # because the generic ACL check treats Exchange groups as expected trustees
+            # (by-design permissions) and drops them without -IncludePrivileged; this one
+            # ACE is documented as removable.
             Show-SubHeader "Checking the Exchange permissions model on the domain object..." -ObjectType "ExchangePermissionsModel"
 
             $domainDN = $Script:LDAPContext.DomainDN
@@ -146868,12 +146235,10 @@ function Get-ExchangeInfrastructure {
                 }
             }
 
-            # Not in this domain is not the same as not in this forest. Exchange creates
-            # its groups once, in the forest root domain, and Setup /PrepareDomain grants
-            # them their rights on every other domain object - so in a child domain the
-            # ACEs are there and the groups are not, and the model of every child domain
-            # read as undeterminable. Asked of the Global Catalog, by name, in the OU
-            # Exchange setup creates them in.
+            # Not in this domain is not the same as not in this forest: Exchange creates its
+            # groups once, in the forest root domain, and Setup /PrepareDomain grants them
+            # their rights on every other domain object - a child domain has the ACEs but not
+            # the groups. Asked of the Global Catalog, by name, in the OU setup creates them in.
             $modelGroupsFromRoot = $false
             $forestRootAsked = $false
             $rootWinPerm = $null
@@ -146909,11 +146274,10 @@ function Get-ExchangeInfrastructure {
                 Write-Log "[Get-ExchangeInfrastructure] Microsoft Exchange Protected Groups OU not present: $_"
             }
 
-            # Setup /PrepareAD creates that OU in the forest root only, so in a child domain
-            # it was never found and the row said "Not enabled" for a forest prepared with
-            # split permissions. There the answer is where the forest root keeps Exchange
-            # Windows Permissions: split permissions moves it into the protected OU
-            # (Microsoft, "Split permissions in Exchange Server").
+            # Setup /PrepareAD creates that OU in the forest root only. Where the groups came
+            # from the forest root, the answer is where it keeps Exchange Windows Permissions:
+            # split permissions moves it into the protected OU (Microsoft, "Split permissions
+            # in Exchange Server").
             $splitPermissionsState = if ($protectedGroupsOU) { 'Enabled' } else { 'NotEnabled' }
             if ($modelGroupsFromRoot) {
                 $splitPermissionsState = if (-not $rootWinPerm) {
@@ -146971,11 +146335,9 @@ function Get-ExchangeInfrastructure {
                         # names - a child class, a property, an extended right - and neither
                         # WriteDacl nor WriteOwner on the object (MS-DTYP 2.5.3.2: an object
                         # ACE applies to the node of the object type list its GUID names).
-                        # Exchange setup writes one: Exchange Trusted Subsystem holds
-                        # GenericAll scoped to the msExchDynamicDistributionList class, which
-                        # lets it create and delete such lists. Measured on an Exchange SE
-                        # organization, that ACE alone made the verdict a PrivExchange
-                        # finding. Get-DangerousACLs reads these ACEs the same way.
+                        # Exchange setup writes one (measured, Exchange SE): Exchange Trusted
+                        # Subsystem holds GenericAll scoped to msExchDynamicDistributionList,
+                        # to create and delete such lists. Get-DangerousACLs reads these alike.
                         $aceObjectType = [string]$ace.ObjectType
                         if ($aceObjectType -and $aceObjectType -ne '00000000-0000-0000-0000-000000000000') {
                             Write-Log "[Get-ExchangeInfrastructure] Object-specific ACE grants no DACL rewrite: $($matchedGroup.Name), ObjectType=$aceObjectType"
@@ -147002,10 +146364,7 @@ function Get-ExchangeInfrastructure {
                             }
 
                             # Grouped by trustee and rights, so the classes collect on one
-                            # line instead of repeating the trustee once per class. The
-                            # four rows a stock Exchange organization produces become two,
-                            # and the pattern - which group, which rights, which scope -
-                            # becomes visible instead of having to be reassembled by eye.
+                            # line: a stock Exchange organization's four rows become two.
                             if (-not $inheritOnlyGrants.Contains($grantText)) {
                                 $inheritOnlyGrants[$grantText] = @()
                             }
@@ -147014,9 +146373,8 @@ function Get-ExchangeInfrastructure {
                             }
                         }
                         else {
-                            # No scope clause on either list. InheritOnlyDomainACEs and
-                            # EffectiveDomainACEs already say which is which, and repeating
-                            # it on every row turned the evidence into prose.
+                            # No scope clause on the row: EffectiveDomainACEs and
+                            # InheritOnlyDomainACEs already say which is which.
                             $effectiveACEs += $grantText
                             if ($effectiveHolders -notcontains $matchedGroup.Name) {
                                 $effectiveHolders += $matchedGroup.Name
@@ -147030,12 +146388,9 @@ function Get-ExchangeInfrastructure {
                         $inheritOnlyACEs += "$grantText -> $($classList -join ', ')"
                     }
 
-                    # Two ACEs that survive as the same sentence really are the same grant
-                    # twice. Printing the line once with a count says that, where two
-                    # identical lines just look like a defect in this check.
-                    # Only the effective list needs this. The inherit-only rows are keyed by
-                    # trustee and rights while they are collected, so a repeat lands in the
-                    # class list of an existing row rather than creating a second one.
+                    # Two ACEs that read as the same sentence are the same grant twice. Only
+                    # the effective list needs merging: the inherit-only rows are keyed by
+                    # trustee and rights, so a repeat lands in an existing row's class list.
                     $effectiveACEs = @(Merge-DuplicateLine -Line $effectiveACEs)
 
                     $modelObj = [PSCustomObject]@{
@@ -147043,12 +146398,9 @@ function Get-ExchangeInfrastructure {
                     }
 
                     if (@($effectiveACEs).Count -gt 0) {
-                        # The verdict names the group that actually holds the ACE. "An
-                        # Exchange group" left the reader to work out which of the two rows
-                        # below drove the finding, and the answer is the point: it decides
-                        # whose membership has to be reviewed.
-                        # Names who and what, and stops there. Why rewriting the domain DACL
-                        # matters is the write-up's job, not the row's.
+                        # Names the group that holds the ACE: it decides whose membership
+                        # has to be reviewed. Why rewriting the domain DACL matters is the
+                        # write-up's job, not the row's.
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL (PrivExchange)" -Force
                         $modelConsoleClass = 'Finding'
                     }
@@ -147065,9 +146417,8 @@ function Get-ExchangeInfrastructure {
                         $modelConsoleClass = 'Secure'
                     }
 
-                    # Two attributes, not one list. Mixing them meant the ACE that drives
-                    # the finding sat in the middle of four that do not, in the same
-                    # colour, with nothing saying which was which.
+                    # Two attributes, not one list: the ACE that drives the finding must not
+                    # sit among inherit-only ones that do not.
                     if (@($effectiveACEs).Count -gt 0) {
                         $modelObj | Add-Member -NotePropertyName 'EffectiveDomainACEs' -NotePropertyValue $effectiveACEs -Force
                     }
@@ -147075,17 +146426,13 @@ function Get-ExchangeInfrastructure {
                         $modelObj | Add-Member -NotePropertyName 'InheritOnlyDomainACEs' -NotePropertyValue $inheritOnlyACEs -Force
                     }
 
-                    # Naming the OU said what was observed but not what it means. Exchange
-                    # setup creates that OU only when it is run with
-                    # /ActiveDirectorySplitPermissions:true, and the same run is what strips
-                    # the Exchange Windows Permissions ACEs off the domain object - so its
-                    # presence or absence answers which permissions model this organization
-                    # was prepared with, which is the question a reader actually has.
-                    #
-                    # Prepared with it is not the same as applied here: Setup removes the
-                    # Exchange Windows Permissions ACEs from a child domain object only when
-                    # that domain is prepared again, and "holds no ACEs" was said whether the
-                    # ACE read above found one or not.
+                    # Setup creates the protected OU only with
+                    # /ActiveDirectorySplitPermissions:true, and the same run strips the
+                    # Exchange Windows Permissions ACEs off the domain object - so the row
+                    # states which model the organization was prepared with, not the OU.
+                    # Prepared with it is not applied here: Setup removes those ACEs from a
+                    # child domain object only when that domain is prepared again, so the
+                    # ACE read above has the last word.
                     $splitPermissionsText = if ($splitPermissionsState -eq 'Unknown') {
                         'Unknown - Exchange Windows Permissions was not found in the forest root'
                     } elseif ($splitPermissionsState -ne 'Enabled') {
@@ -147104,34 +146451,26 @@ function Get-ExchangeInfrastructure {
                     }
                     $modelObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangePermissionsModel' -Force
 
-                    # "Found <thing>:" with the severity as colour, the way every other
-                    # check announces its object ("Analyzing password policy..." ->
-                    # "Found password policy:"). The scope stays in the sub-header rather
-                    # than being repeated here.
+                    # "Found <thing>:" with the severity as colour, as other checks announce
+                    # their object; the scope stays in the sub-header.
                     Show-Line "Found Exchange permissions model:" -Class $modelConsoleClass
                     Show-Object $modelObj -Class $modelConsoleClass
                 }
             }
 
-            # ===== Steps 6-8: The Exchange service groups =====
-            #
+            # ===== Steps 6-9: The Exchange service groups =====
             # Exchange Trusted Subsystem and Exchange Windows Permissions are supposed to
             # hold Exchange servers and nothing else. Exchange Windows Permissions carries
             # WriteDACL on the domain object in the shared-permissions model, so an ordinary
             # user in it can write a DCSync ACE for itself; Exchange Trusted Subsystem is a
             # member of it. Organization Management can grant Exchange roles, and through
-            # them mailbox access to every mailbox in the organization.
+            # them access to every mailbox in the organization.
             #
-            # So the question is never "who is in this group" but "who is in it that does
-            # not belong there", and the answer already exists: the member renderer runs
-            # Get-ExchangeGroupMemberClass, which clears Exchange servers, computer accounts,
-            # nested Exchange groups and privileged principals and flags the rest as
-            # EXCHANGE_GROUP_LOW_PRIV_MEMBER.
-            #
-            # It only runs when the object carries _isExchangeGroup, and it is the group
-            # object that has to be shown for it - the check used to resolve every member
-            # with its own LDAP query and show them one by one, which cost a round-trip per
-            # member and lost the judgement on the way.
+            # The question is who is in it that does not belong there. The member renderer
+            # answers it with Get-ExchangeGroupMemberClass - Exchange servers, computer
+            # accounts, nested Exchange groups and privileged principals pass, the rest is
+            # EXCHANGE_GROUP_LOW_PRIV_MEMBER - for the group object, and only when it carries
+            # _isExchangeGroup.
             $exchangeServiceGroups = @(
                 @{ Name       = 'Exchange Trusted Subsystem'
                    ObjectType = 'ExchangeTrustedSubsystem'
@@ -147145,15 +146484,15 @@ function Get-ExchangeInfrastructure {
                    ObjectType = 'ExchangeOrganizationManagement'
                    Title      = 'Checking Organization Management group...' }
 
-                # Step 2 reads it to find the servers and never judged it. It is meant to
-                # hold the Exchange servers' computer accounts and holds their rights on the
+                # Step 2 reads it to find the servers; judged here too. It is meant to hold
+                # the Exchange servers' computer accounts and holds their rights on the
                 # Exchange organization, so a user in it holds them too.
                 @{ Name       = 'Exchange Servers'
                    ObjectType = 'ExchangeServersGroup'
                    Title      = 'Checking Exchange Servers group...' }
             )
 
-            # Asked of the forest root at most once, for all three, and only where a group
+            # Asked of the forest root at most once, for all four, and only where a group
             # is missing from a domain that is not the root.
             $rootServiceGroups = $null
             $rootServiceGroupsAsked = $false
@@ -147165,11 +146504,10 @@ function Get-ExchangeInfrastructure {
                     $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @PSBoundParameters)[0]
 
                     if (-not $groupObject) {
-                        # Exchange creates these groups at install time, so in an
-                        # organization that exists their absence is worth a line rather
-                        # than a silent log entry. In a child domain they are not absent:
-                        # Exchange creates them once, in the forest root, and a scan of
-                        # that domain is where their members are read.
+                        # Exchange creates these groups at install time, so in an existing
+                        # organization their absence is worth a line. In a child domain they
+                        # are not absent: Exchange creates them once, in the forest root, and
+                        # a scan of that domain reads their members.
                         if ($rootNC -and $rootNC -ne $domainDN) {
                             if (-not $rootServiceGroupsAsked) {
                                 $rootServiceGroupsAsked = $true
@@ -147185,8 +146523,7 @@ function Get-ExchangeInfrastructure {
                     }
 
                     # Where-Object is not cosmetic: a group with no member attribute yields
-                    # $null, and @($null) is a one-element array holding $null. Without the
-                    # filter an empty group is announced as "1 member(s)".
+                    # $null, and @($null) is a one-element array - "1 member(s)".
                     $groupMembers = @($groupObject.member | Where-Object { $_ })
 
                     if (@($groupMembers).Count -eq 0) {
@@ -147205,9 +146542,6 @@ function Get-ExchangeInfrastructure {
                     Show-Line "$($serviceGroup.Name) could not be read - result unknown, not empty" -Class Note
                 }
             }
-
-            # ===== Summary & Recommendations =====
-            # No additional summary needed - org info is shown with server count in Step 2
 
         }
         catch {
@@ -149211,11 +148545,8 @@ function Get-UnixPasswordAccounts {
 
 # ----- Get-CredentialExposure.ps1 -----
 
-# The script and configuration files this check greps, in one place. It stood in three:
-# the custom path, the domain scan and docs/04-Security-Checks.md, and all three differed -
-# the documentation named neither .ps1 nor .psm1 nor .cnf, and .ps1 is both the most common
-# logon script today and the biggest source of tier 2 noise. A reader could not tell what
-# the section covered.
+# The script and configuration files this check greps, in one place for the custom path and
+# the domain scan; docs/04-Security-Checks.md names the same list.
 #
 # .xml is deliberately not in here: it is the preference-file half of the check, queried
 # separately because those files are parsed as XML rather than grepped.
@@ -149244,8 +148575,8 @@ $Script:CredentialScanExtensions = @(
 $Script:CredentialScanSkippedFiles = @('GptTmpl.inf')
 
 # The patterns script and configuration files are read with - see Find-ScriptFileCredential.
-# They stood inline in this check twice, once per scan mode, and Invoke-ShareHunt reads
-# the files of a share with them too. Constant tables, defined when the module loads.
+# Both scan modes and Invoke-ShareHunt read with them. Constant tables, defined when the
+# module loads.
 #
 # Tier 1 is an assignment with a value and a finding; the first pattern that matches
 # names it. Tier 2 is a mention and a hint for review.
@@ -149262,10 +148593,8 @@ $Script:CredentialTier1Patterns = @(
     @{ Pattern = 'api[_-]?key\s*[=:]\s*["''][^"'']{10,}["'']'; Description = "API key assignment" },
     @{ Pattern = '\$cred(ential)?\s*=.*password'; Description = "Credential variable" },
     # The short forms, which carry a value just as often in a script as the
-    # spelled-out word does. Get-PasswordInDescription has had them for a while;
-    # this module, with otherwise the same lists, never did - so "pwd=Hunter2"
-    # was at best a tier 2 mention of the word beside it, and behind an exclusion
-    # it was nothing at all.
+    # spelled-out word does - Get-PasswordInDescription (Get-CredentialTextMatch) has
+    # them too. Without them "pwd=Hunter2" would be at best a tier 2 mention.
     #
     # Last in the list on purpose: the loop takes the first pattern that matches
     # and names the finding after it, and "/pass:Hunter2" is part of a cmdkey
@@ -149275,15 +148604,15 @@ $Script:CredentialTier1Patterns = @(
     @{ Pattern = '\bpass\s*[=:]\s*\S{3,}'; Description = "Pass assignment" },
     @{ Pattern = 'kennwort\s*[=:]\s*\S{3,}'; Description = "Kennwort assignment (German)" },
     # The other German word, and the more common one. passw(or)?d above stops at the d,
-    # so "Passwort: Winter2024" was neither an assignment nor a mention.
+    # so it does not match "Passwort: Winter2024", as an assignment or a mention.
     @{ Pattern = 'passwort\s*[=:]\s*\S{3,}'; Description = "Passwort assignment (German)" },
     @{ Pattern = 'passord\s*[=:]\s*\S{3,}'; Description = "Passord assignment (Norwegian)" }
 )
 
 $Script:CredentialTier2Patterns = @(
     # Ordered most specific first: the list is first-match-wins, and the generic
-    # "passw(or)?d" also matches "passwd" and an XML password element, so those two
-    # descriptions could never be produced while it came first.
+    # "passw(or)?d" also matches "passwd" and an XML password element, so ahead of them
+    # it would take every line those two descriptions are for.
     @{ Pattern = "<passw[^>]*>[^<]+</passw"; Description = "XML password element" },
     @{ Pattern = "passwd"; Description = "Passwd mention" },
     @{ Pattern = "passw(or)?d"; Description = "Password mention" },
@@ -149309,9 +148638,8 @@ $Script:CredentialExclusionPatterns = @(
 # assignment, but what was assigned is a row of asterisks or an
 # angle-bracket placeholder, so there is no credential whatever the pattern
 # says. That makes them the one list allowed to silence a line outright -
-# the exclusions above only decide against a bare mention. Two of them used
-# to sit in that list, where they did the right thing for the wrong reason.
-# Same split as Get-PasswordInDescription, which needed it first.
+# the exclusions above only decide against a bare mention. Same split as
+# Get-PasswordInDescription (Get-CredentialTextMatch).
 $Script:CredentialPlaceholderPatterns = @(
     'passw(or)?d\s*[=:]\s*["'']?\*+["'']?\s*$',
     'passw(or)?d\s*[=:]\s*["'']?<[^>]+>',
@@ -149331,8 +148659,7 @@ function Get-ReportedLineKey {
     .DESCRIPTION
     The net use detector runs a regex over the file rather than over single lines, so what
     it has in hand is the command and not the line around it. The duplicate guard compares
-    whole lines, and a key that is only part of one is a substring of every longer line
-    that repeats it - which is how a second credential on such a line came to be dropped.
+    whole lines, so the key is the whole line the match sits in.
 
     .PARAMETER Lines
     The file's lines, as the caller split them.
@@ -149360,7 +148687,7 @@ function Get-ReportedLineKey {
         if ($line.Contains($Match)) { return $line.Trim() }
     }
     # A match that spans a line break has no single line to key on; its own text is then
-    # the honest key, and the old behaviour for that case.
+    # the honest key.
     return $Match.Trim()
 }
 
@@ -149381,11 +148708,12 @@ function ConvertFrom-CredentialScanBytes {
     taken when the length is even and, over the first 512 bytes, at least nine of ten odd
     bytes are NUL - text in an 8-bit encoding has none; otherwise
     [System.Text.Encoding]::Default, which is what Get-Content picks for a file without a
-    mark on each runtime - ANSI on 5.1, UTF-8 on 7 - so every other file reads as before.
+    mark on each runtime - ANSI on 5.1, UTF-8 on 7 - so every other file reads as
+    Get-Content reads it.
 
     Every character up to U+00FF has a NUL in its odd byte, so a comment in a Latin script
     qualifies, a stray euro sign included. Text mostly beyond it - Cyrillic, Greek, CJK -
-    does not, and is read as before: a known gap for such a GPO.cmt.
+    does not, and is read as Get-Content reads it: a known gap for such a GPO.cmt.
 
     .PARAMETER Bytes
     The content of the file.
@@ -149431,8 +148759,8 @@ function Read-CredentialScanText {
     The text of one file the credential scan greps - see ConvertFrom-CredentialScanBytes.
 
     .DESCRIPTION
-    Reads the bytes once, by literal path: Get-Content -Path, which this replaced, took a
-    file name with brackets in it as a wildcard.
+    Reads the bytes once, by literal path: Get-Content -Path takes a file name with
+    brackets in it as a wildcard.
 
     .PARAMETER Path
     The file.
@@ -149457,11 +148785,10 @@ function Get-WinlogonCredential {
 
     .DESCRIPTION
     Every DefaultPassword or AltDefaultPassword item under the Winlogon key that carries a
-    value is returned, with the user and domain name of its own set. The scan used to keep
-    one value of each name per file - the last one - so a file that deploys two accounts
-    reported one of them. It also looked only at files that say AutoAdminLogon somewhere,
-    and a GPO that deploys the user name and the password while AutoAdminLogon is switched
-    on by another GPO puts the password into SYSVOL all the same.
+    value is returned, with the user and domain name of its own set: a file can deploy two
+    accounts. Also in a file that does not say AutoAdminLogon anywhere - a GPO that deploys
+    the user name and the password while AutoAdminLogon is switched on by another GPO puts
+    the password into SYSVOL all the same.
 
     Names are paired within the element that holds the items, the file or a collection.
     A single user name there goes with every password in it; as many names as passwords
@@ -149547,8 +148874,8 @@ function Get-VNCFileCredential {
     with it, the password; the .ini of UltraVNC and TightVNC holds the server's. Both write
     it as 16 hex digits - 18 for UltraVNC, a multiple of 16 for a password over eight
     characters - DES-encrypted with the key every VNC installation shares; see
-    ConvertFrom-VNCPassword. The generic grep reported such a line as a password assignment
-    and showed the hex, which is not the password.
+    ConvertFrom-VNCPassword. The generic grep would report such a line as a password
+    assignment and show the hex, which is not the password.
 
     Only a .vnc file, or an .ini whose name says VNC, is read this way: elsewhere sixteen
     hex digits after "Password=" are as likely a hash or a key.
@@ -149658,14 +148985,14 @@ function Get-RegistryPasswordCredential {
 
     The password of a VNC product (Test-VNCPasswordRecord) is decrypted - see
     ConvertFrom-VNCPassword - and returned as a VNC Password, whatever its type: TightVNC
-    and TigerVNC store it as REG_BINARY, RealVNC as hex in a REG_SZ. It used to show as the
-    hex it is stored as, which is not the password, or not at all.
+    and TigerVNC store it as REG_BINARY, RealVNC as hex in a REG_SZ. The hex it is stored as
+    is not the password.
 
     A value under such a key that is not that form - above all the salted hash RealVNC
     Server writes since 6.11.0 - is returned as a VNC Password Hash carrying what it is
-    instead (Get-VNCPasswordForm), and no password. Without that it reached the generic
-    match below, where a REG_SZ showed its whole blob as the password and a REG_BINARY was
-    dropped, while Get-GPORegistrySettings counts it as judged here either way.
+    instead (Get-VNCPasswordForm), and no password. Left to the generic match below, a
+    REG_SZ would show its whole blob as the password and a REG_BINARY would be dropped,
+    while Get-GPORegistrySettings counts it as judged here either way.
 
     .PARAMETER Records
     Records from Parse-PRegRecords or Parse-RegistryXml.
@@ -149910,7 +149237,7 @@ function Get-PreferenceFreeText {
       account as well
 
     Measured 2026-11-10: the description typed on the General tab of a v2 task lands in
-    RegistrationInfo/Description, and a "Passwort: ..." there was reported by nothing.
+    RegistrationInfo/Description.
 
     .PARAMETER XmlContent
     The parsed file.
@@ -149956,8 +149283,8 @@ function Find-XmlFileCredential {
     Finds the credentials in one XML file.
 
     .DESCRIPTION
-    What the SYSVOL scan and the custom path scan of Get-CredentialExposure did to each XML
-    file, inline in both, and what Invoke-ShareHunt does to the XML files of a share:
+    What the SYSVOL scan and the custom path scan of Get-CredentialExposure do to each XML
+    file, and what Invoke-ShareHunt does to the XML files of a share:
 
     - a cpassword attribute, the Group Policy Preferences password (MS14-025), decrypted
     - in a Registry.xml, every Winlogon password (Get-WinlogonCredential) and every other
@@ -150035,7 +149362,7 @@ function Find-XmlFileCredential {
             }
             # What the name stands for in the directory. The password of an account that is
             # gone, disabled or changed since the file was written is history, and the
-            # finding alone could not tell it from one that still works.
+            # finding alone cannot tell it from one that still works.
             $accountInAD = Resolve-CredentialAccount -UserName $username -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
             [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found GPP credential'; Context = 'GPP Password' }
@@ -150045,10 +149372,10 @@ function Find-XmlFileCredential {
     # AutoAdminLogon in Registry.xml (plaintext passwords!), and any other value the
     # preference item writes whose name says it is a password.
     #
-    # Independent of the cpassword check, and it used to be an elseif of it: a Registry.xml
-    # holding both a cpassword item and the Winlogon values reported the cpassword alone.
-    # Every Winlogon password in the file, each with its own account, and also in a file
-    # that does not name AutoAdminLogon itself - see Get-WinlogonCredential.
+    # Independent of the cpassword check: a Registry.xml can hold both a cpassword item and
+    # the Winlogon values. Every Winlogon password in the file, each with its own account,
+    # and also in a file that does not name AutoAdminLogon itself - see
+    # Get-WinlogonCredential.
     if ($FileName -match 'Registry\.xml') {
         foreach ($winlogonCredential in @(Get-WinlogonCredential -XmlContent $XmlContent)) {
             $credObj = [PSCustomObject]@{
@@ -150069,7 +149396,7 @@ function Find-XmlFileCredential {
     }
 
     # A Windows answer file, by its root element - see Get-UnattendCredential. Parsed as XML
-    # like the preference files, so the script grep never saw it.
+    # like the preference files; the script grep does not read .xml.
     foreach ($unattendCredential in @(Get-UnattendCredential -XmlContent $XmlContent)) {
         $credObj = [PSCustomObject]@{
             CredentialType  = "Unattend Answer File"
@@ -150101,8 +149428,8 @@ function Find-ScriptFileCredential {
     Finds the credentials in the text of one script or configuration file.
 
     .DESCRIPTION
-    What the SYSVOL scan and the custom path scan of Get-CredentialExposure did to each such
-    file, inline in both, and what Invoke-ShareHunt does to the files of a share:
+    What the SYSVOL scan and the custom path scan of Get-CredentialExposure do to each such
+    file, and what Invoke-ShareHunt does to the files of a share:
 
     - VNC passwords, decrypted - see Get-VNCFileCredential
     - net use with a password on it
@@ -150114,16 +149441,14 @@ function Find-ScriptFileCredential {
     A line whose value is a placeholder ($Script:CredentialPlaceholderPatterns) is no
     credential, whatever its syntax.
 
-    Tier 1 is decided before the prose exclusions are consulted. They used to run first and
-    drop the line outright, which is the opposite of what this check is for: policy wording
-    and a real credential share a line all the time, and a script line is long enough for
-    both. "echo Set the password: Winter2024" matched an exclusion and never reached the
-    assignment pattern that would have caught it, and the comment exclusion dropped every
-    commented-out line carrying "passw" - including a net use with a password on it, which
-    is readable whether the line runs or not. Get-PasswordInDescription turned the same two
-    steps around for the same reason: an exclusion says "this reads like policy text", which
-    is a reason to distrust a bare mention and never a reason to ignore an assignment with a
-    value next to it.
+    Tier 1 is decided before the prose exclusions are consulted: policy wording and a real
+    credential share a line all the time, and a script line is long enough for both.
+    "echo Set the password: Winter2024" matches an exclusion and is an assignment all the
+    same, and a commented-out line carrying "passw" - a net use with a password on it, say -
+    is readable whether the line runs or not. Get-PasswordInDescription
+    (Get-CredentialTextMatch) orders the two steps the same way for the same reason: an
+    exclusion says "this reads like policy text", which is a reason to distrust a bare
+    mention and never a reason to ignore an assignment with a value next to it.
 
     The objects carry no object type and no context: the caller adds what it adds - the
     policy and its links in the SYSVOL scan - and then those two.
@@ -150200,10 +149525,8 @@ function Find-ScriptFileCredential {
         $accountInAD = Resolve-CredentialAccount -UserName $fullUser -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
         [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found net use credential'; Context = 'Net Use' }
-        # The whole line, not the match. The guard below compares lines, and a net use
-        # match covers only the command - as a key it was a substring of any later line
-        # that repeated the same command with more on it, and that line was then dropped
-        # with whatever else it carried.
+        # The whole line, not the match: the guard below compares whole lines, and a net
+        # use match covers only the command.
         $reportedLines[(Get-ReportedLineKey -Lines $lines -Match $match.Value)] = $true
     }
 
@@ -150215,8 +149538,8 @@ function Find-ScriptFileCredential {
         if ([string]::IsNullOrWhiteSpace($trimmedLine)) { continue }
 
         # One report per line, decided by the line itself. Every key is a whole trimmed
-        # line, which makes equality the right test: a substring test let a short key
-        # silence every longer line that contained it, and a -like before it let a reported
+        # line, which makes equality the right test: a substring test would let a short key
+        # silence every longer line that contains it, and -like would let a reported
         # password containing * or ? match unrelated later lines.
         if ($reportedLines.ContainsKey($trimmedLine)) { continue }
 
@@ -150510,11 +149833,9 @@ function Get-CredentialExposure {
             }
 
             # Mode 2: Domain-based SYSVOL/NETLOGON scanning
-            # Ensure LDAP connection (displays error if needed). The three parameters it
-            # takes, named one by one rather than splatted from $PSBoundParameters: -Path is
-            # also a parameter of this check, and an empty string for it is falsy enough to
-            # fall past the Mode 1 branch above while still sitting in $PSBoundParameters -
-            # which made the splat throw here instead of scanning the domain.
+            # Not $PSBoundParameters: an empty -Path is falsy enough to fall past the Mode 1
+            # branch above while still sitting in $PSBoundParameters, and
+            # Ensure-LDAPConnection takes no -Path.
             $connectionParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
@@ -150554,8 +149875,7 @@ function Get-CredentialExposure {
 
                 if (-not (Test-Path $sysvolBase)) {
                     # Reported once, after the SMB block, where Test-SysvolAccessible can tell
-                    # "not reachable at all" from "reachable but this read failed". Emitting it
-                    # here as well printed the identical red line twice.
+                    # "not reachable at all" from "reachable but this read failed".
                     Write-Log "[Get-CredentialExposure] SYSVOL path not accessible: $sysvolBase"
                 }
                 else {
@@ -150599,8 +149919,7 @@ function Get-CredentialExposure {
                                 # linkage could not be resolved, @() when it resolved and this
                                 # policy is linked nowhere. The row is then emitted either way
                                 # below - "Not linked" is a statement about where a plaintext
-                                # password applies, not an absence, and this check was the one
-                                # place that let it vanish instead.
+                                # password applies, not an absence.
                                 $fileLinkedOUs = $null
                                 if ($xmlFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
                                     $fileGpoGUID = $Matches[1].ToUpper()
@@ -150676,10 +149995,10 @@ function Get-CredentialExposure {
                     }
 
                     if ($gppFindingsCount -eq 0) {
-                        # A folder the scan account may not read contributes no findings and
-                        # used to be indistinguishable from a folder with nothing in it. Say
-                        # so, and do not paint the conclusion green over it. The same for a
-                        # preference file or a Registry.pol that was listed and not read.
+                        # A folder the scan account may not read contributes no findings,
+                        # exactly like a folder with nothing in it. Say so, and do not paint
+                        # the conclusion green over it. The same for a preference file or a
+                        # Registry.pol that was listed and not read.
                         $gppClass = "Secure"
                         if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
                         Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
@@ -150809,7 +150128,7 @@ function Convert-LAPSRawComputer {
     Converts every attribute of a computer from a -Raw query the way an ordinary query does.
 
     .DESCRIPTION
-    A -Raw query answers every attribute as LDAP sends it, and a card showed them so -
+    A -Raw query answers every attribute as LDAP sends it, and a card would show them so -
     "userAccountControl: 4096", "pwdLastSet: 133839533787743374". Every attribute but the
     ones named goes through ConvertFrom-LDAPAttribute, the conversion each object of a normal
     query gets.
@@ -150857,11 +150176,10 @@ function Resolve-LAPSEncryptedComputer {
     report is the password rather than the envelope it came in - and the finding definitions
     see msLAPS-Password, which is what they describe.
 
-    Both callers need the same conversions beforehand: a -Raw query answers every attribute
-    as LDAP sends it, and the card showed them so. Only objectSid and objectGUID used to be
-    converted here; a live scan's card then read "userAccountControl: 4096",
-    "pwdLastSet: 133839533787743374". Every attribute but the blob now goes through
-    ConvertFrom-LDAPAttribute, the conversion each object of a normal query gets.
+    The object comes from a -Raw query, which answers every attribute as LDAP sends it, and
+    the card would read "userAccountControl: 4096", "pwdLastSet: 133839533787743374". Every
+    attribute but the blob goes through ConvertFrom-LDAPAttribute (Convert-LAPSRawComputer),
+    the conversion each object of a normal query gets.
 
     .PARAMETER Computer
     A computer object from a -Raw query, carrying msLAPS-EncryptedPassword.
@@ -150990,7 +150308,7 @@ function Get-LAPSCredentialAccess {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
 
-        # Last, so the positions the other three had are unchanged. A piped computer binds
+        # Last, so Domain, Server and Credential keep their positions. A piped computer binds
         # its distinguishedName: exact, and the form the check can query in batches.
         [Parameter(Mandatory=$false, ValueFromPipeline=$true, ValueFromPipelineByPropertyName=$true)]
         [Alias('DistinguishedName')]
@@ -151029,7 +150347,6 @@ function Get-LAPSCredentialAccess {
                 }
             }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -151039,8 +150356,8 @@ function Get-LAPSCredentialAccess {
             # ExpectingInput as well as the flag: an empty pipeline binds nothing, so the flag
             # alone cannot tell "@() | Get-LAPSCredentialAccess" from a call without
             # -Identity - and the difference is between testing nothing and testing the whole
-            # domain (Invoke-ShareHunt measured it on Windows PowerShell 5.1: process{} never
-            # runs, ExpectingInput is still true).
+            # domain. Measured on Windows PowerShell 5.1: process{} never runs, ExpectingInput
+            # is still true.
             if (-not $identityGiven -and $PSCmdlet.MyInvocation.ExpectingInput) {
                 Show-Line "No computer came down the pipeline - nothing was tested" -Class "Note"
                 return
@@ -151139,18 +150456,15 @@ function Get-LAPSCredentialAccess {
             }
 
             # The presence filter is ACL-gated, so a returned object is normally a readable
-            # one. Trust it only as far as the value that actually arrives: an object that
-            # comes back without the attribute is not a readable password, and counting it
-            # as one tells the operator they hold access they do not have. This check
-            # reports Finding, the most severe verdict the tool has, so a false positive
-            # here is expensive.
+            # one. Trust it only as far as the value that actually arrives: an object without
+            # the attribute is no readable password, and as a Finding it would tell the
+            # operator they hold access they do not have.
             $hasValue = {
                 param($Object, $Attribute)
                 -not [string]::IsNullOrWhiteSpace([string]$Object.$Attribute)
             }
 
             # Test Legacy LAPS - query for readable ms-Mcs-AdmPwd
-            # ACL-based: attribute only returned if user has read permission
             if ($lapsLegacySchemaPresent) {
                 Write-Log "[Get-LAPSCredentialAccess] Querying for readable Legacy LAPS passwords"
                 $computersWithLegacy = @(& $getLAPSComputers -Filter '(ms-Mcs-AdmPwd=*)')
@@ -151180,7 +150494,7 @@ function Get-LAPSCredentialAccess {
 
             # Test Windows LAPS encrypted - optimized approach:
             # 1. Get current user's token groups (once)
-            # 2. Query all computers with ALL properties but -Raw (no decryption)
+            # 2. Query all computers with ALL properties, -Raw (the blob stays bytes)
             # 3. Parse Target SID from each blob locally (<1ms)
             # 4. Check if Target SID is in our token groups (local check)
             # 5. For authorized: decrypt blob directly (no second LDAP query!)
@@ -151192,20 +150506,20 @@ function Get-LAPSCredentialAccess {
                 if ($myTokenGroups -and $myTokenGroups.Count -gt 0) {
                     Write-Log "[Get-LAPSCredentialAccess] Got $($myTokenGroups.Count) token groups for current user"
 
-                    # Step 2: Query all computers with encrypted LAPS - ALL properties but Raw (no decryption)
-                    # This way we have the full object and only need to decrypt the blob locally
+                    # Step 2: Query all computers with encrypted LAPS - ALL properties, -Raw: an
+                    # ordinary query turns the blob into display text, and decrypting needs its bytes
                     $encryptedComputers = @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)' -AsRaw)
 
                     if (@($encryptedComputers).Count -gt 0) {
                         Write-Log "[Get-LAPSCredentialAccess] Found $($encryptedComputers.Count) computers with encrypted LAPS"
 
                         # On a host in a workgroup Windows asks no DC for the key, so a blob
-                        # fails there whoever may open it - measured 2026-11-17: one blob and
-                        # one authorized account, decrypted from a member of an unrelated
-                        # domain, no connection at all from a workgroup host, decrypted from
-                        # that host once it was joined. Each attempt also costs its time, for
-                        # every computer this account may open. Asked once; $null (status
-                        # unreadable) decrypts as before.
+                        # fails there whoever may open it. Measured with one blob and one
+                        # authorized account: decrypted from a member of an unrelated domain,
+                        # no connection at all from a workgroup host, decrypted from that host
+                        # once it was joined. Each attempt also costs its time, for every
+                        # computer this account may open. Asked once; $null (status
+                        # unreadable) is not $false, so it decrypts.
                         $hostIsDomainMember = Test-adPEASHostDomainMember
 
                         # Step 3, 4 & 5: Parse Target SID, check authorization, decrypt if authorized
@@ -151224,7 +150538,6 @@ function Get-LAPSCredentialAccess {
                                 $lapsInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob
                                 $decryptorName = Get-LAPSDecryptorName -Info $lapsInfo
                                 if ($lapsInfo -and $lapsInfo.TargetSID) {
-                                    # Check if Target SID is in our token groups (local check)
                                     if ($myTokenGroups -contains $lapsInfo.TargetSID) {
                                         $authorizedCount++
                                         $blobLength = 0
@@ -151241,17 +150554,15 @@ function Get-LAPSCredentialAccess {
                                             }
                                             Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, not decrypted outside a domain: '$($comp.distinguishedName)'"
                                         } else {
-                                            # Decrypt directly - no second LDAP query needed!
                                             $decryptionError = $null
                                             $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError)
                                             if ($readable) {
                                                 $readableComputers += $comp
                                             } else {
                                                 # The token groups say this account may open
-                                                # the blob; the decryption did not. A blob that
-                                                # failed here was counted with the ones this
-                                                # account may not read, so the line said "may
-                                                # not read" to an account that may.
+                                                # the blob; only the decryption on this host
+                                                # failed. Not withheld: that line says "may not
+                                                # read" to an account that may.
                                                 $authorizedUnread = $true
                                                 $decryptFailures += [PSCustomObject]@{
                                                     Computer  = [string]$comp.distinguishedName
@@ -151271,11 +150582,10 @@ function Get-LAPSCredentialAccess {
                                     }
                                 }
                             }
-                            # Every one of these computers has a LAPS password stored. The
-                            # ones left over are the ones this account cannot open, and they
-                            # were counted nowhere - so a domain on encrypted LAPS where
-                            # nothing decrypts ended on "No readable LAPS passwords found",
-                            # in green, with no mention that there were passwords at all.
+                            # Every one of these computers has a LAPS password stored; the
+                            # ones left over are those this account cannot open. Counted, or a
+                            # domain on encrypted LAPS where nothing decrypts would end on "No
+                            # readable LAPS passwords found" with no word that passwords exist.
                             if (-not $readable -and -not $authorizedUnread) {
                                 $withheldCount++
                                 if ($decryptorName) { $withheldDecryptors += $decryptorName }
@@ -151288,35 +150598,27 @@ function Get-LAPSCredentialAccess {
                 } else {
                     # No token groups, so nothing says whether the bound account may open
                     # these blobs - and a decryption does not say it either. A blob can open
-                    # without the bound account: measured 2026-11-16, a session bound as a
-                    # standard user (simple bind) decrypted a blob protected for a group that
-                    # user is not in. The key came from the Windows user's own key cache,
-                    # without asking a DC (measured 2026-11-17). Windows requests a key with
-                    # the logon session's credentials - the adPEAS ticket after a Kerberos
-                    # bind, the logon's own after an NTLM bind.
+                    # without the bound account: measured, a session bound as a standard user
+                    # (simple bind) decrypted a blob protected for a group that user is not
+                    # in; the key came from the Windows user's own key cache, without asking
+                    # a DC (measured). Windows requests a key with the logon session's
+                    # credentials - the adPEAS ticket after a Kerberos bind, the logon's own
+                    # after an NTLM bind.
                     #
-                    # This branch used to decrypt anyway, on the premise that the decryption
-                    # is "the only test there is", and reported every blob that opened as a
-                    # password the bound account can read - a Finding for an account that may
-                    # read nothing. The blobs are counted as not tested instead.
+                    # Decrypting anyway would report every blob that opens as a password the
+                    # bound account can read - a Finding for an account that may read nothing.
                     Write-Log "[Get-LAPSCredentialAccess] No token groups - encrypted LAPS passwords not tested"
                     $untestedEncryptedCount += @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)').Count
                 }
             }
 
-            # Whose read access this is.
-            #
-            # Every computer whose LAPS password the bound account can read used to be a
-            # Finding at BaseScore 55, which is the wrong answer in both directions. An
-            # audit run with an administrative account - the normal case - reads every
-            # LAPS-managed machine in the domain, so a 2000-seat domain produced 2000 red
-            # findings that say nothing, and buried the one machine a helpdesk account can
-            # read. The neighbouring BitLocker check has exactly the same mechanism and says
-            # so in its own definition: "Read access is often legitimate (recovery and
-            # helpdesk roles) and is not by itself a vulnerability".
-            #
-            # So the verdict hangs on the principal rather than on the read succeeding.
-            # Test-IsPrivileged is what Get-CredentialRoaming uses for the same distinction.
+            # Whose read access this is: the verdict hangs on the principal, not on the read
+            # succeeding. An audit with an administrative account - the normal case - reads
+            # every LAPS-managed machine in the domain, and a Finding for each would bury the
+            # one machine a helpdesk account can read. The BitLocker definition says the same
+            # of its mechanism: "Read access is often legitimate (recovery and helpdesk
+            # roles) and is not by itself a vulnerability". Test-IsPrivileged is what
+            # Get-CredentialRoaming uses for the same distinction.
             $readerIsPrivileged = $false
             $readerName = $null
             if ($Script:LDAPContext.AuthenticatedUserSAM) { $readerName = [string]$Script:LDAPContext.AuthenticatedUserSAM }
@@ -151417,8 +150719,8 @@ function Get-LAPSCredentialAccess {
             # controller checks before it hands out the key - so only the last step is
             # missing. Rated by the principal, as a password that was read is: a privileged
             # account is expected to hold them, any other one is the finding this check
-            # exists for. They used to be a note in green, so a helpdesk account in the
-            # decryptor group, scanned from a workgroup host, came out clean.
+            # exists for - as a note, a helpdesk account in the decryptor group, scanned from
+            # a workgroup host, would come out clean.
             if (@($authorizedUnreadComputers).Count -gt 0) {
                 $unreadCount = @($authorizedUnreadComputers).Count
                 if ($readerIsPrivileged) {
@@ -159808,17 +159110,16 @@ function Get-HTMLTemplate {
             // DELEGATION FLAGS (affect delegation attacks)
             // ========================================
             //
-            // Removed, not repaired. The flags here belong to the account the card is
-            // about - the host that PERFORMS the delegation - and NOT_DELEGATED
-            // ("Account is sensitive and cannot be delegated") protects the identity of
-            // THAT account against being delegated by someone else. It has no effect on
-            // the delegation this account carries out.
+            // No modifier here. The flags belong to the account the card is about - the
+            // host that PERFORMS the delegation - and NOT_DELEGATED ("Account is
+            // sensitive and cannot be delegated") protects the identity of THAT account
+            // against being delegated by someone else. It has no effect on the
+            // delegation this account carries out.
             //
-            // So a hardened server whose computer account has the flag set, and which
-            // also has unconstrained delegation, had its delegation finding multiplied by
-            // 0.3 for a measure that does not touch the attack: the most dangerous
-            // delegation object in the domain read as a medium problem. No modifier is
-            // better than one that points the wrong way.
+            // So a modifier from it would damp a hardened server that has the flag set
+            // and unconstrained delegation for a measure that does not touch the attack:
+            // the most dangerous delegation object in the domain would read as a medium
+            // problem. No modifier is better than one that points the wrong way.
             //
             // A correct version would measure the Tier-0 coverage that
             // Get-ProtectedUsersStatus already computes - whether the accounts worth
@@ -159888,12 +159189,12 @@ function Get-HTMLTemplate {
         // Get account info from scoring context.
         //
         // One card per check, not per object: a Kerberoastable card lists every roastable
-        // account in the domain, and this function used to return at the FIRST match and
-        // score the whole card with it. A kerberoastable Domain Admin at position 17 did
-        // not raise the card's score at all, and - the same mechanism in the other
-        // direction - a disabled account at position 1 multiplied the card by 0.1.
+        // account in the domain, so the FIRST match must not score the whole card: a
+        // kerberoastable Domain Admin at position 17 would not raise the card's score at
+        // all, and - the same mechanism in the other direction - a disabled account at
+        // position 1 would multiply the card by 0.1.
         //
-        // The card is scored by the worst of its accounts now, field by field, because
+        // The card is scored by the worst of its accounts, field by field, because
         // "worst" is not the same question for an aggravating and for a mitigating one:
         //
         //   adminTier / isAdmin   the highest tier any of them holds
@@ -160021,11 +159322,11 @@ function Get-HTMLTemplate {
 
         // Resolve the BASE score of a card from the finding IDs it actually carries.
         //
-        // This replaces a substring match of the card TITLE against the finding IDs, which
-        // could never match: titles are prose ("Certificate Templates"), IDs carry
-        // underscores ("ESC1_TEMPLATE"). Every red finding therefore fell back to
-        // severityBaseScores.finding (35) and the whole per-finding BaseScore table was
-        // unreachable - DCSync (100) and ESC1 (90) scored the same as any other finding.
+        // Not a substring match of the card TITLE against the finding IDs, which can never
+        // match: titles are prose ("Certificate Templates"), IDs carry underscores
+        // ("ESC1_TEMPLATE"). Every red finding would fall back to
+        // severityBaseScores.finding (35) and the whole per-finding BaseScore table would
+        // be unreachable - DCSync (100) and ESC1 (90) would score like any other finding.
         //
         // Deliberately NOT the same selection as findBestFindingDefinition(): that one
         // returns the card's TOPIC for the tooltip and lets an ObjectType's
@@ -160065,9 +159366,9 @@ function Get-HTMLTemplate {
                     const vulnLower = String(vulnTag).toLowerCase();
                     if (!vulnLower) continue;
                     // ESC3-TARGET is tagged with a hyphen while its key is
-                    // ESC3_TARGET_TEMPLATE, so neither comparison below matched and the
-                    // card fell back to the severity base score - half of what the
-                    // definition says the finding is worth.
+                    // ESC3_TARGET_TEMPLATE; unnormalised, neither comparison below
+                    // matches and the card falls back to the severity base score - half
+                    // of what the definition says the finding is worth.
                     const vulnKey = vulnLower.replace(/-/g, '_');
                     for (const key of Object.keys(findingBaseScores)) {
                         const keyLower = key.toLowerCase();
@@ -160467,11 +159768,9 @@ function Get-HTMLTemplate {
                 breakdown.matchedPattern = resolvedMeta.key;
             }
 
-            // The former step 1b - vulnerability tags against findingBaseScores - now lives
-            // in resolveCardBaseScore() together with the findingIds and the ObjectType's
-            // primaryFindingId, so both score paths resolve a card the same way. The tag
-            // route was the only one that ever reached this table; findingIds were never
-            // consulted for the base score at all.
+            // Vulnerability tags against findingBaseScores are resolved in
+            // resolveCardBaseScore() together with the findingIds and the ObjectType's
+            // primaryFindingId, so both score paths resolve a card the same way.
 
             // DCSync/Replication Rights are ALWAYS maximum
             if (breakdown.matchedPattern === 'DANGEROUS_ACL_DCSYNC') {
@@ -166280,7 +165579,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261123-1131"
+$Script:adPEASVersion = "2.12.0+20261123-2217"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

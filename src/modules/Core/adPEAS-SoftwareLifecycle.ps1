@@ -39,14 +39,6 @@
 # ESUEnd is the day the paid extension ran out as well, and it is only present where such
 # a program existed.
 #
-# The table used to carry a single date per product, and for five products that date was
-# the ESU end. Measured against 2026-10-10, Test-IsOutdatedOS answered
-# IsOutdated = False for "Windows Server 2012 R2 Standard" - the most common real
-# end-of-life server there is - while the operatingSystem trigger in
-# adPEAS-FindingDefinitions.ps1 coloured the same computer red as "End-of-Life Operating
-# System" wherever another check rendered it. One report, two answers, and the check
-# responsible for the question was the one that said everything was fine.
-#
 # Dates are the last day of support, as Microsoft's lifecycle pages state them (those
 # pages show the following day at 06:59:59 PT, which is the same instant).
 
@@ -100,13 +92,11 @@ $Script:WindowsLifecycle = @{
     'Windows Server 2016'    = @{ ExtendedEnd = '2027-01-12' }
 
     # Still supported, but the end date is published and belongs in the table. A future
-    # date already means "not outdated" - that is how the LTSC rows work. Leaving these
-    # in a comment made a current server indistinguishable from a network printer:
-    # both came back HasLifecycleData = $false.
+    # date already means "not outdated" - that is how the LTSC rows work. Without a row a
+    # current server is indistinguishable from a network printer: both come back
+    # HasLifecycleData = $false.
     'Windows Server 2019'    = @{ ExtendedEnd = '2029-01-09' }
     'Windows Server 2022'    = @{ ExtendedEnd = '2031-10-14' }
-    # Published since this table was first written; it sat in $Script:WindowsSupportedNoEOL
-    # and every Server 2025 machine was counted as not assessable.
     'Windows Server 2025'    = @{ ExtendedEnd = '2034-11-14' }
 }
 
@@ -115,10 +105,7 @@ $Script:WindowsLifecycle = @{
 # =============================================================================
 # Windows 11 is versioned per release like the old Windows 10 SAC channel, and each
 # release stops receiving updates on its own date - earlier for Home and Pro than for
-# Enterprise and Education. The product was in $Script:WindowsSupportedNoEOL, which made
-# Test-IsOutdatedOS answer "known, not outdated" for every Windows 11 machine whatever
-# build it ran. A fleet sitting on 22000 or 22621 - unpatched since 2023 and 2024 - came
-# out silently clean, and operatingSystemVersion was read only in the LTSC branch.
+# Enterprise and Education.
 #
 # Keyed by build, because the build is what operatingSystemVersion carries and because
 # the numbers are not ordered: 26H1 is build 28000 while the later 26H2 is 26300. Nothing
@@ -163,12 +150,8 @@ $Script:WindowsSupportedNoEOL = @(
 # - Product name from HTTP detection
 
 $Script:ExchangeLifecycle = @{
-    # EOLDate is the data; the severity is derived from it in Get-ExchangeSeverity.
-    #
-    # Each version used to carry a hand-written Severity as well, and the two disagreed:
-    # Exchange 2016 and Exchange 2019 end on the same day, 2016 was written down as a
-    # Finding and 2019 as a Hint. Whoever added the row got it right on the day; nobody
-    # came back when the date passed. One source of truth per fact.
+    # EOLDate is the data; the severity is derived from it in Get-ExchangeSeverity, so no
+    # verdict here can go stale when a date passes. One source of truth per fact.
     'Exchange 2007' = @{
         EOLDate = '2017-04-11'
         BuildPrefix = '8.'
@@ -261,10 +244,10 @@ function Get-NormalizedOSName {
             # Long-term servicing editions, which have much longer support than SAC.
             # LTSB as well as LTSC: the two oldest releases shipped as LTSB and that is
             # what they write into operatingSystem - "Windows 10 Enterprise 2016 LTSB".
-            # Matching 'LTSC' alone sent both of them to the generic Windows 10 row, which
-            # ended on 2025-10-14, so every 2016 LTSB machine was reported as out of
-            # support while Microsoft supports it until 2026-10-13. Microsoft renamed the
-            # channel to LTSC with the 2019 release; the build decides either way.
+            # Matched on 'LTSC' alone they would fall to the generic Windows 10 row, which
+            # ends on 2025-10-14, while Microsoft supports LTSB 2016 until 2026-10-13.
+            # Microsoft renamed the channel to LTSC with the 2019 release; the build
+            # decides either way.
             if ($OSName -match 'LTS[BC]') {
                 # Map build number to the release
                 $buildNumber = 0
@@ -293,9 +276,7 @@ function Get-NormalizedOSName {
         }
         '^Windows 11' {
             # Per release, like the Windows 10 SAC channel was. The build is the only
-            # thing that identifies a release, and it used to be read in the LTSC branch
-            # only - so every Windows 11 machine normalized to the bare product name and
-            # came back "known, not outdated" whatever it was running.
+            # thing that identifies a release.
             $buildNumber = 0
             if ($OSVersion -match '\((\d+)\)') { $buildNumber = [int]$Matches[1] }
 
@@ -311,9 +292,9 @@ function Get-NormalizedOSName {
                 # enablement package on top, which raises the build number and changes
                 # nothing about the edition, its licence or its support date. A machine
                 # that took one reports an LTSC edition on a build no LTSC media ever
-                # shipped - measured as "Windows 11 Enterprise LTSC" on 10.0 (26200) - and
-                # was counted as not assessable. Microsoft lists LTSC 2024 as the only
-                # Windows 11 LTSC release, so no other LTSC can be behind any of the three.
+                # shipped - measured as "Windows 11 Enterprise LTSC" on 10.0 (26200).
+                # Microsoft lists LTSC 2024 as the only Windows 11 LTSC release, so no
+                # other LTSC can be behind any of the three.
                 #
                 # Still matched on the known builds rather than on "26100 or higher": the
                 # next LTSC release arrives on another platform build with a support date
@@ -363,8 +344,8 @@ function Get-NormalizedOSName {
     build part carries an offset of 30000: that value is build 15.2.2562.17, the release
     of Exchange SE - measured on an Exchange SE server, and the same holds for 15.0 and
     15.1. Read as written, every Exchange 2019 build (31544 for CU14) lies above the SE
-    boundary of 2562 and was classified as Exchange SE, supported, while Exchange 2019 is
-    out of support. Exchange 2010 writes its build without an offset
+    boundary of 2562 and would be classified as Exchange SE, supported, while Exchange 2019
+    is out of support. Exchange 2010 writes its build without an offset
     ("Version 14.3 (Build 123.4)").
 
     The value is written by setup, so it names the release or cumulative update last
@@ -473,10 +454,9 @@ function Get-NormalizedExchangeVersion {
     # Fallback to product name
     if (-not [string]::IsNullOrEmpty($ProductName)) {
         # "Version 15.2 (Build 32562.17)" is what Exchange writes into serialNumber on its
-        # own object in the Configuration partition. None of the patterns below matched
-        # it, so Get-ExchangeSeverity answered Standard and the is_exchange_eol trigger
-        # stayed false; then the build was read without removing its offset, and every
-        # Exchange 2019 came out as Exchange SE.
+        # own object in the Configuration partition. None of the patterns below matches
+        # it, and its build carries an offset that has to come off first - see
+        # ConvertFrom-ExchangeSerialNumber.
         $serialBuild = ConvertFrom-ExchangeSerialNumber -SerialNumber $ProductName
         if ($serialBuild) {
             return (Get-NormalizedExchangeVersion -BuildNumber $serialBuild)
@@ -559,13 +539,11 @@ function Test-IsOutdatedOS {
         DaysSinceEOL = $null
         HasLifecycleData = $false
 
-        # The three new fields, and what each is for.
-        #
         # SupportState says which of four states the machine is in, because "outdated yes
         # or no" cannot express the one that matters most: past the date everyone stopped
         # getting updates, but inside a paid extension its owner may or may not have
         # bought. A single boolean there either accuses every ESU customer or clears every
-        # unpatched server, and the table used to do the second.
+        # unpatched server.
         #
         #   Supported      - the date has not passed
         #   ESUOnly        - past ExtendedEnd, within ESUEnd: patched only if ESU was paid for
@@ -583,10 +561,9 @@ function Test-IsOutdatedOS {
     # The condition repeats the build lookup on purpose, and it is belt and braces rather
     # than load-bearing: Get-NormalizedOSName consults this same table and only produces a
     # release name when the build is in it, so a build the table does not know normalizes
-    # to the bare product name and lands in the not-assessable branch below. Measured by
-    # mutation - dropping the second half of this condition fails no test, which is the
-    # point: one table, one source of truth. It stays because it keeps this function
-    # correct on its own terms rather than on the normalizer's.
+    # to the bare product name and lands in the not-assessable branch below. It stays
+    # because it keeps this function correct on its own terms rather than on the
+    # normalizer's.
     $windows11Build = 0
     if ($OSVersion -match '\((\d+)\)') { $windows11Build = [int]$Matches[1] }
 
@@ -671,7 +648,7 @@ function Test-IsOutdatedOS {
     The Exchange product name (fallback).
 
 .OUTPUTS
-    String - Severity class (Critical, Finding, Hint, Standard)
+    String - Severity class (Finding, Hint, Standard)
 #>
 function Get-ExchangeSeverity {
     [CmdletBinding()]
@@ -693,15 +670,9 @@ function Get-ExchangeSeverity {
 
     $entry = $Script:ExchangeLifecycle[$normalizedVersion]
 
-    # Derived from the date, not read out of the table.
-    #
-    # Every version used to carry a hand-written Severity, and it went stale the way a
-    # hand-maintained verdict always does: Exchange 2016 and Exchange 2019 both ended on
-    # 2025-10-14, 2016 was written down as a Finding and 2019 as a Hint - so a year after
-    # support ended for both, one of them was still a yellow hint in every report. The
-    # Windows half of this file computes its verdict from the dates for that reason, and
-    # this half does now too. The dates are the data that has to be maintained; the
-    # verdict follows from them.
+    # Derived from the date, not read out of the table: a hand-maintained verdict goes
+    # stale when its date passes. The dates are the data that has to be maintained; the
+    # verdict follows from them, as in the Windows half of this file.
     if (-not $entry.EOLDate) { return 'Standard' }
 
     $eolDate = [DateTime]::MinValue
@@ -711,8 +682,9 @@ function Get-ExchangeSeverity {
     }
 
     # The table holds the last day of support, as the Windows table does: out of support
-    # from the day after, the rule Test-IsOutdatedOS applies. -ge made the end date itself
-    # a Finding here while Windows 10, ending on the same 2025-10-14, was still Supported.
+    # from the day after, the rule Test-IsOutdatedOS applies. -ge would make the end date
+    # itself a Finding here while Windows 10, ending on the same 2025-10-14, is still
+    # Supported.
     if ($ReferenceDate.Date -gt $eolDate) { return 'Finding' }
 
     # The last half year before the date. Still supported, and too late to start

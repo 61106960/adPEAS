@@ -3,21 +3,19 @@
 # once when the module loads - not session state.
 
 # One token for every language variant of the word, used by all three pattern
-# lists below so they cannot drift apart. It replaces a bare 'passw\S*', which
-# was documented as covering Norwegian "passord" and Esperanto "pasvorto" but
-# cannot: neither word contains "passw". Two consequences, both silent - a
-# Norwegian description holding a real password was never matched, and the
-# Norwegian exclusion terms further down (lengde, utloep, maa, boer) could
-# never fire either, because they were anchored to the same impossible prefix.
+# lists below so they cannot drift apart. Not a bare 'passw\S*': neither
+# Norwegian "passord" nor Esperanto "pasvorto" contains "passw", so a Norwegian
+# password would go unmatched, and the Norwegian exclusion terms further down
+# (lengde, utloep, maa, boer) anchored to that prefix could never fire.
 #   sw\S*   password, passwd, passwort, passwuert   (EN/DE/LU)
 #   sord    passord                                 (NO)
 #   vorto   pasvorto                                (EO)
 $Script:CredentialTextPasswordToken = 'pas(?:sw\S*|sord|vorto)'
 
 # A value that is no value: a row of asterisks or an angle-bracket placeholder.
-# Part of every assignment pattern rather than a test on the whole attribute,
-# which is what it used to be - a masked value anywhere in an attribute skipped
-# the attribute, and "pwd: Sommer2024, old: password=****" was not reported.
+# Part of every assignment pattern rather than a test on the whole attribute:
+# as such a test a masked value anywhere would skip the attribute, and
+# "pwd: Sommer2024, old: password=****" would go unreported.
 $Script:CredentialTextRealValue = '(?!\*+(?:\s|$))(?!<[^>]+>)\S{3,}'
 
 # Tier 1: High-confidence patterns (password assignment with value)
@@ -140,11 +138,9 @@ function Get-CredentialTextMatch {
     )
 
     # Look at every attribute before reporting, and keep the strongest hit.
-    # Reporting on the first hit meant description was allowed to decide the
-    # severity for the whole account: a bare mention there ("password reset
-    # by helpdesk") broke the loop as a Hint, and an actual assignment in
-    # info was never examined. The account was filed one tier too low and
-    # the credential the check exists to find went unreported.
+    # Stopping at the first hit would let a bare mention in description
+    # ("password reset by helpdesk") decide the tier for the whole account,
+    # and an actual assignment in info would never be examined.
     $bestTier = 0
     $bestAttrName = $null
 
@@ -152,20 +148,15 @@ function Get-CredentialTextMatch {
         if (-not $attr) { continue }
         $attrValue = [string]$attr.Value
 
-        # Tier 1 is decided before the prose exclusions are consulted.
-        #
-        # The exclusions used to run first and skipped the whole attribute
-        # on a hit, which is the opposite of what this check is for. Policy
+        # Tier 1 is decided before the prose exclusions are consulted. Policy
         # wording and a real credential live in the same description all the
         # time - "Passwort muss geaendert werden. Passwort = Winter2024!",
-        # "Password complexity required; password: Herbst2024" - and every
-        # one of those was dropped without a word, because the modal verb or
-        # the word "complexity" matched an exclusion. Three of five
-        # realistic strings carrying an actual assignment were lost that way.
+        # "Password complexity required; password: Herbst2024" - and the modal
+        # verb or the word "complexity" matches an exclusion.
         #
         # An exclusion says "this reads like policy text", which is a reason
         # to distrust a bare mention, never a reason to ignore an assignment
-        # with a value next to it. So it only downgrades tier 2 now.
+        # with a value next to it. So it only downgrades tier 2.
         $isTier1 = $false
         foreach ($t1 in $Script:CredentialTextTier1Patterns) {
             if ($attrValue -imatch $t1.Pattern) {
@@ -187,7 +178,7 @@ function Get-CredentialTextMatch {
 
         # A masked or bracketed value is not a credential, and the mention
         # beside it only says that a password exists - after tier 1, so that
-        # a masked value no longer hides a real assignment next to it.
+        # a masked value does not hide a real assignment next to it.
         $isPlaceholder = $false
         foreach ($phPattern in $Script:CredentialTextPlaceholderPatterns) {
             if ($attrValue -imatch $phPattern) {

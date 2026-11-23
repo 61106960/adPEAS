@@ -88,13 +88,12 @@ function Get-PasswordResetRights {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged and IncludeAllOUs which are not connection parameters)
+            # Not $PSBoundParameters: the switches are no connection parameters
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -106,12 +105,12 @@ function Get-PasswordResetRights {
             # into scope and must not be named as reachable - but the reader is told how
             # many there were, because a smaller scope needs its reason.
             #
-            # Declared here rather than beside $allFindings: that runs after the loop
-            # that increments this, so the count was reset to zero before it was read.
+            # Declared here rather than beside $allFindings, which comes after the loop
+            # that fills it.
             #
             # Keyed by DN: the member query runs once per privileged group and is recursive,
             # so one Domain Admin comes back for Domain Admins, Administrators, Enterprise
-            # Admins and the rest - measured, one account was "5 privileged account(s)".
+            # Admins and the rest - measured, five times for one account.
             $protectedTargetDNs = @{}
             $protectedTargets = 0
 
@@ -119,11 +118,9 @@ function Get-PasswordResetRights {
 
             if ($IncludeAllOUs) {
                 # Every organizational unit, and the containers directly under the domain
-                # root. The default path below reaches containers already, because it takes
-                # the parent of each privileged account and CN=Users is such a parent. This
-                # one asked for the organizational unit class alone, so -IncludeAllOUs -
-                # the switch whose whole purpose is to widen the scan - was the narrower of
-                # the two wherever no privileged account happened to live in a container.
+                # root. The default path below reaches containers too, because it takes the
+                # parent of each privileged account and CN=Users is such a parent, and
+                # -IncludeAllOUs exists to widen the scan, not to narrow it.
                 $allOUs = @(Get-DomainObject -LDAPFilter "(objectClass=organizationalUnit)" @connectionParams) +
                           @(Get-PrincipalContainer @connectionParams)
 
@@ -190,11 +187,10 @@ function Get-PasswordResetRights {
                     #
                     # Disabled members are filtered out server-side. Without that filter the
                     # built-in Administrator account, which is disabled in many domains, and
-                    # every retired admin account counted towards the scope and pulled their
-                    # container - usually CN=Users - into it. Every default delegation there
-                    # then became a finding justified by "contains privileged users", while
-                    # the only administrator found had been disabled for years. Somebody who
-                    # wants every OU regardless has -IncludeAllOUs.
+                    # every retired admin account would pull their container - usually
+                    # CN=Users - into scope, and every default delegation there would become
+                    # a finding justified by "contains privileged users". Somebody who wants
+                    # every OU regardless has -IncludeAllOUs.
                     #
                     # nTSecurityDescriptor and -Raw: the descriptor is needed per member for
                     # the inheritance test below, it is not loaded unless it is asked for,
@@ -213,16 +209,14 @@ function Get-PasswordResetRights {
 
                             # These are the accounts SDProp protects: AdminSDHolder
                             # overwrites their ACL hourly and switches inheritance off while
-                            # doing it, so a delegation at their OU never reaches them. The
-                            # check derived its OUs from exactly these accounts and then
-                            # named them in targetablePrivilegedUsers as reachable.
+                            # doing it, so a delegation at their OU never reaches them and
+                            # they are not targetablePrivilegedUsers.
                             #
                             # Measured rather than inferred from adminCount: that flag is
                             # set when an account joins a protected group and is not
                             # cleared when it leaves, and the inheritance block can be
-                            # switched back on by hand - the project says so itself in
-                            # Get-WeakCertificateMapping. AreAccessRulesProtected is the
-                            # state that decides it.
+                            # switched back on by hand (see Get-WeakCertificateMapping).
+                            # AreAccessRulesProtected is the state that decides it.
                             #
                             # A descriptor that cannot be read leaves the account in scope.
                             # Unreadable is not protected, and assuming otherwise is how a
@@ -257,8 +251,7 @@ function Get-PasswordResetRights {
                             # Extract parent OU/Container from member DN.
                             # The separator is the first comma that is NOT escaped: a common
                             # name like "Doe\, Jane" contains a literal comma, and splitting
-                            # on it produced a DN that does not exist ("Jane,OU=..."), so that
-                            # user's real OU was never analyzed.
+                            # on it would produce a DN that does not exist ("Jane,OU=...").
                             if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
                                 $parentDN = $Matches[1]
 
@@ -311,7 +304,7 @@ function Get-PasswordResetRights {
                 $ouPermissions = Get-OUPermissions -DistinguishedName $ouDN -CheckType 'PasswordReset'
 
                 # An OU whose descriptor could not be read has no findings either, and
-                # the conclusion below used to count it as analyzed. Only an explicit
+                # must not count as analyzed in the conclusion below. Only an explicit
                 # $false counts as unread - see Get-DangerousOUPermissions.
                 if (-not $ouPermissions -or $ouPermissions.Read -eq $false) {
                     $unreadOUs += $ouDN
@@ -363,9 +356,8 @@ function Get-PasswordResetRights {
                 }
             }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # Note, not Secure, where a descriptor could not be read.
             $totalOUs = @($privilegedOUs.Keys).Count
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($privilegedOUs.Keys) | Where-Object { $unreadOUs -notcontains $_ })

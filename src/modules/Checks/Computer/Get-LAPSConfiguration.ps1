@@ -145,8 +145,8 @@ function New-LAPSGPOConfigObject {
     }
 
     # Windows LAPS calls it PasswordExpirationProtectionEnabled, Legacy LAPS
-    # PwdExpirationProtectionEnabled. Same setting, same consequence, and the row was
-    # gated on the native generation - so a legacy policy that turns it off said nothing.
+    # PwdExpirationProtectionEnabled. Same setting, same consequence, so both generations
+    # get the row.
     $expirationField = if ($isNative) { 'PasswordExpirationProtectionEnabled' } else { 'PwdExpirationProtectionEnabled' }
     if ($Metadata.ContainsKey($expirationField)) {
         $expText = if ([int]$Metadata[$expirationField] -eq 0) {
@@ -205,7 +205,7 @@ function New-LAPSGPOConfigObject {
         # It cannot hang off LinkedOUs: twelve check modules write that attribute, and a
         # card reading "The LAPS settings in this GPO apply to no computer at all" would
         # attach itself to printer driver policies and SMB signing policies too - which is
-        # why both LinkedOUs triggers are SeverityOnly, and why the card was unreachable.
+        # why both LinkedOUs triggers are SeverityOnly.
         #
         # Guarded on the lookup having worked. A failed one is the other branch above, and
         # inferring "applies nowhere" from a query that did not answer is the mistake this
@@ -221,9 +221,9 @@ function New-LAPSGPOConfigObject {
     # The other half of "does this policy reach a machine". LAPS is a computer policy, so
     # a GPO whose computer configuration is switched off carries every setting above into
     # the report while delivering none of them - and the links can be perfectly healthy
-    # while that is true. flags was never read here; Get-DomainGPO decodes it, and
-    # Get-GPOEffectiveStatus answers $null when the policy does apply, so the row exists
-    # only when there is something to say. GPO_NOT_CURRENTLY_EFFECTIVE hangs off it.
+    # while that is true. Get-DomainGPO decodes flags, and Get-GPOEffectiveStatus answers
+    # $null when the policy does apply, so the row exists only when there is something to
+    # say. GPO_NOT_CURRENTLY_EFFECTIVE hangs off it.
     $gpoStatus = Get-GPOEffectiveStatus `
         -StatusEntry $(if ($GPOStatusMap -and $gpoGuid) { $GPOStatusMap[$gpoGuid] } else { $null }) `
         -Scope 'Machine' `
@@ -283,10 +283,10 @@ function Get-LAPSGPOConfigObjects {
 
     $objects = @()
 
-    # The tables are keyed by GPO GUID, because display names are not unique and the key
-    # used to decide which of two same-named policies survived. The name a reader sees
-    # comes out of the metadata; the key is the fallback for a record that has none, and
-    # the sort is still by name so the report reads in the same order as before.
+    # The tables are keyed by GPO GUID: display names are not unique, and keyed by name
+    # only one of two same-named policies would survive. The name a reader sees comes out
+    # of the metadata; the key is the fallback for a record that has none. Sorted by name,
+    # so the report reads in name order.
     foreach ($generation in @('Windows LAPS', 'LAPS Legacy')) {
         $table = if ($generation -eq 'Windows LAPS') { $LAPSGPOSettings.Native } else { $LAPSGPOSettings.Legacy }
         if (-not $table) { continue }
@@ -449,15 +449,15 @@ function Get-DSRMPasswordManagement {
     section measured.
 
 .DESCRIPTION
-    The figures were loose lines: how many computers were active and which were left out,
+    The figures of the section: how many computers were active and which were left out,
     how many have LAPS and of which generation, whether the passwords rotate, how many have
-    none, and what the domain controllers show about their DSRM password. None of them had
-    a card behind it in the report, the line that announced the unprotected OUs read
-    "1 computers", and the DSRM line came after every object of the section.
+    none, and what the domain controllers show about their DSRM password. As loose lines
+    none of them would have a card behind it in the report, and the DSRM line would come
+    after every object of the section.
 
-    Each figure is a row now, and only rows that apply are added. The objects that name
+    Each figure is a row, and only rows that apply are added. The objects that name
     machines - the passwords that stopped rotating, the computers without LAPS per OU -
-    still follow the summary.
+    follow the summary.
 
 .PARAMETER ActiveCount
     The active computers the figures are measured against, domain controllers left out.
@@ -693,7 +693,7 @@ function Get-LAPSConfiguration {
     coverage figure, and it is reported where the other policy settings are: on the GPO
     object in the section above, as DsrmPasswordBackup. Whether Windows LAPS actually
     manages a domain controller's DSRM password is read from the domain controller, and is
-    the last line of the coverage section.
+    the last row of the coverage summary.
 
     LAPS Versions Supported:
     - Legacy LAPS: Original Microsoft LAPS (ms-Mcs-* attributes)
@@ -715,8 +715,8 @@ function Get-LAPSConfiguration {
     .PARAMETER OPSEC
     Skips the check. It is the loudest one in the Computer module: every enabled computer,
     a second query for the LAPS-carrying ones, the domain controllers, and a full SYSVOL
-    walk over every Registry.pol. Its two siblings already abstain under -OPSEC and say so
-    in the report; this one ran at full volume without a line.
+    walk over every Registry.pol. Like Get-OutdatedComputers and Get-NonDefaultComputerOwners
+    under -OPSEC, it abstains and says so in the report.
 
     .EXAMPLE
     Get-LAPSConfiguration
@@ -762,25 +762,21 @@ function Get-LAPSConfiguration {
 
     process {
         try {
-            # Built explicitly rather than splatting $PSBoundParameters: that carries
-            # every bound parameter, and neither Ensure-LDAPConnection nor
-            # Get-LAPSSchemaPresence nor Get-DomainComputer has a parameter named OPSEC.
-            # The binding error would land in this function's own try/catch and the check
-            # would report nothing at all - silently, which is how it was found elsewhere.
+            # Not $PSBoundParameters: neither Ensure-LDAPConnection nor
+            # Get-LAPSSchemaPresence nor Get-DomainComputer has a parameter named OPSEC, and
+            # the binding error would end the check in its own catch block.
             $connectionParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
             if ($PSBoundParameters.ContainsKey('Credential')) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
 
             # The loudest check in the module: every enabled computer, a second query for
             # the ones carrying LAPS, the domain controllers, and a SYSVOL walk over every
-            # Registry.pol. Its two siblings abstain under -OPSEC and say so; this one ran
-            # at full volume without a word.
+            # Registry.pol.
             if ($OPSEC) {
                 Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
                 return
@@ -814,13 +810,12 @@ function Get-LAPSConfiguration {
             # Where Windows LAPS escrows the password it manages. BackupDirectory 2 is
             # Active Directory, 1 is Microsoft Entra ID, 0 is disabled.
             #
-            # The coverage figure further down is computed from AD attributes alone, and
-            # these settings were read for the GPO section above and then never consulted
-            # again. With BackupDirectory 1 the password IS managed and IS rotated - it
-            # just goes to Entra ID, so by design no msLAPS attribute appears in AD. A
-            # hybrid-joined fleet therefore read as 0 per cent coverage, with one red
-            # finding per OU saying the local administrator passwords are unmanaged, and a
-            # remediation ("deploy LAPS") that was already done.
+            # The coverage figure further down is computed from AD attributes alone. With
+            # BackupDirectory 1 the password IS managed and IS rotated - it just goes to
+            # Entra ID, so by design no msLAPS attribute appears in AD. Without this a
+            # hybrid-joined fleet would read as 0 per cent coverage, with one finding per OU
+            # saying the local administrator passwords are unmanaged, and a remediation
+            # ("deploy LAPS") that is already done.
             $lapsEntraPolicies = @()
             if ($lapsGPOHasNative) {
                 foreach ($nativeEntry in $lapsGPOSettings.Native.GetEnumerator()) {
@@ -854,15 +849,14 @@ function Get-LAPSConfiguration {
             # A domain controller has no local SAM, so the built-in Administrator account
             # LAPS manages on every other machine does not exist there. Legacy LAPS never
             # touched a DC at all, and Windows LAPS reaches one only through the DSRM
-            # account, and only when BackupDsrmPassword is turned on. Counting DCs in the
-            # denominator meant every single domain reported its domain controllers as
-            # unprotected and put OU=Domain Controllers in the list of exposed OUs - a
-            # finding no domain could ever clear.
+            # account, and only when BackupDsrmPassword is turned on. Counted in the
+            # denominator, every domain would report its domain controllers as unprotected
+            # and OU=Domain Controllers as exposed - a finding no domain can clear.
             #
             # They are taken out of the coverage numbers and reported on their own terms
             # below. A failed lookup leaves the set empty, which puts the DCs back into the
-            # coverage numbers - the old behaviour, and better than dropping real machines
-            # because one query did not answer.
+            # coverage numbers - better than dropping real machines because one query did
+            # not answer.
             $domainControllerDNs = @{}
             $domainControllers = @()
             $domainControllerCount = 0
@@ -998,10 +992,10 @@ function Get-LAPSConfiguration {
             # there is an active computer to divide by.
             $withAnyLAPS = $withLegacyLAPS + $withWindowsLAPS + $withBothLAPS
 
-            # What was measured and what was left out of it. The domain controllers once
-            # took a line of their own carrying a sentence about why a DC is excluded; the
-            # count is the part a reader needs, and the reason is the same on every run of
-            # every domain. A failed domain controller lookup still needs saying: the DCs
+            # What was measured and what was left out of it. The domain controllers get a
+            # count and no reason: the count is the part a reader needs, and the reason is
+            # the same on every run of every domain. A failed domain controller lookup still
+            # needs saying: the DCs
             # are then counted as ordinary computers, which understates the coverage
             # figure. The DSRM backup policy setting is on the GPO object above; what the
             # domain controllers themselves show about their DSRM password is the last row
@@ -1135,8 +1129,7 @@ function Get-LAPSConfiguration {
 
         } catch {
             # Say so on the console, not only in the log - an aborted check is otherwise
-            # indistinguishable from a domain with nothing to report: the output just
-            # stopped, and no line said the coverage figure was never computed.
+            # indistinguishable from a domain with nothing to report.
             Write-Log "[Get-LAPSConfiguration] Error: $_" -Level Error
             Show-Line "Error during check - the LAPS configuration could not be evaluated: $_" -Class Finding
         }

@@ -302,13 +302,13 @@ $Script:BroadGroupSIDs = @(
 #>
 # The built-in operator groups and the object classes each may create by design. Both
 # groups carry adminCount=1 and are Tier 1 in the Microsoft model, but Test-IsPrivileged
-# answers IsPrivileged=$false for them - so their default delegations were reported as
-# findings by non-privileged accounts, in every domain, on every container they reach.
+# answers IsPrivileged=$false for them - so without this table their default delegations
+# would be reported as findings by non-privileged accounts, in every domain, on every
+# container they reach.
 #
 # Bound to the class, not to the group: an explicit GenericAll, WriteDacl or Reset
 # Password for Account Operators on a Tier-0 OU is no default and stays a finding, which
-# is exactly why the blanket SID filter that used to sit in Get-DangerousOUPermissions
-# was removed.
+# a blanket SID filter would hide.
 $Script:DefaultObjectCreators = @{
     'S-1-5-32-548' = @('user', 'group', 'computer', 'inetOrgPerson', 'msDS-ManagedServiceAccount')  # Account Operators
     'S-1-5-32-550' = @('printQueue')                                                                # Print Operators
@@ -678,14 +678,13 @@ $Script:SecurityScopes = @{
     # ===== DCSync Scope =====
     # Who SHOULD have DCSync rights (DS-Replication-Get-Changes-All)?
     #
-    # The built-in Administrator, Domain Admins and Enterprise Admins as well. They used
-    # to be left out on purpose - "should still be flagged because custom accounts with
-    # DCSync are the real risk" - and that put Domain Admins under "Found 1 non-privileged
-    # account(s) with DCSync rights" in a real domain, for an All Extended Rights ACE on
-    # the domain root. All three are members of BUILTIN\Administrators, which holds the
-    # pair by default (Enterprise Admins in every domain of the forest), so an ACE naming
-    # them grants nothing they lack. The real risk the old note named stays a finding: an
-    # ordinary account or group with the rights, whoever its members are.
+    # The built-in Administrator, Domain Admins and Enterprise Admins as well. All three
+    # are members of BUILTIN\Administrators, which holds the pair by default (Enterprise
+    # Admins in every domain of the forest), so an ACE naming them grants nothing they
+    # lack. Left out, they would put Domain Admins under "Found 1 non-privileged
+    # account(s) with DCSync rights" for an All Extended Rights ACE on the domain root.
+    # The real risk stays a finding: an ordinary account or group with the rights,
+    # whoever its members are.
     'DCSync' = @{
         Description = "Identities that legitimately need DCSync (replication) rights"
         ExpectedSIDs = @(
@@ -704,8 +703,8 @@ $Script:SecurityScopes = @{
         # replicates, or it fails with error 8453 - that one is expected.
         # DS-Replication-Get-Changes-All is not: Microsoft documents it as a
         # misconfiguration on these groups, because it replicates passwords to the RODC
-        # as if it were a writable domain controller. Blanket-expected, as -521 was,
-        # that grant was accepted without a word.
+        # as if it were a writable domain controller. Blanket-expected by SID, that
+        # grant would be accepted without a word.
         DefaultRightHolders = @{
             '-498' = @('DS-Replication-Get-Changes', 'DS-Replication-Get-Changes-In-Filtered-Set')
             '-521' = @('DS-Replication-Get-Changes', 'DS-Replication-Get-Changes-In-Filtered-Set')
@@ -855,7 +854,7 @@ $Script:SecurityScopes = @{
     # ADCSEnroll parks that SID in AttentionBroadGroups. Authenticated Users holding
     # GenericAll or WriteDacl is ESC4 in its worst form - any domain user can add Client
     # Authentication, set ENROLLEE_SUPPLIES_SUBJECT, drop the manager approval and enrol
-    # as a domain admin. Answering the write question from the enrolment scope dropped
+    # as a domain admin. Answering the write question from the enrolment scope would drop
     # exactly that finding.
     #
     # A domain controller (-516) is expected to enrol and is not expected to rewrite a

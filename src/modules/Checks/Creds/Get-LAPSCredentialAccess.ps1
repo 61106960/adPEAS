@@ -4,7 +4,7 @@ function Convert-LAPSRawComputer {
     Converts every attribute of a computer from a -Raw query the way an ordinary query does.
 
     .DESCRIPTION
-    A -Raw query answers every attribute as LDAP sends it, and a card showed them so -
+    A -Raw query answers every attribute as LDAP sends it, and a card would show them so -
     "userAccountControl: 4096", "pwdLastSet: 133839533787743374". Every attribute but the
     ones named goes through ConvertFrom-LDAPAttribute, the conversion each object of a normal
     query gets.
@@ -52,11 +52,10 @@ function Resolve-LAPSEncryptedComputer {
     report is the password rather than the envelope it came in - and the finding definitions
     see msLAPS-Password, which is what they describe.
 
-    Both callers need the same conversions beforehand: a -Raw query answers every attribute
-    as LDAP sends it, and the card showed them so. Only objectSid and objectGUID used to be
-    converted here; a live scan's card then read "userAccountControl: 4096",
-    "pwdLastSet: 133839533787743374". Every attribute but the blob now goes through
-    ConvertFrom-LDAPAttribute, the conversion each object of a normal query gets.
+    The object comes from a -Raw query, which answers every attribute as LDAP sends it, and
+    the card would read "userAccountControl: 4096", "pwdLastSet: 133839533787743374". Every
+    attribute but the blob goes through ConvertFrom-LDAPAttribute (Convert-LAPSRawComputer),
+    the conversion each object of a normal query gets.
 
     .PARAMETER Computer
     A computer object from a -Raw query, carrying msLAPS-EncryptedPassword.
@@ -185,7 +184,7 @@ function Get-LAPSCredentialAccess {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
 
-        # Last, so the positions the other three had are unchanged. A piped computer binds
+        # Last, so Domain, Server and Credential keep their positions. A piped computer binds
         # its distinguishedName: exact, and the form the check can query in batches.
         [Parameter(Mandatory=$false, ValueFromPipeline=$true, ValueFromPipelineByPropertyName=$true)]
         [Alias('DistinguishedName')]
@@ -224,7 +223,6 @@ function Get-LAPSCredentialAccess {
                 }
             }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -234,8 +232,8 @@ function Get-LAPSCredentialAccess {
             # ExpectingInput as well as the flag: an empty pipeline binds nothing, so the flag
             # alone cannot tell "@() | Get-LAPSCredentialAccess" from a call without
             # -Identity - and the difference is between testing nothing and testing the whole
-            # domain (Invoke-ShareHunt measured it on Windows PowerShell 5.1: process{} never
-            # runs, ExpectingInput is still true).
+            # domain. Measured on Windows PowerShell 5.1: process{} never runs, ExpectingInput
+            # is still true.
             if (-not $identityGiven -and $PSCmdlet.MyInvocation.ExpectingInput) {
                 Show-Line "No computer came down the pipeline - nothing was tested" -Class "Note"
                 return
@@ -334,18 +332,15 @@ function Get-LAPSCredentialAccess {
             }
 
             # The presence filter is ACL-gated, so a returned object is normally a readable
-            # one. Trust it only as far as the value that actually arrives: an object that
-            # comes back without the attribute is not a readable password, and counting it
-            # as one tells the operator they hold access they do not have. This check
-            # reports Finding, the most severe verdict the tool has, so a false positive
-            # here is expensive.
+            # one. Trust it only as far as the value that actually arrives: an object without
+            # the attribute is no readable password, and as a Finding it would tell the
+            # operator they hold access they do not have.
             $hasValue = {
                 param($Object, $Attribute)
                 -not [string]::IsNullOrWhiteSpace([string]$Object.$Attribute)
             }
 
             # Test Legacy LAPS - query for readable ms-Mcs-AdmPwd
-            # ACL-based: attribute only returned if user has read permission
             if ($lapsLegacySchemaPresent) {
                 Write-Log "[Get-LAPSCredentialAccess] Querying for readable Legacy LAPS passwords"
                 $computersWithLegacy = @(& $getLAPSComputers -Filter '(ms-Mcs-AdmPwd=*)')
@@ -375,7 +370,7 @@ function Get-LAPSCredentialAccess {
 
             # Test Windows LAPS encrypted - optimized approach:
             # 1. Get current user's token groups (once)
-            # 2. Query all computers with ALL properties but -Raw (no decryption)
+            # 2. Query all computers with ALL properties, -Raw (the blob stays bytes)
             # 3. Parse Target SID from each blob locally (<1ms)
             # 4. Check if Target SID is in our token groups (local check)
             # 5. For authorized: decrypt blob directly (no second LDAP query!)
@@ -387,20 +382,20 @@ function Get-LAPSCredentialAccess {
                 if ($myTokenGroups -and $myTokenGroups.Count -gt 0) {
                     Write-Log "[Get-LAPSCredentialAccess] Got $($myTokenGroups.Count) token groups for current user"
 
-                    # Step 2: Query all computers with encrypted LAPS - ALL properties but Raw (no decryption)
-                    # This way we have the full object and only need to decrypt the blob locally
+                    # Step 2: Query all computers with encrypted LAPS - ALL properties, -Raw: an
+                    # ordinary query turns the blob into display text, and decrypting needs its bytes
                     $encryptedComputers = @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)' -AsRaw)
 
                     if (@($encryptedComputers).Count -gt 0) {
                         Write-Log "[Get-LAPSCredentialAccess] Found $($encryptedComputers.Count) computers with encrypted LAPS"
 
                         # On a host in a workgroup Windows asks no DC for the key, so a blob
-                        # fails there whoever may open it - measured 2026-11-17: one blob and
-                        # one authorized account, decrypted from a member of an unrelated
-                        # domain, no connection at all from a workgroup host, decrypted from
-                        # that host once it was joined. Each attempt also costs its time, for
-                        # every computer this account may open. Asked once; $null (status
-                        # unreadable) decrypts as before.
+                        # fails there whoever may open it. Measured with one blob and one
+                        # authorized account: decrypted from a member of an unrelated domain,
+                        # no connection at all from a workgroup host, decrypted from that host
+                        # once it was joined. Each attempt also costs its time, for every
+                        # computer this account may open. Asked once; $null (status
+                        # unreadable) is not $false, so it decrypts.
                         $hostIsDomainMember = Test-adPEASHostDomainMember
 
                         # Step 3, 4 & 5: Parse Target SID, check authorization, decrypt if authorized
@@ -419,7 +414,6 @@ function Get-LAPSCredentialAccess {
                                 $lapsInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob
                                 $decryptorName = Get-LAPSDecryptorName -Info $lapsInfo
                                 if ($lapsInfo -and $lapsInfo.TargetSID) {
-                                    # Check if Target SID is in our token groups (local check)
                                     if ($myTokenGroups -contains $lapsInfo.TargetSID) {
                                         $authorizedCount++
                                         $blobLength = 0
@@ -436,17 +430,15 @@ function Get-LAPSCredentialAccess {
                                             }
                                             Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, not decrypted outside a domain: '$($comp.distinguishedName)'"
                                         } else {
-                                            # Decrypt directly - no second LDAP query needed!
                                             $decryptionError = $null
                                             $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError)
                                             if ($readable) {
                                                 $readableComputers += $comp
                                             } else {
                                                 # The token groups say this account may open
-                                                # the blob; the decryption did not. A blob that
-                                                # failed here was counted with the ones this
-                                                # account may not read, so the line said "may
-                                                # not read" to an account that may.
+                                                # the blob; only the decryption on this host
+                                                # failed. Not withheld: that line says "may not
+                                                # read" to an account that may.
                                                 $authorizedUnread = $true
                                                 $decryptFailures += [PSCustomObject]@{
                                                     Computer  = [string]$comp.distinguishedName
@@ -466,11 +458,10 @@ function Get-LAPSCredentialAccess {
                                     }
                                 }
                             }
-                            # Every one of these computers has a LAPS password stored. The
-                            # ones left over are the ones this account cannot open, and they
-                            # were counted nowhere - so a domain on encrypted LAPS where
-                            # nothing decrypts ended on "No readable LAPS passwords found",
-                            # in green, with no mention that there were passwords at all.
+                            # Every one of these computers has a LAPS password stored; the
+                            # ones left over are those this account cannot open. Counted, or a
+                            # domain on encrypted LAPS where nothing decrypts would end on "No
+                            # readable LAPS passwords found" with no word that passwords exist.
                             if (-not $readable -and -not $authorizedUnread) {
                                 $withheldCount++
                                 if ($decryptorName) { $withheldDecryptors += $decryptorName }
@@ -483,35 +474,27 @@ function Get-LAPSCredentialAccess {
                 } else {
                     # No token groups, so nothing says whether the bound account may open
                     # these blobs - and a decryption does not say it either. A blob can open
-                    # without the bound account: measured 2026-11-16, a session bound as a
-                    # standard user (simple bind) decrypted a blob protected for a group that
-                    # user is not in. The key came from the Windows user's own key cache,
-                    # without asking a DC (measured 2026-11-17). Windows requests a key with
-                    # the logon session's credentials - the adPEAS ticket after a Kerberos
-                    # bind, the logon's own after an NTLM bind.
+                    # without the bound account: measured, a session bound as a standard user
+                    # (simple bind) decrypted a blob protected for a group that user is not
+                    # in; the key came from the Windows user's own key cache, without asking
+                    # a DC (measured). Windows requests a key with the logon session's
+                    # credentials - the adPEAS ticket after a Kerberos bind, the logon's own
+                    # after an NTLM bind.
                     #
-                    # This branch used to decrypt anyway, on the premise that the decryption
-                    # is "the only test there is", and reported every blob that opened as a
-                    # password the bound account can read - a Finding for an account that may
-                    # read nothing. The blobs are counted as not tested instead.
+                    # Decrypting anyway would report every blob that opens as a password the
+                    # bound account can read - a Finding for an account that may read nothing.
                     Write-Log "[Get-LAPSCredentialAccess] No token groups - encrypted LAPS passwords not tested"
                     $untestedEncryptedCount += @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)').Count
                 }
             }
 
-            # Whose read access this is.
-            #
-            # Every computer whose LAPS password the bound account can read used to be a
-            # Finding at BaseScore 55, which is the wrong answer in both directions. An
-            # audit run with an administrative account - the normal case - reads every
-            # LAPS-managed machine in the domain, so a 2000-seat domain produced 2000 red
-            # findings that say nothing, and buried the one machine a helpdesk account can
-            # read. The neighbouring BitLocker check has exactly the same mechanism and says
-            # so in its own definition: "Read access is often legitimate (recovery and
-            # helpdesk roles) and is not by itself a vulnerability".
-            #
-            # So the verdict hangs on the principal rather than on the read succeeding.
-            # Test-IsPrivileged is what Get-CredentialRoaming uses for the same distinction.
+            # Whose read access this is: the verdict hangs on the principal, not on the read
+            # succeeding. An audit with an administrative account - the normal case - reads
+            # every LAPS-managed machine in the domain, and a Finding for each would bury the
+            # one machine a helpdesk account can read. The BitLocker definition says the same
+            # of its mechanism: "Read access is often legitimate (recovery and helpdesk
+            # roles) and is not by itself a vulnerability". Test-IsPrivileged is what
+            # Get-CredentialRoaming uses for the same distinction.
             $readerIsPrivileged = $false
             $readerName = $null
             if ($Script:LDAPContext.AuthenticatedUserSAM) { $readerName = [string]$Script:LDAPContext.AuthenticatedUserSAM }
@@ -612,8 +595,8 @@ function Get-LAPSCredentialAccess {
             # controller checks before it hands out the key - so only the last step is
             # missing. Rated by the principal, as a password that was read is: a privileged
             # account is expected to hold them, any other one is the finding this check
-            # exists for. They used to be a note in green, so a helpdesk account in the
-            # decryptor group, scanned from a workgroup host, came out clean.
+            # exists for - as a note, a helpdesk account in the decryptor group, scanned from
+            # a workgroup host, would come out clean.
             if (@($authorizedUnreadComputers).Count -gt 0) {
                 $unreadCount = @($authorizedUnreadComputers).Count
                 if ($readerIsPrivileged) {

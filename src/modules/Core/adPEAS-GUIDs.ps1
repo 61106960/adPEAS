@@ -24,10 +24,9 @@
 # Used for resolving ObjectType GUIDs in ACEs to human-readable names
 #
 # Every control access right below is checked against the table in MS-ADTS 5.1.3.2.1
-# ("Control Access Rights"). Eight entries had been written from memory and named the
-# wrong right - among them Migrate-SID-History, which carried the GUID of
-# Update-Password-Not-Required-Bit while the real one was filed as Manage-Optional-Features,
-# and Send-As, which was Send-To. Take a new entry from that table, not from memory.
+# ("Control Access Rights"). Take a new entry from that table, not from memory: neighbouring
+# rights are easy to confuse - Migrate-SID-History with Update-Password-Not-Required-Bit or
+# Manage-Optional-Features, Send-As with Send-To.
 $Script:ExtendedRightsGUIDs = @{
     # === DCSync / Replication Rights ===
     '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2' = 'DS-Replication-Get-Changes'
@@ -88,12 +87,12 @@ $Script:ExtendedRightsGUIDs = @{
     # what the attack needs - see 'WriteRBCD' in $Script:WritePropertyAliases, which carries
     # the attribute's own GUID 3f78c3e5-f79a-46bd-a0b8-9d18116ddc79.
     #
-    # This table used to map 4828cc14-1437-45bc-9b07-ad6f015e5f28 to that name. That GUID
-    # is the schemaIDGUID of the inetOrgPerson CLASS, and it appears as the
-    # InheritedObjectType of ordinary ACEs - in the default domain DACL, and in the ACE
-    # Microsoft's Exchange shared-permissions mitigation narrows. Because
-    # Resolve-ObjectTypeGUID checks extended rights before schema classes, every one of
-    # those ACEs resolved to an RBCD right that was never there.
+    # 4828cc14-1437-45bc-9b07-ad6f015e5f28, sometimes given for RBCD, is the schemaIDGUID
+    # of the inetOrgPerson CLASS, and it appears as the InheritedObjectType of ordinary
+    # ACEs - in the default domain DACL, and in the ACE Microsoft's Exchange
+    # shared-permissions mitigation narrows. Resolve-ObjectTypeGUID checks extended rights
+    # before schema classes, so an entry here would name every one of those ACEs an RBCD
+    # right that is not there.
     '9923a32a-3607-11d2-b9be-0000f87a36b2' = 'DS-Install-Replica'
     '69ae6200-7f46-11d2-b9ad-00c04f79f805' = 'DS-Check-Stale-Phantoms'
     '2f16c4a5-b98e-432c-952a-cb388ba33f2e' = 'DS-Execute-Intentions-Script'
@@ -115,8 +114,8 @@ $Script:ExtendedRightsGUIDs = @{
 
     # === General / Other ===
     # bc0ac240 is not an extended right: it is the Membership property set (member and
-    # memberOf). It is here, like GP-Link above, so Get-ObjectACL can name the ACE. It was
-    # filed as Add-GUID, whose own GUID is 440820ad.
+    # memberOf). It is here, like GP-Link above, so Get-ObjectACL can name the ACE. It is
+    # not Add-GUID, whose own GUID is 440820ad.
     'bc0ac240-79a9-11d0-9020-00c04fc2d4cf' = 'Membership'
     '440820ad-65b4-11d1-a3da-0000f875ae0d' = 'Add-GUID'
     '9432c620-033c-4db7-8b58-14ef6d0bf477' = 'Refresh-Group-Cache'
@@ -145,10 +144,9 @@ $Script:PropertyGUIDs = @{
     # NO LAPS attributes here, Legacy or Windows LAPS. Neither schema extension sets a
     # schemaIDGUID; the DC assigns one when the attribute is created, so it differs from
     # forest to forest. Microsoft's LAPS module (lapspsh.dll) carries no GUID for them and
-    # resolves each from the schema at run time. This table used to hold seven msLAPS-*
-    # values described as "static, shipped with the schema extension": a customer forest
-    # had different GUIDs for all six of its msLAPS-* attributes, and no delegated Windows
-    # LAPS read was ever recognised. Get-LAPSSchemaPresence reads them per session
+    # resolves each from the schema at run time. They are not "static, shipped with the
+    # schema extension": a customer forest had different GUIDs for all six of its msLAPS-*
+    # attributes (measured). Get-LAPSSchemaPresence reads them per session
     # (AttributeGUIDs); Get-OUPermissions, the collector and Set-DomainObject use that.
 
     # Common properties (schemaIDGUIDs - actual attribute GUIDs)
@@ -161,8 +159,8 @@ $Script:PropertyGUIDs = @{
     'msDS-AllowedToDelegateTo'       = [GUID]'800d94d7-b7a1-42a1-b14d-7cae1423d07f'
     'msDS-AllowedToActOnBehalfOfOtherIdentity' = [GUID]'3f78c3e5-f79a-46bd-a0b8-9d18116ddc79'
     'gPLink'                         = [GUID]'f30e3bbe-9ff0-11d1-b603-0000f80367c1'
-    # f30e3bbf per the a-gpoptions page. This entry used to hold f30e3bc0, which is
-    # gPCFunctionalityVersion (below), so an ACE on that GPO attribute was named gPOptions.
+    # f30e3bbf per the a-gpoptions page. Not f30e3bc0, the next value: that is
+    # gPCFunctionalityVersion (below).
     'gPOptions'                      = [GUID]'f30e3bbf-9ff0-11d1-b603-0000f80367c1'
 
     # Certificate-template attributes. A WriteProperty ACE naming one of these is an ESC4
@@ -181,7 +179,7 @@ $Script:PropertyGUIDs = @{
 
     # Issuance policy attributes: the group a certificate carrying the policy logs on with,
     # and the OID that group is looked up by. A WriteProperty ACE naming either one is an
-    # ESC13 path. Both are base schema attributes, read from a forest's schema (2026-11-22)
+    # ESC13 path. Both are base schema attributes, read from a forest's schema (measured)
     # rather than from memory.
     'msDS-OIDToGroupLink'                  = [GUID]'f9c9a57c-3941-438d-bebf-0edaf2aca187'  # 1.2.840.113556.1.4.2051
     'msPKI-Cert-Template-OID'              = [GUID]'3164c36a-ba26-468c-8bda-c1e5cc256728'  # 1.2.840.113556.1.4.1436
@@ -201,8 +199,7 @@ $Script:PropertyGUIDs = @{
     'versionNumber'                  = [GUID]'bf967a76-0de6-11d0-a285-00aa003049e2'
     'gPCWQLFilter'                   = [GUID]'7bd4c7a6-1add-4436-8c04-3999a880154c'
     # The version of the editor that created the GPO, Attribute-Id 1.2.840.113556.1.4.893.
-    # Not content either; listed so its ACE keeps a name now that the gPOptions entry above
-    # no longer carries this GUID.
+    # Not content either; listed so an ACE on it has a name.
     'gPCFunctionalityVersion'        = [GUID]'f30e3bc0-9ff0-11d1-b603-0000f80367c1'
     'dNSHostName'                   = [GUID]'72e39547-7b18-11d1-adef-00c04fd8d5cd'  # DNS hostname attribute
 
@@ -990,8 +987,8 @@ $Script:ExtendedRightsAliases = @{
 
     # === Exchange Rights ===
     # Every GUID in this table is the rightsGuid MS-ADTS 5.1.3.2.1 gives the right named
-    # beside it. SendAs, MigrateSIDHistory, SIDHistory and three Seize aliases wrote the ACE
-    # of a different right - ab721a55 is Send-To, 280f369c Update-Password-Not-Required-Bit.
+    # beside it. Neighbours are easy to confuse: ab721a55 is Send-To, 280f369c
+    # Update-Password-Not-Required-Bit.
     'SendAs'    = 'ab721a54-1e2f-11d0-9819-00aa0040529b'  # Send-As
     'ReceiveAs' = 'ab721a56-1e2f-11d0-9819-00aa0040529b'  # Receive-As
 
@@ -1011,9 +1008,7 @@ $Script:ExtendedRightsAliases = @{
     # === RBCD (Resource-Based Constrained Delegation) ===
     # Not an extended right and therefore not listed here. RBCD is granted by writing the
     # msDS-AllowedToActOnBehalfOfOtherIdentity attribute, which is 'WriteRBCD' in
-    # $Script:WritePropertyAliases. The entries that used to sit here named the
-    # inetOrgPerson class GUID and were unreachable anyway - 'RBCD' is not in the
-    # -ExtendedRight ValidateSet of Set-DomainObject.
+    # $Script:WritePropertyAliases.
 
     # === Password Storage (Dangerous!) ===
     'ReversibleEncryption' = '05c74c5e-4deb-43b4-bd9f-86664c2a7fd5'  # Enable-Per-User-Reversibly-Encrypted-Password
@@ -1130,8 +1125,7 @@ $Script:ReadPropertyAliases = @{
 
     # The NT hash itself is unicodePwd, above. ntPwdHistory holds the earlier ones.
     # Every schemaIDGUID in this block is the System-Id-Guid of the attribute's own
-    # learn.microsoft.com/windows/win32/adschema page; four of them had been written from
-    # memory and named another attribute.
+    # learn.microsoft.com/windows/win32/adschema page.
     'ReadNTHash'          = 'bf9679e1-0de6-11d0-a285-00aa003049e2'  # unicodePwd
     'ReadNTPwdHistory'    = 'bf9679e2-0de6-11d0-a285-00aa003049e2'  # ntPwdHistory
 
@@ -1150,8 +1144,7 @@ $Script:ReadPropertyAliases = @{
 
     # === Credential Roaming ===
     # msPKI-RoamingTimeStamp - Credential Roaming timestamp
-    # schemaIDGUID: 6617e4ac-a2f1-43ab-b60c-11fbd1facf05 (a-mspkiroamingtimestamp; this
-    # alias and the property table held 91e647de, which is not that attribute)
+    # schemaIDGUID: 6617e4ac-a2f1-43ab-b60c-11fbd1facf05 (a-mspkiroamingtimestamp)
     'ReadRoamingTimestamp'       = '6617e4ac-a2f1-43ab-b60c-11fbd1facf05'
 
     # msPKI-DPAPIMasterKeys - DPAPI Master Keys (credential roaming)
@@ -1287,10 +1280,9 @@ $Script:WellKnownIdentities = @(
     # put into "Deny access to this computer from the network" and the other Deny rights, so
     # they turn up in the [Privilege Rights] section of a GptTmpl.inf - which is exactly where
     # Get-GPOUserRightsAssignment reads. Neither has an object in the directory, so the LDAP
-    # lookup in ConvertFrom-SID cannot resolve them and they fell through to UNRESOLVABLE.
-    #
-    # The effect was backwards: a domain that had applied the recommended hardening got
-    # "S-1-5-113 (UNRESOLVABLE)" on the very entries that prove it is hardened.
+    # lookup in ConvertFrom-SID cannot resolve them. Without an entry here a domain that
+    # applied the recommended hardening would show "S-1-5-113 (UNRESOLVABLE)" on the very
+    # entries that prove it is hardened.
     @{ SID = 'S-1-5-113';   Name = 'NT AUTHORITY\Local account';  Short = 'Local account' }
     @{ SID = 'S-1-5-114';   Name = 'NT AUTHORITY\Local account and member of Administrators group' }
 
@@ -1307,10 +1299,10 @@ $Script:WellKnownIdentities = @(
     # section on every Hyper-V host.
     @{ SID = 'S-1-5-80-0';  Name = 'NT SERVICE\ALL SERVICES' }
     @{ SID = 'S-1-5-83-0';  Name = 'NT VIRTUAL MACHINE\Virtual Machines' }
-    # The fixed group under the Window Manager authority. adPEAS already counted it among
-    # $Script:WellKnownServiceSIDs but could not put a name to it, so it fell through to the
-    # machine-local authority fallback in ConvertFrom-SID and came out as the generic
-    # "Window Manager\<desktop window manager SID>" rather than the group it actually is.
+    # The fixed group under the Window Manager authority, also in $Script:WellKnownServiceSIDs.
+    # Without a name here it falls through to the machine-local authority fallback in
+    # ConvertFrom-SID and comes out as the generic "Window Manager\<desktop window manager
+    # SID>" rather than the group it actually is.
     @{ SID = 'S-1-5-90-0';  Name = 'Window Manager\Window Manager Group' }
     # The print spooler's restricted service SID, under authority 99 (RESTRICTED SERVICES).
     # Its sub-authorities are a hash of the service name, so it is the same SID on every

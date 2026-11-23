@@ -68,10 +68,10 @@ function Get-GPOPointAndPrint {
 
     A configuration that exposes nothing is counted rather than printed. Two verdicts qualify:
     driver installation limited to Administrators, which overrides every prompt setting in the
-    same GPO, and a GPO that controls driver installation at all. Both carry severity Info,
-    and printing one meant eight rows agreeing with the Exploitability line above them - a
-    hardened policy linked to seventeen OUs produced thirty lines saying the same thing, ahead
-    of the policy that was not hardened. -IncludeDefaults lists them.
+    same GPO, and a GPO that controls no driver installation at all. Both carry severity Info,
+    and printing one means eight rows agreeing with the Exploitability line above them - a
+    hardened policy linked to seventeen OUs would produce thirty lines saying the same thing,
+    ahead of the policy that is not hardened. -IncludeDefaults lists them.
 
     The User Configuration case stays visible. Windows ignores it (KB2307161), so it is not an
     exposure either - but somebody hardened and it does not take effect, and an ineffective
@@ -136,9 +136,8 @@ function Get-GPOPointAndPrint {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and
-            # neither callee has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output.
+            # Not $PSBoundParameters: -IncludeInactive and -IncludeDefaults are no connection
+            # parameters and do not bind on the callees.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
@@ -165,8 +164,8 @@ function Get-GPOPointAndPrint {
 
             $gpoLinkage = Get-GPOLinkage
 
-            # Which policies have a half switched off, indexed the way a SYSVOL path names
-            # them. Get-DomainGPO decodes the flags attribute; nothing used to read it.
+            # Which policies have a half switched off (the flags attribute, decoded by
+            # Get-DomainGPO), indexed the way a SYSVOL path names them.
             $gpoStatusMap = Get-GPOStatusMap -GPO $gpos
 
             # Both Script-scoped variables below are written inside the Invoke-SMBAccess
@@ -278,12 +277,10 @@ function Get-GPOPointAndPrint {
 
             # A driver policy in a GPO that is not linked or not enabled installs nothing.
             # Held back rather than dropped - see Show-GPOInactiveSummary.
-            #
             # Which half has to be enabled is the half the file came out of, which is not the
             # same question as which hive the value lands in: a Group Policy Preference item
             # under User\Preferences\Registry may write HKLM, and that item needs the user
-            # half of the GPO. Taking it from the bucket's hive put such a value in the
-            # computer bucket and then tested it against the computer half.
+            # half of the GPO.
             foreach ($object in $objects) {
                 $object | Add-Member -NotePropertyName '_ReachScope' `
                     -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $object.SourceFile `
@@ -300,7 +297,7 @@ function Get-GPOPointAndPrint {
             # are not there.
             # A configuration whose verdict is Info exposes nothing: either driver
             # installation is limited to Administrators, which overrides every prompt setting
-            # in the same GPO, or the GPO controls driver installation at all. Printing it
+            # in the same GPO, or the GPO controls no driver installation at all. Printing it
             # restates the Exploitability line eight more times in green, and a hardened
             # policy linked to seventeen OUs buries the one that is not hardened under thirty
             # lines of agreement.
@@ -438,11 +435,9 @@ function Add-PointAndPrintRecords {
         # disabled policy as a configured one.
         if ($valueName.StartsWith('**')) { continue }
 
-        # The same statement on the Preferences side, which used to have no equivalent
-        # here: action="D" deletes the value and disabled="1" means the item is never
-        # applied at all. A GPP item that REMOVES
-        # RestrictDriverInstallationToAdministrators was read as one that sets it to 0,
-        # which is the opposite verdict.
+        # The same statement on the Preferences side: action="D" deletes the value and
+        # disabled="1" means the item is never applied at all. A GPP item that REMOVES
+        # RestrictDriverInstallationToAdministrators must not read as one that sets it to 0.
         if ($record.PSObject.Properties['Action'] -and [string]$record.Action -eq 'D') { continue }
         if ($record.PSObject.Properties['Disabled'] -and $record.Disabled) { continue }
 
@@ -496,17 +491,14 @@ function Read-PrintSecurityOption {
     )
 
     try {
-        # Through the content cache, which holds GptTmpl.inf already - Get-Content fetched
-        # every one of them over SMB a second time.
+        # Through the content cache, which holds GptTmpl.inf already - no second SMB read.
         $content = Get-CachedSYSVOLContent -Path $FilePath
         if (-not $content) { return }
 
         # Get-GptTmplRegistrySection cuts the section at the next line that starts with
-        # '[', not at the next '[' character. The pattern here used to be
-        # '(?s)\[Registry Values\](.*?)(\[|$)', and the section is sorted by key: a logon
-        # banner reading "Access for [authorized] users only" sits under
-        # MACHINE\Software\... and truncated the section before
-        # MACHINE\System\...\AddPrinterDrivers, so the Security Option simply vanished.
+        # '[', not at the next '[' character: the section is sorted by key, and a logon
+        # banner reading "Access for [authorized] users only" under MACHINE\Software\...
+        # comes before MACHINE\System\...\AddPrinterDrivers.
         $registrySection = Get-GptTmplRegistrySection -Content $content
         if (-not $registrySection) { return }
 
@@ -606,10 +598,8 @@ function Get-PointAndPrintAssessment {
         }
     }
 
-    # High, against Low for the latent case below. Both carried Medium, so the console
-    # sorted and coloured them alike and only the Exploitability sentence told them apart -
-    # while the cards behind them already differ (45 against 30). This one is the active
-    # rollback of the PrintNightmare countermeasure on every machine in scope.
+    # High, against Low for the latent case below: this one is the active rollback of the
+    # PrintNightmare countermeasure on every machine in scope.
     if ($driverInstallOpen) {
         return @{
             Exploitability = 'Weakened - non-administrators may install printer drivers, an elevation prompt is still shown'
@@ -617,14 +607,11 @@ function Get-PointAndPrintAssessment {
         }
     }
 
-    # The secondary printer values, evaluated before the two verdicts that end in Info.
-    # A GPO that set nothing but one of these fell through to the "Not applicable" return
-    # below, and the caller suppresses Info by default and counts it among the
-    # configurations that are "hardened or control no driver installation" - so three
-    # findings that have definitions of their own could not reach a report at all, and
-    # were summarised as the opposite of what they are: CopyFilesPolicy = 2 is
-    # CVE-2021-36958, RegisterSpoolerRemoteRpcEndPoint = 1 is the PrinterBug surface, and
-    # AddPrinterDrivers = 0 means literally "any user may install printer drivers".
+    # The secondary printer values, evaluated before the two verdicts that end in Info: the
+    # caller suppresses Info by default and counts it as "hardened or control no driver
+    # installation". CopyFilesPolicy = 2 is CVE-2021-36958, RegisterSpoolerRemoteRpcEndPoint
+    # = 1 is the PrinterBug surface, and AddPrinterDrivers = 0 means literally "any user may
+    # install printer drivers".
     $secondary = @()
     $secondarySeverity = 'Info'
     $severityRank = @{ 'Info' = 0; 'Low' = 1; 'Medium' = 2; 'High' = 3; 'Critical' = 4 }
@@ -664,10 +651,8 @@ function Get-PointAndPrintAssessment {
     # Checked before the prompt settings on purpose: an explicit 1 blocks the install, so any
     # prompt suppression in the same GPO is dead configuration rather than a latent risk. The
     # Latent verdict below is reserved for the case where the block rests on the default.
-    # Any non-zero value, not the exact 1. The spooler reads this as a flag, and the display
-    # attribute next to the verdict already said "Limited to Administrators" for anything
-    # but 0 - so a GPO setting 2 was shown as restrictive and assessed as "configures no
-    # printer driver installation control" in the same card.
+    # Any non-zero value, not the exact 1: the spooler reads this as a flag, and the display
+    # attribute next to the verdict says "Limited to Administrators" for anything but 0.
     if ($null -ne $restrictToAdmins -and [int64]$restrictToAdmins -ne 0) {
         if (@($secondary).Count -gt 0) {
             # Both statements hold, and the second one decides the severity: hardening the
@@ -986,8 +971,6 @@ function New-PointAndPrintObject {
     }
 
     # Hidden from display (see $Script:ExcludeAttributes) - used for sorting and correlation.
-    # GPOGUID is no longer added here: it is a displayed row now and is set in the ordered
-    # constructor above, which is what fixes its position next to the GPO name.
     $obj | Add-Member -NotePropertyName 'Severity' -NotePropertyValue $assessment.Severity -Force
     $obj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PointAndPrintPolicy' -Force
 

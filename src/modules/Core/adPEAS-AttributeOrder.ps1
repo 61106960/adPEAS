@@ -39,15 +39,14 @@ $Script:PrimaryAttributes = @{
         # ADMIN_COUNT_INDICATOR trigger promotes it - an account with the mark and no
         # protected membership, the orphan the card describes. On a privileged account
         # privilegedGroups already says why SDProp protects it, and "1" beside that adds a
-        # line to every administrator (decided 2026-10-18, confirmed 2026-10-21).
+        # line to every administrator (user decision).
         'memberOf', 'memberOfNested', 'privilegedGroups',
 
         # 3. SERVICE PRINCIPAL NAMES (Kerberoasting indicator)
         #
         # The encryption type belongs beside the SPN: for an account that can be roasted
-        # it is the one property that decides what a captured ticket is worth, and it sat
-        # in no PrimaryAttributes list at all - so it landed uncoloured in the collapsed
-        # Extended block while the check description said it had been examined.
+        # it is the one property that decides what a captured ticket is worth, and the
+        # check description says it has been examined.
         'servicePrincipalName', 'msDS-SupportedEncryptionTypes',
 
         # 4. CREDENTIAL EXPOSURE (passwords, LAPS)
@@ -179,17 +178,17 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
-    # Null session settings in a GPO (Get-LDAPConfiguration). They used to be rows of
-    # LDAPConfigGPO; they are SMB and RPC controls and have a section of their own.
+    # Null session settings in a GPO (Get-LDAPConfiguration). Not rows of LDAPConfigGPO:
+    # they are SMB and RPC controls and have a section of their own.
     NullSessionGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
         'anonymousSamEnumeration', 'anonymousSidNameTranslation',
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
-    # dsHeuristics on CN=Directory Service, decoded (Get-LDAPConfiguration). It was typed
-    # LDAPConfigGPO, whose card title is "LDAP Configuration GPO: {Name}" - and it is no
-    # GPO and has no name.
+    # dsHeuristics on CN=Directory Service, decoded (Get-LDAPConfiguration). Not
+    # LDAPConfigGPO, whose card title is "LDAP Configuration GPO: {Name}" - it is no GPO and
+    # has no name.
     DSHeuristics = @(
         'dSHeuristics', 'anonymousLDAPAccess', 'anonymousNSPIAccess', 'adminSDHolderExclusion',
         'principalNameUniqueness'
@@ -197,7 +196,7 @@ $Script:PrimaryAttributes = @{
 
     # No GPO type below lists SourceFile, the file inside the policy a finding was read
     # from: it belongs on the HTML card, among the extended rows, and GPOPath already says on
-    # the console where the policy's files are (decided 2026-10-21). GPOUserRights, a strict
+    # the console where the policy's files are (user decision). GPOUserRights, a strict
     # type, names it in $Script:StrictExtendedAttributes instead.
 
     # GPO-deployed dangerous registry settings (Get-GPORegistrySettings)
@@ -216,8 +215,8 @@ $Script:PrimaryAttributes = @{
     # Point and Print printer driver policy per GPO (Get-GPOPointAndPrint).
     # Exploitability comes first: it is the verdict the whole check exists to produce, and
     # the individual values below it are the evidence it was derived from.
-    # Scope here is not the linkage Scope the other GPO types used to carry: it names the
-    # hive the settings were read from, "Computer Configuration" or "User Configuration".
+    # Scope here is not a linkage Scope: it names the hive the settings were read from,
+    # "Computer Configuration" or "User Configuration".
     PointAndPrintPolicy = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'Scope',
         'Exploitability',
@@ -422,7 +421,7 @@ $Script:PrimaryAttributes = @{
     )
 
     # A policy that weakens SMB signing where it reaches, and where that is
-    # (Get-SMBSigningStatus). It was a line naming the policy and nothing else.
+    # (Get-SMBSigningStatus).
     SMBSigningWeakened = @(
         'displayName', 'Name', 'ServerSigning', 'ClientSigning', 'LinkedOUs'
     )
@@ -502,13 +501,13 @@ $Script:PrimaryAttributes = @{
     #
     # Mode, MembersRemoved and groupEmptied say what the policy does to the members that
     # are already in the group - a Members list replaces it, a Memberof entry only adds,
-    # and a preferences item can clear it first. All three used to be absent, so a policy
-    # that removes Domain Admins from the local administrators of every machine in scope
-    # was reported as one that adds somebody.
+    # and a preferences item can clear it first. Without them a policy that removes Domain
+    # Admins from the local administrators of every machine in scope reads as one that adds
+    # somebody.
     #
     # Type is not in the list either, as SourceFile is in none (see GPORegistrySetting): the
     # HTML card shows it among the extended rows. Mode already says which of the two
-    # mechanisms wrote the assignment - on the console the row was reading without a finding.
+    # mechanisms wrote the assignment, so on the console Type is a row without a finding.
     GPOLocalGroup = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'TargetGroup', 'Mode',
         'MembersAdded', 'MembersRemoved', 'groupEmptied', 'itemDescription',
@@ -660,16 +659,14 @@ $Script:PrimaryAttributes = @{
 
     # The three Exchange service groups (Get-ExchangeInfrastructure).
     #
-    # They need an entry of their own for two reasons that are really one.
     # Get-ObjectTypeForOrdering honours _adPEASObjectType only when a key of that name
-    # exists here; without one these groups fell through the whole detection cascade to
-    # 'User', and the User list has no 'member', because a user has none. So the check
-    # announced "Found 2 member(s) in Exchange Trusted Subsystem" and then showed the
-    # group with not one member on it - and the judgement the member renderer performs
+    # exists here; without one these groups fall through the whole detection cascade to
+    # 'User', and the User list has no 'member', because a user has none. The group would
+    # show without its members, and without the judgement the member renderer performs
     # for exactly these groups (Get-ExchangeGroupMemberClass, which clears Exchange
     # servers, computer accounts and nested Exchange groups and flags everything else as
-    # EXCHANGE_GROUP_LOW_PRIV_MEMBER) never reached a reader. The whole point of the
-    # check is who is in the group that does not belong there.
+    # EXCHANGE_GROUP_LOW_PRIV_MEMBER). The whole point of the check is who is in the
+    # group that does not belong there.
     #
     # 'member' sits directly after the identity block rather than at the end: it is the
     # answer, and behind a long description it reads as an afterthought.
@@ -818,9 +815,9 @@ $Script:PrimaryAttributes = @{
 
 # A Tier-0 account (Get-ProtectedUsersStatus) is a user with rows of its own: the Tier-0
 # groups that make it one, and why an account cannot be in Protected Users. Without an
-# entry here it fell back to the User list, and tier0Groups - the answer to "why is this
-# account Tier-0" - and excludedReason went to the Extended block, which the console never
-# shows. Whether Protected Users covers it is no row: the line above the accounts says it.
+# entry here it would fall back to the User list, and tier0Groups - the answer to "why is
+# this account Tier-0" - and excludedReason would go to the Extended block, which the
+# console never shows. Whether Protected Users covers it is no row: the line above the accounts says it.
 # Built from the User list so that the two cannot drift apart.
 $tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
 $tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
@@ -858,8 +855,8 @@ $Script:StrictAttributeTypes = @(
 
 # Rows that reach the console only as a Hint or a Finding. As a Note - a statement that the
 # shape it describes is harmless here - they stay on the HTML card, with their colour and
-# card, among the extended rows. Promotion by severity put them on the console as lines of
-# explanation under every task they apply to (decided 2026-10-21).
+# card, among the extended rows. Promotion by severity would put them on the console as
+# lines of explanation under every task they apply to (user decision).
 #   gpoTaskUnquotedPath     - the Task Scheduler quotes the program path itself; always a Note
 #   gpoTaskCmdUnquotedPath  - cmd.exe splits the path; a Note where only administrators can
 #                             create the file it would start instead
@@ -931,8 +928,8 @@ $Script:ExcludeAttributes = @(
     'EnrollmentAgentChainReachable',
     # Internal classification attribute for Exchange groups - not for display
     'dangerousRightsSeverity',
-    # RiskyMembers named the same principals a second time, one row below the
-    # MembersAdded list they were already part of. The risk is shown where the members
+    # RiskyMembers names the same principals a second time, one row below the
+    # MembersAdded list they are already part of. The risk is shown where the members
     # are instead - Convert-MembersAddedToRenderValues colours the risky ones and reads
     # this property to know which, so it stays on the object and off the report.
     'RiskyMembers',
@@ -944,7 +941,7 @@ $Script:ExcludeAttributes = @(
     # Test-AccountActivity's working object (IsActive, DaysSinceActivity,
     # DaysSincePasswordChange, ...), which seven checks read. What it says is on the card
     # already, as activityStatus, pwdLastSet and lastLogonTimestamp; as a row of its own it
-    # was the object printed raw - "@{IsEnabled=True; IsActive=False; ...}".
+    # is the object printed raw - "@{IsEnabled=True; IsActive=False; ...}".
     'ActivityDetails',
     # Internal adPEAS type markers and transport properties - not for display.
     # _isExchangeGroup tells the member renderer to judge members against what belongs in
@@ -980,12 +977,12 @@ $Script:ExcludeAttributes = @(
     # GPO check internal analysis flags - used for severity calculation, not for display.
     # ConsoleClass decides the colour a row is rendered in and must not appear as a row.
     #
-    # GPOGUID used to be excluded here as an internal flag. It is not one: the GUID is the
-    # folder name under \\<domain>\SYSVOL\<domain>\Policies\, and without it a reader who
-    # wants to inspect the policy that produced a finding has only its display name - which
-    # is not unique, not a path, and not searchable in SYSVOL. Every GPO ObjectType now
-    # lists it in its PrimaryAttributes instead, so it appears in a fixed place next to the
-    # name rather than wherever the extended overflow happens to put it.
+    # GPOGUID is not excluded here, it is no internal flag: the GUID is the folder name
+    # under \\<domain>\SYSVOL\<domain>\Policies\, and without it a reader who wants to
+    # inspect the policy that produced a finding has only its display name - which is not
+    # unique, not a path, and not searchable in SYSVOL. Every GPO ObjectType lists it in
+    # its PrimaryAttributes, so it appears in a fixed place next to the name rather than
+    # wherever the extended overflow happens to put it.
     'Risk', 'Severity', 'ConsoleClass',
     'IsSystemAccount', 'IsPrivilegedAccount',
     'HasUNCPath', 'HasRiskyPath', 'HasUnquotedPath', 'IsPowerShell', 'IsScript',
@@ -1253,11 +1250,9 @@ function Get-OrderedAttributes {
                     # other than Standard promotes the row out of Extended, which is
                     # where a takeover path belongs.
                     #
-                    # It used to be the literal 'Finding' - a second place deciding a
-                    # fact the trigger and the card already decide, and after the
-                    # renderer was corrected to follow them it was the only statement
-                    # left saying Finding. Asking the same source costs nothing here,
-                    # because Hint promotes the row just as Finding did.
+                    # Asked of the trigger, not written as the literal 'Finding': the
+                    # trigger and the card already decide that, and Hint promotes the
+                    # row just as Finding does.
                     $ownerContext = if ($IsComputer) { 'NonDefaultOwner' } else { 'NonDefaultUserOwner' }
                     $ownerMatch = Get-TriggerMatch -Name 'Owner' -Value $prop.Value -Context $ownerContext
                     $severity = if ($ownerMatch -and $ownerMatch.Severity -and $ownerMatch.Severity -ne 'Standard') {

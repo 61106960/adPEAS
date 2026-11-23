@@ -217,7 +217,7 @@ function Add-Finding {
             }
         }
     } elseif ($Object) {
-        # Legacy fallback - inline severity calculation (Get-ObjectAttributeSeverities was removed)
+        # Fallback without a RenderModel - inline severity calculation
         $attributeSeverities = @{}
         foreach ($prop in $Object.PSObject.Properties) {
             if ($null -eq $prop.Value) { continue }
@@ -530,9 +530,9 @@ function Export-FindingsCache {
                 # ConvertTo-FindingsCacheValue, so the file is the same on 5.1 and pwsh 7.
                 #
                 # A PSCustomObject is kept as one too - a single certificate, the mailbox
-                # security descriptor. Its string is empty, so it used to reach the file as ""
-                # and a report rebuilt from it showed nothing where the live one showed the
-                # value. Two kinds stay strings: an attribute the report never shows
+                # security descriptor. Its string is empty, so as a string it would reach the
+                # file as "" and a report rebuilt from it would show nothing where the live one
+                # shows the value. Two kinds stay strings: an attribute the report never shows
                 # ($Script:ExcludeAttributes - nTSecurityDescriptor would put every ACL of
                 # every listed object into the file) and a picture, whose bytes would.
                 $keepObject = $p.Value -is [System.Management.Automation.PSCustomObject] -and
@@ -553,7 +553,7 @@ function Export-FindingsCache {
         }
 
         # A finding imported without a readable timestamp keeps none (Import-FindingsFromCache);
-        # $null.ToString() here used to fail every later checkpoint of an -OutputAppend run.
+        # $null.ToString() here would fail every later checkpoint of an -OutputAppend run.
         $timestampText = if ($f.Timestamp -is [datetime]) {
             $f.Timestamp.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
         } else { $null }
@@ -605,7 +605,7 @@ function Export-FindingsCache {
 
     # Depth 8, not 5: a certificate's CRL distribution points are the sixth level
     # (Findings > finding > ObjectProperties > usercertificate > certificate > list), and
-    # at 5 that list was joined into one space-separated string - silently on 5.1, with a
+    # at 5 that list is joined into one space-separated string - silently on 5.1, with a
     # warning per checkpoint on pwsh 7. 6 would do; the rest is headroom, which
     # ConvertTo-FindingsCacheValue keeps bounded.
     $json = $cache | ConvertTo-Json -Depth 8 -Compress
@@ -619,8 +619,8 @@ function Export-FindingsCache {
     #
     # [NullString]::Value, not $null, for the backup-file argument. PowerShell turns a
     # $null bound to a [string] parameter into the empty string, and File.Replace rejects
-    # that as a malformed path - so every call took the fallback below and printed its
-    # warning after every module, which is how this was found. Passing no backup file is
+    # that as a malformed path - so every call would take the fallback below and print its
+    # warning after every module. Passing no backup file is
     # what the API's null means, and [NullString]::Value is the only way to say it from
     # PowerShell. Fails the same way under Windows PowerShell 5.1 and pwsh 7.
     $tempPath = "$resolvedPath.tmp"
@@ -726,7 +726,7 @@ function Import-FindingsFromCache {
         # collected, from which a rebuilt report measures ages (Get-adPEASReferenceTime).
         # InvariantCulture because Export-FindingsCache writes the round-trip format, which
         # must not be read through the reader's local culture. pwsh 7's ConvertFrom-Json
-        # hands it over as a DateTime already; parsing that again went through a string
+        # hands it over as a DateTime already; parsing that again would go through a string
         # without zone or fraction.
         $timestamp = $null
         if ($f.Timestamp -is [datetime]) {
@@ -1018,7 +1018,7 @@ function Show-Output {
             #
             # The function that produced the section is named here, and only here: a full scan
             # runs around sixty checks, and a reader who wants to re-run one of them by hand
-            # had no way to learn what it is called. It also completes the hints the checks
+            # has no other way to learn what it is called. It also completes the hints the checks
             # already print - "(-IncludeDefaults to list)" is only actionable once you know
             # which command takes that switch.
             #
@@ -2106,8 +2106,8 @@ function Get-adPEASHelp {
         Show-Line "Get-ComputerInitialPassword -Domain 'contoso.com'"
         Show-EmptyLine
 
-        # The scan's own list, in the order it runs (Get-adPEASCheckCatalog). It used to be the
-        # section titles out of ObjectTypes, without the command that runs a check.
+        # The scan's own list, in the order it runs (Get-adPEASCheckCatalog), not the section
+        # titles out of ObjectTypes, which lack the command that runs a check.
         $catalog = @(Get-adPEASCheckCatalog)
         $modules = @($catalog | ForEach-Object { $_.Module } | Select-Object -Unique)
         foreach ($module in $modules) {

@@ -47,8 +47,8 @@ function Test-GPOCoversDomainControllers {
             #
             # EndsWith rather than -like on purpose: -like reads [ and ] as a character
             # class, and an OU named "[Tier 0] Domain Controllers" is an ordinary way to
-            # name one. The pattern then matches nothing and the GPO that hardens the
-            # domain controllers is reported as not reaching them.
+            # name one. The pattern would match nothing and the GPO that hardens the
+            # domain controllers would be reported as not reaching them.
             $cmp = [System.StringComparison]::OrdinalIgnoreCase
             if ($dcParentDN.Equals($linkDN, $cmp) -or $dcParentDN.EndsWith(',' + $linkDN, $cmp)) {
                 return $true
@@ -150,11 +150,9 @@ function Show-DCPolicySettingSection {
         $gpoFinding | Add-Member -NotePropertyName '_IsEffective' -NotePropertyValue $false -Force
     }
 
-    # Precedence is per setting, not per policy. The contest used to elect one policy and
-    # call every other one overridden - so a Default Domain Policy that alone sets channel
-    # binding was "overridden" by a Domain Controllers policy that only sets LDAP signing,
-    # while its value was the one in force. Each value comes from the highest-ranked
-    # policy that sets it.
+    # Precedence is per setting, not per policy: a Default Domain Policy that alone sets
+    # channel binding is in force for it beside a Domain Controllers policy that only sets
+    # LDAP signing. Each value comes from the highest-ranked policy that sets it.
     $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting
 
     # The verdict goes out as a sentence. In the contest it names which of the policy's
@@ -313,15 +311,13 @@ function Get-LDAPConfiguration {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and none
-            # of the callees below has a parameter by that name, so splatting
-            # $PSBoundParameters failed to bind - a terminating error before any output.
+            # Not $PSBoundParameters: no callee below has an -IncludeInactive parameter,
+            # and splatting it fails to bind - a terminating error before any output.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -335,10 +331,8 @@ function Get-LDAPConfiguration {
             # operator groups out of AdminSDHolder protection, and 21 stops the domain
             # controllers checking UPN and SPN values for uniqueness.
             #
-            # Anonymous LDAP used to be answered from two GPO settings that govern SMB null
-            # sessions instead - see the note at the GPO loop below - so the report could
-            # carry a red "Anonymous LDAP Binding Allowed" for a domain where it was blocked,
-            # and a green one for a domain where it was open.
+            # Anonymous LDAP is answered here, not from the two GPO null session settings,
+            # which govern SMB - see the note at the GPO loop below.
             Show-SubHeader "Checking the directory service heuristics (dsHeuristics)..." -ObjectType "DSHeuristics"
 
             $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups and the UPN and SPN uniqueness checks"
@@ -354,10 +348,8 @@ function Get-LDAPConfiguration {
                     } else {
                         # One object with a row per heuristic, set or not - an unset
                         # attribute is the default, and the default of every heuristic read
-                        # here is its secure value. A sentence line per heuristic used to
-                        # stand above the object and say what its rows say; the values carry
-                        # the colour and the card now, and the card of the type says which
-                        # character each row reads.
+                        # here is its secure value. The values carry the colour, and the card
+                        # of the type says which character each row reads.
                         $heuristics = ConvertFrom-DSHeuristics -Value $dsHeuristics
                         $excludedNames = @($heuristics.AdminSDExcludedGroups | ForEach-Object { $_.Name })
                         $unchecked = @($heuristics.UncheckedUniqueness)
@@ -413,10 +405,8 @@ function Get-LDAPConfiguration {
             # policy as GPOStatus, the way the other GPO checks do.
             $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
 
-            # Get Domain Controllers
             # -DomainController rather than the SERVER_TRUST_ACCOUNT bit written out: an
-            # RODC does not carry that bit and answers LDAP just the same, so the count
-            # below was short and the configuration of every read-only DC went unexamined.
+            # RODC does not carry that bit and answers LDAP just the same.
             $domainControllers = @(Get-DomainComputer -DomainController @connectionParams)
 
             $dcCount = $domainControllers.Count
@@ -429,7 +419,6 @@ function Get-LDAPConfiguration {
             Invoke-SMBAccess -Description "Scanning SYSVOL for LDAP configuration GPOs" -ScriptBlock {
                 $sysvolPath = "\\$dcServer\SYSVOL\$domainFQDN\Policies"
 
-                # Test SYSVOL access
                 if (-not (Test-Path $sysvolPath)) {
                     Write-Log "[Get-LDAPConfiguration] SYSVOL path not accessible: $sysvolPath"
                     return
@@ -451,18 +440,11 @@ function Get-LDAPConfiguration {
                 # ----- The values Group Policy delivers through Registry.pol -----
                 #
                 # LdapEnforceChannelBinding has no Security Option UI at all: it is a plain
-                # registry value, and Group Policy carries it in Registry.pol. Reading only
-                # GptTmpl.inf meant a domain that enforces channel binding correctly was
-                # told every one of its domain controllers was potentially vulnerable - a
-                # false alarm aimed precisely at the domains that had done the right thing.
-                #
-                # LDAPServerIntegrity used to be read from GptTmpl.inf alone, because it
-                # does have a Security Option. But it sits in the same registry key, and a
-                # hardening baseline from a third-party tool deploys it as a registry
-                # policy like any other value - at which point this check said "No LDAP
-                # Security configuration found in any GPO - all N DC(s) potentially
-                # vulnerable". The same false alarm as above, on the setting that matters
-                # most, and again aimed at the domains that had hardened.
+                # registry value, and Group Policy carries it in Registry.pol.
+                # LDAPServerIntegrity does have a Security Option (GptTmpl.inf), but it sits
+                # in the same registry key, and a hardening baseline from a third-party tool
+                # deploys it as a registry policy like any other value. Read from GptTmpl.inf
+                # alone, exactly the hardened domains would be reported as vulnerable.
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
@@ -513,29 +495,25 @@ function Get-LDAPConfiguration {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if ($content) {
-                        # Initialize values
                         $ldapSigningValue = $null
                         $ldapChannelBindingValue = $null
                         $restrictAnonymous = $null
                         $lsaAnonymousNameLookup = $null
 
-                        # Parse Registry Values section.
                         # Get-GptTmplRegistrySection ends the section at the next line
-                        # beginning with '[' rather than at the next '[' character. The
-                        # pattern here was '(?s)\[Registry Values\](.*?)(\[|$)', and the
-                        # section is sorted by key: a logon banner containing a bracket
-                        # sits under MACHINE\Software\... and truncated the section before
-                        # the three MACHINE\System\... values read below.
+                        # beginning with '[', not at the next '[' character: the section is
+                        # sorted by key, and a logon banner containing a bracket sits under
+                        # MACHINE\Software\..., before the three MACHINE\System\... values
+                        # read below.
                         $registrySection = Get-GptTmplRegistrySection -Content $content
                         if ($registrySection) {
 
                             # GptTmpl.inf format: MACHINE\...\LDAPServerIntegrity=4,<value> (4 = REG_DWORD)
                             #
                             # The value name is anchored with \s*=\s* instead of .*?=.*? on purpose.
-                            # The loose form also matched a LONGER value name sharing the same prefix:
-                            # 'RestrictAnonymous' matched 'RestrictAnonymousSAM=4,1', and since that
-                            # line comes first in a normal DC baseline, the check read the wrong value
-                            # and reported anonymous binding as restricted while it was allowed.
+                            # The loose form also matches a LONGER value name sharing the same prefix:
+                            # 'RestrictAnonymous' matches 'RestrictAnonymousSAM=4,1', and that line
+                            # comes first in a normal DC baseline.
                             if ($registrySection -match 'MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LDAPServerIntegrity\s*=\s*4\s*,\s*(\d+)') {
                                 $ldapSigningValue = [int]$Matches[1]
                             }
@@ -551,9 +529,8 @@ function Get-LDAPConfiguration {
                         # Policy normally puts them in Registry.pol. Consumed here so the
                         # pass after the loop does not report the same GPO a second time.
                         #
-                        # GptTmpl.inf wins where a GPO somehow carries both: that is what
-                        # this check did for channel binding before, and a GPO setting one
-                        # value twice is a question about that GPO, not about the reading.
+                        # GptTmpl.inf wins where a GPO somehow carries both: a GPO setting
+                        # one value twice is a question about that GPO, not about the reading.
                         $gpoGuidKey = ([string]$gpo.Name).ToUpper()
                         if ($regPolValuesByGpo.ContainsKey($gpoGuidKey)) {
                             $regPolValues = $regPolValuesByGpo[$gpoGuidKey]
@@ -574,10 +551,9 @@ function Get-LDAPConfiguration {
                             }
                         }
 
-                        # Two groups of settings, two sections. A policy that sets only a null
-                        # session value used to be listed as an LDAP configuration GPO with
-                        # signing and channel binding "Not Configured", and could decide the
-                        # LDAP posture's decidedBy row on its own.
+                        # Two groups of settings, two sections: a policy that sets only a null
+                        # session value is no LDAP configuration GPO, and must not decide the
+                        # LDAP posture's decidedBy row.
                         $ldapConfigured = ($null -ne $ldapSigningValue -or $null -ne $ldapChannelBindingValue)
                         $nullSessionConfigured = ($null -ne $restrictAnonymous -or $null -ne $lsaAnonymousNameLookup)
                         if ($ldapConfigured -or $nullSessionConfigured) {
@@ -605,20 +581,12 @@ function Get-LDAPConfiguration {
                             # anonymous enumeration of SAM accounts and shares" and
                             # LSAAnonymousNameLookup is "Network access: Allow anonymous
                             # SID/Name translation" - both null-session controls over SMB.
-                            # They used to be folded into one attribute called
-                            # AnonymousBinding, which reached a definition titled
-                            # "Anonymous LDAP Binding Allowed": a GPO setting
-                            # RestrictAnonymous=0, which is the OS default and appears in
-                            # baselines, produced a red finding about an attack path it
-                            # does not open, and the Default Domain Controllers Policy's
-                            # LSAAnonymousNameLookup=0 produced a green "Unauthenticated
-                            # LDAP enumeration is blocked" - in the same report as the
-                            # result of the real anonymous bind test from
-                            # Get-DomainInformation. Two checks, one question, opposite
-                            # answers, and the wrong one was the green one.
+                            # RestrictAnonymous=0 is the OS default and appears in
+                            # baselines; it opens no anonymous LDAP path.
                             #
                             # What actually governs anonymous LDAP is dsHeuristics, read
-                            # above at forest level. The two are reported in a section of
+                            # above at forest level, and Get-DomainInformation runs the real
+                            # anonymous bind test. The two are reported in a section of
                             # their own.
                             $samEnumerationStatus = "Not Configured"
                             if ($null -ne $restrictAnonymous) {
@@ -630,7 +598,6 @@ function Get-LDAPConfiguration {
                                 $sidNameTranslationStatus = if ($lsaAnonymousNameLookup -eq 1) { "Allowed" } else { "Restricted" }
                             }
 
-                            # Get GPO linkage
                             $gpoLinkage = Get-GPOLinkage
                             # Normalize GUID to uppercase for hashtable lookup (Get-GPOLinkage uses uppercase keys)
                             $gpoNameUpper = $gpo.Name.ToUpper()
@@ -662,9 +629,7 @@ function Get-LDAPConfiguration {
 
                             # Where the policy applies. The full link records, disabled ones
                             # included - the LinkedOUs transformer marks those and renders an
-                            # empty list as "Not linked". The Scope attribute this replaces
-                            # said the same thing in a second vocabulary and a count that was
-                            # the length of the list beside it.
+                            # empty list as "Not linked".
                             # Only the unresolved case needs a string: "Not linked" would be a
                             # claim the failed lookup cannot support. Plain assignment, then an
                             # override - an "if" whose branch yields @() writes nothing to the
@@ -791,7 +756,6 @@ function Get-LDAPConfiguration {
             $sysvolAccessible = $Script:sysvolAccessible
             $Script:sysvolAccessible = $null
 
-            # Check if SYSVOL was accessible
             if (-not $sysvolAccessible) {
                 if ((Test-SysvolAccessible) -eq $false) {
                     Show-Line "Skipped - SYSVOL not accessible" -Class Hint
@@ -803,7 +767,7 @@ function Get-LDAPConfiguration {
 
             # LDAP signing and channel binding. A setting nobody deploys leaves the domain
             # controllers on the OS default, which the section rates as potentially
-            # vulnerable, as it always has.
+            # vulnerable.
             $ldapSection = @{
                 Setting           = @(
                     @{ Property = 'LDAPSigning';    Label = 'LDAP signing' }
@@ -822,11 +786,9 @@ function Get-LDAPConfiguration {
             }
             Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 
-            # The two null session settings, from the same scan. They are SMB and RPC controls
-            # and were reported among the LDAP values, where a policy setting only one of them
-            # was listed as an LDAP configuration GPO and could decide the LDAP posture's
-            # decidedBy row on its own. Unset, each leaves the domain controllers on the OS
-            # default, which this check does not judge.
+            # The two null session settings, from the same scan, in a section of their own:
+            # they are SMB and RPC controls, not LDAP. Unset, each leaves the domain
+            # controllers on the OS default, which this check does not judge.
             Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO"
             $nullSessionClass = { param($Value) switch ($Value) { 'Allowed' { 'Hint' } 'Restricted' { 'Secure' } default { 'Note' } } }
             $nullSessionSection = @{

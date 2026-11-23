@@ -45,10 +45,7 @@
     Only checks for password reset and full control rights, excluding inherited ACEs.
 
 .OUTPUTS
-    Hashtable with:
-    - FindingsDetected: Boolean
-    - Findings: Array of dangerous permission findings
-    - Summary: Statistics by check type and severity
+    None. Writes the findings through Show-Line and Show-Object.
 
 .NOTES
     Category: Rights
@@ -100,13 +97,12 @@ function Get-DangerousOUPermissions {
 
     process {
         try {
-            # Build connection parameters (exclude IncludePrivileged, ExcludeInherited and CheckType which are not connection parameters)
+            # Not $PSBoundParameters: the switches and CheckType are no connection parameters
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
             if ($Credential) { $connectionParams['Credential'] = $Credential }
 
-            # Ensure LDAP connection (displays error if needed)
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
@@ -117,15 +113,14 @@ function Get-DangerousOUPermissions {
             #
             # CN=Users and CN=Computers are containers rather than organizational units, and
             # in a great many domains they hold most of the accounts - everything nobody
-            # deliberately moved. A delegation granting GenericAll over CN=Users used to be
-            # invisible here while the same delegation one OU further along was reported.
+            # deliberately moved.
             $OUs = @(Get-DomainObject -LDAPFilter "(objectClass=organizationalUnit)" @connectionParams) +
                    @(Get-PrincipalContainer @connectionParams)
 
             if (@($OUs).Count -eq 0) {
                 Write-Log "[Get-DangerousOUPermissions] No organizational units or containers found"
-                # Say what actually happened. "No dangerous OU permissions detected" here
-                # claimed a result for a scan that never examined a single object.
+                # Not "No dangerous OU permissions detected": that would claim a result for
+                # a scan that examined no object.
                 Show-Line "No organizational units or containers returned - permissions were not evaluated" -Class Note
                 return
             }
@@ -154,8 +149,8 @@ function Get-DangerousOUPermissions {
             $ouCount = 0
             $unreadOUs = @()
             # Delegations an explicit Deny ACE cancels. Get-OUPermissions drops them
-            # now rather than reporting access nobody has, and the total is named in
-            # the conclusion: a Deny is a fragile control, so a reader who knows the
+            # rather than reporting access nobody has, and the total is named in the
+            # conclusion: a Deny is a fragile control, so a reader who knows the
             # delegation exists should not have to wonder why it is missing.
             $neutralisedByDeny = 0
 
@@ -181,10 +176,10 @@ function Get-DangerousOUPermissions {
                 $ouPermissions = Get-OUPermissions @ouParams
 
                 # An OU whose descriptor could not be read has no findings either, and
-                # the conclusion below used to count it as analyzed. Only an explicit
+                # must not count as analyzed in the conclusion below. Only an explicit
                 # $false counts as unread: a result without the property did not come
-                # through Get-OUPermissions' own return paths, and inventing a failure
-                # for it would be as wrong as the silence this replaces.
+                # through Get-OUPermissions' own return paths, and a failure is not
+                # invented for it.
                 if (-not $ouPermissions -or $ouPermissions.Read -eq $false) {
                     $unreadOUs += $ouDN
                 }
@@ -197,16 +192,12 @@ function Get-DangerousOUPermissions {
                     continue
                 }
 
-                # Medium belongs in this list. Get-OUPermissions rates the gPLink
-                # delegation and CreateChild on user and group as Medium, so dropping that
-                # severity meant this module's own documentation ("GPO Linking - Link
-                # malicious GPOs") and the OU_PERM_GPLINK definition described a finding
-                # the report could not contain. "Manage Group Policy links" is the second
-                # most common delegation the ADUC wizard writes, and it leads to code
-                # execution on every machine below the OU; creating an account in a
-                # privileged OU is the other half of that loss.
+                # Medium belongs in this list: Get-OUPermissions rates the gPLink
+                # delegation and CreateChild on user and group as Medium. "Manage Group
+                # Policy links" is the second most common delegation the ADUC wizard
+                # writes, and it leads to code execution on every machine below the OU.
                 #
-                # LAPS, CredentialRoaming and BitLocker are taken out instead: each has a
+                # LAPS, CredentialRoaming and BitLocker are taken out: each has a
                 # module of its own - Get-LAPSPermissions, Get-CredentialRoaming and
                 # Get-BitLockerRecoveryKeyAccess - which reports them with the context this
                 # one cannot give, above all whether the confidential flag lets the right
@@ -215,13 +206,11 @@ function Get-DangerousOUPermissions {
                 $ownModuleCheckTypes = @('LAPS', 'CredentialRoaming', 'BitLocker')
 
                 # Account Operators hold CreateChild and DeleteChild on user, group and
-                # computer by default, inherited from the domain root. That one
-                # combination is filtered, and nothing else: the old filter dropped every
-                # finding carrying this SID, whatever the right and whether the ACE was
-                # explicit or inherited, and it did so under -IncludePrivileged as well.
-                # An explicit GenericAll, WriteDacl or Reset Password for Account
-                # Operators on a Tier-0 OU is no default, and it is an escalation path in
-                # every pentest.
+                # computer by default, inherited from the domain root, and Print Operators
+                # on printQueue. Those combinations ($Script:DefaultObjectCreators) are
+                # filtered, and nothing else: an explicit GenericAll, WriteDacl or Reset
+                # Password for Account Operators on a Tier-0 OU is no default, and it is
+                # an escalation path in every pentest.
                 $dangerousFindings = $ouPermissions.Findings | Where-Object {
                     $_.Severity -in $allowedSeverities -and
                     $_.CheckType -notin $ownModuleCheckTypes -and
@@ -242,7 +231,7 @@ function Get-DangerousOUPermissions {
                         # Determine display severity:
                         # - Exchange service groups -> 'Attention' (yellow, by-design)
                         # - Privileged accounts (Info from Get-OUPermissions) with -IncludePrivileged -> 'Attention' (yellow)
-                        # - Non-privileged -> original severity (Critical/High)
+                        # - Non-privileged -> original severity (Critical/High/Medium)
                         $isPrivilegedAccount = $finding.Severity -eq 'Info'
                         $displaySeverity = if ($isExchangeService) { 'Attention' }
                             elseif ($isPrivilegedAccount) { 'Attention' }
@@ -273,9 +262,8 @@ function Get-DangerousOUPermissions {
             }
             if ($totalOUs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing OU permissions" -Completed }
 
-            # How many were really examined, and the class the clean conclusion deserves.
-            # Both conclusion lines below used to name the full OU count and stay Secure
-            # whatever was readable.
+            # How many were really examined, and the class the clean conclusion deserves:
+            # Note, not Secure, where a descriptor could not be read.
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($OUs | ForEach-Object { [string]$_.distinguishedName }) | Where-Object { $unreadOUs -notcontains $_ })
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
@@ -334,11 +322,9 @@ function Get-DangerousOUPermissions {
             if (@($nonExchangeFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($nonExchangeFindings).Count) account(s)" } else { "$(@($nonExchangeFindings).Count) non-privileged account(s)" }
 
-                # The places the accounts below hold their rights, and no others. This used
-                # to count every OU with any finding, so one where only an Exchange service
-                # group holds rights - hidden without -IncludePrivileged, and on a line of its
-                # own with it - was counted for accounts that hold nothing there: a single
-                # delegation on one OU read "in 5 OU(s) and 8 container(s)" (measured).
+                # The places the accounts below hold their rights, and no others: an OU where
+                # only an Exchange service group holds rights is hidden without
+                # -IncludePrivileged, and on a line of its own with it.
                 $findingOUDNs = @($nonExchangeFindings | ForEach-Object { $_.Group } |
                     ForEach-Object { [string]$_.DistinguishedName } | Select-Object -Unique)
                 Show-Line "Found $countText with dangerous OU permissions in $(Format-OUContainerCount -DistinguishedName $findingOUDNs)" -Class Finding
@@ -346,16 +332,15 @@ function Get-DangerousOUPermissions {
                 foreach ($principalGroup in $nonExchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
-                    # The strongest right per element, OU by OU: one Full Control ACE used
-                    # to read as GenericAll, GenericWrite, WriteDacl, WriteOwner and Reset
-                    # Password. Per OU before the merge, so a right that is the strongest on
-                    # one OU is not lost to a stronger one on another.
+                    # The strongest right per element, OU by OU: one Full Control ACE would
+                    # otherwise read as GenericAll, GenericWrite, WriteDacl, WriteOwner and
+                    # Reset Password. Per OU before the merge, so a right that is the
+                    # strongest on one OU is not lost to a stronger one on another.
                     $ouFindings = @($principalGroup.Group | Group-Object -Property DistinguishedName |
                         ForEach-Object { Select-OUStrongestFinding -Finding $_.Group })
 
-                    # Collect all rights for this principal, and the places they are set:
-                    # every OU used to be listed, the one an ACE is set on and every OU that
-                    # inherits it alike, with the sources in a separate row at the end.
+                    # Collect all rights for this principal, and the places they are set
+                    # rather than every OU that inherits them (Format-OUPermissionLocation).
                     $dangerousRightsList = @()
                     foreach ($finding in $ouFindings) {
                         if ($dangerousRightsList -notcontains $finding.Right) {
@@ -458,10 +443,9 @@ function Get-DangerousOUPermissions {
             }
 
         } catch {
-            # Say so on the console, not only in the log. Logging alone made an aborted
-            # check indistinguishable from a domain with nothing to report: the section
-            # simply ended, and an empty section reads as a clean one. Same wording as
-            # the catch in Get-DangerousACLs.
+            # On the console, not only in the log: an aborted check would otherwise look
+            # like a domain with nothing to report, since an empty section reads as a
+            # clean one. Same wording as the catch in Get-DangerousACLs.
             Write-Log "[Get-DangerousOUPermissions] Error: $_" -Level Error
             Show-Line "Error during check - OU permissions could not be evaluated: $_" -Class Finding
         }
@@ -478,7 +462,7 @@ function Get-DangerousOUPermissions {
 
 .DESCRIPTION
     Get-OUPermissions tests every right of an ACE on its own, so one "Full Control on
-    descendant user objects" ACE came out as GenericAll, GenericWrite, WriteDacl,
+    descendant user objects" ACE comes out as GenericAll, GenericWrite, WriteDacl,
     WriteOwner and Reset Password - five rows for one grant, and eleven for a delegation
     the ADUC wizard writes in two ACEs. A finding is dropped when another finding of the
     set holds a right that contains it, on an element that contains its own:
@@ -576,9 +560,9 @@ function Select-OUStrongestFinding {
     Names the places a principal's OU rights are set, with how many objects inherit each.
 
 .DESCRIPTION
-    affectedOUs used to list every OU a right turned up in, so one delegation on an OU
-    high in the tree came out as every OU below it - hundreds of lines, with the place it
-    is set lost among them and named only in a separate inheritedFrom row at the end.
+    A list of every OU a right turns up in would show one delegation on an OU high in
+    the tree as every OU below it - hundreds of lines, with the place it is set lost
+    among them and named only in a separate inheritedFrom row at the end.
 
     Get-OUPermissions tags each finding with _SourceDN: the object an explicit ACE is set
     on, the source Get-ACEInheritanceSource found for an inherited one, or $null where it
@@ -590,7 +574,7 @@ function Select-OUStrongestFinding {
     - "<DN> (inherited, source not found)" for an inherited right without a source.
 
     A finding without the tag - the owner of an OU, which is no ACE - is listed by the DN
-    it was found on, as before.
+    it was found on.
 
 .PARAMETER Finding
     The findings of one principal, OU by OU.

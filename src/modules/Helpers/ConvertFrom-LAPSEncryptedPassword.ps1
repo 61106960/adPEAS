@@ -68,8 +68,8 @@ function ConvertFrom-LAPSEncryptedPassword {
     param(
         # AllowNull/AllowEmptyCollection because the guards at the top of process{} answer
         # for both cases. Without them the parameter binder throws in front of those
-        # guards, so a computer whose msLAPS-EncryptedPassword came back empty produced a
-        # terminating error instead of the documented $null.
+        # guards, and an empty msLAPS-EncryptedPassword would be a terminating error
+        # instead of the documented $null.
         [Parameter(Mandatory = $true, ValueFromPipeline = $true)]
         [AllowNull()]
         [AllowEmptyCollection()]
@@ -84,7 +84,8 @@ function ConvertFrom-LAPSEncryptedPassword {
         # The blob has a 16-byte header followed by CMS EnvelopedData
         #
         # Header (16 bytes):
-        #   - Bytes 0-7:  Timestamp (FILETIME, Little-Endian) - Password update time
+        #   - Bytes 0-7:  Timestamp (FILETIME, upper DWORD then lower DWORD, each
+        #                 Little-Endian) - Password update time
         #   - Bytes 8-11: Encrypted data length (DWORD, Little-Endian)
         #   - Bytes 12-15: Flags/Reserved (DWORD)
         #
@@ -96,7 +97,6 @@ function ConvertFrom-LAPSEncryptedPassword {
 
     process {
         try {
-            # Validate input
             if ($null -eq $Blob) {
                 Write-Log "[ConvertFrom-LAPSEncryptedPassword] Blob is null"
                 return $null
@@ -111,14 +111,12 @@ function ConvertFrom-LAPSEncryptedPassword {
 
             # Decide whether the blob carries the 16-byte header or is raw CMS.
             #
-            # This used to be "first byte is 0x30 means raw CMS", because an ASN.1
-            # SEQUENCE starts with that tag. But with a header present the first byte is
-            # the low byte of the upper FILETIME DWORD, which is effectively random - the
-            # upper DWORD advances roughly every seven minutes - so one password update
-            # time in 256 produces a 0x30 there. Those computers had their header skipped:
-            # no update timestamp at all, and the CMS parse ran over the header bytes as
-            # well. In a domain of five thousand hosts that is around twenty of them, and
-            # nothing in the output says which.
+            # Not by a first byte of 0x30 alone, the tag an ASN.1 SEQUENCE starts with:
+            # with a header present the first byte is the low byte of the upper FILETIME
+            # DWORD, which is effectively random - the upper DWORD advances roughly every
+            # seven minutes - so one password update time in 256 puts a 0x30 there. Such a
+            # blob would lose its update timestamp, and the CMS parse would run over the
+            # header bytes.
             #
             # Decided on the header's own contents instead. Two independent signals, and
             # either one is enough; both are essentially impossible to hit by accident in
@@ -237,13 +235,11 @@ function ConvertFrom-LAPSEncryptedPassword {
                     # The CMS body first, where a header was split off. A real blob carries
                     # the 16-byte header, and NCryptUnprotectSecret refuses it whole with
                     # 0x8009310B (CRYPT_E_ASN1_BADTAG); the body then decrypts - measured
-                    # 2026-11-16 against a Windows LAPS blob. The whole blob stays as the
-                    # fallback for one whose header was not recognised.
+                    # against a Windows LAPS blob. The whole blob stays as the fallback for
+                    # one whose header was not recognised.
                     #
-                    # The error reported is the first attempt's. It used to be the whole
-                    # blob's, which for a real blob is always that tag error: every failed
-                    # decryption reported 0x8009310B - read as "requires domain-joined
-                    # system" - whatever Windows had said about the body.
+                    # The error reported is the first attempt's. The whole blob's is, for a
+                    # real blob, always that tag error, whatever Windows says about the body.
                     $attempts = @()
                     if ($encryptedData -and $encryptedData.Length -ne $Blob.Length) {
                         $attempts += @{ Label = 'CMS body'; Data = $encryptedData }
@@ -315,14 +311,10 @@ function ConvertFrom-LAPSEncryptedPassword {
                     Write-Log "[ConvertFrom-LAPSEncryptedPassword] Decryption failed: $errorMessage"
                     $result.DecryptionError = $errorMessage
 
-                    # The code by its Windows name, and nothing about the cause. The texts
-                    # this replaced named a cause for codes that say something else, checked
-                    # against the system message of each: 0x8009310B, "requires
-                    # domain-joined system", is CRYPT_E_ASN1_BADTAG; 0x8009002C, "CMS format
-                    # error", is NTE_DECRYPTION_FAILURE; 0x80090034, "not authorized to
-                    # decrypt", is NTE_ENCRYPTION_FAILURE. None of the causes was measured,
-                    # and "not authorized" contradicted Get-LAPSCredentialAccess in the one
-                    # case it decrypts in: only where the account's groups name the decryptor.
+                    # The code by its Windows name, checked against the system message of
+                    # each, and nothing about the cause: no cause of these codes is measured,
+                    # and "not authorized" would contradict Get-LAPSCredentialAccess, which
+                    # decrypts only where the account's groups name the decryptor.
                     if ($errorMessage -match '0x[0-9A-Fa-f]{8}') {
                         $errorCode = '0x' + $Matches[0].Substring(2).ToUpperInvariant()
                         $errorName = switch ($errorCode) {
@@ -339,9 +331,9 @@ function ConvertFrom-LAPSEncryptedPassword {
 
                     # The one cause that is measured, and only where it holds: on a host in a
                     # workgroup Windows asks no DC for the key, so nothing opens there but
-                    # what its key cache already holds (measured 2026-11-17 - same blob and
-                    # account, no connection from the workgroup host, decrypted once the
-                    # host was joined to an unrelated domain).
+                    # what its key cache already holds (measured - same blob and account, no
+                    # connection from the workgroup host, decrypted once the host was joined
+                    # to an unrelated domain).
                     if ((Test-adPEASHostDomainMember) -eq $false) {
                         $result.DecryptionError = "$($result.DecryptionError) - this host is not domain-joined, and Windows only requests the key on a domain member"
                     }
@@ -393,9 +385,9 @@ function Format-LAPSEncryptedValue {
     the password was set.
 
     .DESCRIPTION
-    "[Encrypted for CONTOSO\LAPSReader - Updated: 2026-10-25 12:15:28]". The decryptor used
-    to be parsed and then dropped, so the value said a password was encrypted without saying
-    for whom - the part a reader who cannot open it can act on. Without a readable header
+    "[Encrypted for CONTOSO\LAPSReader - Updated: 2026-10-25 12:15:28 UTC+01:00]". The
+    decryptor is named because for whom a password is encrypted is the part a reader who
+    cannot open it can act on. Without a readable header
     timestamp the blob's size stands in its place; without a decryptor the "for" part is left
     out rather than guessed.
 
@@ -488,7 +480,7 @@ function Test-adPEASHostDomainMember {
 
     .OUTPUTS
     $true for a domain member, $false for a host in a workgroup or in none, $null when the
-    join status cannot be read - the caller then decides as before.
+    join status cannot be read - the caller then proceeds as it would without asking.
     #>
     [CmdletBinding()]
     param()
@@ -532,11 +524,9 @@ function Parse-CMSEnvelopedData {
         #
         #   0C 03 'S' 'I' 'D'   0C <length> 'S-1-5-21-...'
         #
-        # This used to look for a binary SID instead. A real blob holds none, so the
-        # target SID was always empty, Get-LAPSCredentialAccess counted the scanning
-        # account as authorized for no computer, and never tried the decryption - an
-        # account that could read every encrypted LAPS password was reported as reading
-        # none (measured as a domain admin against a Windows LAPS lab).
+        # A real blob holds no binary SID (measured as a domain admin against a Windows
+        # LAPS lab). Without the target SID Get-LAPSCredentialAccess counts the account as
+        # authorized for no computer and never tries the decryption.
         $sidKeyword = [byte[]](0x0C, 0x03, 0x53, 0x49, 0x44, 0x0C)
         for ($i = 0; $i -le $Data.Length - $sidKeyword.Length - 1; $i++) {
             $isKeyword = $true
@@ -571,7 +561,7 @@ function Parse-CMSEnvelopedData {
         }
 
         # The key encryption algorithm of the KEK recipient: AES-256 key wrap,
-        # 2.16.840.1.101.3.4.1.45. The result field existed and was never filled.
+        # 2.16.840.1.101.3.4.1.45.
         $aes256WrapOid = @(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2D)
         if (Find-BytePattern -Data $Data -Pattern $aes256WrapOid) {
             $result.KeyEncryptionAlgorithm = "AES-256-KeyWrap (2.16.840.1.101.3.4.1.45)"
@@ -597,7 +587,6 @@ function Find-BytePattern {
         [byte[]]$Pattern
     )
 
-    # Validate inputs
     if ($null -eq $Data -or $null -eq $Pattern -or $Data.Length -lt $Pattern.Length) {
         return $false
     }
@@ -626,8 +615,9 @@ function Invoke-NCryptUnprotectSecret {
 
     .DESCRIPTION
     This function uses P/Invoke to call the native NCryptUnprotectSecret function
-    from ncrypt.dll. The API contacts the Domain Controller which validates
-    if the caller is authorized to decrypt the data.
+    from ncrypt.dll. The API obtains the key from a Domain Controller, which validates
+    if the caller is authorized to decrypt the data - or from the per-user key cache,
+    which opens a blob without asking a DC.
 
     .PARAMETER ProtectedBlob
     The DPAPI-NG protected data blob.
@@ -637,7 +627,8 @@ function Invoke-NCryptUnprotectSecret {
 
     .NOTES
     Requires Windows 8 / Server 2012 or later.
-    The calling process must be able to contact a Domain Controller.
+    Without a cached key the host must be a domain member that can contact a Domain
+    Controller.
     #>
     [CmdletBinding()]
     param(

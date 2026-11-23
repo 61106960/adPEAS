@@ -1,8 +1,5 @@
-# The script and configuration files this check greps, in one place. It stood in three:
-# the custom path, the domain scan and docs/04-Security-Checks.md, and all three differed -
-# the documentation named neither .ps1 nor .psm1 nor .cnf, and .ps1 is both the most common
-# logon script today and the biggest source of tier 2 noise. A reader could not tell what
-# the section covered.
+# The script and configuration files this check greps, in one place for the custom path and
+# the domain scan; docs/04-Security-Checks.md names the same list.
 #
 # .xml is deliberately not in here: it is the preference-file half of the check, queried
 # separately because those files are parsed as XML rather than grepped.
@@ -31,8 +28,8 @@ $Script:CredentialScanExtensions = @(
 $Script:CredentialScanSkippedFiles = @('GptTmpl.inf')
 
 # The patterns script and configuration files are read with - see Find-ScriptFileCredential.
-# They stood inline in this check twice, once per scan mode, and Invoke-ShareHunt reads
-# the files of a share with them too. Constant tables, defined when the module loads.
+# Both scan modes and Invoke-ShareHunt read with them. Constant tables, defined when the
+# module loads.
 #
 # Tier 1 is an assignment with a value and a finding; the first pattern that matches
 # names it. Tier 2 is a mention and a hint for review.
@@ -49,10 +46,8 @@ $Script:CredentialTier1Patterns = @(
     @{ Pattern = 'api[_-]?key\s*[=:]\s*["''][^"'']{10,}["'']'; Description = "API key assignment" },
     @{ Pattern = '\$cred(ential)?\s*=.*password'; Description = "Credential variable" },
     # The short forms, which carry a value just as often in a script as the
-    # spelled-out word does. Get-PasswordInDescription has had them for a while;
-    # this module, with otherwise the same lists, never did - so "pwd=Hunter2"
-    # was at best a tier 2 mention of the word beside it, and behind an exclusion
-    # it was nothing at all.
+    # spelled-out word does - Get-PasswordInDescription (Get-CredentialTextMatch) has
+    # them too. Without them "pwd=Hunter2" would be at best a tier 2 mention.
     #
     # Last in the list on purpose: the loop takes the first pattern that matches
     # and names the finding after it, and "/pass:Hunter2" is part of a cmdkey
@@ -62,15 +57,15 @@ $Script:CredentialTier1Patterns = @(
     @{ Pattern = '\bpass\s*[=:]\s*\S{3,}'; Description = "Pass assignment" },
     @{ Pattern = 'kennwort\s*[=:]\s*\S{3,}'; Description = "Kennwort assignment (German)" },
     # The other German word, and the more common one. passw(or)?d above stops at the d,
-    # so "Passwort: Winter2024" was neither an assignment nor a mention.
+    # so it does not match "Passwort: Winter2024", as an assignment or a mention.
     @{ Pattern = 'passwort\s*[=:]\s*\S{3,}'; Description = "Passwort assignment (German)" },
     @{ Pattern = 'passord\s*[=:]\s*\S{3,}'; Description = "Passord assignment (Norwegian)" }
 )
 
 $Script:CredentialTier2Patterns = @(
     # Ordered most specific first: the list is first-match-wins, and the generic
-    # "passw(or)?d" also matches "passwd" and an XML password element, so those two
-    # descriptions could never be produced while it came first.
+    # "passw(or)?d" also matches "passwd" and an XML password element, so ahead of them
+    # it would take every line those two descriptions are for.
     @{ Pattern = "<passw[^>]*>[^<]+</passw"; Description = "XML password element" },
     @{ Pattern = "passwd"; Description = "Passwd mention" },
     @{ Pattern = "passw(or)?d"; Description = "Password mention" },
@@ -96,9 +91,8 @@ $Script:CredentialExclusionPatterns = @(
 # assignment, but what was assigned is a row of asterisks or an
 # angle-bracket placeholder, so there is no credential whatever the pattern
 # says. That makes them the one list allowed to silence a line outright -
-# the exclusions above only decide against a bare mention. Two of them used
-# to sit in that list, where they did the right thing for the wrong reason.
-# Same split as Get-PasswordInDescription, which needed it first.
+# the exclusions above only decide against a bare mention. Same split as
+# Get-PasswordInDescription (Get-CredentialTextMatch).
 $Script:CredentialPlaceholderPatterns = @(
     'passw(or)?d\s*[=:]\s*["'']?\*+["'']?\s*$',
     'passw(or)?d\s*[=:]\s*["'']?<[^>]+>',
@@ -118,8 +112,7 @@ function Get-ReportedLineKey {
     .DESCRIPTION
     The net use detector runs a regex over the file rather than over single lines, so what
     it has in hand is the command and not the line around it. The duplicate guard compares
-    whole lines, and a key that is only part of one is a substring of every longer line
-    that repeats it - which is how a second credential on such a line came to be dropped.
+    whole lines, so the key is the whole line the match sits in.
 
     .PARAMETER Lines
     The file's lines, as the caller split them.
@@ -147,7 +140,7 @@ function Get-ReportedLineKey {
         if ($line.Contains($Match)) { return $line.Trim() }
     }
     # A match that spans a line break has no single line to key on; its own text is then
-    # the honest key, and the old behaviour for that case.
+    # the honest key.
     return $Match.Trim()
 }
 
@@ -168,11 +161,12 @@ function ConvertFrom-CredentialScanBytes {
     taken when the length is even and, over the first 512 bytes, at least nine of ten odd
     bytes are NUL - text in an 8-bit encoding has none; otherwise
     [System.Text.Encoding]::Default, which is what Get-Content picks for a file without a
-    mark on each runtime - ANSI on 5.1, UTF-8 on 7 - so every other file reads as before.
+    mark on each runtime - ANSI on 5.1, UTF-8 on 7 - so every other file reads as
+    Get-Content reads it.
 
     Every character up to U+00FF has a NUL in its odd byte, so a comment in a Latin script
     qualifies, a stray euro sign included. Text mostly beyond it - Cyrillic, Greek, CJK -
-    does not, and is read as before: a known gap for such a GPO.cmt.
+    does not, and is read as Get-Content reads it: a known gap for such a GPO.cmt.
 
     .PARAMETER Bytes
     The content of the file.
@@ -218,8 +212,8 @@ function Read-CredentialScanText {
     The text of one file the credential scan greps - see ConvertFrom-CredentialScanBytes.
 
     .DESCRIPTION
-    Reads the bytes once, by literal path: Get-Content -Path, which this replaced, took a
-    file name with brackets in it as a wildcard.
+    Reads the bytes once, by literal path: Get-Content -Path takes a file name with
+    brackets in it as a wildcard.
 
     .PARAMETER Path
     The file.
@@ -244,11 +238,10 @@ function Get-WinlogonCredential {
 
     .DESCRIPTION
     Every DefaultPassword or AltDefaultPassword item under the Winlogon key that carries a
-    value is returned, with the user and domain name of its own set. The scan used to keep
-    one value of each name per file - the last one - so a file that deploys two accounts
-    reported one of them. It also looked only at files that say AutoAdminLogon somewhere,
-    and a GPO that deploys the user name and the password while AutoAdminLogon is switched
-    on by another GPO puts the password into SYSVOL all the same.
+    value is returned, with the user and domain name of its own set: a file can deploy two
+    accounts. Also in a file that does not say AutoAdminLogon anywhere - a GPO that deploys
+    the user name and the password while AutoAdminLogon is switched on by another GPO puts
+    the password into SYSVOL all the same.
 
     Names are paired within the element that holds the items, the file or a collection.
     A single user name there goes with every password in it; as many names as passwords
@@ -334,8 +327,8 @@ function Get-VNCFileCredential {
     with it, the password; the .ini of UltraVNC and TightVNC holds the server's. Both write
     it as 16 hex digits - 18 for UltraVNC, a multiple of 16 for a password over eight
     characters - DES-encrypted with the key every VNC installation shares; see
-    ConvertFrom-VNCPassword. The generic grep reported such a line as a password assignment
-    and showed the hex, which is not the password.
+    ConvertFrom-VNCPassword. The generic grep would report such a line as a password
+    assignment and show the hex, which is not the password.
 
     Only a .vnc file, or an .ini whose name says VNC, is read this way: elsewhere sixteen
     hex digits after "Password=" are as likely a hash or a key.
@@ -445,14 +438,14 @@ function Get-RegistryPasswordCredential {
 
     The password of a VNC product (Test-VNCPasswordRecord) is decrypted - see
     ConvertFrom-VNCPassword - and returned as a VNC Password, whatever its type: TightVNC
-    and TigerVNC store it as REG_BINARY, RealVNC as hex in a REG_SZ. It used to show as the
-    hex it is stored as, which is not the password, or not at all.
+    and TigerVNC store it as REG_BINARY, RealVNC as hex in a REG_SZ. The hex it is stored as
+    is not the password.
 
     A value under such a key that is not that form - above all the salted hash RealVNC
     Server writes since 6.11.0 - is returned as a VNC Password Hash carrying what it is
-    instead (Get-VNCPasswordForm), and no password. Without that it reached the generic
-    match below, where a REG_SZ showed its whole blob as the password and a REG_BINARY was
-    dropped, while Get-GPORegistrySettings counts it as judged here either way.
+    instead (Get-VNCPasswordForm), and no password. Left to the generic match below, a
+    REG_SZ would show its whole blob as the password and a REG_BINARY would be dropped,
+    while Get-GPORegistrySettings counts it as judged here either way.
 
     .PARAMETER Records
     Records from Parse-PRegRecords or Parse-RegistryXml.
@@ -697,7 +690,7 @@ function Get-PreferenceFreeText {
       account as well
 
     Measured 2026-11-10: the description typed on the General tab of a v2 task lands in
-    RegistrationInfo/Description, and a "Passwort: ..." there was reported by nothing.
+    RegistrationInfo/Description.
 
     .PARAMETER XmlContent
     The parsed file.
@@ -743,8 +736,8 @@ function Find-XmlFileCredential {
     Finds the credentials in one XML file.
 
     .DESCRIPTION
-    What the SYSVOL scan and the custom path scan of Get-CredentialExposure did to each XML
-    file, inline in both, and what Invoke-ShareHunt does to the XML files of a share:
+    What the SYSVOL scan and the custom path scan of Get-CredentialExposure do to each XML
+    file, and what Invoke-ShareHunt does to the XML files of a share:
 
     - a cpassword attribute, the Group Policy Preferences password (MS14-025), decrypted
     - in a Registry.xml, every Winlogon password (Get-WinlogonCredential) and every other
@@ -822,7 +815,7 @@ function Find-XmlFileCredential {
             }
             # What the name stands for in the directory. The password of an account that is
             # gone, disabled or changed since the file was written is history, and the
-            # finding alone could not tell it from one that still works.
+            # finding alone cannot tell it from one that still works.
             $accountInAD = Resolve-CredentialAccount -UserName $username -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
             [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found GPP credential'; Context = 'GPP Password' }
@@ -832,10 +825,10 @@ function Find-XmlFileCredential {
     # AutoAdminLogon in Registry.xml (plaintext passwords!), and any other value the
     # preference item writes whose name says it is a password.
     #
-    # Independent of the cpassword check, and it used to be an elseif of it: a Registry.xml
-    # holding both a cpassword item and the Winlogon values reported the cpassword alone.
-    # Every Winlogon password in the file, each with its own account, and also in a file
-    # that does not name AutoAdminLogon itself - see Get-WinlogonCredential.
+    # Independent of the cpassword check: a Registry.xml can hold both a cpassword item and
+    # the Winlogon values. Every Winlogon password in the file, each with its own account,
+    # and also in a file that does not name AutoAdminLogon itself - see
+    # Get-WinlogonCredential.
     if ($FileName -match 'Registry\.xml') {
         foreach ($winlogonCredential in @(Get-WinlogonCredential -XmlContent $XmlContent)) {
             $credObj = [PSCustomObject]@{
@@ -856,7 +849,7 @@ function Find-XmlFileCredential {
     }
 
     # A Windows answer file, by its root element - see Get-UnattendCredential. Parsed as XML
-    # like the preference files, so the script grep never saw it.
+    # like the preference files; the script grep does not read .xml.
     foreach ($unattendCredential in @(Get-UnattendCredential -XmlContent $XmlContent)) {
         $credObj = [PSCustomObject]@{
             CredentialType  = "Unattend Answer File"
@@ -888,8 +881,8 @@ function Find-ScriptFileCredential {
     Finds the credentials in the text of one script or configuration file.
 
     .DESCRIPTION
-    What the SYSVOL scan and the custom path scan of Get-CredentialExposure did to each such
-    file, inline in both, and what Invoke-ShareHunt does to the files of a share:
+    What the SYSVOL scan and the custom path scan of Get-CredentialExposure do to each such
+    file, and what Invoke-ShareHunt does to the files of a share:
 
     - VNC passwords, decrypted - see Get-VNCFileCredential
     - net use with a password on it
@@ -901,16 +894,14 @@ function Find-ScriptFileCredential {
     A line whose value is a placeholder ($Script:CredentialPlaceholderPatterns) is no
     credential, whatever its syntax.
 
-    Tier 1 is decided before the prose exclusions are consulted. They used to run first and
-    drop the line outright, which is the opposite of what this check is for: policy wording
-    and a real credential share a line all the time, and a script line is long enough for
-    both. "echo Set the password: Winter2024" matched an exclusion and never reached the
-    assignment pattern that would have caught it, and the comment exclusion dropped every
-    commented-out line carrying "passw" - including a net use with a password on it, which
-    is readable whether the line runs or not. Get-PasswordInDescription turned the same two
-    steps around for the same reason: an exclusion says "this reads like policy text", which
-    is a reason to distrust a bare mention and never a reason to ignore an assignment with a
-    value next to it.
+    Tier 1 is decided before the prose exclusions are consulted: policy wording and a real
+    credential share a line all the time, and a script line is long enough for both.
+    "echo Set the password: Winter2024" matches an exclusion and is an assignment all the
+    same, and a commented-out line carrying "passw" - a net use with a password on it, say -
+    is readable whether the line runs or not. Get-PasswordInDescription
+    (Get-CredentialTextMatch) orders the two steps the same way for the same reason: an
+    exclusion says "this reads like policy text", which is a reason to distrust a bare
+    mention and never a reason to ignore an assignment with a value next to it.
 
     The objects carry no object type and no context: the caller adds what it adds - the
     policy and its links in the SYSVOL scan - and then those two.
@@ -987,10 +978,8 @@ function Find-ScriptFileCredential {
         $accountInAD = Resolve-CredentialAccount -UserName $fullUser -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
         [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found net use credential'; Context = 'Net Use' }
-        # The whole line, not the match. The guard below compares lines, and a net use
-        # match covers only the command - as a key it was a substring of any later line
-        # that repeated the same command with more on it, and that line was then dropped
-        # with whatever else it carried.
+        # The whole line, not the match: the guard below compares whole lines, and a net
+        # use match covers only the command.
         $reportedLines[(Get-ReportedLineKey -Lines $lines -Match $match.Value)] = $true
     }
 
@@ -1002,8 +991,8 @@ function Find-ScriptFileCredential {
         if ([string]::IsNullOrWhiteSpace($trimmedLine)) { continue }
 
         # One report per line, decided by the line itself. Every key is a whole trimmed
-        # line, which makes equality the right test: a substring test let a short key
-        # silence every longer line that contained it, and a -like before it let a reported
+        # line, which makes equality the right test: a substring test would let a short key
+        # silence every longer line that contains it, and -like would let a reported
         # password containing * or ? match unrelated later lines.
         if ($reportedLines.ContainsKey($trimmedLine)) { continue }
 
@@ -1297,11 +1286,9 @@ function Get-CredentialExposure {
             }
 
             # Mode 2: Domain-based SYSVOL/NETLOGON scanning
-            # Ensure LDAP connection (displays error if needed). The three parameters it
-            # takes, named one by one rather than splatted from $PSBoundParameters: -Path is
-            # also a parameter of this check, and an empty string for it is falsy enough to
-            # fall past the Mode 1 branch above while still sitting in $PSBoundParameters -
-            # which made the splat throw here instead of scanning the domain.
+            # Not $PSBoundParameters: an empty -Path is falsy enough to fall past the Mode 1
+            # branch above while still sitting in $PSBoundParameters, and
+            # Ensure-LDAPConnection takes no -Path.
             $connectionParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
@@ -1341,8 +1328,7 @@ function Get-CredentialExposure {
 
                 if (-not (Test-Path $sysvolBase)) {
                     # Reported once, after the SMB block, where Test-SysvolAccessible can tell
-                    # "not reachable at all" from "reachable but this read failed". Emitting it
-                    # here as well printed the identical red line twice.
+                    # "not reachable at all" from "reachable but this read failed".
                     Write-Log "[Get-CredentialExposure] SYSVOL path not accessible: $sysvolBase"
                 }
                 else {
@@ -1386,8 +1372,7 @@ function Get-CredentialExposure {
                                 # linkage could not be resolved, @() when it resolved and this
                                 # policy is linked nowhere. The row is then emitted either way
                                 # below - "Not linked" is a statement about where a plaintext
-                                # password applies, not an absence, and this check was the one
-                                # place that let it vanish instead.
+                                # password applies, not an absence.
                                 $fileLinkedOUs = $null
                                 if ($xmlFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
                                     $fileGpoGUID = $Matches[1].ToUpper()
@@ -1463,10 +1448,10 @@ function Get-CredentialExposure {
                     }
 
                     if ($gppFindingsCount -eq 0) {
-                        # A folder the scan account may not read contributes no findings and
-                        # used to be indistinguishable from a folder with nothing in it. Say
-                        # so, and do not paint the conclusion green over it. The same for a
-                        # preference file or a Registry.pol that was listed and not read.
+                        # A folder the scan account may not read contributes no findings,
+                        # exactly like a folder with nothing in it. Say so, and do not paint
+                        # the conclusion green over it. The same for a preference file or a
+                        # Registry.pol that was listed and not read.
                         $gppClass = "Secure"
                         if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
                         Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
