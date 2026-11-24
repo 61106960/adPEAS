@@ -484,6 +484,67 @@ function Get-PrivilegedGroupMembers {
             # misleading: you do not remove such an account from the group, because it is
             # not in the member attribute - you change its primaryGroupID.
             $PrimaryGroupOf = @{}
+
+            # ===== Helper Function: Fold primary group holders into a group's members =====
+            # They are direct members in every sense that matters - the RID is in their
+            # token - and the path says "Primary group" rather than "Direct Member", because
+            # the latter would send a reader looking for them in an attribute that does not
+            # list them.
+            function Add-PrimaryGroupMember {
+                param(
+                    $Result,
+                    [object[]]$Account,
+                    [string]$GroupName,
+                    [hashtable]$PrimaryGroupOf
+                )
+
+                foreach ($primaryMember in @($Account)) {
+                    if (-not $primaryMember) { continue }
+
+                    $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
+                        $primaryMember.distinguishedName[0]
+                    } else {
+                        $primaryMember.distinguishedName
+                    }
+
+                    # An account can hold the group as its primary group and be listed in
+                    # member as well. Counting it twice would inflate the group and print the
+                    # account twice.
+                    if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
+                        Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
+                        continue
+                    }
+
+                    $primaryClassArray = @($primaryMember.objectClass)
+                    $primaryClass = 'user'
+                    if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
+                        $primaryClass = 'msDS-GroupManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
+                        $primaryClass = 'msDS-ManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
+                        $primaryClass = 'msDS-DelegatedManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'computer') {
+                        $primaryClass = 'computer'
+                    }
+
+                    $Result.DirectMembers += [PSCustomObject]@{
+                        Name              = $primaryMember.name
+                        SAMAccountName    = $primaryMember.sAMAccountName
+                        ObjectClass       = $primaryClass
+                        DistinguishedName = $primaryDN
+                        SID               = $primaryMember.objectSid
+                        NestingLevel      = 0
+                        IsForeign         = $false
+                        IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
+                        GCObject          = $null
+                        MembershipPath    = 'Primary group'
+                    }
+
+                    $PrimaryGroupOf[$primaryDN] = $GroupName
+                    Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
+                }
+            }
+
             try {
                 $primaryClauses = ($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "(primaryGroupID=$_)" }) -join ''
                 $primaryFilter = "(|$primaryClauses)"
@@ -525,58 +586,11 @@ function Get-PrivilegedGroupMembers {
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -RootSID $GroupSID `
                             -Weight (Get-GroupTakeoverWeight -GroupSID $GroupSID)
 
-                        # Fold in the accounts holding this group as their primary group.
-                        # They are direct members in every sense that matters - the RID is in
-                        # their token - and the path says "Primary group" rather than "Direct
-                        # Member", because the latter would send a reader looking for them in
-                        # an attribute that does not list them.
-                        # A primaryGroupID is a RID relative to the domain, so it can never
+                        # The accounts holding this group as their primary group. A
+                        # primaryGroupID is a RID relative to the domain, so it can never
                         # point at a BUILTIN group (step 2).
-                        foreach ($primaryMember in @($PrimaryGroupMembers["$RID"])) {
-                            if (-not $primaryMember) { continue }
-
-                            $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
-                                $primaryMember.distinguishedName[0]
-                            } else {
-                                $primaryMember.distinguishedName
-                            }
-
-                            # An account can hold the group as its primary group and be listed
-                            # in member as well. Counting it twice would inflate the group and
-                            # print the account twice.
-                            if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
-                                Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
-                                continue
-                            }
-
-                            $primaryClassArray = @($primaryMember.objectClass)
-                            $primaryClass = 'user'
-                            if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
-                                $primaryClass = 'msDS-GroupManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
-                                $primaryClass = 'msDS-ManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
-                                $primaryClass = 'msDS-DelegatedManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'computer') {
-                                $primaryClass = 'computer'
-                            }
-
-                            $Result.DirectMembers += [PSCustomObject]@{
-                                Name              = $primaryMember.name
-                                SAMAccountName    = $primaryMember.sAMAccountName
-                                ObjectClass       = $primaryClass
-                                DistinguishedName = $primaryDN
-                                SID               = $primaryMember.objectSid
-                                NestingLevel      = 0
-                                IsForeign         = $false
-                                IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
-                                GCObject          = $null
-                                MembershipPath    = 'Primary group'
-                            }
-
-                            $PrimaryGroupOf[$primaryDN] = $GroupName
-                            Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
-                        }
+                        Add-PrimaryGroupMember -Result $Result -Account @($PrimaryGroupMembers["$RID"]) `
+                            -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
 
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
@@ -702,6 +716,21 @@ function Get-PrivilegedGroupMembers {
                         # DnsAdmins run code as SYSTEM on the domain controllers, ESX Admins own
                         # the hypervisor and the domain controllers on it: the domain's weight.
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -Weight 'Finding'
+
+                        # A group created by hand can be an account's primary group - ESX
+                        # Admins is a global group - and that account is in no member
+                        # attribute. Asked per group: the RID is only known now.
+                        $dynamicRID = $null
+                        if ("$($Group.objectSid)" -match '-(\d+)$') { $dynamicRID = $Matches[1] }
+                        if ($dynamicRID) {
+                            try {
+                                $dynamicPrimary = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$dynamicRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredParams |
+                                    Where-Object { $_ -and "$($_.primaryGroupID)" -eq $dynamicRID })
+                                Add-PrimaryGroupMember -Result $Result -Account $dynamicPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
+                            } catch {
+                                Write-Log "[Get-PrivilegedGroupMembers] Primary group query for $GroupName failed: $($_.Exception.Message)" -Level Warning
+                            }
+                        }
 
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
@@ -1361,11 +1390,12 @@ function Get-PrivilegedGroupMembers {
                             # one on ReadControl keeps them from reading its DACL, one on reading
                             # or listing the whole object keeps them from seeing it at all.
                             # A Deny on writing one attribute hides nothing. Exchange setup
-                            # writes four - Exchange Servers and Exchange Trusted Subsystem
-                            # denied WriteProperty on userCertificate, altSecurityIdentities and
-                            # servicePrincipalName, measured - so that a compromised Exchange
-                            # server cannot plant a certificate mapping or an SPN on a
-                            # protected account.
+                            # writes Deny ACEs of exactly that kind - four on an Exchange SE
+                            # domain (measured), for Exchange Servers and Exchange Trusted
+                            # Subsystem, on writing userCertificate, altSecurityIdentities and
+                            # servicePrincipalName - so that a compromised Exchange server
+                            # cannot plant a certificate mapping or an SPN on a protected
+                            # account.
                             $denyType = $ACE.ObjectType
                             $denyWholeObject = (-not $denyType -or $denyType -eq [Guid]::Empty)
                             $hidesTemplate = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadControl)) -or
@@ -1569,8 +1599,10 @@ function Get-PrivilegedGroupMembers {
                         }
 
                         # The central lists, not a private copy: they include Domain Users,
-                        # the ordinary result of installing the domain with pre-Windows 2000
-                        # compatible permissions.
+                        # which an administrator adds here as readily as Everyone. The
+                        # default member is Authenticated Users; installing the domain with
+                        # pre-Windows 2000 compatible permissions adds Everyone and Anonymous
+                        # Logon.
                         if (-not (Test-IsBroadTrustee -SID $MemberSID)) { continue }
 
                         $MemberName = ConvertFrom-SID -SID $MemberSID

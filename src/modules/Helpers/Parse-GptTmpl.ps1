@@ -20,12 +20,11 @@
     ValueName, Type, ValueInt, ValueString), so all three parsers feed one evaluation.
 
     The section is cut at a line that begins with '[' rather than at the next '['
-    character anywhere in the text. Three callers used '(?s)\[Registry Values\](.*?)(\[|$)'
-    and all three were wrong in the same way: the section is sorted by key, so
-    MACHINE\Software\... entries come before MACHINE\System\..., and a value that
-    contains a bracket - a logon banner reading "Zugang nur fuer [autorisierte] Nutzer" is
-    the realistic case - truncated the section at that bracket and silently dropped every
-    line after it.
+    character anywhere in the text (Get-GptTmplSection). The section is sorted by key, so
+    MACHINE\Software\... entries come before MACHINE\System\..., and a value that contains
+    a bracket - a logon banner reading "Zugang nur fuer [autorisierte] Nutzer" is the
+    realistic case - would otherwise end the section at that bracket and drop every line
+    after it.
 
 .NOTES
     Author: Alexander Sturz (@_61106960_)
@@ -49,10 +48,43 @@ $Script:GptTmplRegistryTypes = @{
 
 <#
 .SYNOPSIS
+    Returns the raw text of one section of a GptTmpl.inf, or an empty string.
+.DESCRIPTION
+    The section ends at the next section header, a '[' at the start of a line - not at the
+    next '[' character, which may sit inside a value: a logon banner in [Registry Values],
+    a renamed account in [System Access].
+.PARAMETER Content
+    The whole file content as one string.
+.PARAMETER Name
+    The section name without its brackets, e.g. 'System Access'.
+#>
+function Get-GptTmplSection {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Content,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    if ([string]::IsNullOrEmpty($Content)) { return '' }
+
+    if ($Content -match ('(?sm)^\[' + [regex]::Escape($Name) + '\][^\r\n]*\r?\n(.*?)(?=^\[|\z)')) {
+        return [string]$Matches[1]
+    }
+
+    return ''
+}
+
+<#
+.SYNOPSIS
     Returns the raw [Registry Values] section of a GptTmpl.inf, or an empty string.
 .DESCRIPTION
-    Split out because three checks need the section itself rather than parsed records, and
-    the anchoring is the part that has to be identical everywhere.
+    For the checks that need the section itself rather than parsed records.
 .PARAMETER Content
     The whole file content as one string.
 #>
@@ -65,15 +97,7 @@ function Get-GptTmplRegistrySection {
         [string]$Content
     )
 
-    if ([string]::IsNullOrEmpty($Content)) { return '' }
-
-    # ^\[ in multiline mode: the section ends at the next SECTION HEADER, which is a '['
-    # at the start of a line - not at the next '[' character, which may sit inside a value.
-    if ($Content -match '(?sm)^\[Registry Values\][^\r\n]*\r?\n(.*?)(?=^\[|\z)') {
-        return [string]$Matches[1]
-    }
-
-    return ''
+    return (Get-GptTmplSection -Content $Content -Name 'Registry Values')
 }
 
 <#

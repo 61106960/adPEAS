@@ -4,12 +4,12 @@ function Get-LogonScriptPermissions {
     Reports the logon scripts accounts run that a principal beyond the administrators may change.
 
     .DESCRIPTION
-    Coverage item A9, second half. The scriptPath of an account names a logon script,
-    relative to the NETLOGON share of the domain controller that logs the account on, and
-    Windows runs it at every logon of that account, as that account. Whoever may change the
-    script runs code as every account that has it set - an administrator among them runs it
-    with the administrator's rights. NETLOGON is the scripts folder of SYSVOL: its file
-    permissions are nobody's GPO permissions, and nothing read them.
+    The scriptPath of an account names a logon script, relative to the NETLOGON share of
+    the domain controller that logs the account on, and Windows runs it at every logon of
+    that account, as that account. Whoever may change the script runs code as every account
+    that has it set - an administrator among them runs it with the administrator's rights.
+    NETLOGON is the scripts folder of SYSVOL: its file permissions are nobody's GPO
+    permissions, so no GPO check covers them.
 
     The check reads the scriptPath of every enabled account, resolves a relative one to
     \\<domain>\NETLOGON\<path>, and reads the NTFS permissions of each distinct script and

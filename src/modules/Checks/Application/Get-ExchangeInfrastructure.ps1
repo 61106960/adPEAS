@@ -431,9 +431,6 @@ function Get-ExchangeInfrastructure {
                     # (Phase 3), matched to this computer by name: a computer object has no
                     # version attribute. msExchVersion is the object format version - the
                     # same 2^50 for every build from Exchange 2013 on - not the product's.
-                    # Defensive: the Configuration partition may not have been readable.
-                    if (-not $configVersionByName) { $configVersionByName = @{} }
-
                     $versionString = ''
                     $serverShortName = if ($rawServer.cn) { ([string]$rawServer.cn).Split('.')[0] } else { '' }
                     if ($serverShortName -and $configVersionByName.ContainsKey($serverShortName.ToLower())) {

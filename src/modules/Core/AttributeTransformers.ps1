@@ -560,17 +560,14 @@ function Convert-OwnerToRenderValues {
     # Non-default owner.
     #
     # The two 'Owner' triggers are Context-bound (NonDefaultOwner for computers,
-    # NonDefaultUserOwner for users). Without passing a context, Get-TriggerMatch skipped
-    # both and the hardcoded fallback below gave every USER with a non-default owner the
-    # computer card, complete with the RBCD attack path, while NON_DEFAULT_USER_OWNERS and
-    # its password-reset path were dead code.
+    # NonDefaultUserOwner for users), so the context has to be passed: without it
+    # Get-TriggerMatch skips both, and a USER with a non-default owner would get the
+    # computer card and its RBCD attack path instead of NON_DEFAULT_USER_OWNERS and its
+    # password-reset path.
     #
-    # The severity used to be the literal 'Finding' while every other statement about this
-    # row said Hint: both context-bound triggers carry Severity = 'Hint', the SeverityOnly
-    # trigger of NON_DEFAULT_OWNER does too, and NON_DEFAULT_COMPUTER_OWNERS and
-    # NON_DEFAULT_USER_OWNERS are both Risk = "Hint". Four statements, two meanings - and
-    # the red row was the one a reader saw. One question now answers both halves, so the
-    # row renders in the class its own definition assigns it.
+    # The same match answers the card and the class, so the row renders in the class its
+    # own definition assigns it - Hint, as both context-bound triggers, the SeverityOnly
+    # trigger of NON_DEFAULT_OWNER and the Risk of both cards say.
     $ownerContext = if ($Context.IsComputer) { 'NonDefaultOwner' } else { 'NonDefaultUserOwner' }
     $ownerMatch = Get-TriggerMatch -Name 'Owner' -Value $Value -Context $ownerContext
     $findingId = $null
@@ -1015,13 +1012,9 @@ function Convert-DangerousPermToRenderValues {
 
     $sourceObject = $Context.SourceObject
 
-    # Get-AttributeSeverity (used here until this fix) calls Get-SeverityFromTrigger, which
-    # calls Get-TriggerMatch and then keeps only .Severity - the FindingId the same call
-    # already computed was thrown away. New-RenderValue below was therefore never given a
-    # -FindingId, and every row this transformer ever produced rendered with the right
-    # colour and no tooltip behind it, silently, for as long as the transformer existed.
-    # Get-TriggerMatch is the combined lookup; every other transformer in this file already
-    # uses it for exactly this reason.
+    # Get-TriggerMatch rather than Get-AttributeSeverity, which keeps only .Severity and
+    # drops the FindingId: New-RenderValue below needs it, or the row renders in the right
+    # colour with no tooltip behind it.
 
     # Format 1: Array of objects with Trustee/Rights properties
     if ($Value -is [array] -and $Value.Count -gt 0 -and $Value[0].PSObject.Properties['Trustee']) {

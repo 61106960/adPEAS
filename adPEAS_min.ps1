@@ -29303,6 +29303,7 @@ function Clear-SessionState {
     $Script:AllForeignMembers = $null
     $Script:PrivilegedGroupSIDs = $null
     $Script:PrivilegedGroupRIDs = $null
+    $Script:DCPrimaryGroupRIDs = $null
     $Script:DynamicPrivilegedGroups = $null
     $Script:FilterAccountExpired = $null
     $Script:CachedAllGPOs = $null
@@ -45581,12 +45582,7 @@ using System.Runtime.InteropServices;
 public class NCryptInterop
 {
     // NCryptUnprotectSecret flags
-    public const int NCRYPT_UNPROTECT_NO_DECRYPT = 0x00000001;
     public const int NCRYPT_SILENT_FLAG = 0x00000040;
-
-    // SECURITY_STATUS values
-    public const int ERROR_SUCCESS = 0;
-    public const int NTE_DECRYPTION_FAILURE = unchecked((int)0x80090034);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct NCryptDescriptor
@@ -58123,6 +58119,23 @@ $Script:GptTmplRegistryTypes = @{
     7  = 'REG_MULTI_SZ'
     11 = 'REG_QWORD'
 }
+function Get-GptTmplSection {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Content,
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+    if ([string]::IsNullOrEmpty($Content)) { return '' }
+    if ($Content -match ('(?sm)^\[' + [regex]::Escape($Name) + '\][^\r\n]*\r?\n(.*?)(?=^\[|\z)')) {
+        return [string]$Matches[1]
+    }
+    return ''
+}
 function Get-GptTmplRegistrySection {
     [CmdletBinding()]
     param(
@@ -58131,11 +58144,7 @@ function Get-GptTmplRegistrySection {
         [AllowNull()]
         [string]$Content
     )
-    if ([string]::IsNullOrEmpty($Content)) { return '' }
-    if ($Content -match '(?sm)^\[Registry Values\][^\r\n]*\r?\n(.*?)(?=^\[|\z)') {
-        return [string]$Matches[1]
-    }
-    return ''
+    return (Get-GptTmplSection -Content $Content -Name 'Registry Values')
 }
 function Parse-GptTmplRegistryValues {
     [CmdletBinding(DefaultParameterSetName = 'ByContent')]
@@ -60952,12 +60961,12 @@ function Get-OUPermissions {
                 if ($ACE.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
                     continue
                 }
+                if ($ExcludeInherited -and $ACE.IsInherited) {
+                    continue
+                }
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
-                    continue
-                }
-                if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
                 $TrusteeSID = $ACE.IdentityReference.Value
@@ -61187,7 +61196,6 @@ function Get-OUPermissions {
                             }
                         }
                     }
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToGroups -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['member']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -61227,7 +61235,6 @@ function Get-OUPermissions {
                             }
                         }
                     }
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-SPN']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -61278,7 +61285,6 @@ function Get-OUPermissions {
                             }
                         }
                     }
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -61354,7 +61360,6 @@ function Get-OUPermissions {
                     $HasGenericAll = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)
                     $HasExtendedRight = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight)
                     if (($HasReadProperty -or $HasGenericAll -or $HasExtendedRight) -and $AppliesToComputers -and $AppliesToChildren) {
-                        $lapsIsAllProperties = $IsAllProperties
                         $lapsPropertyFound = $false
                         $lapsGrantsControlAccess = ($HasGenericAll -or $HasExtendedRight)
                         $legacyLAPSMatch = ($ACE.ObjectType -and $ACE.ObjectType.Guid -eq $LAPSAttributeGUIDs['ms-Mcs-AdmPwd'])
@@ -61441,7 +61446,7 @@ function Get-OUPermissions {
                             }
                             $lapsPropertyFound = $true
                         }
-                        if ($lapsIsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
+                        if ($IsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "Medium" }
                             $lapsAllPropsRight = 'ReadProperty (All Properties)'
                             if ($HasGenericAll) {
@@ -75718,11 +75723,9 @@ function Get-LDAPConfiguration {
                             }
                             $regPolValuesByGpo.Remove($gpoGuidKey)
                         }
-                        if ($content -match '(?s)\[System Access\](.*?)(\[|$)') {
-                            $systemAccessSection = $Matches[1]
-                            if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
-                                $lsaAnonymousNameLookup = [int]$Matches[1]
-                            }
+                        $systemAccessSection = Get-GptTmplSection -Content $content -Name 'System Access'
+                        if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
+                            $lsaAnonymousNameLookup = [int]$Matches[1]
                         }
                         $ldapConfigured = ($null -ne $ldapSigningValue -or $null -ne $ldapChannelBindingValue)
                         $nullSessionConfigured = ($null -ne $restrictAnonymous -or $null -ne $lsaAnonymousNameLookup)
@@ -75761,12 +75764,9 @@ function Get-LDAPConfiguration {
                                 }
                             }
                             $activeLinks = @()
-                            $isDomainWide = $false
                             $coversDCs = $false
                             if ($links) {
                                 $activeLinks = @($links | Where-Object { $_.LinkStatus -ne "Disabled" })
-                                $domainWide = $activeLinks | Where-Object { $_.Scope -eq "Domain" }
-                                $isDomainWide = ($null -ne $domainWide)
                                 $coversDCs = Test-GPOCoversDomainControllers -ActiveLink $activeLinks -DomainController $domainControllers
                             }
                             $linkedOUsDisplay = $links
@@ -75838,7 +75838,6 @@ function Get-LDAPConfiguration {
                         }
                     }
                     $activeLinks = @($links | Where-Object { $_ -and $_.LinkStatus -ne "Disabled" })
-                    $isDomainWide = ($null -ne ($activeLinks | Where-Object { $_.Scope -eq "Domain" }))
                     $gpo | Add-Member -NotePropertyName "LDAPSigning" -NotePropertyValue $signingLevel -Force
                     $gpo | Add-Member -NotePropertyName "ChannelBinding" -NotePropertyValue $channelBindingLevel -Force
                     $gpo | Add-Member -NotePropertyName "CoversDCs" -NotePropertyValue (
@@ -76557,6 +76556,51 @@ function Get-PrivilegedGroupMembers {
             if ($PSBoundParameters.ContainsKey('Credential')) { $CredParams['Credential'] = $Credential }
             $PrimaryGroupMembers = @{}
             $PrimaryGroupOf = @{}
+            function Add-PrimaryGroupMember {
+                param(
+                    $Result,
+                    [object[]]$Account,
+                    [string]$GroupName,
+                    [hashtable]$PrimaryGroupOf
+                )
+                foreach ($primaryMember in @($Account)) {
+                    if (-not $primaryMember) { continue }
+                    $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
+                        $primaryMember.distinguishedName[0]
+                    } else {
+                        $primaryMember.distinguishedName
+                    }
+                    if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
+                        Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
+                        continue
+                    }
+                    $primaryClassArray = @($primaryMember.objectClass)
+                    $primaryClass = 'user'
+                    if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
+                        $primaryClass = 'msDS-GroupManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
+                        $primaryClass = 'msDS-ManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
+                        $primaryClass = 'msDS-DelegatedManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'computer') {
+                        $primaryClass = 'computer'
+                    }
+                    $Result.DirectMembers += [PSCustomObject]@{
+                        Name              = $primaryMember.name
+                        SAMAccountName    = $primaryMember.sAMAccountName
+                        ObjectClass       = $primaryClass
+                        DistinguishedName = $primaryDN
+                        SID               = $primaryMember.objectSid
+                        NestingLevel      = 0
+                        IsForeign         = $false
+                        IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
+                        GCObject          = $null
+                        MembershipPath    = 'Primary group'
+                    }
+                    $PrimaryGroupOf[$primaryDN] = $GroupName
+                    Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
+                }
+            }
             try {
                 $primaryClauses = ($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "(primaryGroupID=$_)" }) -join ''
                 $primaryFilter = "(|$primaryClauses)"
@@ -76585,43 +76629,8 @@ function Get-PrivilegedGroupMembers {
                         $Result = Get-GroupMembersRecursive -GroupDN $Group.distinguishedName -GroupName $GroupName -CredentialParams $CredParams -Visited @{} -GroupObject $Group
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -RootSID $GroupSID `
                             -Weight (Get-GroupTakeoverWeight -GroupSID $GroupSID)
-                        foreach ($primaryMember in @($PrimaryGroupMembers["$RID"])) {
-                            if (-not $primaryMember) { continue }
-                            $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
-                                $primaryMember.distinguishedName[0]
-                            } else {
-                                $primaryMember.distinguishedName
-                            }
-                            if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
-                                Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
-                                continue
-                            }
-                            $primaryClassArray = @($primaryMember.objectClass)
-                            $primaryClass = 'user'
-                            if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
-                                $primaryClass = 'msDS-GroupManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
-                                $primaryClass = 'msDS-ManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
-                                $primaryClass = 'msDS-DelegatedManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'computer') {
-                                $primaryClass = 'computer'
-                            }
-                            $Result.DirectMembers += [PSCustomObject]@{
-                                Name              = $primaryMember.name
-                                SAMAccountName    = $primaryMember.sAMAccountName
-                                ObjectClass       = $primaryClass
-                                DistinguishedName = $primaryDN
-                                SID               = $primaryMember.objectSid
-                                NestingLevel      = 0
-                                IsForeign         = $false
-                                IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
-                                GCObject          = $null
-                                MembershipPath    = 'Primary group'
-                            }
-                            $PrimaryGroupOf[$primaryDN] = $GroupName
-                            Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
-                        }
+                        Add-PrimaryGroupMember -Result $Result -Account @($PrimaryGroupMembers["$RID"]) `
+                            -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
                         $NestedSum = ($Result.NestedGroups | Measure-Object -Property TotalMembers -Sum).Sum
@@ -76714,6 +76723,17 @@ function Get-PrivilegedGroupMembers {
                         Write-Log "[Get-PrivilegedGroupMembers] Found dynamic group: $GroupName ($($Group.distinguishedName))"
                         $Result = Get-GroupMembersRecursive -GroupDN $Group.distinguishedName -GroupName $GroupName -CredentialParams $CredParams -Visited @{} -GroupObject $Group
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -Weight 'Finding'
+                        $dynamicRID = $null
+                        if ("$($Group.objectSid)" -match '-(\d+)$') { $dynamicRID = $Matches[1] }
+                        if ($dynamicRID) {
+                            try {
+                                $dynamicPrimary = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$dynamicRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredParams |
+                                    Where-Object { $_ -and "$($_.primaryGroupID)" -eq $dynamicRID })
+                                Add-PrimaryGroupMember -Result $Result -Account $dynamicPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
+                            } catch {
+                                Write-Log "[Get-PrivilegedGroupMembers] Primary group query for $GroupName failed: $($_.Exception.Message)" -Level Warning
+                            }
+                        }
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
                         $NestedSum = ($Result.NestedGroups | Measure-Object -Property TotalMembers -Sum).Sum
@@ -78943,7 +78963,6 @@ function Get-InactiveAdminAccounts {
                         Show-Progress -Activity "Processing inactive admin accounts" -Current $currentIndex -Total $totalInactive -ObjectName $account.sAMAccountName
                     }
                     $daysSinceLogon = $account.ActivityDetails.DaysSinceActivity
-                    $privilegedGroups = @()
                     $isOrphaned = $true
                     $primaryRID = $null
                     if ($account.PSObject.Properties['primaryGroupID']) {
@@ -78953,13 +78972,6 @@ function Get-InactiveAdminAccounts {
                         $primarySID = "$($Script:LDAPContext.DomainSID)-$primaryRID"
                         $primaryCheck = Test-IsPrivileged -Identity $primarySID -IncludeOperators
                         if ($primaryCheck.Category -in @('Privileged', 'Operator')) {
-                            $primaryName = [string]$primaryCheck.MatchedGroup
-                            if (-not $primaryName) { $primaryName = $primarySID }
-                            $privilegedGroups += [PSCustomObject]@{
-                                Name        = $primaryName
-                                SID         = $primarySID
-                                DisplayText = $primaryName
-                            }
                             $isOrphaned = $false
                         }
                     }
@@ -78967,13 +78979,6 @@ function Get-InactiveAdminAccounts {
                         foreach ($groupDN in $account.memberOf) {
                             $category = (Test-IsPrivileged -Identity $groupDN -IncludeOperators).Category
                             if ($category -in @('Privileged', 'Operator')) {
-                                $groupName = if ($groupDN -match '^CN=([^,]+)') { $matches[1] } else { $groupDN }
-                                $groupSID = ConvertTo-SID -Identity $groupDN
-                                $privilegedGroups += [PSCustomObject]@{
-                                    Name = $groupName
-                                    SID = $groupSID
-                                    DisplayText = $groupName
-                                }
                                 $isOrphaned = $false
                             }
                         }
@@ -81840,9 +81845,10 @@ function Get-PasswordResetRights {
                                 $parentDN = $Matches[1]
                                 if (-not $privilegedOUs.ContainsKey($parentDN)) {
                                     $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
+                                    $parentParts = Split-LDAPDN -DistinguishedName $parentDN
                                     $privilegedOUs[$parentDN] = [PSCustomObject]@{
                                         DN = $parentDN
-                                        Name = ($parentDN -split ',')[0] -replace '^(OU|CN)=', ''
+                                        Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
                                         Type = "$ouType containing $groupName member(s)"
                                         PrivilegedUsers = @()
                                     }
@@ -86790,6 +86796,10 @@ function Parse-GPPGroups {
             $deleteAllUsers = ([string]$group.Properties.deleteAllUsers -eq '1')
             $deleteAllGroups = ([string]$group.Properties.deleteAllGroups -eq '1')
             if ($itemDisabled) { continue }
+            if ($itemAction -eq 'D') {
+                Write-Log "[Parse-GPPGroups] Delete item for '$canonicalGroupName' - adds no member, not reported"
+                continue
+            }
             if ($group.Properties.Members) {
                 foreach ($member in $group.Properties.Members.Member) {
                     if ($member.action -eq 'REMOVE') {
@@ -87775,8 +87785,12 @@ function Get-GPOScriptPaths {
                 $shown = if ($IncludeInactive) { @($scriptFindings) } else { @($split.Active) }
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
+                $hasFinding = @($shown | Where-Object {
+                    @($split.Inactive) -notcontains $_ -and "$($_._Severity)" -eq 'Finding'
+                }).Count -gt 0
+                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
                 if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class Hint
+                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class $headerClass
                 } else {
                     Show-Line "No script is distributed by a policy that is linked and enabled" -Class Note
                 }
@@ -88532,11 +88546,6 @@ function Get-GPOPointAndPrint {
             $objects = @($objects | Sort-Object -Property `
                 @{ Expression = { if ($severityRank.ContainsKey($_.Severity)) { $severityRank[$_.Severity] } else { 9 } } }, `
                 @{ Expression = { $_.GPOName } })
-            foreach ($object in $objects) {
-                $object | Add-Member -NotePropertyName '_ReachScope' `
-                    -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $object.SourceFile `
-                        -RegistryKey $(if ("$($object.Scope)" -like 'Computer*') { 'HKLM' } else { 'HKCU' })) -Force
-            }
             $split = Split-GPOFindingByReach -Finding $objects -GPOStatusMap $gpoStatusMap `
                 -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
             $shown = if ($IncludeInactive) { @($objects) } else { @($split.Active) }
@@ -88945,9 +88954,11 @@ function New-PointAndPrintObject {
     if ($null -eq $GPOLinkage) { $dcReachLinks = $null }
     Add-GPODomainControllerReach -Object $obj -Reach (Get-GPODomainControllerReachDetail -Link $dcReachLinks -GPOGUID $gpoGuid)
     Add-GPOConditionRow -Object $obj -GPOGUID $gpoGuid
+    $gpoHalf = Get-GPOHalfFromSource -SourceFile $obj.SourceFile -RegistryKey $hive
+    $obj | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue $gpoHalf -Force
     $gpoStatus = Get-GPOEffectiveStatus `
         -StatusEntry $(if ($GPOStatusMap -and $gpoGuid) { $GPOStatusMap[$gpoGuid] } else { $null }) `
-        -Scope 'Machine' `
+        -Scope $gpoHalf `
         -Link $(if ($null -eq $GPOLinkage) { $null } else { $linkedOUs })
     if ($gpoStatus) {
         $obj | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
@@ -91163,7 +91174,6 @@ function Get-ExchangeInfrastructure {
                     if ($rolesValue -band 16) { $roles += "UnifiedMessaging" }
                     if ($rolesValue -band 32) { $roles += "HubTransport" }
                     if ($rolesValue -band 64) { $roles += "EdgeTransport" }
-                    if (-not $configVersionByName) { $configVersionByName = @{} }
                     $versionString = ''
                     $serverShortName = if ($rawServer.cn) { ([string]$rawServer.cn).Split('.')[0] } else { '' }
                     if ($serverShortName -and $configVersionByName.ContainsKey($serverShortName.ToLower())) {
@@ -93028,6 +93038,17 @@ function Read-CredentialScanText {
     )
     return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
+function Read-CredentialXml {
+    [CmdletBinding()]
+    [OutputType([xml])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    $document = New-Object System.Xml.XmlDocument
+    $document.Load($Path)
+    return $document
+}
 function Get-WinlogonCredential {
     [CmdletBinding()]
     param(
@@ -93539,7 +93560,7 @@ function Get-CredentialExposure {
                     Write-Log "[Get-CredentialExposure] Found $(@($xmlFiles).Count) XML file(s) in custom path"
                     foreach ($xmlFile in $xmlFiles) {
                         try {
-                            [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                            $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                             $fileName = Split-Path $xmlFile.FullName -Leaf
                             foreach ($result in @(Find-XmlFileCredential -XmlContent $xmlContent -FilePath $xmlFile.FullName -FileName $fileName -FileTime $xmlFile.LastWriteTime)) {
                                 $credObj = $result.Credential
@@ -93579,7 +93600,7 @@ function Get-CredentialExposure {
                             $fileContent = $null
                             if ($file.Extension -eq ".vbe") {
                                 try {
-                                    $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                    $encodedContent = Read-CredentialScanText -Path $file.FullName
                                     $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                     Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                 }
@@ -93632,10 +93653,6 @@ function Get-CredentialExposure {
             Show-SubHeader "Searching for credentials in Group Policy files..." -ObjectType "GPPCredential"
             $gpoLinkage = Get-GPOLinkage
             $gpoNameMap = @{}
-            $connectionParams = @{}
-            if ($Domain) { $connectionParams['Domain'] = $Domain }
-            if ($Server) { $connectionParams['Server'] = $Server }
-            if ($Credential) { $connectionParams['Credential'] = $Credential }
             $allGPOs = @(Get-DomainGPO @connectionParams)
             foreach ($gpo in $allGPOs) {
                 if ($gpo.Name) {
@@ -93672,7 +93689,7 @@ function Get-CredentialExposure {
                             }
                             try {
                                 Write-Log "[Get-CredentialExposure] Reading XML: $($xmlFile.FullName)"
-                                [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                                $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                                 $fileName = Split-Path $xmlFile.FullName -Leaf
                                 $fileGpoGUID = $null
                                 $fileGpoName = $null
@@ -93776,7 +93793,7 @@ function Get-CredentialExposure {
                                 $fileContent = $null
                                 if ($file.Extension -eq ".vbe") {
                                     try {
-                                        $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                        $encodedContent = Read-CredentialScanText -Path $file.FullName
                                         $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                         Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                     }
@@ -106010,7 +106027,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261123-2217"
+$Script:adPEASVersion = "2.12.0+20261123-2254"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

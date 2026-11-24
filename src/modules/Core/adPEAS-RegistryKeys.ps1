@@ -662,7 +662,7 @@ $Script:DangerousRegistryKeys = @(
     }
 
     # =========================================================================
-    # Coverage item B21 - settings that take back a hardening Windows ships with
+    # Settings that take back a hardening Windows ships with
     # =========================================================================
 
     # KB4599464 (CVE-2021-1678): since the September 14, 2021 updates a missing value means

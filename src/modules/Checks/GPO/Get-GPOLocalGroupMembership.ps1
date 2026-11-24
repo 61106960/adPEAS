@@ -873,6 +873,13 @@ function Parse-GPPGroups {
             # A disabled item is never applied.
             if ($itemDisabled) { continue }
 
+            # A Delete item removes the local group; its member list is never applied,
+            # and a BUILTIN group cannot be deleted at all.
+            if ($itemAction -eq 'D') {
+                Write-Log "[Parse-GPPGroups] Delete item for '$canonicalGroupName' - adds no member, not reported"
+                continue
+            }
+
             if ($group.Properties.Members) {
                 foreach ($member in $group.Properties.Members.Member) {
                     # REMOVE is the other half of the configuration, reported as

@@ -786,7 +786,7 @@ function Parse-ScheduledTasksXML {
 
 .DESCRIPTION
     The program field of an Exec action is quoted by the Task Scheduler itself (measured on
-    Windows 11, 2026-10-16), so a space there splits nothing. A command line handed to
+    Windows 11), so a space there splits nothing. A command line handed to
     cmd.exe is different: cmd.exe splits it at the first space and starts the first token,
     trying the executable extensions in turn. "cmd.exe /c C:\Tools\My App\run.bat" starts
     C:\Tools\My.exe, .bat or .cmd if one exists - in the account the task runs as.

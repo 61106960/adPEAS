@@ -269,10 +269,10 @@ function Clear-SessionState {
     # Collector caches (Invoke-adPEASCollector) - MUST be reset to $null, not @{}.
     # These are lazy-built and their build guards use "if ($cache) { return }". An empty @{} is
     # TRUTHY, so resetting to @{} makes the next collection skip rebuilding and run with an empty
-    # cache - group memberships and OU/container children come out empty, and the sibling
-    # ParentDNToChildren (previously omitted here entirely) stays $null and crashes Collect-BHOUs
-    # with "cannot call a method on a null-valued expression". Reset the full set the collector's
-    # end{} block clears, so "null means not built" holds after a disconnect/reconnect.
+    # cache - group memberships and OU/container children come out empty, and a sibling left
+    # out, such as ParentDNToChildren, stays $null and crashes Collect-BHOUs with "cannot call a
+    # method on a null-valued expression". Reset the full set the collector's end{} block
+    # clears, so "null means not built" holds after a disconnect/reconnect.
     $Script:ComputerHostnameCache = $null
     $Script:DNToIdentityCache = $null
     $Script:ParentDNToChildren = $null
@@ -313,15 +313,13 @@ function Clear-SessionState {
     # The configuration of an Invoke-adPEAS run: its report files, its findings, its
     # switches, the disclaimer its reports carry. Invoke-adPEAS sets all of it up before
     # it connects, and connecting with -Domain, -Credential and the rest goes through
-    # Connect-adPEAS, which replaces an existing session by calling this function. A run
-    # that replaced a session therefore went on without its own configuration: the text
-    # report stopped at the connection, the JSON held no findings, no HTML was written,
-    # and -NoColor, -InactiveDays, -IncludePrivileged and -Statistics no longer applied.
-    # The first scan of a session never noticed, because there was nothing to replace.
+    # Connect-adPEAS, which replaces an existing session by calling this function. Cleared
+    # there, a run that replaces a session would go on without its own configuration: the
+    # text report would stop at the connection, the JSON hold no findings, no HTML be
+    # written, and -NoColor, -InactiveDays, -IncludePrivileged and -Statistics not apply.
     #
     # Invoke-adPEAS raises $Script:adPEAS_KeepRunState around that one call, and this part
-    # is left to the run then. Disconnect-adPEAS and a Connect-adPEAS of its own still
-    # clear it, as before.
+    # is left to the run then. Disconnect-adPEAS and a Connect-adPEAS of its own clear it.
     if (-not $Script:adPEAS_KeepRunState) {
         # Findings collection (adPEAS-Messages / HTML export)
         $Script:adPEAS_FindingsCollection = $null
@@ -399,6 +397,7 @@ function Clear-SessionState {
     $Script:AllForeignMembers = $null
     $Script:PrivilegedGroupSIDs = $null
     $Script:PrivilegedGroupRIDs = $null
+    $Script:DCPrimaryGroupRIDs = $null
     $Script:DynamicPrivilegedGroups = $null
     $Script:FilterAccountExpired = $null
 

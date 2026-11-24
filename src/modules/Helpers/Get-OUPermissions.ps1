@@ -463,16 +463,18 @@ function Get-OUPermissions {
                     continue
                 }
 
+                # Before the Deny test: an inherited ACE under -ExcludeInherited is not
+                # reported here either way, so it must not count as cancelled either.
+                if ($ExcludeInherited -and $ACE.IsInherited) {
+                    continue
+                }
+
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
-                    continue
-                }
-
-                if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
 
@@ -533,8 +535,7 @@ function Get-OUPermissions {
                 # $ACE.ActiveDirectoryRights would miss a right granted only via a generic
                 # bit, GenericAll included.
                 $HasWriteProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteProperty)
-                # For the blanket-Self block below; the Self branches after it compute the
-                # same value again, which is harmless.
+                # Read by the blanket-Self block and by the validated-write branches below.
                 $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                 $IsAllProperties = ($objectType -eq [GUID]::Empty) -or (-not $objectType)
 
@@ -833,7 +834,6 @@ function Get-OUPermissions {
                     # ACE grants - the ACE type does. Self lets the trustee add itself to
                     # the group and nobody else: a narrower right than WriteProperty on
                     # 'member', the same escalation if the group is privileged.
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToGroups -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['member']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -883,7 +883,6 @@ function Get-OUPermissions {
                         }
                     }
                     # Check Self right with Validated-SPN (validated write)
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-SPN']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -946,7 +945,6 @@ function Get-OUPermissions {
                         }
                     }
                     # Check Self right with Validated-DNS-Host-Name (validated write)
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -1057,8 +1055,6 @@ function Get-OUPermissions {
                         # 2. All properties read: ObjectType = Empty GUID (GenericAll or full ReadProperty)
                         # 3. Extended Right for Control Access (Windows LAPS specific)
 
-                        # Use different variable name to avoid collision with $IsAllProperties
-                        $lapsIsAllProperties = $IsAllProperties
                         $lapsPropertyFound = $false
 
                         # Whether this ACE carries CONTROL_ACCESS, which the caller needs to
@@ -1175,7 +1171,7 @@ function Get-OUPermissions {
                         # 1. Not already caught by specific LAPS property checks above
                         # 2. NOT a broad group/legacy compat group (they have default "All Properties" read)
                         #    These groups should only be flagged if they have SPECIFIC LAPS property rights
-                        if ($lapsIsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
+                        if ($IsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "Medium" }
 
                             # Name what the ACE carries instead of asserting that it

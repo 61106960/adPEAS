@@ -18,10 +18,9 @@
     to sit in a dozen policies. A check sets the cache up when it starts and clears it when
     it ends, so permissions read in an earlier run are not reused.
 
-    Written for the program a GPO scheduled task starts, and moved here when
-    Get-GPOScriptPaths needed the same answer for scripts. Get-GPOScheduledTasks no longer
-    reads it (user decision 2026-10-21): a task's command line names shares as copy
-    sources, wildcards and arguments, and the read broke on too many of them.
+    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions. Not by
+    Get-GPOScheduledTasks (user decision): a task's command line names shares as copy
+    sources, wildcards and arguments, and the read breaks on too many of them.
 
 .PARAMETER Path
     The UNC paths to read, each naming at least \\host\share.

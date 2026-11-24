@@ -249,8 +249,15 @@ function Get-GPOScriptPaths {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
+                # In the class of the heaviest row it heads, as in the other GPO checks. A
+                # dormant script is printed grey, so its verdict does not count.
+                $hasFinding = @($shown | Where-Object {
+                    @($split.Inactive) -notcontains $_ -and "$($_._Severity)" -eq 'Finding'
+                }).Count -gt 0
+                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+
                 if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class Hint
+                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class $headerClass
                 } else {
                     Show-Line "No script is distributed by a policy that is linked and enabled" -Class Note
                 }
@@ -499,7 +506,7 @@ function Parse-ScriptIni {
     answer into the script's verdict.
 
 .DESCRIPTION
-    Coverage item A9. A script in the policy's own Scripts folder follows the GPO's
+    A script in the policy's own Scripts folder follows the GPO's
     permissions, which the GPO permission checks report. One in NETLOGON, in SYSVOL outside
     a GPO folder or on a file share follows the NTFS permissions of the file and of the
     folder it is in, and Parse-ScriptIni can only say they were not checked.

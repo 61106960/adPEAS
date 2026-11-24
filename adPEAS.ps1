@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-23 22:17:04
-    Version: 2.12.0+20261123-2217
+    Build: 2026-11-23 22:54:10
+    Version: 2.12.0+20261123-2254
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -2269,8 +2269,8 @@ $Script:PrivilegedRIDSuffixes = @(
     - Can create policies, and edit and delete the ones it created
     - Cannot link one anywhere: that is write access to gPLink on the container, which the
       group does not give, so its policies apply nowhere on their own
-    - Tier-1 (Operator), not Tier-0 (user decision 2026-10-21) - it was Privileged, which
-      also hid the rights the group holds as "expected"
+    - Tier-1 (Operator), not Tier-0 (user decision) - as Privileged, the rights the group
+      holds would also be hidden as "expected"
 #>
 $Script:OperatorRIDSuffixes = @(
     '-517',   # Cert Publishers (can write certificates, Tier-1)
@@ -4428,7 +4428,7 @@ $Script:DangerousRegistryKeys = @(
     }
 
     # =========================================================================
-    # Coverage item B21 - settings that take back a hardening Windows ships with
+    # Settings that take back a hardening Windows ships with
     # =========================================================================
 
     # KB4599464 (CVE-2021-1678): since the September 14, 2021 updates a missing value means
@@ -16937,10 +16937,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Snaffler", "trufflehog", "grep", "Manual review")
         MITRE = "T1552.001"
         Triggers = @(
-            # Both of these matched a Tier 2 row as well, and at BaseScore 45 against the
-            # Tier 2 card's 20 they won it. Three of the five Tier 2 descriptions contain
-            # "password" or "credential", and the matchedLine trigger has no pattern at all,
-            # so it matched every line of either tier.
+            # Neither may match a Tier 2 row: at BaseScore 45 against the Tier 2 card's 20
+            # they would win it. Three of the five Tier 2 descriptions contain "password" or
+            # "credential", and the matchedLine trigger has no pattern at all, so it would
+            # match every line of either tier.
             #
             # The marker sits on credentialType, which is why the two triggers exclude it
             # differently: an ExcludePattern tests the value, and the value of a matchedLine
@@ -17289,9 +17289,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             #
             # The card follows the regime. Two combinations are dangerous - an external
             # trust without quarantine, and a forest trust carrying TREAT_AS_EXTERNAL - and
-            # they are undone by different commands; a single card on a shared risk
-            # sentence (trustRisk, gone) handed one of the two a remediation that cannot
-            # work on it: netdom /quarantine:yes is not the lever on a forest trust.
+            # they are undone by different commands, so each has a card of its own:
+            # netdom /quarantine:yes is not the lever on a forest trust.
             # sidFiltering states which regime applies, in a prefix
             # Get-TrustSIDFilteringVerdict writes; the forest half is TRUST_TREAT_AS_EXTERNAL.
             @{ Attribute = 'sidFiltering'; Pattern = '^DISABLED'; Severity = 'Finding' }
@@ -28191,17 +28190,14 @@ function Convert-OwnerToRenderValues {
     # Non-default owner.
     #
     # The two 'Owner' triggers are Context-bound (NonDefaultOwner for computers,
-    # NonDefaultUserOwner for users). Without passing a context, Get-TriggerMatch skipped
-    # both and the hardcoded fallback below gave every USER with a non-default owner the
-    # computer card, complete with the RBCD attack path, while NON_DEFAULT_USER_OWNERS and
-    # its password-reset path were dead code.
+    # NonDefaultUserOwner for users), so the context has to be passed: without it
+    # Get-TriggerMatch skips both, and a USER with a non-default owner would get the
+    # computer card and its RBCD attack path instead of NON_DEFAULT_USER_OWNERS and its
+    # password-reset path.
     #
-    # The severity used to be the literal 'Finding' while every other statement about this
-    # row said Hint: both context-bound triggers carry Severity = 'Hint', the SeverityOnly
-    # trigger of NON_DEFAULT_OWNER does too, and NON_DEFAULT_COMPUTER_OWNERS and
-    # NON_DEFAULT_USER_OWNERS are both Risk = "Hint". Four statements, two meanings - and
-    # the red row was the one a reader saw. One question now answers both halves, so the
-    # row renders in the class its own definition assigns it.
+    # The same match answers the card and the class, so the row renders in the class its
+    # own definition assigns it - Hint, as both context-bound triggers, the SeverityOnly
+    # trigger of NON_DEFAULT_OWNER and the Risk of both cards say.
     $ownerContext = if ($Context.IsComputer) { 'NonDefaultOwner' } else { 'NonDefaultUserOwner' }
     $ownerMatch = Get-TriggerMatch -Name 'Owner' -Value $Value -Context $ownerContext
     $findingId = $null
@@ -28646,13 +28642,9 @@ function Convert-DangerousPermToRenderValues {
 
     $sourceObject = $Context.SourceObject
 
-    # Get-AttributeSeverity (used here until this fix) calls Get-SeverityFromTrigger, which
-    # calls Get-TriggerMatch and then keeps only .Severity - the FindingId the same call
-    # already computed was thrown away. New-RenderValue below was therefore never given a
-    # -FindingId, and every row this transformer ever produced rendered with the right
-    # colour and no tooltip behind it, silently, for as long as the transformer existed.
-    # Get-TriggerMatch is the combined lookup; every other transformer in this file already
-    # uses it for exactly this reason.
+    # Get-TriggerMatch rather than Get-AttributeSeverity, which keeps only .Severity and
+    # drops the FindingId: New-RenderValue below needs it, or the row renders in the right
+    # colour with no tooltip behind it.
 
     # Format 1: Array of objects with Trustee/Rights properties
     if ($Value -is [array] -and $Value.Count -gt 0 -and $Value[0].PSObject.Properties['Trustee']) {
@@ -40606,10 +40598,10 @@ function Clear-SessionState {
     # Collector caches (Invoke-adPEASCollector) - MUST be reset to $null, not @{}.
     # These are lazy-built and their build guards use "if ($cache) { return }". An empty @{} is
     # TRUTHY, so resetting to @{} makes the next collection skip rebuilding and run with an empty
-    # cache - group memberships and OU/container children come out empty, and the sibling
-    # ParentDNToChildren (previously omitted here entirely) stays $null and crashes Collect-BHOUs
-    # with "cannot call a method on a null-valued expression". Reset the full set the collector's
-    # end{} block clears, so "null means not built" holds after a disconnect/reconnect.
+    # cache - group memberships and OU/container children come out empty, and a sibling left
+    # out, such as ParentDNToChildren, stays $null and crashes Collect-BHOUs with "cannot call a
+    # method on a null-valued expression". Reset the full set the collector's end{} block
+    # clears, so "null means not built" holds after a disconnect/reconnect.
     $Script:ComputerHostnameCache = $null
     $Script:DNToIdentityCache = $null
     $Script:ParentDNToChildren = $null
@@ -40650,15 +40642,13 @@ function Clear-SessionState {
     # The configuration of an Invoke-adPEAS run: its report files, its findings, its
     # switches, the disclaimer its reports carry. Invoke-adPEAS sets all of it up before
     # it connects, and connecting with -Domain, -Credential and the rest goes through
-    # Connect-adPEAS, which replaces an existing session by calling this function. A run
-    # that replaced a session therefore went on without its own configuration: the text
-    # report stopped at the connection, the JSON held no findings, no HTML was written,
-    # and -NoColor, -InactiveDays, -IncludePrivileged and -Statistics no longer applied.
-    # The first scan of a session never noticed, because there was nothing to replace.
+    # Connect-adPEAS, which replaces an existing session by calling this function. Cleared
+    # there, a run that replaces a session would go on without its own configuration: the
+    # text report would stop at the connection, the JSON hold no findings, no HTML be
+    # written, and -NoColor, -InactiveDays, -IncludePrivileged and -Statistics not apply.
     #
     # Invoke-adPEAS raises $Script:adPEAS_KeepRunState around that one call, and this part
-    # is left to the run then. Disconnect-adPEAS and a Connect-adPEAS of its own still
-    # clear it, as before.
+    # is left to the run then. Disconnect-adPEAS and a Connect-adPEAS of its own clear it.
     if (-not $Script:adPEAS_KeepRunState) {
         # Findings collection (adPEAS-Messages / HTML export)
         $Script:adPEAS_FindingsCollection = $null
@@ -40736,6 +40726,7 @@ function Clear-SessionState {
     $Script:AllForeignMembers = $null
     $Script:PrivilegedGroupSIDs = $null
     $Script:PrivilegedGroupRIDs = $null
+    $Script:DCPrimaryGroupRIDs = $null
     $Script:DynamicPrivilegedGroups = $null
     $Script:FilterAccountExpired = $null
 
@@ -67984,7 +67975,7 @@ function Test-adPEASHostDomainMember {
     .DESCRIPTION
     Windows obtains the key to a Windows LAPS blob from a DC only on a domain member. On a
     host in a workgroup NCryptUnprotectSecret asks no DC and fails with
-    NTE_DECRYPTION_FAILURE - measured 2026-11-17 with one blob and one authorized account:
+    NTE_DECRYPTION_FAILURE - measured with one blob and one authorized account:
     a member of an unrelated domain decrypted it, a workgroup host opened no connection, and
     the same host decrypted it once joined. Membership of the domain the blob comes from is
     not needed.
@@ -68155,12 +68146,7 @@ using System.Runtime.InteropServices;
 public class NCryptInterop
 {
     // NCryptUnprotectSecret flags
-    public const int NCRYPT_UNPROTECT_NO_DECRYPT = 0x00000001;
     public const int NCRYPT_SILENT_FLAG = 0x00000040;
-
-    // SECURITY_STATUS values
-    public const int ERROR_SUCCESS = 0;
-    public const int NTE_DECRYPTION_FAILURE = unchecked((int)0x80090034);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct NCryptDescriptor
@@ -72589,10 +72575,9 @@ function Select-NTFSWriteAccess {
     to sit in a dozen policies. A check sets the cache up when it starts and clears it when
     it ends, so permissions read in an earlier run are not reused.
 
-    Written for the program a GPO scheduled task starts, and moved here when
-    Get-GPOScriptPaths needed the same answer for scripts. Get-GPOScheduledTasks no longer
-    reads it (user decision 2026-10-21): a task's command line names shares as copy
-    sources, wildcards and arguments, and the read broke on too many of them.
+    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions. Not by
+    Get-GPOScheduledTasks (user decision): a task's command line names shares as copy
+    sources, wildcards and arguments, and the read breaks on too many of them.
 
 .PARAMETER Path
     The UNC paths to read, each naming at least \\host\share.
@@ -89344,12 +89329,11 @@ function Parse-RegistryXml {
     ValueName, Type, ValueInt, ValueString), so all three parsers feed one evaluation.
 
     The section is cut at a line that begins with '[' rather than at the next '['
-    character anywhere in the text. Three callers used '(?s)\[Registry Values\](.*?)(\[|$)'
-    and all three were wrong in the same way: the section is sorted by key, so
-    MACHINE\Software\... entries come before MACHINE\System\..., and a value that
-    contains a bracket - a logon banner reading "Zugang nur fuer [autorisierte] Nutzer" is
-    the realistic case - truncated the section at that bracket and silently dropped every
-    line after it.
+    character anywhere in the text (Get-GptTmplSection). The section is sorted by key, so
+    MACHINE\Software\... entries come before MACHINE\System\..., and a value that contains
+    a bracket - a logon banner reading "Zugang nur fuer [autorisierte] Nutzer" is the
+    realistic case - would otherwise end the section at that bracket and drop every line
+    after it.
 
 .NOTES
     Author: Alexander Sturz (@_61106960_)
@@ -89373,10 +89357,43 @@ $Script:GptTmplRegistryTypes = @{
 
 <#
 .SYNOPSIS
+    Returns the raw text of one section of a GptTmpl.inf, or an empty string.
+.DESCRIPTION
+    The section ends at the next section header, a '[' at the start of a line - not at the
+    next '[' character, which may sit inside a value: a logon banner in [Registry Values],
+    a renamed account in [System Access].
+.PARAMETER Content
+    The whole file content as one string.
+.PARAMETER Name
+    The section name without its brackets, e.g. 'System Access'.
+#>
+function Get-GptTmplSection {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [AllowNull()]
+        [string]$Content,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    if ([string]::IsNullOrEmpty($Content)) { return '' }
+
+    if ($Content -match ('(?sm)^\[' + [regex]::Escape($Name) + '\][^\r\n]*\r?\n(.*?)(?=^\[|\z)')) {
+        return [string]$Matches[1]
+    }
+
+    return ''
+}
+
+<#
+.SYNOPSIS
     Returns the raw [Registry Values] section of a GptTmpl.inf, or an empty string.
 .DESCRIPTION
-    Split out because three checks need the section itself rather than parsed records, and
-    the anchoring is the part that has to be identical everywhere.
+    For the checks that need the section itself rather than parsed records.
 .PARAMETER Content
     The whole file content as one string.
 #>
@@ -89389,15 +89406,7 @@ function Get-GptTmplRegistrySection {
         [string]$Content
     )
 
-    if ([string]::IsNullOrEmpty($Content)) { return '' }
-
-    # ^\[ in multiline mode: the section ends at the next SECTION HEADER, which is a '['
-    # at the start of a line - not at the next '[' character, which may sit inside a value.
-    if ($Content -match '(?sm)^\[Registry Values\][^\r\n]*\r?\n(.*?)(?=^\[|\z)') {
-        return [string]$Matches[1]
-    }
-
-    return ''
+    return (Get-GptTmplSection -Content $Content -Name 'Registry Values')
 }
 
 <#
@@ -92359,7 +92368,7 @@ function Get-GPOPolicySummary {
     A fact for the reader, not a verdict: a writable policy, a startup script or a
     privilege assignment that reaches a domain controller reaches tier 0, and a reader
     scanning a list of GPO findings could only work that out by reading every LinkedOUs row
-    against the directory layout. The row changes no severity (user decision 2026-10-16).
+    against the directory layout. The row changes no severity (user decision).
 
     What it reads, link by link (disabled links do not count):
 
@@ -92565,9 +92574,8 @@ function Get-GPODomainControllerReachDetail {
     Every link through which the policy reaches a domain controller is marked on the
     finding's LinkedOUs - a copy of the link record with ReachesDomainController, which the
     LinkedOUs transformer colours as a hint with the GPO_LINK_REACHES_DC card - and nothing
-    is added where no link does. A reachesDomainControllers row stood on every GPO finding
-    instead (decision 2026-10-16), mostly "No - none of its links is above a domain
-    controller"; the user decided on 2026-10-20 to mark the link instead.
+    is added where no link does: a row of its own on every GPO finding would mostly read
+    "No - none of its links is above a domain controller" (user decision).
 
     The row stays where the answer could not be given - the domain controllers, the site of
     one or the security filtering could not be read - because silence there would read as
@@ -93203,7 +93211,7 @@ function Get-GPOSettingPostureSource {
     Group Policy right on the policy object, and those denied it.
 
 .DESCRIPTION
-    Coverage item A10. A link puts computers and users in a policy's scope; security
+    A link puts computers and users in a policy's scope; security
     filtering decides which of them apply it. A computer or a user applies a policy only when
     its token holds a principal granted the Apply Group Policy extended right
     (edacfd8f-ffb3-11d1-b41d-00a0c968f939) on the groupPolicyContainer, and none that is denied
@@ -95235,16 +95243,18 @@ function Get-OUPermissions {
                     continue
                 }
 
+                # Before the Deny test: an inherited ACE under -ExcludeInherited is not
+                # reported here either way, so it must not count as cancelled either.
+                if ($ExcludeInherited -and $ACE.IsInherited) {
+                    continue
+                }
+
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
-                    continue
-                }
-
-                if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
 
@@ -95305,8 +95315,7 @@ function Get-OUPermissions {
                 # $ACE.ActiveDirectoryRights would miss a right granted only via a generic
                 # bit, GenericAll included.
                 $HasWriteProperty = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteProperty)
-                # For the blanket-Self block below; the Self branches after it compute the
-                # same value again, which is harmless.
+                # Read by the blanket-Self block and by the validated-write branches below.
                 $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                 $IsAllProperties = ($objectType -eq [GUID]::Empty) -or (-not $objectType)
 
@@ -95605,7 +95614,6 @@ function Get-OUPermissions {
                     # ACE grants - the ACE type does. Self lets the trustee add itself to
                     # the group and nobody else: a narrower right than WriteProperty on
                     # 'member', the same escalation if the group is privileged.
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToGroups -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['member']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -95655,7 +95663,6 @@ function Get-OUPermissions {
                         }
                     }
                     # Check Self right with Validated-SPN (validated write)
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-SPN']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -95718,7 +95725,6 @@ function Get-OUPermissions {
                         }
                     }
                     # Check Self right with Validated-DNS-Host-Name (validated write)
-                    $HasSelf = Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::Self)
                     if ($HasSelf -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
@@ -95829,8 +95835,6 @@ function Get-OUPermissions {
                         # 2. All properties read: ObjectType = Empty GUID (GenericAll or full ReadProperty)
                         # 3. Extended Right for Control Access (Windows LAPS specific)
 
-                        # Use different variable name to avoid collision with $IsAllProperties
-                        $lapsIsAllProperties = $IsAllProperties
                         $lapsPropertyFound = $false
 
                         # Whether this ACE carries CONTROL_ACCESS, which the caller needs to
@@ -95947,7 +95951,7 @@ function Get-OUPermissions {
                         # 1. Not already caught by specific LAPS property checks above
                         # 2. NOT a broad group/legacy compat group (they have default "All Properties" read)
                         #    These groups should only be flagged if they have SPECIFIC LAPS property rights
-                        if ($lapsIsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
+                        if ($IsAllProperties -and -not $lapsPropertyFound -and -not $skipAllPropertiesOnly) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "Medium" }
 
                             # Name what the ACE carries instead of asserting that it
@@ -119104,12 +119108,13 @@ function Get-LDAPConfiguration {
 
                 # ----- The values Group Policy delivers through Registry.pol -----
                 #
-                # LdapEnforceChannelBinding has no Security Option UI at all: it is a plain
-                # registry value, and Group Policy carries it in Registry.pol.
-                # LDAPServerIntegrity does have a Security Option (GptTmpl.inf), but it sits
-                # in the same registry key, and a hardening baseline from a third-party tool
-                # deploys it as a registry policy like any other value. Read from GptTmpl.inf
-                # alone, exactly the hardened domains would be reported as vulnerable.
+                # Both values have a Security Option, which writes GptTmpl.inf: "Domain
+                # controller: LDAP server signing requirements" and, since the March 2020
+                # updates, "... LDAP server channel binding token requirements". But they sit
+                # in a plain registry key, and a hardening baseline from a third-party tool
+                # deploys them as a registry policy like any other value. Read from
+                # GptTmpl.inf alone, exactly the hardened domains would be reported as
+                # vulnerable.
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
@@ -119190,8 +119195,7 @@ function Get-LDAPConfiguration {
                             }
                         }
 
-                        # A hand-written GptTmpl.inf can carry either value, but Group
-                        # Policy normally puts them in Registry.pol. Consumed here so the
+                        # The same GPO's Registry.pol values (see above). Consumed here so the
                         # pass after the loop does not report the same GPO a second time.
                         #
                         # GptTmpl.inf wins where a GPO somehow carries both: a GPO setting
@@ -119208,12 +119212,12 @@ function Get-LDAPConfiguration {
                             $regPolValuesByGpo.Remove($gpoGuidKey)
                         }
 
-                        # Parse System Access section
-                        if ($content -match '(?s)\[System Access\](.*?)(\[|$)') {
-                            $systemAccessSection = $Matches[1]
-                            if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
-                                $lsaAnonymousNameLookup = [int]$Matches[1]
-                            }
+                        # [System Access] holds NewAdministratorName and NewGuestName ahead
+                        # of LSAAnonymousNameLookup, so a bracket in a renamed account must
+                        # not end the section.
+                        $systemAccessSection = Get-GptTmplSection -Content $content -Name 'System Access'
+                        if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
+                            $lsaAnonymousNameLookup = [int]$Matches[1]
                         }
 
                         # Two groups of settings, two sections: a policy that sets only a null
@@ -119281,13 +119285,10 @@ function Get-LDAPConfiguration {
                                 }
                             }
                             $activeLinks = @()
-                            $isDomainWide = $false
                             $coversDCs = $false
 
                             if ($links) {
                                 $activeLinks = @($links | Where-Object { $_.LinkStatus -ne "Disabled" })
-                                $domainWide = $activeLinks | Where-Object { $_.Scope -eq "Domain" }
-                                $isDomainWide = ($null -ne $domainWide)
                                 $coversDCs = Test-GPOCoversDomainControllers -ActiveLink $activeLinks -DomainController $domainControllers
                             }
 
@@ -119388,7 +119389,6 @@ function Get-LDAPConfiguration {
                         }
                     }
                     $activeLinks = @($links | Where-Object { $_ -and $_.LinkStatus -ne "Disabled" })
-                    $isDomainWide = ($null -ne ($activeLinks | Where-Object { $_.Scope -eq "Domain" }))
 
                     $gpo | Add-Member -NotePropertyName "LDAPSigning" -NotePropertyValue $signingLevel -Force
                     $gpo | Add-Member -NotePropertyName "ChannelBinding" -NotePropertyValue $channelBindingLevel -Force
@@ -120576,6 +120576,67 @@ function Get-PrivilegedGroupMembers {
             # misleading: you do not remove such an account from the group, because it is
             # not in the member attribute - you change its primaryGroupID.
             $PrimaryGroupOf = @{}
+
+            # ===== Helper Function: Fold primary group holders into a group's members =====
+            # They are direct members in every sense that matters - the RID is in their
+            # token - and the path says "Primary group" rather than "Direct Member", because
+            # the latter would send a reader looking for them in an attribute that does not
+            # list them.
+            function Add-PrimaryGroupMember {
+                param(
+                    $Result,
+                    [object[]]$Account,
+                    [string]$GroupName,
+                    [hashtable]$PrimaryGroupOf
+                )
+
+                foreach ($primaryMember in @($Account)) {
+                    if (-not $primaryMember) { continue }
+
+                    $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
+                        $primaryMember.distinguishedName[0]
+                    } else {
+                        $primaryMember.distinguishedName
+                    }
+
+                    # An account can hold the group as its primary group and be listed in
+                    # member as well. Counting it twice would inflate the group and print the
+                    # account twice.
+                    if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
+                        Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
+                        continue
+                    }
+
+                    $primaryClassArray = @($primaryMember.objectClass)
+                    $primaryClass = 'user'
+                    if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
+                        $primaryClass = 'msDS-GroupManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
+                        $primaryClass = 'msDS-ManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
+                        $primaryClass = 'msDS-DelegatedManagedServiceAccount'
+                    } elseif ($primaryClassArray -icontains 'computer') {
+                        $primaryClass = 'computer'
+                    }
+
+                    $Result.DirectMembers += [PSCustomObject]@{
+                        Name              = $primaryMember.name
+                        SAMAccountName    = $primaryMember.sAMAccountName
+                        ObjectClass       = $primaryClass
+                        DistinguishedName = $primaryDN
+                        SID               = $primaryMember.objectSid
+                        NestingLevel      = 0
+                        IsForeign         = $false
+                        IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
+                        GCObject          = $null
+                        MembershipPath    = 'Primary group'
+                    }
+
+                    $PrimaryGroupOf[$primaryDN] = $GroupName
+                    Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
+                }
+            }
+
             try {
                 $primaryClauses = ($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "(primaryGroupID=$_)" }) -join ''
                 $primaryFilter = "(|$primaryClauses)"
@@ -120617,58 +120678,11 @@ function Get-PrivilegedGroupMembers {
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -RootSID $GroupSID `
                             -Weight (Get-GroupTakeoverWeight -GroupSID $GroupSID)
 
-                        # Fold in the accounts holding this group as their primary group.
-                        # They are direct members in every sense that matters - the RID is in
-                        # their token - and the path says "Primary group" rather than "Direct
-                        # Member", because the latter would send a reader looking for them in
-                        # an attribute that does not list them.
-                        # A primaryGroupID is a RID relative to the domain, so it can never
+                        # The accounts holding this group as their primary group. A
+                        # primaryGroupID is a RID relative to the domain, so it can never
                         # point at a BUILTIN group (step 2).
-                        foreach ($primaryMember in @($PrimaryGroupMembers["$RID"])) {
-                            if (-not $primaryMember) { continue }
-
-                            $primaryDN = if ($primaryMember.distinguishedName -is [array]) {
-                                $primaryMember.distinguishedName[0]
-                            } else {
-                                $primaryMember.distinguishedName
-                            }
-
-                            # An account can hold the group as its primary group and be listed
-                            # in member as well. Counting it twice would inflate the group and
-                            # print the account twice.
-                            if (@($Result.DirectMembers | ForEach-Object { $_.DistinguishedName }) -contains $primaryDN) {
-                                Write-Log "[Get-PrivilegedGroupMembers] $primaryDN is a listed and a primary-group member of $GroupName"
-                                continue
-                            }
-
-                            $primaryClassArray = @($primaryMember.objectClass)
-                            $primaryClass = 'user'
-                            if ($primaryClassArray -icontains 'msDS-GroupManagedServiceAccount') {
-                                $primaryClass = 'msDS-GroupManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-ManagedServiceAccount') {
-                                $primaryClass = 'msDS-ManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'msDS-DelegatedManagedServiceAccount') {
-                                $primaryClass = 'msDS-DelegatedManagedServiceAccount'
-                            } elseif ($primaryClassArray -icontains 'computer') {
-                                $primaryClass = 'computer'
-                            }
-
-                            $Result.DirectMembers += [PSCustomObject]@{
-                                Name              = $primaryMember.name
-                                SAMAccountName    = $primaryMember.sAMAccountName
-                                ObjectClass       = $primaryClass
-                                DistinguishedName = $primaryDN
-                                SID               = $primaryMember.objectSid
-                                NestingLevel      = 0
-                                IsForeign         = $false
-                                IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
-                                GCObject          = $null
-                                MembershipPath    = 'Primary group'
-                            }
-
-                            $PrimaryGroupOf[$primaryDN] = $GroupName
-                            Write-Log "[Get-PrivilegedGroupMembers] $GroupName - primary group member: $primaryDN"
-                        }
+                        Add-PrimaryGroupMember -Result $Result -Account @($PrimaryGroupMembers["$RID"]) `
+                            -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
 
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
@@ -120794,6 +120808,21 @@ function Get-PrivilegedGroupMembers {
                         # DnsAdmins run code as SYSTEM on the domain controllers, ESX Admins own
                         # the hypervisor and the domain controllers on it: the domain's weight.
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -Weight 'Finding'
+
+                        # A group created by hand can be an account's primary group - ESX
+                        # Admins is a global group - and that account is in no member
+                        # attribute. Asked per group: the RID is only known now.
+                        $dynamicRID = $null
+                        if ("$($Group.objectSid)" -match '-(\d+)$') { $dynamicRID = $Matches[1] }
+                        if ($dynamicRID) {
+                            try {
+                                $dynamicPrimary = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$dynamicRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredParams |
+                                    Where-Object { $_ -and "$($_.primaryGroupID)" -eq $dynamicRID })
+                                Add-PrimaryGroupMember -Result $Result -Account $dynamicPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf
+                            } catch {
+                                Write-Log "[Get-PrivilegedGroupMembers] Primary group query for $GroupName failed: $($_.Exception.Message)" -Level Warning
+                            }
+                        }
 
                         $DirectMemberCount = @($Result.DirectMembers).Count
                         $NestedGroupCount = @($Result.NestedGroups).Count
@@ -121453,11 +121482,12 @@ function Get-PrivilegedGroupMembers {
                             # one on ReadControl keeps them from reading its DACL, one on reading
                             # or listing the whole object keeps them from seeing it at all.
                             # A Deny on writing one attribute hides nothing. Exchange setup
-                            # writes four - Exchange Servers and Exchange Trusted Subsystem
-                            # denied WriteProperty on userCertificate, altSecurityIdentities and
-                            # servicePrincipalName, measured - so that a compromised Exchange
-                            # server cannot plant a certificate mapping or an SPN on a
-                            # protected account.
+                            # writes Deny ACEs of exactly that kind - four on an Exchange SE
+                            # domain (measured), for Exchange Servers and Exchange Trusted
+                            # Subsystem, on writing userCertificate, altSecurityIdentities and
+                            # servicePrincipalName - so that a compromised Exchange server
+                            # cannot plant a certificate mapping or an SPN on a protected
+                            # account.
                             $denyType = $ACE.ObjectType
                             $denyWholeObject = (-not $denyType -or $denyType -eq [Guid]::Empty)
                             $hidesTemplate = (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::ReadControl)) -or
@@ -121661,8 +121691,10 @@ function Get-PrivilegedGroupMembers {
                         }
 
                         # The central lists, not a private copy: they include Domain Users,
-                        # the ordinary result of installing the domain with pre-Windows 2000
-                        # compatible permissions.
+                        # which an administrator adds here as readily as Everyone. The
+                        # default member is Authenticated Users; installing the domain with
+                        # pre-Windows 2000 compatible permissions adds Everyone and Anonymous
+                        # Logon.
                         if (-not (Test-IsBroadTrustee -SID $MemberSID)) { continue }
 
                         $MemberName = ConvertFrom-SID -SID $MemberSID
@@ -124432,7 +124464,6 @@ function Get-InactiveAdminAccounts {
 
                     # Orphaned = a left-over adminCount without any privileged membership.
                     # SID-based through Test-IsPrivileged, so independent of the directory language.
-                    $privilegedGroups = @()
                     $isOrphaned = $true
 
                     # The primary group first: primaryGroupID puts the group's RID in the token
@@ -124448,13 +124479,6 @@ function Get-InactiveAdminAccounts {
                         $primarySID = "$($Script:LDAPContext.DomainSID)-$primaryRID"
                         $primaryCheck = Test-IsPrivileged -Identity $primarySID -IncludeOperators
                         if ($primaryCheck.Category -in @('Privileged', 'Operator')) {
-                            $primaryName = [string]$primaryCheck.MatchedGroup
-                            if (-not $primaryName) { $primaryName = $primarySID }
-                            $privilegedGroups += [PSCustomObject]@{
-                                Name        = $primaryName
-                                SID         = $primarySID
-                                DisplayText = $primaryName
-                            }
                             $isOrphaned = $false
                         }
                     }
@@ -124467,20 +124491,11 @@ function Get-InactiveAdminAccounts {
                             # Test-IsPrivileged answers the four operator groups with
                             # IsPrivileged = $false, so IsPrivileged alone would call them orphaned.
                             if ($category -in @('Privileged', 'Operator')) {
-                                $groupName = if ($groupDN -match '^CN=([^,]+)') { $matches[1] } else { $groupDN }
-                                $groupSID = ConvertTo-SID -Identity $groupDN
-
-                                $privilegedGroups += [PSCustomObject]@{
-                                    Name = $groupName
-                                    SID = $groupSID
-                                    DisplayText = $groupName
-                                }
                                 $isOrphaned = $false
                             }
                         }
                     }
 
-                    # privilegedGroups is not attached: memberOf already shows the membership.
                     $account | Add-Member -NotePropertyName 'daysSinceLastLogon' -NotePropertyValue $daysSinceLogon -Force
                     $account | Add-Member -NotePropertyName 'isOrphaned' -NotePropertyValue $isOrphaned -Force
 
@@ -126991,12 +127006,12 @@ function Get-LogonScriptPermissions {
     Reports the logon scripts accounts run that a principal beyond the administrators may change.
 
     .DESCRIPTION
-    Coverage item A9, second half. The scriptPath of an account names a logon script,
-    relative to the NETLOGON share of the domain controller that logs the account on, and
-    Windows runs it at every logon of that account, as that account. Whoever may change the
-    script runs code as every account that has it set - an administrator among them runs it
-    with the administrator's rights. NETLOGON is the scripts folder of SYSVOL: its file
-    permissions are nobody's GPO permissions, and nothing read them.
+    The scriptPath of an account names a logon script, relative to the NETLOGON share of
+    the domain controller that logs the account on, and Windows runs it at every logon of
+    that account, as that account. Whoever may change the script runs code as every account
+    that has it set - an administrator among them runs it with the administrator's rights.
+    NETLOGON is the scripts folder of SYSVOL: its file permissions are nobody's GPO
+    permissions, so no GPO check covers them.
 
     The check reads the scriptPath of every enabled account, resolves a relative one to
     \\<domain>\NETLOGON\<path>, and reads the NTFS permissions of each distinct script and
@@ -129602,10 +129617,13 @@ function Get-PasswordResetRights {
                                 if (-not $privilegedOUs.ContainsKey($parentDN)) {
                                     # Determine if it's an OU or Container
                                     $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
+                                    # The name as the -IncludeAllOUs branch reads it from the
+                                    # object: unescaped, and whole where it carries a comma.
+                                    $parentParts = Split-LDAPDN -DistinguishedName $parentDN
 
                                     $privilegedOUs[$parentDN] = [PSCustomObject]@{
                                         DN = $parentDN
-                                        Name = ($parentDN -split ',')[0] -replace '^(OU|CN)=', ''
+                                        Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
                                         Type = "$ouType containing $groupName member(s)"
                                         PrivilegedUsers = @()
                                     }
@@ -138253,6 +138271,13 @@ function Parse-GPPGroups {
             # A disabled item is never applied.
             if ($itemDisabled) { continue }
 
+            # A Delete item removes the local group; its member list is never applied,
+            # and a BUILTIN group cannot be deleted at all.
+            if ($itemAction -eq 'D') {
+                Write-Log "[Parse-GPPGroups] Delete item for '$canonicalGroupName' - adds no member, not reported"
+                continue
+            }
+
             if ($group.Properties.Members) {
                 foreach ($member in $group.Properties.Members.Member) {
                     # REMOVE is the other half of the configuration, reported as
@@ -139197,7 +139222,7 @@ function Parse-ScheduledTasksXML {
 
 .DESCRIPTION
     The program field of an Exec action is quoted by the Task Scheduler itself (measured on
-    Windows 11, 2026-10-16), so a space there splits nothing. A command line handed to
+    Windows 11), so a space there splits nothing. A command line handed to
     cmd.exe is different: cmd.exe splits it at the first space and starts the first token,
     trying the executable extensions in turn. "cmd.exe /c C:\Tools\My App\run.bat" starts
     C:\Tools\My.exe, .bat or .cmd if one exists - in the account the task runs as.
@@ -139939,8 +139964,15 @@ function Get-GPOScriptPaths {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
+                # In the class of the heaviest row it heads, as in the other GPO checks. A
+                # dormant script is printed grey, so its verdict does not count.
+                $hasFinding = @($shown | Where-Object {
+                    @($split.Inactive) -notcontains $_ -and "$($_._Severity)" -eq 'Finding'
+                }).Count -gt 0
+                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+
                 if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class Hint
+                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class $headerClass
                 } else {
                     Show-Line "No script is distributed by a policy that is linked and enabled" -Class Note
                 }
@@ -140189,7 +140221,7 @@ function Parse-ScriptIni {
     answer into the script's verdict.
 
 .DESCRIPTION
-    Coverage item A9. A script in the policy's own Scripts folder follows the GPO's
+    A script in the policy's own Scripts folder follows the GPO's
     permissions, which the GPO permission checks report. One in NETLOGON, in SYSVOL outside
     a GPO folder or on a file share follows the NTFS permissions of the file and of the
     folder it is in, and Parse-ScriptIni can only say they were not checked.
@@ -141291,17 +141323,8 @@ function Get-GPOPointAndPrint {
                 @{ Expression = { $_.GPOName } })
 
             # A driver policy in a GPO that is not linked or not enabled installs nothing.
-            # Held back rather than dropped - see Show-GPOInactiveSummary.
-            # Which half has to be enabled is the half the file came out of, which is not the
-            # same question as which hive the value lands in: a Group Policy Preference item
-            # under User\Preferences\Registry may write HKLM, and that item needs the user
-            # half of the GPO.
-            foreach ($object in $objects) {
-                $object | Add-Member -NotePropertyName '_ReachScope' `
-                    -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $object.SourceFile `
-                        -RegistryKey $(if ("$($object.Scope)" -like 'Computer*') { 'HKLM' } else { 'HKCU' })) -Force
-            }
-
+            # Held back rather than dropped - see Show-GPOInactiveSummary. The half that has
+            # to be enabled is _ReachScope, which New-PointAndPrintObject sets.
             $split = Split-GPOFindingByReach -Finding $objects -GPOStatusMap $gpoStatusMap `
                 -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 
@@ -141975,11 +141998,17 @@ function New-PointAndPrintObject {
     Add-GPODomainControllerReach -Object $obj -Reach (Get-GPODomainControllerReachDetail -Link $dcReachLinks -GPOGUID $gpoGuid)
     Add-GPOConditionRow -Object $obj -GPOGUID $gpoGuid
 
-    # Point and Print lives under HKLM, so the computer half of the GPO is the one that has
-    # to be switched on. $null for the links when the linkage could not be resolved at all.
+    # The half of the GPO that has to be switched on is the half the file came out of, which
+    # is not the same question as which hive the value lands in: a Group Policy Preference
+    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
+    # The GPOStatus row and the hold-back of a dormant policy both read it.
+    $gpoHalf = Get-GPOHalfFromSource -SourceFile $obj.SourceFile -RegistryKey $hive
+    $obj | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue $gpoHalf -Force
+
+    # $null for the links when the linkage could not be resolved at all.
     $gpoStatus = Get-GPOEffectiveStatus `
         -StatusEntry $(if ($GPOStatusMap -and $gpoGuid) { $GPOStatusMap[$gpoGuid] } else { $null }) `
-        -Scope 'Machine' `
+        -Scope $gpoHalf `
         -Link $(if ($null -eq $GPOLinkage) { $null } else { $linkedOUs })
     if ($gpoStatus) {
         $obj | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
@@ -145606,9 +145635,6 @@ function Get-ExchangeInfrastructure {
                     # (Phase 3), matched to this computer by name: a computer object has no
                     # version attribute. msExchVersion is the object format version - the
                     # same 2^50 for every build from Exchange 2013 on - not the product's.
-                    # Defensive: the Configuration partition may not have been readable.
-                    if (-not $configVersionByName) { $configVersionByName = @{} }
-
                     $versionString = ''
                     $serverShortName = if ($rawServer.cn) { ([string]$rawServer.cn).Split('.')[0] } else { '' }
                     if ($serverShortName -and $configVersionByName.ContainsKey($serverShortName.ToLower())) {
@@ -148778,6 +148804,36 @@ function Read-CredentialScanText {
     return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
 
+function Read-CredentialXml {
+    <#
+    .SYNOPSIS
+    Parses one XML file the credential scan reads.
+
+    .DESCRIPTION
+    XmlDocument.Load, by literal path. Get-Content -Path takes a file name with brackets in
+    it as a wildcard, and on Windows PowerShell 5.1 reads a UTF-8 file without a byte order
+    mark as ANSI, which turns a non-ASCII account name into two wrong characters.
+    XmlDocument.Load honours the encoding declaration a preference file starts with - the
+    way Parse-GPPGroups and Parse-RegistryXml read the same files.
+
+    .PARAMETER Path
+    The file.
+
+    .OUTPUTS
+    [xml]. A file that is not well-formed XML throws.
+    #>
+    [CmdletBinding()]
+    [OutputType([xml])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $document = New-Object System.Xml.XmlDocument
+    $document.Load($Path)
+    return $document
+}
+
 function Get-WinlogonCredential {
     <#
     .SYNOPSIS
@@ -149236,7 +149292,7 @@ function Get-PreferenceFreeText {
       (Properties description) - the field an administrator notes a password in on an AD
       account as well
 
-    Measured 2026-11-10: the description typed on the General tab of a v2 task lands in
+    Measured: the description typed on the General tab of a v2 task lands in
     RegistrationInfo/Description.
 
     .PARAMETER XmlContent
@@ -149736,7 +149792,9 @@ function Get-CredentialExposure {
                     Write-Log "[Get-CredentialExposure] Found $(@($xmlFiles).Count) XML file(s) in custom path"
                     foreach ($xmlFile in $xmlFiles) {
                         try {
-                            [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                            # Read-CredentialXml, not Get-Content: a literal path, and the
+                            # file's own encoding declaration.
+                            $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                             $fileName = Split-Path $xmlFile.FullName -Leaf
 
                             # The analysis itself - see Find-XmlFileCredential.
@@ -149784,7 +149842,7 @@ function Get-CredentialExposure {
                             $fileContent = $null
                             if ($file.Extension -eq ".vbe") {
                                 try {
-                                    $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                    $encodedContent = Read-CredentialScanText -Path $file.FullName
                                     $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                     Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                 }
@@ -149853,10 +149911,6 @@ function Get-CredentialExposure {
             # Pre-load GPO linkage and name mapping (LDAP queries - must run before SMB block)
             $gpoLinkage = Get-GPOLinkage
             $gpoNameMap = @{}
-            $connectionParams = @{}
-            if ($Domain) { $connectionParams['Domain'] = $Domain }
-            if ($Server) { $connectionParams['Server'] = $Server }
-            if ($Credential) { $connectionParams['Credential'] = $Credential }
             $allGPOs = @(Get-DomainGPO @connectionParams)
             foreach ($gpo in $allGPOs) {
                 if ($gpo.Name) {
@@ -149909,7 +149963,7 @@ function Get-CredentialExposure {
                             }
                             try {
                                 Write-Log "[Get-CredentialExposure] Reading XML: $($xmlFile.FullName)"
-                                [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                                $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                                 $fileName = Split-Path $xmlFile.FullName -Leaf
 
                                 # Extract GPO GUID from SYSVOL path for linkage resolution
@@ -150044,7 +150098,7 @@ function Get-CredentialExposure {
 
                                 if ($file.Extension -eq ".vbe") {
                                     try {
-                                        $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                        $encodedContent = Read-CredentialScanText -Path $file.FullName
                                         $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                         Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                     }
@@ -165579,7 +165633,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261123-2217"
+$Script:adPEASVersion = "2.12.0+20261123-2254"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

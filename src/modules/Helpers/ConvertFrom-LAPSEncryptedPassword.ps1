@@ -473,7 +473,7 @@ function Test-adPEASHostDomainMember {
     .DESCRIPTION
     Windows obtains the key to a Windows LAPS blob from a DC only on a domain member. On a
     host in a workgroup NCryptUnprotectSecret asks no DC and fails with
-    NTE_DECRYPTION_FAILURE - measured 2026-11-17 with one blob and one authorized account:
+    NTE_DECRYPTION_FAILURE - measured with one blob and one authorized account:
     a member of an unrelated domain decrypted it, a workgroup host opened no connection, and
     the same host decrypted it once joined. Membership of the domain the blob comes from is
     not needed.
@@ -644,12 +644,7 @@ using System.Runtime.InteropServices;
 public class NCryptInterop
 {
     // NCryptUnprotectSecret flags
-    public const int NCRYPT_UNPROTECT_NO_DECRYPT = 0x00000001;
     public const int NCRYPT_SILENT_FLAG = 0x00000040;
-
-    // SECURITY_STATUS values
-    public const int ERROR_SUCCESS = 0;
-    public const int NTE_DECRYPTION_FAILURE = unchecked((int)0x80090034);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct NCryptDescriptor

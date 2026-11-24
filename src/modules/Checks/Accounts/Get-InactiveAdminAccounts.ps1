@@ -97,7 +97,6 @@ function Get-InactiveAdminAccounts {
 
                     # Orphaned = a left-over adminCount without any privileged membership.
                     # SID-based through Test-IsPrivileged, so independent of the directory language.
-                    $privilegedGroups = @()
                     $isOrphaned = $true
 
                     # The primary group first: primaryGroupID puts the group's RID in the token
@@ -113,13 +112,6 @@ function Get-InactiveAdminAccounts {
                         $primarySID = "$($Script:LDAPContext.DomainSID)-$primaryRID"
                         $primaryCheck = Test-IsPrivileged -Identity $primarySID -IncludeOperators
                         if ($primaryCheck.Category -in @('Privileged', 'Operator')) {
-                            $primaryName = [string]$primaryCheck.MatchedGroup
-                            if (-not $primaryName) { $primaryName = $primarySID }
-                            $privilegedGroups += [PSCustomObject]@{
-                                Name        = $primaryName
-                                SID         = $primarySID
-                                DisplayText = $primaryName
-                            }
                             $isOrphaned = $false
                         }
                     }
@@ -132,20 +124,11 @@ function Get-InactiveAdminAccounts {
                             # Test-IsPrivileged answers the four operator groups with
                             # IsPrivileged = $false, so IsPrivileged alone would call them orphaned.
                             if ($category -in @('Privileged', 'Operator')) {
-                                $groupName = if ($groupDN -match '^CN=([^,]+)') { $matches[1] } else { $groupDN }
-                                $groupSID = ConvertTo-SID -Identity $groupDN
-
-                                $privilegedGroups += [PSCustomObject]@{
-                                    Name = $groupName
-                                    SID = $groupSID
-                                    DisplayText = $groupName
-                                }
                                 $isOrphaned = $false
                             }
                         }
                     }
 
-                    # privilegedGroups is not attached: memberOf already shows the membership.
                     $account | Add-Member -NotePropertyName 'daysSinceLastLogon' -NotePropertyValue $daysSinceLogon -Force
                     $account | Add-Member -NotePropertyName 'isOrphaned' -NotePropertyValue $isOrphaned -Force
 

@@ -7963,10 +7963,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("Snaffler", "trufflehog", "grep", "Manual review")
         MITRE = "T1552.001"
         Triggers = @(
-            # Both of these matched a Tier 2 row as well, and at BaseScore 45 against the
-            # Tier 2 card's 20 they won it. Three of the five Tier 2 descriptions contain
-            # "password" or "credential", and the matchedLine trigger has no pattern at all,
-            # so it matched every line of either tier.
+            # Neither may match a Tier 2 row: at BaseScore 45 against the Tier 2 card's 20
+            # they would win it. Three of the five Tier 2 descriptions contain "password" or
+            # "credential", and the matchedLine trigger has no pattern at all, so it would
+            # match every line of either tier.
             #
             # The marker sits on credentialType, which is why the two triggers exclude it
             # differently: an ExcludePattern tests the value, and the value of a matchedLine
@@ -8315,9 +8315,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             #
             # The card follows the regime. Two combinations are dangerous - an external
             # trust without quarantine, and a forest trust carrying TREAT_AS_EXTERNAL - and
-            # they are undone by different commands; a single card on a shared risk
-            # sentence (trustRisk, gone) handed one of the two a remediation that cannot
-            # work on it: netdom /quarantine:yes is not the lever on a forest trust.
+            # they are undone by different commands, so each has a card of its own:
+            # netdom /quarantine:yes is not the lever on a forest trust.
             # sidFiltering states which regime applies, in a prefix
             # Get-TrustSIDFilteringVerdict writes; the forest half is TRUST_TREAT_AS_EXTERNAL.
             @{ Attribute = 'sidFiltering'; Pattern = '^DISABLED'; Severity = 'Finding' }

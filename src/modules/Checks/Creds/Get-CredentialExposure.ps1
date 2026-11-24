@@ -231,6 +231,36 @@ function Read-CredentialScanText {
     return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
 
+function Read-CredentialXml {
+    <#
+    .SYNOPSIS
+    Parses one XML file the credential scan reads.
+
+    .DESCRIPTION
+    XmlDocument.Load, by literal path. Get-Content -Path takes a file name with brackets in
+    it as a wildcard, and on Windows PowerShell 5.1 reads a UTF-8 file without a byte order
+    mark as ANSI, which turns a non-ASCII account name into two wrong characters.
+    XmlDocument.Load honours the encoding declaration a preference file starts with - the
+    way Parse-GPPGroups and Parse-RegistryXml read the same files.
+
+    .PARAMETER Path
+    The file.
+
+    .OUTPUTS
+    [xml]. A file that is not well-formed XML throws.
+    #>
+    [CmdletBinding()]
+    [OutputType([xml])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $document = New-Object System.Xml.XmlDocument
+    $document.Load($Path)
+    return $document
+}
+
 function Get-WinlogonCredential {
     <#
     .SYNOPSIS
@@ -689,7 +719,7 @@ function Get-PreferenceFreeText {
       (Properties description) - the field an administrator notes a password in on an AD
       account as well
 
-    Measured 2026-11-10: the description typed on the General tab of a v2 task lands in
+    Measured: the description typed on the General tab of a v2 task lands in
     RegistrationInfo/Description.
 
     .PARAMETER XmlContent
@@ -1189,7 +1219,9 @@ function Get-CredentialExposure {
                     Write-Log "[Get-CredentialExposure] Found $(@($xmlFiles).Count) XML file(s) in custom path"
                     foreach ($xmlFile in $xmlFiles) {
                         try {
-                            [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                            # Read-CredentialXml, not Get-Content: a literal path, and the
+                            # file's own encoding declaration.
+                            $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                             $fileName = Split-Path $xmlFile.FullName -Leaf
 
                             # The analysis itself - see Find-XmlFileCredential.
@@ -1237,7 +1269,7 @@ function Get-CredentialExposure {
                             $fileContent = $null
                             if ($file.Extension -eq ".vbe") {
                                 try {
-                                    $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                    $encodedContent = Read-CredentialScanText -Path $file.FullName
                                     $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                     Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                 }
@@ -1306,10 +1338,6 @@ function Get-CredentialExposure {
             # Pre-load GPO linkage and name mapping (LDAP queries - must run before SMB block)
             $gpoLinkage = Get-GPOLinkage
             $gpoNameMap = @{}
-            $connectionParams = @{}
-            if ($Domain) { $connectionParams['Domain'] = $Domain }
-            if ($Server) { $connectionParams['Server'] = $Server }
-            if ($Credential) { $connectionParams['Credential'] = $Credential }
             $allGPOs = @(Get-DomainGPO @connectionParams)
             foreach ($gpo in $allGPOs) {
                 if ($gpo.Name) {
@@ -1362,7 +1390,7 @@ function Get-CredentialExposure {
                             }
                             try {
                                 Write-Log "[Get-CredentialExposure] Reading XML: $($xmlFile.FullName)"
-                                [xml]$xmlContent = Get-Content -Path $xmlFile.Fullname -ErrorAction Stop
+                                $xmlContent = Read-CredentialXml -Path $xmlFile.FullName
                                 $fileName = Split-Path $xmlFile.FullName -Leaf
 
                                 # Extract GPO GUID from SYSVOL path for linkage resolution
@@ -1497,7 +1525,7 @@ function Get-CredentialExposure {
 
                                 if ($file.Extension -eq ".vbe") {
                                     try {
-                                        $encodedContent = Get-Content -Path $file.FullName -Raw -ErrorAction Stop
+                                        $encodedContent = Read-CredentialScanText -Path $file.FullName
                                         $fileContent = ConvertFrom-VBE -EncodedScript $encodedContent
                                         Write-Log "[Get-CredentialExposure] Decoded VBE file: $($file.Name)"
                                     }

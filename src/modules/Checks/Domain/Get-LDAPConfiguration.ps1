@@ -439,12 +439,13 @@ function Get-LDAPConfiguration {
 
                 # ----- The values Group Policy delivers through Registry.pol -----
                 #
-                # LdapEnforceChannelBinding has no Security Option UI at all: it is a plain
-                # registry value, and Group Policy carries it in Registry.pol.
-                # LDAPServerIntegrity does have a Security Option (GptTmpl.inf), but it sits
-                # in the same registry key, and a hardening baseline from a third-party tool
-                # deploys it as a registry policy like any other value. Read from GptTmpl.inf
-                # alone, exactly the hardened domains would be reported as vulnerable.
+                # Both values have a Security Option, which writes GptTmpl.inf: "Domain
+                # controller: LDAP server signing requirements" and, since the March 2020
+                # updates, "... LDAP server channel binding token requirements". But they sit
+                # in a plain registry key, and a hardening baseline from a third-party tool
+                # deploys them as a registry policy like any other value. Read from
+                # GptTmpl.inf alone, exactly the hardened domains would be reported as
+                # vulnerable.
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
@@ -525,8 +526,7 @@ function Get-LDAPConfiguration {
                             }
                         }
 
-                        # A hand-written GptTmpl.inf can carry either value, but Group
-                        # Policy normally puts them in Registry.pol. Consumed here so the
+                        # The same GPO's Registry.pol values (see above). Consumed here so the
                         # pass after the loop does not report the same GPO a second time.
                         #
                         # GptTmpl.inf wins where a GPO somehow carries both: a GPO setting
@@ -543,12 +543,12 @@ function Get-LDAPConfiguration {
                             $regPolValuesByGpo.Remove($gpoGuidKey)
                         }
 
-                        # Parse System Access section
-                        if ($content -match '(?s)\[System Access\](.*?)(\[|$)') {
-                            $systemAccessSection = $Matches[1]
-                            if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
-                                $lsaAnonymousNameLookup = [int]$Matches[1]
-                            }
+                        # [System Access] holds NewAdministratorName and NewGuestName ahead
+                        # of LSAAnonymousNameLookup, so a bracket in a renamed account must
+                        # not end the section.
+                        $systemAccessSection = Get-GptTmplSection -Content $content -Name 'System Access'
+                        if ($systemAccessSection -match 'LSAAnonymousNameLookup\s*=\s*(\d+)') {
+                            $lsaAnonymousNameLookup = [int]$Matches[1]
                         }
 
                         # Two groups of settings, two sections: a policy that sets only a null
@@ -616,13 +616,10 @@ function Get-LDAPConfiguration {
                                 }
                             }
                             $activeLinks = @()
-                            $isDomainWide = $false
                             $coversDCs = $false
 
                             if ($links) {
                                 $activeLinks = @($links | Where-Object { $_.LinkStatus -ne "Disabled" })
-                                $domainWide = $activeLinks | Where-Object { $_.Scope -eq "Domain" }
-                                $isDomainWide = ($null -ne $domainWide)
                                 $coversDCs = Test-GPOCoversDomainControllers -ActiveLink $activeLinks -DomainController $domainControllers
                             }
 
@@ -723,7 +720,6 @@ function Get-LDAPConfiguration {
                         }
                     }
                     $activeLinks = @($links | Where-Object { $_ -and $_.LinkStatus -ne "Disabled" })
-                    $isDomainWide = ($null -ne ($activeLinks | Where-Object { $_.Scope -eq "Domain" }))
 
                     $gpo | Add-Member -NotePropertyName "LDAPSigning" -NotePropertyValue $signingLevel -Force
                     $gpo | Add-Member -NotePropertyName "ChannelBinding" -NotePropertyValue $channelBindingLevel -Force

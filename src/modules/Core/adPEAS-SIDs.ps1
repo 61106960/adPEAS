@@ -116,8 +116,8 @@ $Script:PrivilegedRIDSuffixes = @(
     - Can create policies, and edit and delete the ones it created
     - Cannot link one anywhere: that is write access to gPLink on the container, which the
       group does not give, so its policies apply nowhere on their own
-    - Tier-1 (Operator), not Tier-0 (user decision 2026-10-21) - it was Privileged, which
-      also hid the rights the group holds as "expected"
+    - Tier-1 (Operator), not Tier-0 (user decision) - as Privileged, the rights the group
+      holds would also be hidden as "expected"
 #>
 $Script:OperatorRIDSuffixes = @(
     '-517',   # Cert Publishers (can write certificates, Tier-1)

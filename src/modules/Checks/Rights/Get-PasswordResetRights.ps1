@@ -258,10 +258,13 @@ function Get-PasswordResetRights {
                                 if (-not $privilegedOUs.ContainsKey($parentDN)) {
                                     # Determine if it's an OU or Container
                                     $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
+                                    # The name as the -IncludeAllOUs branch reads it from the
+                                    # object: unescaped, and whole where it carries a comma.
+                                    $parentParts = Split-LDAPDN -DistinguishedName $parentDN
 
                                     $privilegedOUs[$parentDN] = [PSCustomObject]@{
                                         DN = $parentDN
-                                        Name = ($parentDN -split ',')[0] -replace '^(OU|CN)=', ''
+                                        Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
                                         Type = "$ouType containing $groupName member(s)"
                                         PrivilegedUsers = @()
                                     }

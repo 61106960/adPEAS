@@ -276,17 +276,8 @@ function Get-GPOPointAndPrint {
                 @{ Expression = { $_.GPOName } })
 
             # A driver policy in a GPO that is not linked or not enabled installs nothing.
-            # Held back rather than dropped - see Show-GPOInactiveSummary.
-            # Which half has to be enabled is the half the file came out of, which is not the
-            # same question as which hive the value lands in: a Group Policy Preference item
-            # under User\Preferences\Registry may write HKLM, and that item needs the user
-            # half of the GPO.
-            foreach ($object in $objects) {
-                $object | Add-Member -NotePropertyName '_ReachScope' `
-                    -NotePropertyValue (Get-GPOHalfFromSource -SourceFile $object.SourceFile `
-                        -RegistryKey $(if ("$($object.Scope)" -like 'Computer*') { 'HKLM' } else { 'HKCU' })) -Force
-            }
-
+            # Held back rather than dropped - see Show-GPOInactiveSummary. The half that has
+            # to be enabled is _ReachScope, which New-PointAndPrintObject sets.
             $split = Split-GPOFindingByReach -Finding $objects -GPOStatusMap $gpoStatusMap `
                 -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 
@@ -960,11 +951,17 @@ function New-PointAndPrintObject {
     Add-GPODomainControllerReach -Object $obj -Reach (Get-GPODomainControllerReachDetail -Link $dcReachLinks -GPOGUID $gpoGuid)
     Add-GPOConditionRow -Object $obj -GPOGUID $gpoGuid
 
-    # Point and Print lives under HKLM, so the computer half of the GPO is the one that has
-    # to be switched on. $null for the links when the linkage could not be resolved at all.
+    # The half of the GPO that has to be switched on is the half the file came out of, which
+    # is not the same question as which hive the value lands in: a Group Policy Preference
+    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
+    # The GPOStatus row and the hold-back of a dormant policy both read it.
+    $gpoHalf = Get-GPOHalfFromSource -SourceFile $obj.SourceFile -RegistryKey $hive
+    $obj | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue $gpoHalf -Force
+
+    # $null for the links when the linkage could not be resolved at all.
     $gpoStatus = Get-GPOEffectiveStatus `
         -StatusEntry $(if ($GPOStatusMap -and $gpoGuid) { $GPOStatusMap[$gpoGuid] } else { $null }) `
-        -Scope 'Machine' `
+        -Scope $gpoHalf `
         -Link $(if ($null -eq $GPOLinkage) { $null } else { $linkedOUs })
     if ($gpoStatus) {
         $obj | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force

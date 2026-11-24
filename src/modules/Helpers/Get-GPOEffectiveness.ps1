@@ -920,7 +920,7 @@ function Get-GPOPolicySummary {
     A fact for the reader, not a verdict: a writable policy, a startup script or a
     privilege assignment that reaches a domain controller reaches tier 0, and a reader
     scanning a list of GPO findings could only work that out by reading every LinkedOUs row
-    against the directory layout. The row changes no severity (user decision 2026-10-16).
+    against the directory layout. The row changes no severity (user decision).
 
     What it reads, link by link (disabled links do not count):
 
@@ -1126,9 +1126,8 @@ function Get-GPODomainControllerReachDetail {
     Every link through which the policy reaches a domain controller is marked on the
     finding's LinkedOUs - a copy of the link record with ReachesDomainController, which the
     LinkedOUs transformer colours as a hint with the GPO_LINK_REACHES_DC card - and nothing
-    is added where no link does. A reachesDomainControllers row stood on every GPO finding
-    instead (decision 2026-10-16), mostly "No - none of its links is above a domain
-    controller"; the user decided on 2026-10-20 to mark the link instead.
+    is added where no link does: a row of its own on every GPO finding would mostly read
+    "No - none of its links is above a domain controller" (user decision).
 
     The row stays where the answer could not be given - the domain controllers, the site of
     one or the security filtering could not be read - because silence there would read as
@@ -1764,7 +1763,7 @@ function Get-GPOSettingPostureSource {
     Group Policy right on the policy object, and those denied it.
 
 .DESCRIPTION
-    Coverage item A10. A link puts computers and users in a policy's scope; security
+    A link puts computers and users in a policy's scope; security
     filtering decides which of them apply it. A computer or a user applies a policy only when
     its token holds a principal granted the Apply Group Policy extended right
     (edacfd8f-ffb3-11d1-b41d-00a0c968f939) on the groupPolicyContainer, and none that is denied
