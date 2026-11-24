@@ -46290,7 +46290,7 @@ function Show-SYSVOLCoverageNote {
 	}
 	$incomplete = $false
 	if ($null -ne $coverage -and $coverage.SkippedCount -gt 0) {
-	    Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result below is incomplete" -Class Finding
+	    Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result of this section is incomplete" -Class Finding
 	    foreach ($path in ($coverage.SkippedPaths | Select-Object -First 10)) {
 	        Show-Line "  not read: $path" -Class Hint
 	    }
@@ -46301,7 +46301,7 @@ function Show-SYSVOLCoverageNote {
 	}
 	$fileGaps = @(Get-SYSVOLFileGap -FileFilter $FileFilter)
 	if ($fileGaps.Count -gt 0) {
-	    Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result below is incomplete" -Class Finding
+	    Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result of this section is incomplete" -Class Finding
 	    foreach ($gap in ($fileGaps | Select-Object -First 10)) {
 	        Show-Line "  not evaluated: $($gap.Path) - $($gap.Reason)" -Class Hint
 	    }
@@ -84057,6 +84057,7 @@ function Get-GPOLocalGroupMembership {
 	            $split = Split-GPOFindingByReach -Finding $vulnerableGPOs -GPOStatusMap $gpoStatusMap `
 	                -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 	            $shown = if ($IncludeInactive) { @($vulnerableGPOs) } else { @($split.Active) }
+	            $null = (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Groups.xml'))
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
 	            $severityRank = @{ 'Note' = 1; 'Hint' = 2; 'Finding' = 3 }
@@ -84604,6 +84605,7 @@ function Get-GPOScheduledTasks {
 	            $shown = if ($IncludeInactive) { @($scheduledTasks) + @($deleteTasks) } else { @($split.Active) }
 	            $hasFinding = @($shown | Where-Object { $_._Severity -eq 'Finding' }).Count -gt 0
 	            $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+	            $null = (Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml'))
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
 	            if ($deleteTasks.Count -gt 0) {
@@ -85334,6 +85336,7 @@ function Get-GPOScriptPaths {
 	            $split = Split-GPOFindingByReach -Finding $scriptFindings -GPOStatusMap $gpoStatusMap `
 	                -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 	            $shown = if ($IncludeInactive) { @($scriptFindings) } else { @($split.Active) }
+	            $null = (Show-SYSVOLCoverageNote -FileFilter @('scripts.ini', 'psscripts.ini'))
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
 	            $hasFinding = @($shown | Where-Object {
@@ -85703,6 +85706,7 @@ function Get-GPORegistrySettings {
 	            $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 	            $hasFinding = @($shown | Where-Object { $_.ConsoleClass -eq 'Finding' }).Count -gt 0
 	            $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+	            $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
 	            if (@($shown).Count -gt 0) {
@@ -86113,12 +86117,13 @@ function Get-GPOPointAndPrint {
 	                -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
 	                -CountText $countText -Policy $settledPolicies
 	        }
+	        $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
 	        Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	            -Dormant $split.Dormant -Listed:$IncludeInactive
 	        if (@($listed).Count -gt 0) {
 	            Show-Line "Found $(@($listed).Count) GPO configuration(s) with Point and Print or printer driver settings" -Class Hint
 	        } elseif ($settled.Count -gt 0) {
-	            Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class Secure
+	            Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class $(if ($coverageIncomplete) { 'Note' } else { 'Secure' })
 	        } else {
 	            Show-Line "No Point and Print configuration is deployed by a policy that is linked and enabled" -Class Note
 	        }
@@ -91172,6 +91177,8 @@ function Get-CredentialExposure {
 	                    $gppClass = "Secure"
 	                    if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
 	                    Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
+	                } else {
+	                    $null = Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')
 	                }
 	                Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
 	                if ($scriptFiles.Count -gt 0) {
@@ -91236,6 +91243,8 @@ function Get-CredentialExposure {
 	                        $scriptClass = "Secure"
 	                        if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
 	                        Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
+	                    } else {
+	                        $null = Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions
 	                    }
 	                }
 	                else {
@@ -103342,7 +103351,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261124-1638"
+$Script:adPEASVersion = "2.12.0+20261124-1739"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

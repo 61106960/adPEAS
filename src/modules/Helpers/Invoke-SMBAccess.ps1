@@ -426,7 +426,7 @@ function Show-SYSVOLCoverageNote {
     $incomplete = $false
 
     if ($null -ne $coverage -and $coverage.SkippedCount -gt 0) {
-        Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result below is incomplete" -Class Finding
+        Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result of this section is incomplete" -Class Finding
         foreach ($path in ($coverage.SkippedPaths | Select-Object -First 10)) {
             Show-Line "  not read: $path" -Class Hint
         }
@@ -438,7 +438,7 @@ function Show-SYSVOLCoverageNote {
 
     $fileGaps = @(Get-SYSVOLFileGap -FileFilter $FileFilter)
     if ($fileGaps.Count -gt 0) {
-        Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result below is incomplete" -Class Finding
+        Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result of this section is incomplete" -Class Finding
         foreach ($gap in ($fileGaps | Select-Object -First 10)) {
             Show-Line "  not evaluated: $($gap.Path) - $($gap.Reason)" -Class Hint
         }

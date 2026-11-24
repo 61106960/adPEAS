@@ -1519,6 +1519,10 @@ function Get-CredentialExposure {
                         $gppClass = "Secure"
                         if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
                         Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
+                    } else {
+                        # After the findings, which are printed as the files are read: what was
+                        # not read may hold more.
+                        $null = Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')
                     }
 
                     # ===== Part 2: Sensitive Information Search (script/config files) =====
@@ -1600,6 +1604,8 @@ function Get-CredentialExposure {
                             $scriptClass = "Secure"
                             if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
                             Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
+                        } else {
+                            $null = Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions
                         }
                     }
                     else {

@@ -331,6 +331,10 @@ function Get-GPOPointAndPrint {
                     -CountText $countText -Policy $settledPolicies
             }
 
+            # On every path, not only where nothing was found: a folder or a file that was not
+            # read can hold what the rows below would have shown.
+            $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+
             Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                 -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -340,7 +344,7 @@ function Get-GPOPointAndPrint {
                 # Not the "nothing is deployed" line below: something is deployed, and it is
                 # the hardened kind. Saying nothing is deployed would be false, and saying
                 # nothing at all would read as a check that found no policies to look at.
-                Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class Secure
+                Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class $(if ($coverageIncomplete) { 'Note' } else { 'Secure' })
             } else {
                 Show-Line "No Point and Print configuration is deployed by a policy that is linked and enabled" -Class Note
             }

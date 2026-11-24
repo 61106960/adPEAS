@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 16:38:57
-    Version: 2.12.0+20261124-1638
+    Build: 2026-11-24 17:39:55
+    Version: 2.12.0+20261124-1739
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -71704,7 +71704,7 @@ function Show-SYSVOLCoverageNote {
     $incomplete = $false
 
     if ($null -ne $coverage -and $coverage.SkippedCount -gt 0) {
-        Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result below is incomplete" -Class Finding
+        Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result of this section is incomplete" -Class Finding
         foreach ($path in ($coverage.SkippedPaths | Select-Object -First 10)) {
             Show-Line "  not read: $path" -Class Hint
         }
@@ -71716,7 +71716,7 @@ function Show-SYSVOLCoverageNote {
 
     $fileGaps = @(Get-SYSVOLFileGap -FileFilter $FileFilter)
     if ($fileGaps.Count -gt 0) {
-        Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result below is incomplete" -Class Finding
+        Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result of this section is incomplete" -Class Finding
         foreach ($gap in ($fileGaps | Select-Object -First 10)) {
             Show-Line "  not evaluated: $($gap.Path) - $($gap.Reason)" -Class Hint
         }
@@ -138305,6 +138305,10 @@ function Get-GPOLocalGroupMembership {
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
+                # On every path, not only where nothing was found: a folder or a file that was not
+                # read can hold what the rows below would have shown.
+                $null = (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Groups.xml'))
+
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -139300,6 +139304,10 @@ function Get-GPOScheduledTasks {
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
+                # On every path, not only where nothing was found: a folder or a file that was not
+                # read can hold what the rows below would have shown.
+                $null = (Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml'))
+
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -140550,6 +140558,10 @@ function Get-GPOScriptPaths {
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
+                # On every path, not only where nothing was found: a folder or a file that was not
+                # read can hold what the rows below would have shown.
+                $null = (Show-SYSVOLCoverageNote -FileFilter @('scripts.ini', 'psscripts.ini'))
+
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -141225,6 +141237,10 @@ function Get-GPORegistrySettings {
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
+                # On every path, not only where nothing was found: a folder or a file that was not
+                # read can hold what the rows below would have shown.
+                $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -141996,6 +142012,10 @@ function Get-GPOPointAndPrint {
                     -CountText $countText -Policy $settledPolicies
             }
 
+            # On every path, not only where nothing was found: a folder or a file that was not
+            # read can hold what the rows below would have shown.
+            $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+
             Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                 -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -142005,7 +142025,7 @@ function Get-GPOPointAndPrint {
                 # Not the "nothing is deployed" line below: something is deployed, and it is
                 # the hardened kind. Saying nothing is deployed would be false, and saying
                 # nothing at all would read as a check that found no policies to look at.
-                Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class Secure
+                Show-Line "No linked and enabled policy leaves printer driver installation open to non-administrators" -Class $(if ($coverageIncomplete) { 'Note' } else { 'Secure' })
             } else {
                 Show-Line "No Point and Print configuration is deployed by a policy that is linked and enabled" -Class Note
             }
@@ -150781,6 +150801,10 @@ function Get-CredentialExposure {
                         $gppClass = "Secure"
                         if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
                         Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
+                    } else {
+                        # After the findings, which are printed as the files are read: what was
+                        # not read may hold more.
+                        $null = Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')
                     }
 
                     # ===== Part 2: Sensitive Information Search (script/config files) =====
@@ -150862,6 +150886,8 @@ function Get-CredentialExposure {
                             $scriptClass = "Secure"
                             if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
                             Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
+                        } else {
+                            $null = Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions
                         }
                     }
                     else {
@@ -166401,7 +166427,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1638"
+$Script:adPEASVersion = "2.12.0+20261124-1739"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

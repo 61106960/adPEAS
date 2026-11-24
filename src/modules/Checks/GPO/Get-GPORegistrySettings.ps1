@@ -303,6 +303,10 @@ function Get-GPORegistrySettings {
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
+                # On every path, not only where nothing was found: a folder or a file that was not
+                # read can hold what the rows below would have shown.
+                $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
