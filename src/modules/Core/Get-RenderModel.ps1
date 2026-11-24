@@ -359,7 +359,8 @@ function Get-MaxSeverityFromValues {
     [CmdletBinding()]
     param([array]$Values)
 
-    $priority = @{ 'Finding' = 4; 'Secure' = 3; 'Hint' = 2; 'Note' = 1; 'Standard' = 0 }
+    # The order of $Script:SeverityPriority (adPEAS-Types.ps1).
+    $priority = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
     $maxPriority = 0
     $maxSeverity = 'Standard'
 
@@ -617,7 +618,14 @@ function Get-RenderModel {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
-        $Object
+        $Object,
+
+        # Hint or Secure: no value or row of the object is coloured above it. Set only for
+        # an object the check damps on purpose (Show-Object -Damped) - no trust anchor, a
+        # paid ESU window - where it knows what the trigger does not (user decision). A Hint
+        # object that lists something interesting keeps the colours of its triggers.
+        [Parameter(Mandatory=$false)]
+        [string]$CapAt = ''
     )
 
     # 1. Detect object type and computer status
@@ -687,7 +695,20 @@ function Get-RenderModel {
         }
     }
 
-    # 6. Return the model
+    # 6. The cap of a damped object, on every value and on the row it belongs to. The row
+    #    keeps its FindingId: the card still explains what was damped.
+    if ($CapAt -in @('Hint', 'Secure')) {
+        $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+        $ceiling = $rank[$CapAt]
+        foreach ($row in @($primaryRows) + @($extendedRows) + @($postObjectRows)) {
+            foreach ($value in @($row.Values)) {
+                if ($value -and $rank[[string]$value.Severity] -gt $ceiling) { $value.Severity = $CapAt }
+            }
+            if ($rank[[string]$row.OverallSeverity] -gt $ceiling) { $row.OverallSeverity = $CapAt }
+        }
+    }
+
+    # 7. Return the model
     [PSCustomObject]@{
         PSTypeName  = 'adPEAS.RenderModel'
         ObjectType  = $objectType

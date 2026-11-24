@@ -932,13 +932,12 @@ function Get-GroupSeverity {
     param([array]$Findings)
 
     # Derived from $Script:SeverityPriority (adPEAS-Types.ps1) rather than restated, so
-    # this cannot drift from the ranking the rest of adPEAS uses: Secure outranks Hint - a
-    # confirmed-secure section must not be downgraded by a mere Hint elsewhere in it.
+    # this cannot drift from the ranking the rest of adPEAS uses: Hint outranks Secure - a
+    # card that holds one yellow item is yellow (user decision).
     #
     # This function is the single answer to "how severe is this group": the card badge and
-    # the scoring metadata call it too. They used to carry their own copy of the loop, with
-    # Hint above Secure, so the same group could be counted as Secure in the summary and
-    # rendered with a Hint badge right below it.
+    # the scoring metadata call it too, so a group cannot be counted under one severity
+    # and rendered with another.
     #
     # The last entry keeps priority 0, which is what leaves a group of nothing but
     # Standard severities at the 'Note' default instead of promoting it to 'Standard'.
@@ -1227,7 +1226,7 @@ function Build-FindingCardHtml {
                            else {
                                $previousReference = $Script:adPEASReferenceTime
                                if ($finding.Timestamp -is [datetime]) { $Script:adPEASReferenceTime = $finding.Timestamp }
-                               try { Get-RenderModel -Object $finding.Object }
+                               try { Get-RenderModel -Object $finding.Object -CapAt $(if ($finding.Damped) { [string]$finding.Class } else { '' }) }
                                finally { $Script:adPEASReferenceTime = $previousReference }
                            }
             $objectHtml = Build-ObjectDetailHtml -Object $finding.Object -Severity $finding.Severity -RenderModel $renderModel

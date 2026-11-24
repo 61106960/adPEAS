@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 17:39:55
-    Version: 2.12.0+20261124-1739
+    Build: 2026-11-24 19:19:33
+    Version: 2.12.0+20261124-1919
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -123,7 +123,9 @@ $Script:ExchangeEndpointOrder = @(
 # These are the canonical severity class names used throughout adPEAS.
 # All modules should reference these constants for consistency.
 #
-# Priority order (highest to lowest): Finding > Secure > Hint > Note > Standard
+# Priority order (highest to lowest): Finding > Hint > Secure > Note > Standard. Hint above
+# Secure (user decision): a card that holds one yellow item is yellow, even where part of it is
+# confirmed secure.
 #
 # Usage:
 #   - Finding  : Critical security issues requiring immediate attention (red)
@@ -145,7 +147,7 @@ $Script:SeverityClasses = @{
 }
 
 # Ordered list for priority comparisons (highest first)
-$Script:SeverityPriority = @('Finding', 'Secure', 'Hint', 'Note', 'Standard')
+$Script:SeverityPriority = @('Finding', 'Hint', 'Secure', 'Note', 'Standard')
 
 # ANSI ESCAPE SEQUENCES
 $Script:ANSI_esc = [char]27
@@ -8702,7 +8704,8 @@ function Get-MaxSeverityFromValues {
     [CmdletBinding()]
     param([array]$Values)
 
-    $priority = @{ 'Finding' = 4; 'Secure' = 3; 'Hint' = 2; 'Note' = 1; 'Standard' = 0 }
+    # The order of $Script:SeverityPriority (adPEAS-Types.ps1).
+    $priority = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
     $maxPriority = 0
     $maxSeverity = 'Standard'
 
@@ -8960,7 +8963,14 @@ function Get-RenderModel {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
-        $Object
+        $Object,
+
+        # Hint or Secure: no value or row of the object is coloured above it. Set only for
+        # an object the check damps on purpose (Show-Object -Damped) - no trust anchor, a
+        # paid ESU window - where it knows what the trigger does not (user decision). A Hint
+        # object that lists something interesting keeps the colours of its triggers.
+        [Parameter(Mandatory=$false)]
+        [string]$CapAt = ''
     )
 
     # 1. Detect object type and computer status
@@ -9030,7 +9040,20 @@ function Get-RenderModel {
         }
     }
 
-    # 6. Return the model
+    # 6. The cap of a damped object, on every value and on the row it belongs to. The row
+    #    keeps its FindingId: the card still explains what was damped.
+    if ($CapAt -in @('Hint', 'Secure')) {
+        $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+        $ceiling = $rank[$CapAt]
+        foreach ($row in @($primaryRows) + @($extendedRows) + @($postObjectRows)) {
+            foreach ($value in @($row.Values)) {
+                if ($value -and $rank[[string]$value.Severity] -gt $ceiling) { $value.Severity = $CapAt }
+            }
+            if ($rank[[string]$row.OverallSeverity] -gt $ceiling) { $row.OverallSeverity = $CapAt }
+        }
+    }
+
+    # 7. Return the model
     [PSCustomObject]@{
         PSTypeName  = 'adPEAS.RenderModel'
         ObjectType  = $objectType
@@ -33653,7 +33676,12 @@ function Add-Finding {
         [string]$ObjectType,
 
         [Parameter(Mandatory=$false)]
-        $RenderModel
+        $RenderModel,
+
+        # The object was damped by its check (Show-Object -Damped); kept so a report rebuilt
+        # from JSON caps its rows the same way.
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     if (-not $Script:adPEAS_FindingsCollectionEnabled) { return }
@@ -33719,6 +33747,7 @@ function Add-Finding {
         FindingId           = $FindingId            # Reference to FindingDefinitions for detailed tooltips
         ObjectType          = $ObjectType           # Direct ObjectType for SubHeader tooltip lookup (preferred over title mapping)
         RenderModel         = $RenderModel          # Cached RenderModel for HTML rendering (avoids re-computation)
+        Damped              = [bool]$Damped
     }
 
     [void]$Script:adPEAS_FindingsCollection.Add($finding)
@@ -34049,6 +34078,7 @@ function Export-FindingsCache {
             ObjectType          = $f.ObjectType
             AttributeSeverities = $f.AttributeSeverities
             ObjectProperties    = $objectProps
+            Damped              = [bool]$f.Damped
         }
     }
 
@@ -34231,6 +34261,7 @@ function Import-FindingsFromCache {
             ObjectType          = $f.ObjectType
             AttributeSeverities = $attrSev
             RenderModel         = $null  # Re-computed by Export-HTMLReport via Get-RenderModel
+            Damped              = ($f.PSObject.Properties['Damped'] -and [bool]$f.Damped)
         }
     }
 
@@ -34415,7 +34446,11 @@ function Show-Output {
         [string]$ObjectType,
 
         [Parameter(Mandatory=$false)]
-        [switch]$NoCollect
+        [switch]$NoCollect,
+
+        # With -Class Hint or Secure: no trigger colours a row of the object above that class.
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     # =========================================================================
@@ -34426,14 +34461,14 @@ function Show-Output {
     # Build RenderModel for objects (used by both console rendering and findings collection)
     $renderModel = $null
     if ($Object) {
-        $renderModel = Get-RenderModel -Object $Object
+        $renderModel = Get-RenderModel -Object $Object -CapAt $(if ($Damped) { $Class } else { '' })
     }
 
     if ($Script:adPEAS_FindingsCollectionEnabled -and -not $NoCollect) {
         Write-Verbose "[FindingsCollection] Show-Output called: Object=$($null -ne $Object), Key=$Key, Class=$Class, FindingId=$FindingId, ObjectType=$ObjectType"
         if ($Object) {
             # Collect object findings with pre-built RenderModel
-            Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel
+            Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel -Damped:$Damped
         }
         elseif ($Key) {
             # Collect key-value findings
@@ -34701,6 +34736,13 @@ function Show-WebEndpointUnreachable {
 .PARAMETER AlignAt
     Column width for property name alignment (default: 45 characters).
 
+.PARAMETER Damped
+    The check damps this object on purpose - a finding that is a hint here, because it knows
+    what the attribute triggers do not (no trust anchor, a paid ESU window). With -Class Hint
+    or Secure no row of the object is coloured above that class; the card behind the row
+    stays. Without it a Hint object keeps the colours of its triggers, which is what a list
+    of interesting objects (privileged accounts, domain controllers) needs.
+
 .EXAMPLE
     Show-Object $user
     Outputs all relevant properties of the AD user object.
@@ -34724,11 +34766,14 @@ function Show-Object {
         [int]$AlignAt = 45,
 
         [Parameter(Mandatory=$false)]
-        [switch]$NoCollect
+        [switch]$NoCollect,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     process {
-        Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect
+        Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect -Damped:$Damped
     }
 }
 
@@ -134193,7 +134238,10 @@ function Get-OutdatedComputers {
                         $fullComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OutdatedComputer' -Force
                         # The class of the line that announced it: past general support is
                         # the finding, inside the paid ESU window the hint.
-                        Show-Object $fullComputer -Class $(if ($eolCheck.SupportState -eq 'ESUOnly') { 'Hint' } else { 'Finding' })
+                        # Damped inside the ESU window: the triggers on the OS rows do not know
+                        # whether the extension was bought.
+                        $isESU = ($eolCheck.SupportState -eq 'ESUOnly')
+                        Show-Object $fullComputer -Class $(if ($isESU) { 'Hint' } else { 'Finding' }) -Damped:$isESU
                     }
                 }
             } elseif ($notAssessableCount -eq 0 -and $inactiveFilteredCount -gt 0) {
@@ -143430,7 +143478,9 @@ function Get-ADCSVulnerabilities {
                         }
 
                         foreach ($ntAuthRow in $ntAuthRows) {
-                            Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class
+                            # Damped where the check rates the certificate a hint: the triggers on
+                            # its expiry and signature rows would colour it red.
+                            Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class -Damped:($ntAuthRow.Class -eq 'Hint')
                         }
                     } else {
                         Show-Line "NTAuth Store exists but contains no certificates" -Class Hint
@@ -144359,11 +144409,11 @@ function Get-ADCSVulnerabilities {
                 # ===== Output findings with full AD objects =====
                 if (@($allFindings).Count -gt 0) {
                     $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
-                    # Red unless every entry is a hint - which only a policy that no logon
-                    # template carries produces.
+                    # Red unless no entry is a finding: a policy that no logon template carries,
+                    # and with -IncludePrivileged an expected or privileged holder, are hints -
+                    # the class their objects are shown with below.
                     $headlineClass = 'Finding'
-                    if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0 -and
-                        @($allFindings | Where-Object { $_.Severity -eq 'Hint' }).Count -gt 0) {
+                    if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0) {
                         $headlineClass = 'Hint'
                     }
                     Show-Line "Found $countText with dangerous PKI container permissions" -Class $headlineClass
@@ -144414,7 +144464,10 @@ function Get-ADCSVulnerabilities {
                             $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $severity -Force
                             $adObject | Add-Member -NotePropertyName 'pkiContainersAffected' -NotePropertyValue $allContainers -Force
                             $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-                            Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            # Damped: the trigger on pkiContainersAffected does not know the holder
+                            # is expected here.
+                            $holderDamped = ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+                            Show-Object $adObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
                         } else {
                             # Create synthetic object for unresolvable SIDs
                             $resolvedName = ConvertFrom-SID -SID $sid
@@ -144427,7 +144480,8 @@ function Get-ADCSVulnerabilities {
                                 pkiContainersAffected = $allContainers
                             }
                             $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-                            Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $holderDamped = ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+                            Show-Object $syntheticObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
                         }
                     }
                 } elseif (@($unreadContainers).Count -gt 0) {
@@ -145417,7 +145471,7 @@ function Get-WeakCertificateMapping {
 
             # Privileged targets first: those are the ones worth the reader's attention.
             foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
-                Show-Object $finding.Object -Class $mappingClass
+                Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
         elseif ($mappingsUnread) {
@@ -145658,7 +145712,7 @@ function Get-WeakCertificateMapping {
             Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
             foreach ($finding in $writableFindings) {
-                Show-Object $finding -Class $mappingClass
+                Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
 
@@ -148190,7 +148244,9 @@ function Get-SCCMInfrastructure {
                             $aceObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $containerFinding.Severity -Force
                             $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'This principal can write to the container Configuration Manager publishes its management points in. A management point published here is trusted by every client that uses Active Directory site discovery.' -Force
                             $aceObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMContainerPermission' -Force
-                            Show-Object $aceObject -Class $(if ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            # Damped: the sccmContainerWrite trigger colours every holder red.
+                            $holderDamped = ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+                            Show-Object $aceObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
                         }
                     } else {
                         Show-Line "Only the site servers and the expected administrators can write to the System Management container" -Class Secure
@@ -154545,13 +154601,12 @@ function Get-GroupSeverity {
     param([array]$Findings)
 
     # Derived from $Script:SeverityPriority (adPEAS-Types.ps1) rather than restated, so
-    # this cannot drift from the ranking the rest of adPEAS uses: Secure outranks Hint - a
-    # confirmed-secure section must not be downgraded by a mere Hint elsewhere in it.
+    # this cannot drift from the ranking the rest of adPEAS uses: Hint outranks Secure - a
+    # card that holds one yellow item is yellow (user decision).
     #
     # This function is the single answer to "how severe is this group": the card badge and
-    # the scoring metadata call it too. They used to carry their own copy of the loop, with
-    # Hint above Secure, so the same group could be counted as Secure in the summary and
-    # rendered with a Hint badge right below it.
+    # the scoring metadata call it too, so a group cannot be counted under one severity
+    # and rendered with another.
     #
     # The last entry keeps priority 0, which is what leaves a group of nothing but
     # Standard severities at the 'Note' default instead of promoting it to 'Standard'.
@@ -154840,7 +154895,7 @@ function Build-FindingCardHtml {
                            else {
                                $previousReference = $Script:adPEASReferenceTime
                                if ($finding.Timestamp -is [datetime]) { $Script:adPEASReferenceTime = $finding.Timestamp }
-                               try { Get-RenderModel -Object $finding.Object }
+                               try { Get-RenderModel -Object $finding.Object -CapAt $(if ($finding.Damped) { [string]$finding.Class } else { '' }) }
                                finally { $Script:adPEASReferenceTime = $previousReference }
                            }
             $objectHtml = Build-ObjectDetailHtml -Object $finding.Object -Severity $finding.Severity -RenderModel $renderModel
@@ -166427,7 +166482,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1739"
+$Script:adPEASVersion = "2.12.0+20261124-1919"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

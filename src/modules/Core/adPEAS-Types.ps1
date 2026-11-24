@@ -99,7 +99,9 @@ $Script:ExchangeEndpointOrder = @(
 # These are the canonical severity class names used throughout adPEAS.
 # All modules should reference these constants for consistency.
 #
-# Priority order (highest to lowest): Finding > Secure > Hint > Note > Standard
+# Priority order (highest to lowest): Finding > Hint > Secure > Note > Standard. Hint above
+# Secure (user decision): a card that holds one yellow item is yellow, even where part of it is
+# confirmed secure.
 #
 # Usage:
 #   - Finding  : Critical security issues requiring immediate attention (red)
@@ -121,7 +123,7 @@ $Script:SeverityClasses = @{
 }
 
 # Ordered list for priority comparisons (highest first)
-$Script:SeverityPriority = @('Finding', 'Secure', 'Hint', 'Note', 'Standard')
+$Script:SeverityPriority = @('Finding', 'Hint', 'Secure', 'Note', 'Standard')
 
 # ANSI ESCAPE SEQUENCES
 $Script:ANSI_esc = [char]27

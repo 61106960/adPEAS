@@ -279,7 +279,9 @@ function Get-ADCSVulnerabilities {
                         }
 
                         foreach ($ntAuthRow in $ntAuthRows) {
-                            Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class
+                            # Damped where the check rates the certificate a hint: the triggers on
+                            # its expiry and signature rows would colour it red.
+                            Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class -Damped:($ntAuthRow.Class -eq 'Hint')
                         }
                     } else {
                         Show-Line "NTAuth Store exists but contains no certificates" -Class Hint
@@ -1208,11 +1210,11 @@ function Get-ADCSVulnerabilities {
                 # ===== Output findings with full AD objects =====
                 if (@($allFindings).Count -gt 0) {
                     $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
-                    # Red unless every entry is a hint - which only a policy that no logon
-                    # template carries produces.
+                    # Red unless no entry is a finding: a policy that no logon template carries,
+                    # and with -IncludePrivileged an expected or privileged holder, are hints -
+                    # the class their objects are shown with below.
                     $headlineClass = 'Finding'
-                    if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0 -and
-                        @($allFindings | Where-Object { $_.Severity -eq 'Hint' }).Count -gt 0) {
+                    if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0) {
                         $headlineClass = 'Hint'
                     }
                     Show-Line "Found $countText with dangerous PKI container permissions" -Class $headlineClass
@@ -1263,7 +1265,10 @@ function Get-ADCSVulnerabilities {
                             $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $severity -Force
                             $adObject | Add-Member -NotePropertyName 'pkiContainersAffected' -NotePropertyValue $allContainers -Force
                             $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-                            Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            # Damped: the trigger on pkiContainersAffected does not know the holder
+                            # is expected here.
+                            $holderDamped = ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+                            Show-Object $adObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
                         } else {
                             # Create synthetic object for unresolvable SIDs
                             $resolvedName = ConvertFrom-SID -SID $sid
@@ -1276,7 +1281,8 @@ function Get-ADCSVulnerabilities {
                                 pkiContainersAffected = $allContainers
                             }
                             $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-                            Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $holderDamped = ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+                            Show-Object $syntheticObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
                         }
                     }
                 } elseif (@($unreadContainers).Count -gt 0) {

@@ -22,7 +22,7 @@ $Script:SeverityClasses = @{
 	Info     = 'Info'
 	SubInfo  = 'SubInfo'
 }
-$Script:SeverityPriority = @('Finding', 'Secure', 'Hint', 'Note', 'Standard')
+$Script:SeverityPriority = @('Finding', 'Hint', 'Secure', 'Note', 'Standard')
 $Script:ANSI_esc = [char]27
 $Script:ANSI = @{
 	"RedYellow" = "$Script:ANSI_esc[1;31;103m"
@@ -4532,7 +4532,7 @@ function Convert-DefaultToRenderValues {
 function Get-MaxSeverityFromValues {
 	[CmdletBinding()]
 	param([array]$Values)
-	$priority = @{ 'Finding' = 4; 'Secure' = 3; 'Hint' = 2; 'Note' = 1; 'Standard' = 0 }
+	$priority = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
 	$maxPriority = 0
 	$maxSeverity = 'Standard'
 	foreach ($v in $Values) {
@@ -4656,7 +4656,9 @@ function Get-RenderModel {
 	[CmdletBinding()]
 	param(
 	    [Parameter(Mandatory=$true)]
-	    $Object
+	    $Object,
+	    [Parameter(Mandatory=$false)]
+	    [string]$CapAt = ''
 	)
 	$objectType = Get-ObjectTypeForOrdering -Object $Object
 	$isComputer = Test-IsComputerObject -Object $Object
@@ -4700,6 +4702,16 @@ function Get-RenderModel {
 	        } else {
 	            [void]$extendedRows.Add($row)
 	        }
+	    }
+	}
+	if ($CapAt -in @('Hint', 'Secure')) {
+	    $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+	    $ceiling = $rank[$CapAt]
+	    foreach ($row in @($primaryRows) + @($extendedRows) + @($postObjectRows)) {
+	        foreach ($value in @($row.Values)) {
+	            if ($value -and $rank[[string]$value.Severity] -gt $ceiling) { $value.Severity = $CapAt }
+	        }
+	        if ($rank[[string]$row.OverallSeverity] -gt $ceiling) { $row.OverallSeverity = $CapAt }
 	    }
 	}
 	[PSCustomObject]@{
@@ -25182,7 +25194,9 @@ function Add-Finding {
 	    [Parameter(Mandatory=$false)]
 	    [string]$ObjectType,
 	    [Parameter(Mandatory=$false)]
-	    $RenderModel
+	    $RenderModel,
+	    [Parameter(Mandatory=$false)]
+	    [switch]$Damped
 	)
 	if (-not $Script:adPEAS_FindingsCollectionEnabled) { return }
 	if ($null -eq $Script:adPEAS_FindingsCollection) { return }
@@ -25234,6 +25248,7 @@ function Add-Finding {
 	    FindingId           = $FindingId
 	    ObjectType          = $ObjectType
 	    RenderModel         = $RenderModel
+	    Damped              = [bool]$Damped
 	}
 	[void]$Script:adPEAS_FindingsCollection.Add($finding)
 }
@@ -25399,6 +25414,7 @@ function Export-FindingsCache {
 	        ObjectType          = $f.ObjectType
 	        AttributeSeverities = $f.AttributeSeverities
 	        ObjectProperties    = $objectProps
+	        Damped              = [bool]$f.Damped
 	    }
 	}
 	$scanStartText = if ($Script:adPEASScanStart -is [datetime]) {
@@ -25503,6 +25519,7 @@ function Import-FindingsFromCache {
 	        ObjectType          = $f.ObjectType
 	        AttributeSeverities = $attrSev
 	        RenderModel         = $null
+	        Damped              = ($f.PSObject.Properties['Damped'] -and [bool]$f.Damped)
 	    }
 	}
 	return @($result)
@@ -25572,15 +25589,17 @@ function Show-Output {
 	    [Parameter(Mandatory=$false)]
 	    [string]$ObjectType,
 	    [Parameter(Mandatory=$false)]
-	    [switch]$NoCollect
+	    [switch]$NoCollect,
+	    [Parameter(Mandatory=$false)]
+	    [switch]$Damped
 	)
 	$renderModel = $null
 	if ($Object) {
-	    $renderModel = Get-RenderModel -Object $Object
+	    $renderModel = Get-RenderModel -Object $Object -CapAt $(if ($Damped) { $Class } else { '' })
 	}
 	if ($Script:adPEAS_FindingsCollectionEnabled -and -not $NoCollect) {
 	    if ($Object) {
-	        Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel
+	        Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel -Damped:$Damped
 	    }
 	    elseif ($Key) {
 	        Add-Finding -Class $Class -Key $Key -Value $Value -FindingId $FindingId
@@ -25700,10 +25719,12 @@ function Show-Object {
 	    [Parameter(Mandatory=$false)]
 	    [int]$AlignAt = 45,
 	    [Parameter(Mandatory=$false)]
-	    [switch]$NoCollect
+	    [switch]$NoCollect,
+	    [Parameter(Mandatory=$false)]
+	    [switch]$Damped
 	)
 	process {
-	    Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect
+	    Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect -Damped:$Damped
 	}
 }
 function Show-Header {
@@ -81790,7 +81811,8 @@ function Get-OutdatedComputers {
 	                        }
 	                    }
 	                    $fullComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OutdatedComputer' -Force
-	                    Show-Object $fullComputer -Class $(if ($eolCheck.SupportState -eq 'ESUOnly') { 'Hint' } else { 'Finding' })
+	                    $isESU = ($eolCheck.SupportState -eq 'ESUOnly')
+	                    Show-Object $fullComputer -Class $(if ($isESU) { 'Hint' } else { 'Finding' }) -Damped:$isESU
 	                }
 	            }
 	        } elseif ($notAssessableCount -eq 0 -and $inactiveFilteredCount -gt 0) {
@@ -86918,7 +86940,7 @@ function Get-ADCSVulnerabilities {
 	                        Show-Line "$weakCount NTAuth certificate(s) are signed with a weak hash algorithm" -Class Hint -FindingId 'PKI_WEAK_SIGNATURE_ALGORITHM'
 	                    }
 	                    foreach ($ntAuthRow in $ntAuthRows) {
-	                        Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class
+	                        Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class -Damped:($ntAuthRow.Class -eq 'Hint')
 	                    }
 	                } else {
 	                    Show-Line "NTAuth Store exists but contains no certificates" -Class Hint
@@ -87548,8 +87570,7 @@ function Get-ADCSVulnerabilities {
 	            if (@($allFindings).Count -gt 0) {
 	                $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
 	                $headlineClass = 'Finding'
-	                if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0 -and
-	                    @($allFindings | Where-Object { $_.Severity -eq 'Hint' }).Count -gt 0) {
+	                if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0) {
 	                    $headlineClass = 'Hint'
 	                }
 	                Show-Line "Found $countText with dangerous PKI container permissions" -Class $headlineClass
@@ -87585,7 +87606,8 @@ function Get-ADCSVulnerabilities {
 	                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $severity -Force
 	                        $adObject | Add-Member -NotePropertyName 'pkiContainersAffected' -NotePropertyValue $allContainers -Force
 	                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-	                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+	                        $holderDamped = ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+	                        Show-Object $adObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
 	                    } else {
 	                        $resolvedName = ConvertFrom-SID -SID $sid
 	                        $syntheticObject = [PSCustomObject]@{
@@ -87597,7 +87619,8 @@ function Get-ADCSVulnerabilities {
 	                            pkiContainersAffected = $allContainers
 	                        }
 	                        $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PKIContainer' -Force
-	                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+	                        $holderDamped = ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+	                        Show-Object $syntheticObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
 	                    }
 	                }
 	            } elseif (@($unreadContainers).Count -gt 0) {
@@ -88157,7 +88180,7 @@ function Get-WeakCertificateMapping {
 	        Show-Line "Found $countText" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 	        if ($noTrustAnchor) { Show-NoTrustAnchorNote }
 	        foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
-	            Show-Object $finding.Object -Class $mappingClass
+	            Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
 	        }
 	    }
 	    elseif ($mappingsUnread) {
@@ -88293,7 +88316,7 @@ function Get-WeakCertificateMapping {
 	        Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
 	        if ($noTrustAnchor) { Show-NoTrustAnchorNote }
 	        foreach ($finding in $writableFindings) {
-	            Show-Object $finding -Class $mappingClass
+	            Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
 	        }
 	    }
 	    if (@($exchangeOnlyFindings).Count -gt 0) {
@@ -89785,7 +89808,8 @@ function Get-SCCMInfrastructure {
 	                        $aceObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $containerFinding.Severity -Force
 	                        $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'This principal can write to the container Configuration Manager publishes its management points in. A management point published here is trusted by every client that uses Active Directory site discovery.' -Force
 	                        $aceObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMContainerPermission' -Force
-	                        Show-Object $aceObject -Class $(if ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+	                        $holderDamped = ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
+	                        Show-Object $aceObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
 	                    }
 	                } else {
 	                    Show-Line "Only the site servers and the expected administrators can write to the System Management container" -Class Secure
@@ -93322,7 +93346,7 @@ function Build-FindingCardHtml {
 	                       else {
 	                           $previousReference = $Script:adPEASReferenceTime
 	                           if ($finding.Timestamp -is [datetime]) { $Script:adPEASReferenceTime = $finding.Timestamp }
-	                           try { Get-RenderModel -Object $finding.Object }
+	                           try { Get-RenderModel -Object $finding.Object -CapAt $(if ($finding.Damped) { [string]$finding.Class } else { '' }) }
 	                           finally { $Script:adPEASReferenceTime = $previousReference }
 	                       }
 	        $objectHtml = Build-ObjectDetailHtml -Object $finding.Object -Severity $finding.Severity -RenderModel $renderModel
@@ -103351,7 +103375,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261124-1739"
+$Script:adPEASVersion = "2.12.0+20261124-1919"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

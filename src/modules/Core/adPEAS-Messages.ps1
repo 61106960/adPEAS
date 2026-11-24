@@ -177,7 +177,12 @@ function Add-Finding {
         [string]$ObjectType,
 
         [Parameter(Mandatory=$false)]
-        $RenderModel
+        $RenderModel,
+
+        # The object was damped by its check (Show-Object -Damped); kept so a report rebuilt
+        # from JSON caps its rows the same way.
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     if (-not $Script:adPEAS_FindingsCollectionEnabled) { return }
@@ -243,6 +248,7 @@ function Add-Finding {
         FindingId           = $FindingId            # Reference to FindingDefinitions for detailed tooltips
         ObjectType          = $ObjectType           # Direct ObjectType for SubHeader tooltip lookup (preferred over title mapping)
         RenderModel         = $RenderModel          # Cached RenderModel for HTML rendering (avoids re-computation)
+        Damped              = [bool]$Damped
     }
 
     [void]$Script:adPEAS_FindingsCollection.Add($finding)
@@ -573,6 +579,7 @@ function Export-FindingsCache {
             ObjectType          = $f.ObjectType
             AttributeSeverities = $f.AttributeSeverities
             ObjectProperties    = $objectProps
+            Damped              = [bool]$f.Damped
         }
     }
 
@@ -755,6 +762,7 @@ function Import-FindingsFromCache {
             ObjectType          = $f.ObjectType
             AttributeSeverities = $attrSev
             RenderModel         = $null  # Re-computed by Export-HTMLReport via Get-RenderModel
+            Damped              = ($f.PSObject.Properties['Damped'] -and [bool]$f.Damped)
         }
     }
 
@@ -939,7 +947,11 @@ function Show-Output {
         [string]$ObjectType,
 
         [Parameter(Mandatory=$false)]
-        [switch]$NoCollect
+        [switch]$NoCollect,
+
+        # With -Class Hint or Secure: no trigger colours a row of the object above that class.
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     # =========================================================================
@@ -950,14 +962,14 @@ function Show-Output {
     # Build RenderModel for objects (used by both console rendering and findings collection)
     $renderModel = $null
     if ($Object) {
-        $renderModel = Get-RenderModel -Object $Object
+        $renderModel = Get-RenderModel -Object $Object -CapAt $(if ($Damped) { $Class } else { '' })
     }
 
     if ($Script:adPEAS_FindingsCollectionEnabled -and -not $NoCollect) {
         Write-Verbose "[FindingsCollection] Show-Output called: Object=$($null -ne $Object), Key=$Key, Class=$Class, FindingId=$FindingId, ObjectType=$ObjectType"
         if ($Object) {
             # Collect object findings with pre-built RenderModel
-            Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel
+            Add-Finding -Object $Object -Class $Class -FindingId $FindingId -RenderModel $renderModel -Damped:$Damped
         }
         elseif ($Key) {
             # Collect key-value findings
@@ -1225,6 +1237,13 @@ function Show-WebEndpointUnreachable {
 .PARAMETER AlignAt
     Column width for property name alignment (default: 45 characters).
 
+.PARAMETER Damped
+    The check damps this object on purpose - a finding that is a hint here, because it knows
+    what the attribute triggers do not (no trust anchor, a paid ESU window). With -Class Hint
+    or Secure no row of the object is coloured above that class; the card behind the row
+    stays. Without it a Hint object keeps the colours of its triggers, which is what a list
+    of interesting objects (privileged accounts, domain controllers) needs.
+
 .EXAMPLE
     Show-Object $user
     Outputs all relevant properties of the AD user object.
@@ -1248,11 +1267,14 @@ function Show-Object {
         [int]$AlignAt = 45,
 
         [Parameter(Mandatory=$false)]
-        [switch]$NoCollect
+        [switch]$NoCollect,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$Damped
     )
 
     process {
-        Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect
+        Show-Output -Object $Object -Class $Class -AlignAt $AlignAt -NoCollect:$NoCollect -Damped:$Damped
     }
 }
 

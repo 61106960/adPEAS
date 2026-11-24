@@ -234,7 +234,7 @@ function Get-WeakCertificateMapping {
 
             # Privileged targets first: those are the ones worth the reader's attention.
             foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
-                Show-Object $finding.Object -Class $mappingClass
+                Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
         elseif ($mappingsUnread) {
@@ -475,7 +475,7 @@ function Get-WeakCertificateMapping {
             Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
             foreach ($finding in $writableFindings) {
-                Show-Object $finding -Class $mappingClass
+                Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
 

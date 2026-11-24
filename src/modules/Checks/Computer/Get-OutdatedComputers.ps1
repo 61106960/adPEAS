@@ -225,7 +225,10 @@ function Get-OutdatedComputers {
                         $fullComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OutdatedComputer' -Force
                         # The class of the line that announced it: past general support is
                         # the finding, inside the paid ESU window the hint.
-                        Show-Object $fullComputer -Class $(if ($eolCheck.SupportState -eq 'ESUOnly') { 'Hint' } else { 'Finding' })
+                        # Damped inside the ESU window: the triggers on the OS rows do not know
+                        # whether the extension was bought.
+                        $isESU = ($eolCheck.SupportState -eq 'ESUOnly')
+                        Show-Object $fullComputer -Class $(if ($isESU) { 'Hint' } else { 'Finding' }) -Damped:$isESU
                     }
                 }
             } elseif ($notAssessableCount -eq 0 -and $inactiveFilteredCount -gt 0) {
