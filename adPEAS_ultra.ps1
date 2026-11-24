@@ -4652,6 +4652,32 @@ function Add-ActivityStatus {
 	    $Object | Add-Member -NotePropertyName 'activityStatus' -NotePropertyValue "INACTIVE (never logged on, account created >$effectiveInactiveDays days ago)" -Force
 	}
 }
+function Get-ObjectListClass {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $false)]
+	    [AllowEmptyCollection()]
+	    [array]$Entry = @(),
+	    [Parameter(Mandatory = $false)]
+	    [string]$Default = 'Hint'
+	)
+	$rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+	$heaviest = $Default
+	foreach ($item in @($Entry)) {
+	    if (-not $item -or -not $item.Object) { continue }
+	    $candidate = [string]$item.Class
+	    if (-not $rank.ContainsKey($candidate)) { $candidate = 'Standard' }
+	    if (-not $item.Damped) {
+	        $model = Get-RenderModel -Object $item.Object
+	        foreach ($row in @($model.Primary) + @($model.Extended) + @($model.PostObject)) {
+	            if ($row -and $rank[[string]$row.OverallSeverity] -gt $rank[$candidate]) { $candidate = [string]$row.OverallSeverity }
+	        }
+	    }
+	    if ($rank[$candidate] -gt $rank[$heaviest]) { $heaviest = $candidate }
+	    if ($heaviest -eq 'Finding') { break }
+	}
+	return $heaviest
+}
 function Get-RenderModel {
 	[CmdletBinding()]
 	param(
@@ -73197,7 +73223,7 @@ function Get-DomainTrusts {
 	            $_.trustPartner -and $_.trustPartner -ne $domainDNS
 	        }
 	        if (@($trusts).Count -gt 0) {
-	            Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class Hint
+	            $trustEntries = @()
 	            $staleTrustPasswordDays = 90
 	            $trustAccounts = @{}
 	            if (@($trusts | Where-Object { $_.trustDirection -in @('Inbound', 'Bidirectional') }).Count -gt 0) {
@@ -73300,8 +73326,10 @@ function Get-DomainTrusts {
 	                if ($tgtDelegationEnabled) { $objectClass = 'Finding' }
 	                if (($keyWeakness -or $passwordStale) -and $objectClass -ne 'Finding') { $objectClass = 'Hint' }
 	                $trustObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTrust' -Force
-	                Show-Object $trustObject -Class $objectClass
+	                $trustEntries += [PSCustomObject]@{ Object = $trustObject; Class = $objectClass }
 	            }
+	            Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class (Get-ObjectListClass -Entry $trustEntries)
+	            foreach ($trustEntry in $trustEntries) { Show-Object $trustEntry.Object -Class $trustEntry.Class }
 	        }
 	        if (@($trusts).Count -eq 0) {
 	            Show-Line "No external domain trusts found (isolated domain)" -Class Note
@@ -80968,7 +80996,7 @@ function Get-LAPSPermissions {
 	                }
 	            }
 	            if ($allReaderSIDs.Keys.Count -gt 0) {
-	                Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class Finding
+	                $readerEntries = @()
 	                foreach ($sid in $allReaderSIDs.Keys) {
 	                    $readerInfo = $allReaderSIDs[$sid]
 	                    $isWellKnownSID = $sid -match '^S-1-5-\d+$'
@@ -80982,7 +81010,7 @@ function Get-LAPSPermissions {
 	                            $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
 	                        }
 	                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-	                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+	                        $readerEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
 	                    } else {
 	                        $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $readerInfo.Principal }
 	                        $fallbackObject = [PSCustomObject]@{
@@ -80995,9 +81023,11 @@ function Get-LAPSPermissions {
 	                            $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
 	                        }
 	                        $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-	                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+	                        $readerEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
 	                    }
 	                }
+	                Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class (Get-ObjectListClass -Entry $readerEntries)
+	                foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
 	            }
 	            if ($IncludePrivileged -and $privilegedReaderSIDs.Keys.Count -gt 0) {
 	                Show-Line "Found $($privilegedReaderSIDs.Keys.Count) privileged account(s) with LAPS read access (expected)" -Class Hint
@@ -83865,16 +83895,19 @@ function Get-GPOPermissions {
 	            if (@($summaryDetail).Count -gt 0) {
 	                $summary = "$summary (" + ($summaryDetail -join ', ') + ")"
 	            }
-	            Show-Line $summary -Class Finding
-	            foreach ($gpo in $vulnerableGPOs) {
-	                $gpo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
+	            $gpoEntries = @(foreach ($gpo in $vulnerableGPOs) {
 	                $gpoClass = 'Finding'
 	                if ([string]$gpo.dangerousRightsSeverity -eq 'Hint' -and
 	                    -not $gpo.PSObject.Properties['GPOOwner'] -and
 	                    -not $gpo.PSObject.Properties['SysvolPermissions']) {
 	                    $gpoClass = 'Hint'
 	                }
-	                Show-Object $gpo -Class $gpoClass
+	                [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+	            })
+	            Show-Line $summary -Class (Get-ObjectListClass -Entry $gpoEntries)
+	            foreach ($gpoEntry in $gpoEntries) {
+	                $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
+	                Show-Object $gpoEntry.Object -Class $gpoEntry.Class
 	            }
 	        }
 	        else {
@@ -88021,19 +88054,30 @@ function Get-ADCSVulnerabilities {
 	            Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - not checked: $(@($unreadTemplateNames) -join ', ')" -Class Note
 	        }
 	        if ($interestingCount -gt 0) {
+	            $templateEntries = @(foreach ($tmpl in $interestingTemplates) {
+	                $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
+	                $templateClass = 'Hint'
+	                $templateDamped = $false
+	                if ($tmpl.PSObject.Properties['Vulnerabilities']) {
+	                    $templateClass = [string](Get-TemplateESCRowSeverity -Template $tmpl)
+	                    if ($templateClass -notin @('Finding', 'Hint')) { $templateClass = 'Finding' }
+	                    $templateDamped = ($templateClass -eq 'Hint')
+	                }
+	                [PSCustomObject]@{ Object = $tmpl; Class = $templateClass; Damped = $templateDamped }
+	            })
+	            $templateListClass = Get-ObjectListClass -Entry $templateEntries
 	            if ($totalVulnerabilities -gt 0) {
 	                $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities
 	                $templateHeadline = "Found $totalVulnerabilities of $($templates.Count) templates with findings"
 	                if ($enrollmentOnlyCount -gt 0) {
 	                    $templateHeadline += ", $enrollmentOnlyCount more with non-privileged enrollment"
 	                }
-	                Show-Line $templateHeadline -Class Finding
+	                Show-Line $templateHeadline -Class $templateListClass
 	            } else {
-	                Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class Hint
+	                Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class $templateListClass
 	            }
-	            foreach ($tmpl in $interestingTemplates) {
-	                $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
-	                Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
+	            foreach ($templateEntry in $templateEntries) {
+	                Show-Object $templateEntry.Object -Class $templateEntry.Class -Damped:$templateEntry.Damped
 	            }
 	        } elseif (@($unreadTemplateNames).Count -gt 0) {
 	            Show-Line "No findings in the $($templates.Count - @($unreadTemplateNames).Count) template(s) whose rights could be read" -Class Note
@@ -88568,7 +88612,7 @@ function Get-ExchangeInfrastructure {
 	            $orgObj | Add-Member -NotePropertyName 'SMTPSendConnectors' -NotePropertyValue $scLines -Force
 	        }
 	        $orgObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeOrganization' -Force
-	        Show-Line "Exchange Organization found in Configuration partition" -Class Hint
+	        Show-Line "Exchange Organization found in Configuration partition" -Class (Get-ObjectListClass -Entry @([PSCustomObject]@{ Object = $orgObj; Class = 'Hint' }))
 	        Show-Object $orgObj -Class Hint
 	        $configVersionByName = @{}
 	        foreach ($srv in $realServers) {
@@ -88723,7 +88767,7 @@ function Get-ExchangeInfrastructure {
 	        catch {
 	        }
 	        if (@($exchangeServers).Count -gt 0) {
-	            Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class Hint
+	            $serverOutput = @()
 	            foreach ($exServer in $exchangeServers) {
 	                $serverObject = $exServer.RawObject
 	                if ($serverObject) {
@@ -88829,11 +88873,19 @@ function Get-ExchangeInfrastructure {
 	                    if ($displayVersion -and $displayVersion -ne "Unknown Exchange Version") {
 	                        $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
 	                    }
-	                    Show-Object $serverObject -Class Hint
+	                    $serverOutput += [PSCustomObject]@{ Object = $serverObject; Class = 'Hint'; Server = $exServer }
 	                } else {
-	                    Show-KeyValue "ComputerName" -Value $exServer.ComputerName
-	                    if ($exServer.DNSHostName -and $exServer.DNSHostName -ne "Unknown") {
-	                        Show-KeyValue "DNSHostName" -Value $exServer.DNSHostName
+	                    $serverOutput += [PSCustomObject]@{ Object = $null; Class = 'Hint'; Server = $exServer }
+	                }
+	            }
+	            Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class (Get-ObjectListClass -Entry $serverOutput)
+	            foreach ($shownServer in $serverOutput) {
+	                if ($shownServer.Object) {
+	                    Show-Object $shownServer.Object -Class $shownServer.Class
+	                } else {
+	                    Show-KeyValue "ComputerName" -Value $shownServer.Server.ComputerName
+	                    if ($shownServer.Server.DNSHostName -and $shownServer.Server.DNSHostName -ne "Unknown") {
+	                        Show-KeyValue "DNSHostName" -Value $shownServer.Server.DNSHostName
 	                    }
 	                }
 	            }
@@ -90355,7 +90407,7 @@ function Get-UnixPasswordAccounts {
 	            $readable += [PSCustomObject]@{ Object = $user; Class = $worst }
 	        }
 	        if (@($readable).Count -gt 0) {
-	            Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class "Finding"
+	            Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class (Get-ObjectListClass -Entry $readable -Default 'Note')
 	            foreach ($entry in $readable) {
 	                Show-Object $entry.Object -Class $entry.Class
 	            }
@@ -103375,7 +103427,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261124-1919"
+$Script:adPEASVersion = "2.12.0+20261124-2110"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

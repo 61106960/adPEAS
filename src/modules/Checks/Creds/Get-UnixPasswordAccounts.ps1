@@ -127,7 +127,8 @@ function Get-UnixPasswordAccounts {
             }
 
             if (@($readable).Count -gt 0) {
-                Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class "Finding"
+                # As heavy as the heaviest account: an LM placeholder alone is no finding.
+                Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class (Get-ObjectListClass -Entry $readable -Default 'Note')
 
                 foreach ($entry in $readable) {
                     Show-Object $entry.Object -Class $entry.Class

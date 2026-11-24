@@ -198,7 +198,8 @@ function Get-DomainTrusts {
             }
 
             if (@($trusts).Count -gt 0) {
-                Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class Hint
+                # Shown after the loop, under a headline as heavy as the heaviest trust.
+                $trustEntries = @()
 
                 # The interdomain trust accounts. A trust with direction Inbound or
                 # Bidirectional has a user account <flatName>$ in the users container of
@@ -255,16 +256,11 @@ function Get-DomainTrusts {
                         whenCreated = $trust.whenCreated
                     }
 
-                    # The verdict the attributes above exist for. Collected and never drawn
-                    # until now: every trust went out as a flat list of flags, and the one
-                    # combination that matters was left for the reader to spot.
-                    #
-                    # It belongs to the trust, so it is a row of the trust - on every one,
-                    # not only where it is a finding. A summary line under all trusts used
-                    # to say "No trust lets SID history from another domain reach this
-                    # one" wherever none was a finding, which is false for a trust within
-                    # the forest: there nothing is filtered. The sentence row that explained
-                    # a finding is gone too; the card behind the value says it.
+                    # The verdict the attributes above exist for, drawn so the reader does not
+                    # have to spot the combination that matters. A row of the trust, on every
+                    # one and not only where it is a finding: within the forest nothing is
+                    # filtered, and that needs saying as much. The card behind the value
+                    # explains a finding.
                     $verdict = Get-TrustSIDFilteringVerdict -Direction $direction -AttributeFlag $attrFlags
                     $trustObject | Add-Member -NotePropertyName 'sidFiltering' -NotePropertyValue $verdict.Status -Force
 
@@ -278,10 +274,9 @@ function Get-DomainTrusts {
                     # password the trusting domain no longer changes keeps a trust key that
                     # was extracted once working for as long as it stays.
                     #
-                    # The verdict has no row of its own. trustPasswordLastSet is coloured by
+                    # The verdict has no row of its own: trustPasswordLastSet is coloured by
                     # the TRUST_PASSWORD_STALE trigger from 90 days on, and that card is the
-                    # explanation. A trustPasswordRotation row repeated the age the date
-                    # names, and a line under all trusts counted the stale ones again.
+                    # explanation.
                     $passwordStale = $false
                     if ($direction -in @('Inbound', 'Bidirectional') -and $trust.flatName) {
                         $accountName = "$($trust.flatName)`$"
@@ -381,9 +376,11 @@ function Get-DomainTrusts {
                     if (($keyWeakness -or $passwordStale) -and $objectClass -ne 'Finding') { $objectClass = 'Hint' }
 
                     $trustObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTrust' -Force
-                    Show-Object $trustObject -Class $objectClass
-
+                    $trustEntries += [PSCustomObject]@{ Object = $trustObject; Class = $objectClass }
                 }
+
+                Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class (Get-ObjectListClass -Entry $trustEntries)
+                foreach ($trustEntry in $trustEntries) { Show-Object $trustEntry.Object -Class $trustEntry.Class }
 
                 # No summary of the SID filtering verdicts, the encryption types or the
                 # trust passwords: each is a row of its trust, coloured there and with its

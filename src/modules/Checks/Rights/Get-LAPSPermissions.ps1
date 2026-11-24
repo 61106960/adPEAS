@@ -453,9 +453,11 @@ function Get-LAPSPermissions {
                     }
                 }
 
-                # Display non-privileged, non-Exchange findings as Finding (red)
+                # The non-privileged, non-Exchange readers. Built first, so the headline takes
+                # the class of the heaviest reader below it: a read the confidential flag blocks
+                # is a hint, and a list of those alone is no finding.
                 if ($allReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class Finding
+                    $readerEntries = @()
 
                     foreach ($sid in $allReaderSIDs.Keys) {
                         $readerInfo = $allReaderSIDs[$sid]
@@ -476,7 +478,7 @@ function Get-LAPSPermissions {
                                 $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
                             }
                             $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-                            Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $readerEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                         } else {
                             $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $readerInfo.Principal }
                             $fallbackObject = [PSCustomObject]@{
@@ -489,9 +491,12 @@ function Get-LAPSPermissions {
                                 $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
                             }
                             $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-                            Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $readerEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                         }
                     }
+
+                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 
                 # Display privileged findings as Hint (yellow) when -IncludePrivileged

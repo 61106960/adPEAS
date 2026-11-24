@@ -614,6 +614,57 @@ function Add-ActivityStatus {
 .RETURNS
     A PSCustomObject with ObjectType, IsComputer, Primary, Extended, and PostObject arrays.
 #>
+<#
+.SYNOPSIS
+    The class of the heaviest object in a list, the way its card will show it.
+
+.DESCRIPTION
+    A headline over objects is coloured by its check, the objects by their rows, and the card
+    badge is the heaviest row. Asked of the render model, the headline takes the colour the
+    badge will show: the class the check gives each object, raised by a row a trigger colours
+    higher - unless the object is damped, whose rows stop at its class (Show-Object -Damped).
+
+    Each object is rendered once more for this, so it is meant for the lists of a check, not
+    for thousands of objects.
+
+.PARAMETER Entry
+    One entry per object the check will show: Object, Class, and Damped where it damps.
+
+.PARAMETER Default
+    The class when no entry is heavier - Hint for a list of objects worth a look.
+
+.OUTPUTS
+    Finding, Hint, Secure, Note or Standard.
+#>
+function Get-ObjectListClass {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [array]$Entry = @(),
+
+        [Parameter(Mandatory = $false)]
+        [string]$Default = 'Hint'
+    )
+
+    $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+    $heaviest = $Default
+    foreach ($item in @($Entry)) {
+        if (-not $item -or -not $item.Object) { continue }
+        $candidate = [string]$item.Class
+        if (-not $rank.ContainsKey($candidate)) { $candidate = 'Standard' }
+        if (-not $item.Damped) {
+            $model = Get-RenderModel -Object $item.Object
+            foreach ($row in @($model.Primary) + @($model.Extended) + @($model.PostObject)) {
+                if ($row -and $rank[[string]$row.OverallSeverity] -gt $rank[$candidate]) { $candidate = [string]$row.OverallSeverity }
+            }
+        }
+        if ($rank[$candidate] -gt $rank[$heaviest]) { $heaviest = $candidate }
+        if ($heaviest -eq 'Finding') { break }
+    }
+    return $heaviest
+}
+
 function Get-RenderModel {
     [CmdletBinding()]
     param(

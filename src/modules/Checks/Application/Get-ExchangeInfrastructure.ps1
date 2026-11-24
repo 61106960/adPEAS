@@ -255,7 +255,7 @@ function Get-ExchangeInfrastructure {
             }
 
             $orgObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeOrganization' -Force
-            Show-Line "Exchange Organization found in Configuration partition" -Class Hint
+            Show-Line "Exchange Organization found in Configuration partition" -Class (Get-ObjectListClass -Entry @([PSCustomObject]@{ Object = $orgObj; Class = 'Hint' }))
             Show-Object $orgObj -Class Hint
 
             # --- Phase 3: Per-Server Config Cards ---
@@ -468,7 +468,9 @@ function Get-ExchangeInfrastructure {
             }
 
             if (@($exchangeServers).Count -gt 0) {
-                Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class Hint
+                # Shown after the loop, under a headline as heavy as the heaviest server: the
+                # rows of an end-of-life server are red. What the probes say comes before it.
+                $serverOutput = @()
 
                 foreach ($exServer in $exchangeServers) {
                     # Get the raw object to add Exchange-specific attributes
@@ -644,12 +646,21 @@ function Get-ExchangeInfrastructure {
                             $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
                         }
 
-                        Show-Object $serverObject -Class Hint
+                        $serverOutput += [PSCustomObject]@{ Object = $serverObject; Class = 'Hint'; Server = $exServer }
+                    } else {
+                        $serverOutput += [PSCustomObject]@{ Object = $null; Class = 'Hint'; Server = $exServer }
+                    }
+                }
+
+                Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class (Get-ObjectListClass -Entry $serverOutput)
+                foreach ($shownServer in $serverOutput) {
+                    if ($shownServer.Object) {
+                        Show-Object $shownServer.Object -Class $shownServer.Class
                     } else {
                         # Fallback: show basic info if RawObject not available
-                        Show-KeyValue "ComputerName" -Value $exServer.ComputerName
-                        if ($exServer.DNSHostName -and $exServer.DNSHostName -ne "Unknown") {
-                            Show-KeyValue "DNSHostName" -Value $exServer.DNSHostName
+                        Show-KeyValue "ComputerName" -Value $shownServer.Server.ComputerName
+                        if ($shownServer.Server.DNSHostName -and $shownServer.Server.DNSHostName -ne "Unknown") {
+                            Show-KeyValue "DNSHostName" -Value $shownServer.Server.DNSHostName
                         }
                     }
                 }

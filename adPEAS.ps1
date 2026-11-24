@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 19:19:33
-    Version: 2.12.0+20261124-1919
+    Build: 2026-11-24 21:10:31
+    Version: 2.12.0+20261124-2110
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -8959,6 +8959,57 @@ function Add-ActivityStatus {
 .RETURNS
     A PSCustomObject with ObjectType, IsComputer, Primary, Extended, and PostObject arrays.
 #>
+<#
+.SYNOPSIS
+    The class of the heaviest object in a list, the way its card will show it.
+
+.DESCRIPTION
+    A headline over objects is coloured by its check, the objects by their rows, and the card
+    badge is the heaviest row. Asked of the render model, the headline takes the colour the
+    badge will show: the class the check gives each object, raised by a row a trigger colours
+    higher - unless the object is damped, whose rows stop at its class (Show-Object -Damped).
+
+    Each object is rendered once more for this, so it is meant for the lists of a check, not
+    for thousands of objects.
+
+.PARAMETER Entry
+    One entry per object the check will show: Object, Class, and Damped where it damps.
+
+.PARAMETER Default
+    The class when no entry is heavier - Hint for a list of objects worth a look.
+
+.OUTPUTS
+    Finding, Hint, Secure, Note or Standard.
+#>
+function Get-ObjectListClass {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [array]$Entry = @(),
+
+        [Parameter(Mandatory = $false)]
+        [string]$Default = 'Hint'
+    )
+
+    $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Secure' = 2; 'Note' = 1; 'Standard' = 0 }
+    $heaviest = $Default
+    foreach ($item in @($Entry)) {
+        if (-not $item -or -not $item.Object) { continue }
+        $candidate = [string]$item.Class
+        if (-not $rank.ContainsKey($candidate)) { $candidate = 'Standard' }
+        if (-not $item.Damped) {
+            $model = Get-RenderModel -Object $item.Object
+            foreach ($row in @($model.Primary) + @($model.Extended) + @($model.PostObject)) {
+                if ($row -and $rank[[string]$row.OverallSeverity] -gt $rank[$candidate]) { $candidate = [string]$row.OverallSeverity }
+            }
+        }
+        if ($rank[$candidate] -gt $rank[$heaviest]) { $heaviest = $candidate }
+        if ($heaviest -eq 'Finding') { break }
+    }
+    return $heaviest
+}
+
 function Get-RenderModel {
     [CmdletBinding()]
     param(
@@ -118847,7 +118898,8 @@ function Get-DomainTrusts {
             }
 
             if (@($trusts).Count -gt 0) {
-                Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class Hint
+                # Shown after the loop, under a headline as heavy as the heaviest trust.
+                $trustEntries = @()
 
                 # The interdomain trust accounts. A trust with direction Inbound or
                 # Bidirectional has a user account <flatName>$ in the users container of
@@ -118904,16 +118956,11 @@ function Get-DomainTrusts {
                         whenCreated = $trust.whenCreated
                     }
 
-                    # The verdict the attributes above exist for. Collected and never drawn
-                    # until now: every trust went out as a flat list of flags, and the one
-                    # combination that matters was left for the reader to spot.
-                    #
-                    # It belongs to the trust, so it is a row of the trust - on every one,
-                    # not only where it is a finding. A summary line under all trusts used
-                    # to say "No trust lets SID history from another domain reach this
-                    # one" wherever none was a finding, which is false for a trust within
-                    # the forest: there nothing is filtered. The sentence row that explained
-                    # a finding is gone too; the card behind the value says it.
+                    # The verdict the attributes above exist for, drawn so the reader does not
+                    # have to spot the combination that matters. A row of the trust, on every
+                    # one and not only where it is a finding: within the forest nothing is
+                    # filtered, and that needs saying as much. The card behind the value
+                    # explains a finding.
                     $verdict = Get-TrustSIDFilteringVerdict -Direction $direction -AttributeFlag $attrFlags
                     $trustObject | Add-Member -NotePropertyName 'sidFiltering' -NotePropertyValue $verdict.Status -Force
 
@@ -118927,10 +118974,9 @@ function Get-DomainTrusts {
                     # password the trusting domain no longer changes keeps a trust key that
                     # was extracted once working for as long as it stays.
                     #
-                    # The verdict has no row of its own. trustPasswordLastSet is coloured by
+                    # The verdict has no row of its own: trustPasswordLastSet is coloured by
                     # the TRUST_PASSWORD_STALE trigger from 90 days on, and that card is the
-                    # explanation. A trustPasswordRotation row repeated the age the date
-                    # names, and a line under all trusts counted the stale ones again.
+                    # explanation.
                     $passwordStale = $false
                     if ($direction -in @('Inbound', 'Bidirectional') -and $trust.flatName) {
                         $accountName = "$($trust.flatName)`$"
@@ -119030,9 +119076,11 @@ function Get-DomainTrusts {
                     if (($keyWeakness -or $passwordStale) -and $objectClass -ne 'Finding') { $objectClass = 'Hint' }
 
                     $trustObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTrust' -Force
-                    Show-Object $trustObject -Class $objectClass
-
+                    $trustEntries += [PSCustomObject]@{ Object = $trustObject; Class = $objectClass }
                 }
+
+                Show-Line "Found $(@($trusts).Count) domain trust(s):" -Class (Get-ObjectListClass -Entry $trustEntries)
+                foreach ($trustEntry in $trustEntries) { Show-Object $trustEntry.Object -Class $trustEntry.Class }
 
                 # No summary of the SID filtering verdicts, the encryption types or the
                 # trust passwords: each is a row of its trust, coloured there and with its
@@ -132689,9 +132737,11 @@ function Get-LAPSPermissions {
                     }
                 }
 
-                # Display non-privileged, non-Exchange findings as Finding (red)
+                # The non-privileged, non-Exchange readers. Built first, so the headline takes
+                # the class of the heaviest reader below it: a read the confidential flag blocks
+                # is a hint, and a list of those alone is no finding.
                 if ($allReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class Finding
+                    $readerEntries = @()
 
                     foreach ($sid in $allReaderSIDs.Keys) {
                         $readerInfo = $allReaderSIDs[$sid]
@@ -132712,7 +132762,7 @@ function Get-LAPSPermissions {
                                 $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
                             }
                             $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-                            Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $readerEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                         } else {
                             $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $readerInfo.Principal }
                             $fallbackObject = [PSCustomObject]@{
@@ -132725,9 +132775,12 @@ function Get-LAPSPermissions {
                                 $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $readerSeverity -Force
                             }
                             $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSPermission' -Force
-                            Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                            $readerEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                         }
                     }
+
+                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 
                 # Display privileged findings as Hint (yellow) when -IncludePrivileged
@@ -137976,22 +138029,24 @@ function Get-GPOPermissions {
                 if (@($summaryDetail).Count -gt 0) {
                     $summary = "$summary (" + ($summaryDetail -join ', ') + ")"
                 }
-                Show-Line $summary -Class Finding
-
-                foreach ($gpo in $vulnerableGPOs) {
-                    $gpo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
-
-                    # The class the JSON export and the report diff file the policy under
-                    # (the console ignores it). A finding, unless all the policy is listed for
-                    # is an ACE block rated Hint above. A non-default owner or a writable
-                    # policy folder is a finding of its own.
+                # A finding, unless all a policy is listed for is an ACE block rated Hint above.
+                # A non-default owner or a writable policy folder is a finding of its own.
+                $gpoEntries = @(foreach ($gpo in $vulnerableGPOs) {
                     $gpoClass = 'Finding'
                     if ([string]$gpo.dangerousRightsSeverity -eq 'Hint' -and
                         -not $gpo.PSObject.Properties['GPOOwner'] -and
                         -not $gpo.PSObject.Properties['SysvolPermissions']) {
                         $gpoClass = 'Hint'
                     }
-                    Show-Object $gpo -Class $gpoClass
+                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+                })
+
+                # As heavy as the heaviest policy below it.
+                Show-Line $summary -Class (Get-ObjectListClass -Entry $gpoEntries)
+
+                foreach ($gpoEntry in $gpoEntries) {
+                    $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
+                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class
                 }
             }
             else {
@@ -145111,6 +145166,25 @@ function Get-ADCSVulnerabilities {
             }
 
             if ($interestingCount -gt 0) {
+                # A template takes the class of its ESC row, which the definitions damp where
+                # manager approval or a registration authority stands in the way
+                # (Get-TemplateESCRowSeverity). Damped then as a whole: the rows that describe
+                # the condition - the subject the enrollee supplies, who may enroll - are as
+                # gated as the ESC row. One listed for its non-privileged enrollment alone is a
+                # hint. The headline takes the heaviest of them.
+                $templateEntries = @(foreach ($tmpl in $interestingTemplates) {
+                    $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
+                    $templateClass = 'Hint'
+                    $templateDamped = $false
+                    if ($tmpl.PSObject.Properties['Vulnerabilities']) {
+                        $templateClass = [string](Get-TemplateESCRowSeverity -Template $tmpl)
+                        if ($templateClass -notin @('Finding', 'Hint')) { $templateClass = 'Finding' }
+                        $templateDamped = ($templateClass -eq 'Hint')
+                    }
+                    [PSCustomObject]@{ Object = $tmpl; Class = $templateClass; Damped = $templateDamped }
+                })
+                $templateListClass = Get-ObjectListClass -Entry $templateEntries
+
                 if ($totalVulnerabilities -gt 0) {
                     # Counted apart: a template listed for its non-privileged enrollment
                     # alone is no finding.
@@ -145119,16 +145193,13 @@ function Get-ADCSVulnerabilities {
                     if ($enrollmentOnlyCount -gt 0) {
                         $templateHeadline += ", $enrollmentOnlyCount more with non-privileged enrollment"
                     }
-                    Show-Line $templateHeadline -Class Finding
+                    Show-Line $templateHeadline -Class $templateListClass
                 } else {
-                    Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class Hint
+                    Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class $templateListClass
                 }
 
-                foreach ($tmpl in $interestingTemplates) {
-                    $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
-                    # A template with an ESC finding is a finding; one listed for its
-                    # non-privileged enrollment alone is the hint the other headline calls it.
-                    Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
+                foreach ($templateEntry in $templateEntries) {
+                    Show-Object $templateEntry.Object -Class $templateEntry.Class -Damped:$templateEntry.Damped
                 }
             } elseif (@($unreadTemplateNames).Count -gt 0) {
                 Show-Line "No findings in the $($templates.Count - @($unreadTemplateNames).Count) template(s) whose rights could be read" -Class Note
@@ -146206,7 +146277,7 @@ function Get-ExchangeInfrastructure {
             }
 
             $orgObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeOrganization' -Force
-            Show-Line "Exchange Organization found in Configuration partition" -Class Hint
+            Show-Line "Exchange Organization found in Configuration partition" -Class (Get-ObjectListClass -Entry @([PSCustomObject]@{ Object = $orgObj; Class = 'Hint' }))
             Show-Object $orgObj -Class Hint
 
             # --- Phase 3: Per-Server Config Cards ---
@@ -146419,7 +146490,9 @@ function Get-ExchangeInfrastructure {
             }
 
             if (@($exchangeServers).Count -gt 0) {
-                Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class Hint
+                # Shown after the loop, under a headline as heavy as the heaviest server: the
+                # rows of an end-of-life server are red. What the probes say comes before it.
+                $serverOutput = @()
 
                 foreach ($exServer in $exchangeServers) {
                     # Get the raw object to add Exchange-specific attributes
@@ -146595,12 +146668,21 @@ function Get-ExchangeInfrastructure {
                             $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
                         }
 
-                        Show-Object $serverObject -Class Hint
+                        $serverOutput += [PSCustomObject]@{ Object = $serverObject; Class = 'Hint'; Server = $exServer }
+                    } else {
+                        $serverOutput += [PSCustomObject]@{ Object = $null; Class = 'Hint'; Server = $exServer }
+                    }
+                }
+
+                Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class (Get-ObjectListClass -Entry $serverOutput)
+                foreach ($shownServer in $serverOutput) {
+                    if ($shownServer.Object) {
+                        Show-Object $shownServer.Object -Class $shownServer.Class
                     } else {
                         # Fallback: show basic info if RawObject not available
-                        Show-KeyValue "ComputerName" -Value $exServer.ComputerName
-                        if ($exServer.DNSHostName -and $exServer.DNSHostName -ne "Unknown") {
-                            Show-KeyValue "DNSHostName" -Value $exServer.DNSHostName
+                        Show-KeyValue "ComputerName" -Value $shownServer.Server.ComputerName
+                        if ($shownServer.Server.DNSHostName -and $shownServer.Server.DNSHostName -ne "Unknown") {
+                            Show-KeyValue "DNSHostName" -Value $shownServer.Server.DNSHostName
                         }
                     }
                 }
@@ -149300,7 +149382,8 @@ function Get-UnixPasswordAccounts {
             }
 
             if (@($readable).Count -gt 0) {
-                Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class "Finding"
+                # As heavy as the heaviest account: an LM placeholder alone is no finding.
+                Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class (Get-ObjectListClass -Entry $readable -Default 'Note')
 
                 foreach ($entry in $readable) {
                     Show-Object $entry.Object -Class $entry.Class
@@ -166482,7 +166565,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1919"
+$Script:adPEASVersion = "2.12.0+20261124-2110"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

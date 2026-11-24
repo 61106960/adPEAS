@@ -1912,6 +1912,25 @@ function Get-ADCSVulnerabilities {
             }
 
             if ($interestingCount -gt 0) {
+                # A template takes the class of its ESC row, which the definitions damp where
+                # manager approval or a registration authority stands in the way
+                # (Get-TemplateESCRowSeverity). Damped then as a whole: the rows that describe
+                # the condition - the subject the enrollee supplies, who may enroll - are as
+                # gated as the ESC row. One listed for its non-privileged enrollment alone is a
+                # hint. The headline takes the heaviest of them.
+                $templateEntries = @(foreach ($tmpl in $interestingTemplates) {
+                    $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
+                    $templateClass = 'Hint'
+                    $templateDamped = $false
+                    if ($tmpl.PSObject.Properties['Vulnerabilities']) {
+                        $templateClass = [string](Get-TemplateESCRowSeverity -Template $tmpl)
+                        if ($templateClass -notin @('Finding', 'Hint')) { $templateClass = 'Finding' }
+                        $templateDamped = ($templateClass -eq 'Hint')
+                    }
+                    [PSCustomObject]@{ Object = $tmpl; Class = $templateClass; Damped = $templateDamped }
+                })
+                $templateListClass = Get-ObjectListClass -Entry $templateEntries
+
                 if ($totalVulnerabilities -gt 0) {
                     # Counted apart: a template listed for its non-privileged enrollment
                     # alone is no finding.
@@ -1920,16 +1939,13 @@ function Get-ADCSVulnerabilities {
                     if ($enrollmentOnlyCount -gt 0) {
                         $templateHeadline += ", $enrollmentOnlyCount more with non-privileged enrollment"
                     }
-                    Show-Line $templateHeadline -Class Finding
+                    Show-Line $templateHeadline -Class $templateListClass
                 } else {
-                    Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class Hint
+                    Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class $templateListClass
                 }
 
-                foreach ($tmpl in $interestingTemplates) {
-                    $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
-                    # A template with an ESC finding is a finding; one listed for its
-                    # non-privileged enrollment alone is the hint the other headline calls it.
-                    Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
+                foreach ($templateEntry in $templateEntries) {
+                    Show-Object $templateEntry.Object -Class $templateEntry.Class -Damped:$templateEntry.Damped
                 }
             } elseif (@($unreadTemplateNames).Count -gt 0) {
                 Show-Line "No findings in the $($templates.Count - @($unreadTemplateNames).Count) template(s) whose rights could be read" -Class Note

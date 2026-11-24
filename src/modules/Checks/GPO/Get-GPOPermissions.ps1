@@ -897,22 +897,24 @@ function Get-GPOPermissions {
                 if (@($summaryDetail).Count -gt 0) {
                     $summary = "$summary (" + ($summaryDetail -join ', ') + ")"
                 }
-                Show-Line $summary -Class Finding
-
-                foreach ($gpo in $vulnerableGPOs) {
-                    $gpo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
-
-                    # The class the JSON export and the report diff file the policy under
-                    # (the console ignores it). A finding, unless all the policy is listed for
-                    # is an ACE block rated Hint above. A non-default owner or a writable
-                    # policy folder is a finding of its own.
+                # A finding, unless all a policy is listed for is an ACE block rated Hint above.
+                # A non-default owner or a writable policy folder is a finding of its own.
+                $gpoEntries = @(foreach ($gpo in $vulnerableGPOs) {
                     $gpoClass = 'Finding'
                     if ([string]$gpo.dangerousRightsSeverity -eq 'Hint' -and
                         -not $gpo.PSObject.Properties['GPOOwner'] -and
                         -not $gpo.PSObject.Properties['SysvolPermissions']) {
                         $gpoClass = 'Hint'
                     }
-                    Show-Object $gpo -Class $gpoClass
+                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+                })
+
+                # As heavy as the heaviest policy below it.
+                Show-Line $summary -Class (Get-ObjectListClass -Entry $gpoEntries)
+
+                foreach ($gpoEntry in $gpoEntries) {
+                    $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
+                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class
                 }
             }
             else {
