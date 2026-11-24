@@ -437,9 +437,17 @@ function Get-AuthNBroadCondition {
         [string]$Sddl
     )
 
-    # The SDDL aliases a condition can name for a broad group. Domain-relative ones (DU, DC)
-    # are written as full SIDs by GetSddlForm, which Test-IsBroadTrustee reads by RID.
+    # The SDDL aliases a condition can name for a broad group. GetSddlForm writes the
+    # domain-relative groups of the scanning host's own domain as aliases too - SID(DC) for
+    # Domain Computers (measured on a domain-joined host); for a host joined to the target
+    # domain that is the target domain. Elsewhere they stay full SIDs, read by RID.
     $aliases = @{ 'WD' = 'S-1-1-0'; 'AU' = 'S-1-5-11'; 'BU' = 'S-1-5-32-545'; 'IU' = 'S-1-5-4' }
+    $domainSID = if ($Script:LDAPContext) { [string]$Script:LDAPContext['DomainSID'] } else { '' }
+    if ($domainSID) {
+        $aliases['DU'] = "$domainSID-513"
+        $aliases['DG'] = "$domainSID-514"
+        $aliases['DC'] = "$domainSID-515"
+    }
     $broadSIDs = @()
 
     $aces = @([regex]::Matches($Sddl, '\((?<type>[A-Z]+);[^;]*;[^;]*;[^;]*;[^;]*;(?<sid>[^;)]+)(?:;(?<cond>\(.*?\)))?\)(?=\(|$)'))

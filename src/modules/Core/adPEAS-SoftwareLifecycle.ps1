@@ -44,6 +44,7 @@
 
 $Script:WindowsLifecycle = @{
     # ===== Windows Client =====
+    'Windows 2000'         = @{ ExtendedEnd = '2010-07-13' }   # Professional and the Server editions alike
     'Windows XP'           = @{ ExtendedEnd = '2014-04-08' }
     'Windows Vista'        = @{ ExtendedEnd = '2017-04-11' }
     'Windows 7'            = @{ ExtendedEnd = '2020-01-14'; ESUEnd = '2023-01-10' }
@@ -124,10 +125,14 @@ $Script:Windows11Builds = @{
 }
 
 # The editions that follow the longer of the two Windows 11 schedules. Anything else -
-# Home, Pro, Pro Education, Pro for Workstations, SE - follows the shorter one.
+# Home, Pro, Pro Education, Pro for Workstations, SE - follows the shorter one. Matched as
+# words, and Pro Education explicitly: its name contains Education.
 $Script:Windows11EnterpriseEditions = @(
     'Enterprise'
     'Education'
+)
+$Script:Windows11ShortScheduleEditions = @(
+    'Pro Education'
 )
 
 # Products that are recognized but have no date this table can apply: a Windows 11
@@ -232,8 +237,13 @@ function Get-NormalizedOSName {
         [string]$OSVersion
     )
 
+    # The trademark signs some releases carry in operatingSystem ("Windows Server(R) 2008",
+    # "Windows Server" + U+00AE + " 2008") and a leading "Microsoft" are not part of the product.
+    $OSName = ($OSName -replace '\((R|TM)\)', '' -replace ('[' + [char]0x00AE + [char]0x2122 + ']'), '' -replace '^\s*Microsoft\s+', '' -replace '\s+', ' ').Trim()
+
     # Normalize OS name for lifecycle lookup
     switch -Regex ($OSName) {
+        '^Windows 2000'             { return 'Windows 2000' }
         # Windows Client - order matters (8.1 before 8)
         '^Windows XP'               { return 'Windows XP' }
         '^Windows Vista'            { return 'Windows Vista' }
@@ -548,8 +558,10 @@ function Test-IsOutdatedOS {
         #   Supported      - the date has not passed
         #   ESUOnly        - past ExtendedEnd, within ESUEnd: patched only if ESU was paid for
         #   OutOfSupport   - past everything
-        #   NotAssessable  - a recognized product this table cannot place (no build, no
-        #                    published date). Not the same as "not outdated".
+        #   NotAssessable  - a Microsoft operating system this table cannot place (no build,
+        #                    no published date, or a name it does not know). Not the same
+        #                    as "not outdated".
+        #   Unknown        - not a Microsoft operating system: a Linux member, an appliance
         SupportState = 'Unknown'
         ESUEnd = $null
         Release = $null
@@ -574,7 +586,10 @@ function Test-IsOutdatedOS {
 
         $isEnterprise = $false
         foreach ($edition in $Script:Windows11EnterpriseEditions) {
-            if ($OSName -like "*$edition*") { $isEnterprise = $true; break }
+            if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $true; break }
+        }
+        foreach ($edition in $Script:Windows11ShortScheduleEditions) {
+            if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $false; break }
         }
 
         $endDate = if ($isEnterprise) { $release.EnterpriseEnd } else { $release.ConsumerEnd }
@@ -629,6 +644,12 @@ function Test-IsOutdatedOS {
             $result.IsOutdated = $true
             $result.SupportState = 'OutOfSupport'
         }
+    }
+
+    # A Windows name the table does not know - Storage, Web or Small Business Server, Hyper-V
+    # Server, an Embedded edition - is still a Microsoft system whose support may have ended.
+    if ($result.SupportState -eq 'Unknown' -and $OSName -match '(?i)^\s*(Microsoft\s+)?(Windows|Hyper-V Server)\b') {
+        $result.SupportState = 'NotAssessable'
     }
 
     return $result

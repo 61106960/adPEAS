@@ -95,28 +95,21 @@ function Get-OutdatedComputers {
             # expressed as one: a machine past the date everyone stopped getting updates,
             # but inside a paid Extended Security Updates window its owner may or may not
             # have bought. Reporting that as a plain finding accuses every ESU customer;
-            # reporting it as clean - which the lifecycle table used to do, by carrying the
-            # ESU end as the support end - hides the most common end-of-life server there
-            # is. It gets its own count and its own sentence.
+            # reporting it as clean hides the most common end-of-life server there is. It
+            # gets its own count and its own sentence.
             $esuOnlyComputerDNs = @()
 
-            # A recognized product this table cannot place: a Windows 11 machine whose
-            # build is absent or unknown. Counted and named, because "not assessable" is
-            # not "supported" -
-            # and Windows 11 used to fall into exactly this gap silently, for every build.
+            # A Microsoft system this table cannot place: a Windows 11 build it does not
+            # list, or a Windows name it does not know. Counted and named, because "not
+            # assessable" is not "supported".
             $notAssessableCount = 0
-            # Which systems, not only how many. Keyed by the OS string, so the output
-            # names the build the table is missing - that is what lets a reader look the
-            # support date up, and what says which entry has to be added here. The
-            # comment above claimed these were "counted and named"; only the count was
-            # ever kept.
+            # Keyed by the OS string, so the output names the build or product the table
+            # is missing - what a reader needs to look the support date up.
             $notAssessableOS = @{}
 
             if (@($computers).Count -gt 0) {
-                # Get enabled computers with activity details.
-                # -InactiveDays has to be handed on: the parameter was declared, defaulted
-                # and documented here, but never reached Test-AccountActivity, which then
-                # fell back to the session default. "-InactiveDays 365" silently did nothing.
+                # -InactiveDays handed on, or Test-AccountActivity falls back to the session
+                # default.
                 $computersWithActivity = $computers | Test-AccountActivity -IncludeDetails -InactiveDays $InactiveDays
 
                 $currentIndex = 0
@@ -136,13 +129,9 @@ function Get-OutdatedComputers {
                         continue
                     }
 
-                    # Check if OS is outdated using central lifecycle module.
-                    #
-                    # An operating system the lifecycle table does not know is simply not
-                    # this check's subject. The question is whether a Microsoft operating
-                    # system has run out of support, and a Linux member, an appliance or a
-                    # network printer has no answer to it - every domain has some, and
-                    # counting them told the reader a number they could do nothing with.
+                    # A system that is not Microsoft's - a Linux member, an appliance, a
+                    # network printer - comes back Unknown and is not this check's subject:
+                    # it has no Microsoft support date to run out.
                     $eolCheck = Test-IsOutdatedOS -OSName $computer.operatingSystem -OSVersion $computer.operatingSystemVersion
 
                     if ($eolCheck.SupportState -eq 'NotAssessable' -and $computer.ActivityDetails.IsActive) {
@@ -195,10 +184,6 @@ function Get-OutdatedComputers {
             }
 
             if ($notAssessableCount -gt 0) {
-                # Ten lines above, this check explains why it skips an operating system it
-                # does not know: "counting them told the reader a number they could do
-                # nothing with". This counter did exactly that - a number, no name, no
-                # version, nothing to act on. Now it says which build is missing.
                 Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place:" -Class "Note"
                 foreach ($osLabel in ($notAssessableOS.Keys | Sort-Object)) {
                     Show-Line "  $osLabel - $($notAssessableOS[$osLabel]) computer(s)" -Class "Hint"

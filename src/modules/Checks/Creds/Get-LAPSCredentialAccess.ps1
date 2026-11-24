@@ -60,6 +60,11 @@ function Resolve-LAPSEncryptedComputer {
     .PARAMETER Computer
     A computer object from a -Raw query, carrying msLAPS-EncryptedPassword.
 
+    .PARAMETER Attribute
+    The attribute that holds the blob: msLAPS-EncryptedPassword, or on a domain controller
+    msLAPS-EncryptedDSRMPassword, the password of its Directory Services Restore Mode
+    administrator. The same envelope either way.
+
     .PARAMETER DecryptionError
     Optional. Receives why the blob did not open - the reason ConvertFrom-LAPSEncryptedPassword
     gives - and $null when it opened or there was no blob to try.
@@ -75,12 +80,16 @@ function Resolve-LAPSEncryptedComputer {
         $Computer,
 
         [Parameter(Mandatory = $false)]
-        [ref]$DecryptionError
+        [ref]$DecryptionError,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword')]
+        [string]$Attribute = 'msLAPS-EncryptedPassword'
     )
 
     if ($DecryptionError) { $DecryptionError.Value = $null }
     if (-not $Computer) { return $false }
-    $blob = $Computer.'msLAPS-EncryptedPassword'
+    $blob = $Computer.$Attribute
     if (-not $blob) { return $false }
 
     $decryptedInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob -Decrypt
@@ -93,14 +102,21 @@ function Resolve-LAPSEncryptedComputer {
         return $false
     }
 
-    Convert-LAPSRawComputer -Computer $Computer -Except @('msLAPS-EncryptedPassword')
+    Convert-LAPSRawComputer -Computer $Computer -Except @($Attribute)
+
+    # The account says which password this is: a domain controller's restore mode
+    # administrator is not the local administrator a member's LAPS password belongs to.
+    $account = $decryptedInfo.Account
+    if ($Attribute -eq 'msLAPS-EncryptedDSRMPassword') {
+        $account = if ($account) { "$account (Directory Services Restore Mode)" } else { 'Directory Services Restore Mode administrator' }
+    }
 
     $Computer | Add-Member -NotePropertyName 'msLAPS-Password' -NotePropertyValue $decryptedInfo.Password -Force
-    $Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $decryptedInfo.Account -Force
+    $Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $account -Force
     $Computer | Add-Member -NotePropertyName 'msLAPS-Updated' -NotePropertyValue $decryptedInfo.UpdateTimestamp -Force
     # The envelope has served its purpose, and leaving it on the object would have the row
     # claim both states at once.
-    $Computer.PSObject.Properties.Remove('msLAPS-EncryptedPassword')
+    $Computer.PSObject.Properties.Remove($Attribute)
 
     return $true
 }
@@ -116,7 +132,8 @@ function Get-LAPSCredentialAccess {
     This check:
     - Attempts to read ms-Mcs-AdmPwd (Legacy LAPS) from computers
     - Attempts to read msLAPS-Password (Windows LAPS v2 plaintext) from computers
-    - Attempts to read msLAPS-EncryptedPassword (Windows LAPS v2 encrypted) from computers
+    - Attempts to read msLAPS-EncryptedPassword (Windows LAPS v2 encrypted) from computers,
+      and msLAPS-EncryptedDSRMPassword (the restore mode password) from domain controllers
     - Parses encrypted LAPS metadata (timestamp, target SID)
     - Attempts decryption via NCryptUnprotectSecret if authorized
     - Reports which computers' passwords are accessible
@@ -374,6 +391,9 @@ function Get-LAPSCredentialAccess {
             # 3. Parse Target SID from each blob locally (<1ms)
             # 4. Check if Target SID is in our token groups (local check)
             # 5. For authorized: decrypt blob directly (no second LDAP query!)
+            # A domain controller keeps no local administrator for LAPS; Windows LAPS backs up
+            # its Directory Services Restore Mode password instead, always encrypted.
+            $encryptedFilter = '(|(msLAPS-EncryptedPassword=*)(msLAPS-EncryptedDSRMPassword=*))'
             if ($windowsLAPSSchemaPresent) {
                 Write-Log "[Get-LAPSCredentialAccess] Checking encrypted LAPS passwords (optimized)"
 
@@ -384,7 +404,7 @@ function Get-LAPSCredentialAccess {
 
                     # Step 2: Query all computers with encrypted LAPS - ALL properties, -Raw: an
                     # ordinary query turns the blob into display text, and decrypting needs its bytes
-                    $encryptedComputers = @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)' -AsRaw)
+                    $encryptedComputers = @(& $getLAPSComputers -Filter $encryptedFilter -AsRaw)
 
                     if (@($encryptedComputers).Count -gt 0) {
                         Write-Log "[Get-LAPSCredentialAccess] Found $($encryptedComputers.Count) computers with encrypted LAPS"
@@ -408,7 +428,8 @@ function Get-LAPSCredentialAccess {
                             # Reset per computer: a blob that does not parse must not inherit
                             # the previous computer's decryptor.
                             $decryptorName = $null
-                            $blob = $comp.'msLAPS-EncryptedPassword'
+                            $blobAttribute = if ($comp.'msLAPS-EncryptedPassword') { 'msLAPS-EncryptedPassword' } else { 'msLAPS-EncryptedDSRMPassword' }
+                            $blob = $comp.$blobAttribute
                             if ($blob) {
                                 # Parse metadata only (no decryption attempt) - very fast, <1ms
                                 $lapsInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob
@@ -426,12 +447,13 @@ function Get-LAPSCredentialAccess {
                                                 Object     = $comp
                                                 Info       = $lapsInfo
                                                 BlobLength = $blobLength
+                                                Attribute  = $blobAttribute
                                                 Reason     = 'Not tried - this host is not domain-joined'
                                             }
                                             Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, not decrypted outside a domain: '$($comp.distinguishedName)'"
                                         } else {
                                             $decryptionError = $null
-                                            $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError)
+                                            $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError) -Attribute $blobAttribute
                                             if ($readable) {
                                                 $readableComputers += $comp
                                             } else {
@@ -450,6 +472,7 @@ function Get-LAPSCredentialAccess {
                                                     Object     = $comp
                                                     Info       = $lapsInfo
                                                     BlobLength = $blobLength
+                                                    Attribute  = $blobAttribute
                                                     Reason     = "Not decrypted here - $failureText"
                                                 }
                                                 Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, decryption failed for '$($comp.distinguishedName)': $decryptionError"
@@ -484,7 +507,7 @@ function Get-LAPSCredentialAccess {
                     # Decrypting anyway would report every blob that opens as a password the
                     # bound account can read - a Finding for an account that may read nothing.
                     Write-Log "[Get-LAPSCredentialAccess] No token groups - encrypted LAPS passwords not tested"
-                    $untestedEncryptedCount += @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)').Count
+                    $untestedEncryptedCount += @(& $getLAPSComputers -Filter $encryptedFilter).Count
                 }
             }
 
@@ -621,8 +644,8 @@ function Get-LAPSCredentialAccess {
                 # Each computer, with what its blob says and why it was not opened here
                 foreach ($unread in $authorizedUnreadComputers) {
                     $computer = $unread.Object
-                    Convert-LAPSRawComputer -Computer $computer -Except @('msLAPS-EncryptedPassword')
-                    $computer | Add-Member -NotePropertyName 'msLAPS-EncryptedPassword' -NotePropertyValue (
+                    Convert-LAPSRawComputer -Computer $computer -Except @($unread.Attribute)
+                    $computer | Add-Member -NotePropertyName $unread.Attribute -NotePropertyValue (
                         Format-LAPSEncryptedValue -Info $unread.Info -Length $unread.BlobLength) -Force
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSCredential' -Force
                     $computer | Add-Member -NotePropertyName 'lapsDecryption' -NotePropertyValue $unread.Reason -Force

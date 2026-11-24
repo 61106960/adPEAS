@@ -3679,7 +3679,7 @@ $Script:PrimaryAttributes = @{
 	    'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid',
 	    'operatingSystem',
 	    'memberOf', 'memberOfNested', 'privilegedGroups',
-	    'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-Account',
+	    'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword', 'msLAPS-Account',
 	    'description', 'info',
 	    'msDS-AllowedToDelegateTo', 'msDS-AllowedToActOnBehalfOfOtherIdentity',
 	    'msDS-KeyCredentialLink',
@@ -9469,7 +9469,6 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
 	    MITRE = "T1557"
 	    Triggers = @(
 	        @{ Attribute = 'LDAPSigning'; Pattern = '^(None|Disabled|Not Required|Unknown)$'; Severity = 'Finding' }
-	        @{ Attribute = 'LDAPSigning'; Pattern = '^Optional$'; Severity = 'Hint' }
 	        @{ Attribute = 'LDAPSigning'; Pattern = '^Not Configured$'; Severity = 'Hint' }
 	    )
 	}
@@ -24785,6 +24784,7 @@ function Export-CheckDescriptionsJson {
 	}
 }
 $Script:WindowsLifecycle = @{
+	'Windows 2000'         = @{ ExtendedEnd = '2010-07-13' }
 	'Windows XP'           = @{ ExtendedEnd = '2014-04-08' }
 	'Windows Vista'        = @{ ExtendedEnd = '2017-04-11' }
 	'Windows 7'            = @{ ExtendedEnd = '2020-01-14'; ESUEnd = '2023-01-10' }
@@ -24823,6 +24823,9 @@ $Script:Windows11Builds = @{
 $Script:Windows11EnterpriseEditions = @(
 	'Enterprise'
 	'Education'
+)
+$Script:Windows11ShortScheduleEditions = @(
+	'Pro Education'
 )
 $Script:WindowsSupportedNoEOL = @(
 	'Windows 11'
@@ -24863,7 +24866,9 @@ function Get-NormalizedOSName {
 	    [Parameter(Mandatory=$false)]
 	    [string]$OSVersion
 	)
+	$OSName = ($OSName -replace '\((R|TM)\)', '' -replace ('[' + [char]0x00AE + [char]0x2122 + ']'), '' -replace '^\s*Microsoft\s+', '' -replace '\s+', ' ').Trim()
 	switch -Regex ($OSName) {
+	    '^Windows 2000'             { return 'Windows 2000' }
 	    '^Windows XP'               { return 'Windows XP' }
 	    '^Windows Vista'            { return 'Windows Vista' }
 	    '^Windows 7'                { return 'Windows 7' }
@@ -25007,7 +25012,10 @@ function Test-IsOutdatedOS {
 	    $result.Release = $release.Release
 	    $isEnterprise = $false
 	    foreach ($edition in $Script:Windows11EnterpriseEditions) {
-	        if ($OSName -like "*$edition*") { $isEnterprise = $true; break }
+	        if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $true; break }
+	    }
+	    foreach ($edition in $Script:Windows11ShortScheduleEditions) {
+	        if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $false; break }
 	    }
 	    $endDate = if ($isEnterprise) { $release.EnterpriseEnd } else { $release.ConsumerEnd }
 	    $eolDate = [DateTime]::ParseExact($endDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
@@ -25048,6 +25056,9 @@ function Test-IsOutdatedOS {
 	        $result.IsOutdated = $true
 	        $result.SupportState = 'OutOfSupport'
 	    }
+	}
+	if ($result.SupportState -eq 'Unknown' -and $OSName -match '(?i)^\s*(Microsoft\s+)?(Windows|Hyper-V Server)\b') {
+	    $result.SupportState = 'NotAssessable'
 	}
 	return $result
 }
@@ -29334,7 +29345,7 @@ function ConvertFrom-LDAPAttribute {
 	        }
 	        return $ConvertedProperties
 	    }
-	    if ($PropName -ieq "msLAPS-EncryptedPasswordHistory") {
+	    if ($PropName -ieq "msLAPS-EncryptedPasswordHistory" -or $PropName -ieq "msLAPS-EncryptedDSRMPasswordHistory") {
 	        try {
 	            $historyEntries = @()
 	            $entryIndex = 0
@@ -29729,7 +29740,7 @@ function ConvertFrom-LDAPAttribute {
 	                } catch {
 	                    $ConvertedProperties[$PropName] = "[Hash: $($PropValue[0].Length) bytes]"
 	                }
-	            } elseif ($PropName -ieq "msLAPS-EncryptedPassword") {
+	            } elseif ($PropName -ieq "msLAPS-EncryptedPassword" -or $PropName -ieq "msLAPS-EncryptedDSRMPassword") {
 	                try {
 	                    $encryptedInfo = ConvertFrom-LAPSEncryptedPassword -Blob $PropValue[0]
 	                    $ConvertedProperties[$PropName] = Format-LAPSEncryptedValue -Info $encryptedInfo -Length $PropValue[0].Length
@@ -30083,8 +30094,16 @@ function ConvertFrom-LDAPAttribute {
 	                    if ($TrustAttr -band 0x00000020) { $TrustAttrFlags += "WITHIN_FOREST" }
 	                    if ($TrustAttr -band 0x00000040) { $TrustAttrFlags += "TREAT_AS_EXTERNAL" }
 	                    if ($TrustAttr -band 0x00000080) { $TrustAttrFlags += "USES_RC4_ENCRYPTION" }
+	                    if ($TrustAttr -band 0x00000100) { $TrustAttrFlags += "TRUST_USES_AES_KEYS" }
 	                    if ($TrustAttr -band 0x00000200) { $TrustAttrFlags += "CROSS_ORGANIZATION_NO_TGT_DELEGATION" }
 	                    if ($TrustAttr -band 0x00000400) { $TrustAttrFlags += "PIM_TRUST" }
+	                    if ($TrustAttr -band 0x00000800) { $TrustAttrFlags += "CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION" }
+	                    if ($TrustAttr -band 0x00001000) { $TrustAttrFlags += "DISABLE_AUTH_TARGET_VALIDATION" }
+	                    $unknownTrustBits = $TrustAttr -band (-bnot 0x00001FFF)
+	                    for ($bit = 13; $bit -le 31 -and $unknownTrustBits -ne 0; $bit++) {
+	                        $mask = [Int32](1 -shl $bit)
+	                        if ($unknownTrustBits -band $mask) { $TrustAttrFlags += ('UNKNOWN_0x{0:X8}' -f $mask) }
+	                    }
 	                    if ($TrustAttrFlags.Count -gt 0) {
 	                        $ConvertedProperties[$PropName] = $TrustAttrFlags
 	                    } else {
@@ -30494,6 +30513,7 @@ function Invoke-LDAPSearch {
 	            'msds-managedpasswordpreviousid', 'ms-ds-consistencyguid', 'logonhours',
 	            'msds-allowedtoactonbehalfofotheridentity', 'mslaps-encryptedpassword',
 	            'mslaps-encryptedpasswordhistory', 'mslaps-encrypteddsconfigurationdata',
+	            'mslaps-encrypteddsrmpassword', 'mslaps-encrypteddsrmpasswordhistory',
 	            'msfve-recoveryguid', 'msfve-volumeguid',
 	            'thumbnailphoto', 'jpegphoto', 'usercertificate', 'cacertificate',
 	            'msds-keyversionnumber', 'repluptodatevector', 'replpropertymeta',
@@ -72004,7 +72024,7 @@ function Get-DomainInformation {
 	        }
 	        $DomainControllers = @()
 	        try {
-	            $DCs = Get-DomainComputer -LDAPFilter "(primaryGroupID=516)" @PSBoundParameters
+	            $DCs = Get-DomainComputer -DomainController @PSBoundParameters
 	            if ($DCs) {
 	                $DomainControllers = @($DCs) | Where-Object {
 	                    -not $DomainDN -or $_.distinguishedName -like "*,$DomainDN"
@@ -72381,6 +72401,9 @@ function Get-DomainInformation {
 	                $roles = @()
 	                if ($FSMOByDC.ContainsKey($dcName)) {
 	                    $roles = $FSMOByDC[$dcName]
+	                }
+	                if (@($dc.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' -or [string]$dc.primaryGroupID -eq '521') {
+	                    $dcHostName = "$dcHostName (read-only)"
 	                }
 	                if (@($roles).Count -gt 0) {
 	                    $rolesText = $roles -join ", "
@@ -73503,7 +73526,7 @@ function Get-LDAPConfiguration {
 	                        $signingLevel = if ($null -ne $ldapSigningValue) {
 	                            switch ($ldapSigningValue) {
 	                                0 { "None" }
-	                                1 { "Optional" }
+	                                1 { "None" }
 	                                2 { "Required" }
 	                                default { "Unknown" }
 	                            }
@@ -73594,7 +73617,7 @@ function Get-LDAPConfiguration {
 	                if ($leftoverValues.ContainsKey('LDAPServerIntegrity')) {
 	                    $signingLevel = switch ($leftoverValues['LDAPServerIntegrity']) {
 	                        0 { "None" }
-	                        1 { "Optional" }
+	                        1 { "None" }
 	                        2 { "Required" }
 	                        default { "Unknown" }
 	                    }
@@ -73651,7 +73674,7 @@ function Get-LDAPConfiguration {
 	            NoneFoundText     = "No LDAP Security configuration found in any GPO - all $dcCount DC(s) potentially vulnerable"
 	            NoneClass         = 'Finding'
 	            ValueClass        = @{
-	                LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Optional' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
+	                LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
 	                ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
 	            }
 	        }
@@ -76195,6 +76218,12 @@ function Get-AuthNBroadCondition {
 	    [string]$Sddl
 	)
 	$aliases = @{ 'WD' = 'S-1-1-0'; 'AU' = 'S-1-5-11'; 'BU' = 'S-1-5-32-545'; 'IU' = 'S-1-5-4' }
+	$domainSID = if ($Script:LDAPContext) { [string]$Script:LDAPContext['DomainSID'] } else { '' }
+	if ($domainSID) {
+	    $aliases['DU'] = "$domainSID-513"
+	    $aliases['DG'] = "$domainSID-514"
+	    $aliases['DC'] = "$domainSID-515"
+	}
 	$broadSIDs = @()
 	$aces = @([regex]::Matches($Sddl, '\((?<type>[A-Z]+);[^;]*;[^;]*;[^;]*;[^;]*;(?<sid>[^;)]+)(?:;(?<cond>\(.*?\)))?\)(?=\(|$)'))
 	if (@($aces | Where-Object { $_.Groups['type'].Value -in @('D', 'XD', 'OD') }).Count -gt 0) { return }
@@ -87194,6 +87223,11 @@ function Get-ADCSVulnerabilities {
 	                    Description = "Allows creating/modifying certificate templates"
 	                },
 	                @{
+	                    DN = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
+	                    Name = "Certification Authorities Container"
+	                    Description = "Controls the root CAs every domain member trusts"
+	                },
+	                @{
 	                    DN = "CN=Enrollment Services,CN=Public Key Services,CN=Services,$configNC"
 	                    Name = "Enrollment Services Container"
 	                    Description = "Controls certificate enrollment services"
@@ -87923,10 +87957,13 @@ function Get-WeakCertificateMapping {
 	    try {
 	        $lightProperties = @('distinguishedName', 'sAMAccountName', 'objectSid', 'altSecurityIdentities')
 	        foreach ($user in @(Get-DomainUser -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-	            if ($user) { $candidates += [PSCustomObject]@{ Object = $user; IsComputer = $false } }
+	            if ($user) { $candidates += [PSCustomObject]@{ Object = $user; Kind = 'User' } }
 	        }
 	        foreach ($computer in @(Get-DomainComputer -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-	            if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; IsComputer = $true } }
+	            if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; Kind = 'Computer' } }
+	        }
+	        foreach ($serviceAccount in @(Get-DomainUser -GMSA -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
+	            if ($serviceAccount) { $candidates += [PSCustomObject]@{ Object = $serviceAccount; Kind = 'ManagedServiceAccount' } }
 	        }
 	    }
 	    catch {
@@ -87956,10 +87993,10 @@ function Get-WeakCertificateMapping {
 	        }
 	        $displayObject = $null
 	        try {
-	            $displayObject = if ($candidate.IsComputer) {
-	                @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0]
-	            } else {
-	                @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0]
+	            $displayObject = switch ($candidate.Kind) {
+	                'Computer'              { @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0] }
+	                'ManagedServiceAccount' { @(Get-DomainUser -GMSA -Identity $principal.distinguishedName @connectionParams)[0] }
+	                default                 { @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0] }
 	            }
 	        } catch {
 	        }
@@ -91097,11 +91134,14 @@ function Resolve-LAPSEncryptedComputer {
 	    [AllowNull()]
 	    $Computer,
 	    [Parameter(Mandatory = $false)]
-	    [ref]$DecryptionError
+	    [ref]$DecryptionError,
+	    [Parameter(Mandatory = $false)]
+	    [ValidateSet('msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword')]
+	    [string]$Attribute = 'msLAPS-EncryptedPassword'
 	)
 	if ($DecryptionError) { $DecryptionError.Value = $null }
 	if (-not $Computer) { return $false }
-	$blob = $Computer.'msLAPS-EncryptedPassword'
+	$blob = $Computer.$Attribute
 	if (-not $blob) { return $false }
 	$decryptedInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob -Decrypt
 	if (-not $decryptedInfo -or -not $decryptedInfo.DecryptionSucceeded) {
@@ -91112,11 +91152,15 @@ function Resolve-LAPSEncryptedComputer {
 	    }
 	    return $false
 	}
-	Convert-LAPSRawComputer -Computer $Computer -Except @('msLAPS-EncryptedPassword')
+	Convert-LAPSRawComputer -Computer $Computer -Except @($Attribute)
+	$account = $decryptedInfo.Account
+	if ($Attribute -eq 'msLAPS-EncryptedDSRMPassword') {
+	    $account = if ($account) { "$account (Directory Services Restore Mode)" } else { 'Directory Services Restore Mode administrator' }
+	}
 	$Computer | Add-Member -NotePropertyName 'msLAPS-Password' -NotePropertyValue $decryptedInfo.Password -Force
-	$Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $decryptedInfo.Account -Force
+	$Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $account -Force
 	$Computer | Add-Member -NotePropertyName 'msLAPS-Updated' -NotePropertyValue $decryptedInfo.UpdateTimestamp -Force
-	$Computer.PSObject.Properties.Remove('msLAPS-EncryptedPassword')
+	$Computer.PSObject.Properties.Remove($Attribute)
 	return $true
 }
 function Get-LAPSCredentialAccess {
@@ -91249,10 +91293,11 @@ function Get-LAPSCredentialAccess {
 	                }
 	            }
 	        }
+	        $encryptedFilter = '(|(msLAPS-EncryptedPassword=*)(msLAPS-EncryptedDSRMPassword=*))'
 	        if ($windowsLAPSSchemaPresent) {
 	            $myTokenGroups = Get-CurrentUserTokenGroups
 	            if ($myTokenGroups -and $myTokenGroups.Count -gt 0) {
-	                $encryptedComputers = @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)' -AsRaw)
+	                $encryptedComputers = @(& $getLAPSComputers -Filter $encryptedFilter -AsRaw)
 	                if (@($encryptedComputers).Count -gt 0) {
 	                    $hostIsDomainMember = Test-adPEASHostDomainMember
 	                    $authorizedCount = 0
@@ -91260,7 +91305,8 @@ function Get-LAPSCredentialAccess {
 	                        $readable = $false
 	                        $authorizedUnread = $false
 	                        $decryptorName = $null
-	                        $blob = $comp.'msLAPS-EncryptedPassword'
+	                        $blobAttribute = if ($comp.'msLAPS-EncryptedPassword') { 'msLAPS-EncryptedPassword' } else { 'msLAPS-EncryptedDSRMPassword' }
+	                        $blob = $comp.$blobAttribute
 	                        if ($blob) {
 	                            $lapsInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob
 	                            $decryptorName = Get-LAPSDecryptorName -Info $lapsInfo
@@ -91277,11 +91323,12 @@ function Get-LAPSCredentialAccess {
 	                                            Object     = $comp
 	                                            Info       = $lapsInfo
 	                                            BlobLength = $blobLength
+	                                            Attribute  = $blobAttribute
 	                                            Reason     = 'Not tried - this host is not domain-joined'
 	                                        }
 	                                    } else {
 	                                        $decryptionError = $null
-	                                        $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError)
+	                                        $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError) -Attribute $blobAttribute
 	                                        if ($readable) {
 	                                            $readableComputers += $comp
 	                                        } else {
@@ -91296,6 +91343,7 @@ function Get-LAPSCredentialAccess {
 	                                                Object     = $comp
 	                                                Info       = $lapsInfo
 	                                                BlobLength = $blobLength
+	                                                Attribute  = $blobAttribute
 	                                                Reason     = "Not decrypted here - $failureText"
 	                                            }
 	                                        }
@@ -91310,7 +91358,7 @@ function Get-LAPSCredentialAccess {
 	                    }
 	                }
 	            } else {
-	                $untestedEncryptedCount += @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)').Count
+	                $untestedEncryptedCount += @(& $getLAPSComputers -Filter $encryptedFilter).Count
 	            }
 	        }
 	        $readerIsPrivileged = $false
@@ -91396,8 +91444,8 @@ function Get-LAPSCredentialAccess {
 	            & $showDecryptors @(@($decryptFailures | ForEach-Object { $_.Decryptor }) + @($offDomainDecryptors))
 	            foreach ($unread in $authorizedUnreadComputers) {
 	                $computer = $unread.Object
-	                Convert-LAPSRawComputer -Computer $computer -Except @('msLAPS-EncryptedPassword')
-	                $computer | Add-Member -NotePropertyName 'msLAPS-EncryptedPassword' -NotePropertyValue (
+	                Convert-LAPSRawComputer -Computer $computer -Except @($unread.Attribute)
+	                $computer | Add-Member -NotePropertyName $unread.Attribute -NotePropertyValue (
 	                    Format-LAPSEncryptedValue -Info $unread.Info -Length $unread.BlobLength) -Force
 	                $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSCredential' -Force
 	                $computer | Add-Member -NotePropertyName 'lapsDecryption' -NotePropertyValue $unread.Reason -Force
@@ -103132,7 +103180,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261124-1414"
+$Script:adPEASVersion = "2.12.0+20261124-1520"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

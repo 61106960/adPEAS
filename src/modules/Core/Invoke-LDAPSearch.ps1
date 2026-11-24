@@ -240,6 +240,8 @@ function Invoke-LDAPSearch {
                 'msds-managedpasswordpreviousid', 'ms-ds-consistencyguid', 'logonhours',
                 'msds-allowedtoactonbehalfofotheridentity', 'mslaps-encryptedpassword',
                 'mslaps-encryptedpasswordhistory', 'mslaps-encrypteddsconfigurationdata',
+                # The Directory Services Restore Mode password of a domain controller, same blob.
+                'mslaps-encrypteddsrmpassword', 'mslaps-encrypteddsrmpasswordhistory',
                 'msfve-recoveryguid', 'msfve-volumeguid',
                 'thumbnailphoto', 'jpegphoto', 'usercertificate', 'cacertificate',
                 'msds-keyversionnumber', 'repluptodatevector', 'replpropertymeta',

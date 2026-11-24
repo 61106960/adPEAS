@@ -490,7 +490,7 @@ function ConvertFrom-LDAPAttribute {
         }
 
         # msLAPS-EncryptedPasswordHistory - Multi-valued (array of encrypted blobs)
-        if ($PropName -ieq "msLAPS-EncryptedPasswordHistory") {
+        if ($PropName -ieq "msLAPS-EncryptedPasswordHistory" -or $PropName -ieq "msLAPS-EncryptedDSRMPasswordHistory") {
             # LAPS v2 Encrypted Password History - Array of encrypted password blobs
             try {
                 $historyEntries = @()
@@ -1016,7 +1016,7 @@ function ConvertFrom-LDAPAttribute {
                     } catch {
                         $ConvertedProperties[$PropName] = "[Hash: $($PropValue[0].Length) bytes]"
                     }
-                } elseif ($PropName -ieq "msLAPS-EncryptedPassword") {
+                } elseif ($PropName -ieq "msLAPS-EncryptedPassword" -or $PropName -ieq "msLAPS-EncryptedDSRMPassword") {
                     # LAPS v2 Encrypted Password (single value) - binary blob, shown with the
                     # decryptor it names (Format-LAPSEncryptedValue)
                     try {
@@ -1441,8 +1441,22 @@ function ConvertFrom-LDAPAttribute {
                         if ($TrustAttr -band 0x00000020) { $TrustAttrFlags += "WITHIN_FOREST" }
                         if ($TrustAttr -band 0x00000040) { $TrustAttrFlags += "TREAT_AS_EXTERNAL" }
                         if ($TrustAttr -band 0x00000080) { $TrustAttrFlags += "USES_RC4_ENCRYPTION" }
+                        if ($TrustAttr -band 0x00000100) { $TrustAttrFlags += "TRUST_USES_AES_KEYS" }
                         if ($TrustAttr -band 0x00000200) { $TrustAttrFlags += "CROSS_ORGANIZATION_NO_TGT_DELEGATION" }
                         if ($TrustAttr -band 0x00000400) { $TrustAttrFlags += "PIM_TRUST" }
+                        # Tickets granted across the trust are trusted for delegation: a TGT
+                        # reaches a host with unconstrained delegation in the partner forest.
+                        if ($TrustAttr -band 0x00000800) { $TrustAttrFlags += "CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION" }
+                        # No domain name validation in NTLM pass-through authentication.
+                        if ($TrustAttr -band 0x00001000) { $TrustAttrFlags += "DISABLE_AUTH_TARGET_VALIDATION" }
+
+                        # A bit the spec reserves or a later one: named by its value rather than
+                        # dropped, so the reader sees that the trust carries more than is decoded.
+                        $unknownTrustBits = $TrustAttr -band (-bnot 0x00001FFF)
+                        for ($bit = 13; $bit -le 31 -and $unknownTrustBits -ne 0; $bit++) {
+                            $mask = [Int32](1 -shl $bit)
+                            if ($unknownTrustBits -band $mask) { $TrustAttrFlags += ('UNKNOWN_0x{0:X8}' -f $mask) }
+                        }
 
                         if ($TrustAttrFlags.Count -gt 0) {
                             $ConvertedProperties[$PropName] = $TrustAttrFlags
@@ -1473,16 +1487,11 @@ function ConvertFrom-LDAPAttribute {
                     } catch {
                         $ConvertedProperties[$PropName] = $PropValue[0]
                     }
-                # There used to be a branch here rendering the five domain policy intervals
-                # as "42 days" / "30 minutes" / "Not set" / "Never". It was dead code: all
-                # five are listed in $Script:LDAPFileTimeAttributes, so the FileTime branch
-                # above claims them first and never falls through to here. What consumers
-                # actually receive is the raw interval string, and Get-DomainPasswordPolicy
-                # converts it itself - deliberately, see the note at the head of this file.
-                # Removed rather than made reachable: reviving it would change the value of
-                # maxPwdAge, minPwdAge, lockoutDuration, lockOutObservationWindow and
-                # forceLogoff for every consumer, which is a decision about report data, not
-                # a cleanup.
+                # The five domain policy intervals (maxPwdAge, minPwdAge, lockoutDuration,
+                # lockOutObservationWindow, forceLogoff) get no branch here: they are in
+                # $Script:LDAPFileTimeAttributes, consumers receive the raw interval string,
+                # and Get-DomainPasswordPolicy converts it itself - see the note at the head
+                # of this file. A rendering here would change that value for every consumer.
                 } elseif ($PropNameLower -eq 'ms-mcs-admpwdexpirationtime' -or $PropNameLower -eq 'mslaps-passwordexpirationtime') {
                     # LAPS Expiration Times
                     try {

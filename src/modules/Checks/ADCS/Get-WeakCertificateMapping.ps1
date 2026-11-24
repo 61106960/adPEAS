@@ -122,10 +122,15 @@ function Get-WeakCertificateMapping {
             $lightProperties = @('distinguishedName', 'sAMAccountName', 'objectSid', 'altSecurityIdentities')
 
             foreach ($user in @(Get-DomainUser -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-                if ($user) { $candidates += [PSCustomObject]@{ Object = $user; IsComputer = $false } }
+                if ($user) { $candidates += [PSCustomObject]@{ Object = $user; Kind = 'User' } }
             }
             foreach ($computer in @(Get-DomainComputer -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-                if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; IsComputer = $true } }
+                if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; Kind = 'Computer' } }
+            }
+            # Managed service accounts have an objectCategory of their own, so neither query
+            # above returns them, and a certificate mapped to one logs on as that account.
+            foreach ($serviceAccount in @(Get-DomainUser -GMSA -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
+                if ($serviceAccount) { $candidates += [PSCustomObject]@{ Object = $serviceAccount; Kind = 'ManagedServiceAccount' } }
             }
         }
         catch {
@@ -162,12 +167,9 @@ function Get-WeakCertificateMapping {
             if (@($weakMappings).Count -eq 0) { continue }
 
             # .IsPrivileged, not [bool] of the result: Test-IsPrivileged returns an object,
-            # and [bool] of any object is $true - so every weak mapping was reported as
-            # sitting on a privileged principal. And no connection splat: the function takes
-            # Identity, IncludeOperators and NoCache and nothing else, so passing Domain or
-            # Server threw, which the catch below turned into "not privileged" for every
-            # principal. The answer was wrong in one direction or the other depending only
-            # on whether the caller had named a domain.
+            # and [bool] of any object is $true. No connection splat: it takes Identity,
+            # IncludeOperators and NoCache only, and Domain or Server would throw, which the
+            # catch below reads as "not privileged".
             $isPrivileged = $false
             try {
                 $isPrivileged = ((Test-IsPrivileged -Identity $principal.objectSid).IsPrivileged -eq $true)
@@ -180,10 +182,10 @@ function Get-WeakCertificateMapping {
             # finding rather than per candidate.
             $displayObject = $null
             try {
-                $displayObject = if ($candidate.IsComputer) {
-                    @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0]
-                } else {
-                    @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0]
+                $displayObject = switch ($candidate.Kind) {
+                    'Computer'              { @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0] }
+                    'ManagedServiceAccount' { @(Get-DomainUser -GMSA -Identity $principal.distinguishedName @connectionParams)[0] }
+                    default                 { @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0] }
                 }
             } catch {
                 Write-Log "[Get-WeakCertificateMapping] Could not re-read '$($principal.distinguishedName)': $_"
@@ -263,10 +265,8 @@ function Get-WeakCertificateMapping {
             # carries adminCount=1 - and a write to altSecurityIdentities on a domain
             # controller is DC impersonation by certificate, the most valuable target this
             # check has. Get-DomainUser filters
-            # (objectCategory=person)(objectClass=user)(!(objectClass=computer)), so every
-            # computer account and every managed service account fell out of the query, and
-            # the section closed with "No non-privileged principal can write
-            # altSecurityIdentities on a privileged account".
+            # (objectCategory=person)(objectClass=user)(!(objectClass=computer)), which leaves
+            # out every computer account and every managed service account.
             # A delegated managed service account has an objectCategory of its own and
             # derives from computer, not from the MSA class, so it needs a term of its own.
             $privilegedFilter = '(&(adminCount=1)(|(objectCategory=person)(objectCategory=computer)' +

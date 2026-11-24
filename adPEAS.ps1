@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 14:14:10
-    Version: 2.12.0+20261124-1414
+    Build: 2026-11-24 15:20:07
+    Version: 2.12.0+20261124-1520
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7140,7 +7140,8 @@ $Script:PrimaryAttributes = @{
 
         # 4. CREDENTIAL EXPOSURE (LAPS)
         # Note: servicePrincipalName moved to extended view (too verbose for primary display)
-        'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-Account',
+        # msLAPS-EncryptedDSRMPassword: a domain controller's restore mode password.
+        'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword', 'msLAPS-Account',
 
         # 5. DESCRIPTION/INFO (may contain credentials)
         'description', 'info',
@@ -14290,7 +14291,6 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'LDAPSigning'; Pattern = '^(None|Disabled|Not Required|Unknown)$'; Severity = 'Finding' }
-            @{ Attribute = 'LDAPSigning'; Pattern = '^Optional$'; Severity = 'Hint' }
             @{ Attribute = 'LDAPSigning'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }
@@ -32754,6 +32754,7 @@ function Export-CheckDescriptionsJson {
 
 $Script:WindowsLifecycle = @{
     # ===== Windows Client =====
+    'Windows 2000'         = @{ ExtendedEnd = '2010-07-13' }   # Professional and the Server editions alike
     'Windows XP'           = @{ ExtendedEnd = '2014-04-08' }
     'Windows Vista'        = @{ ExtendedEnd = '2017-04-11' }
     'Windows 7'            = @{ ExtendedEnd = '2020-01-14'; ESUEnd = '2023-01-10' }
@@ -32834,10 +32835,14 @@ $Script:Windows11Builds = @{
 }
 
 # The editions that follow the longer of the two Windows 11 schedules. Anything else -
-# Home, Pro, Pro Education, Pro for Workstations, SE - follows the shorter one.
+# Home, Pro, Pro Education, Pro for Workstations, SE - follows the shorter one. Matched as
+# words, and Pro Education explicitly: its name contains Education.
 $Script:Windows11EnterpriseEditions = @(
     'Enterprise'
     'Education'
+)
+$Script:Windows11ShortScheduleEditions = @(
+    'Pro Education'
 )
 
 # Products that are recognized but have no date this table can apply: a Windows 11
@@ -32942,8 +32947,13 @@ function Get-NormalizedOSName {
         [string]$OSVersion
     )
 
+    # The trademark signs some releases carry in operatingSystem ("Windows Server(R) 2008",
+    # "Windows Server" + U+00AE + " 2008") and a leading "Microsoft" are not part of the product.
+    $OSName = ($OSName -replace '\((R|TM)\)', '' -replace ('[' + [char]0x00AE + [char]0x2122 + ']'), '' -replace '^\s*Microsoft\s+', '' -replace '\s+', ' ').Trim()
+
     # Normalize OS name for lifecycle lookup
     switch -Regex ($OSName) {
+        '^Windows 2000'             { return 'Windows 2000' }
         # Windows Client - order matters (8.1 before 8)
         '^Windows XP'               { return 'Windows XP' }
         '^Windows Vista'            { return 'Windows Vista' }
@@ -33258,8 +33268,10 @@ function Test-IsOutdatedOS {
         #   Supported      - the date has not passed
         #   ESUOnly        - past ExtendedEnd, within ESUEnd: patched only if ESU was paid for
         #   OutOfSupport   - past everything
-        #   NotAssessable  - a recognized product this table cannot place (no build, no
-        #                    published date). Not the same as "not outdated".
+        #   NotAssessable  - a Microsoft operating system this table cannot place (no build,
+        #                    no published date, or a name it does not know). Not the same
+        #                    as "not outdated".
+        #   Unknown        - not a Microsoft operating system: a Linux member, an appliance
         SupportState = 'Unknown'
         ESUEnd = $null
         Release = $null
@@ -33284,7 +33296,10 @@ function Test-IsOutdatedOS {
 
         $isEnterprise = $false
         foreach ($edition in $Script:Windows11EnterpriseEditions) {
-            if ($OSName -like "*$edition*") { $isEnterprise = $true; break }
+            if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $true; break }
+        }
+        foreach ($edition in $Script:Windows11ShortScheduleEditions) {
+            if ($OSName -match "(?i)\b$edition\b") { $isEnterprise = $false; break }
         }
 
         $endDate = if ($isEnterprise) { $release.EnterpriseEnd } else { $release.ConsumerEnd }
@@ -33339,6 +33354,12 @@ function Test-IsOutdatedOS {
             $result.IsOutdated = $true
             $result.SupportState = 'OutOfSupport'
         }
+    }
+
+    # A Windows name the table does not know - Storage, Web or Small Business Server, Hyper-V
+    # Server, an Embedded edition - is still a Microsoft system whose support may have ended.
+    if ($result.SupportState -eq 'Unknown' -and $OSName -match '(?i)^\s*(Microsoft\s+)?(Windows|Hyper-V Server)\b') {
+        $result.SupportState = 'NotAssessable'
     }
 
     return $result
@@ -41344,7 +41365,7 @@ function ConvertFrom-LDAPAttribute {
         }
 
         # msLAPS-EncryptedPasswordHistory - Multi-valued (array of encrypted blobs)
-        if ($PropName -ieq "msLAPS-EncryptedPasswordHistory") {
+        if ($PropName -ieq "msLAPS-EncryptedPasswordHistory" -or $PropName -ieq "msLAPS-EncryptedDSRMPasswordHistory") {
             # LAPS v2 Encrypted Password History - Array of encrypted password blobs
             try {
                 $historyEntries = @()
@@ -41870,7 +41891,7 @@ function ConvertFrom-LDAPAttribute {
                     } catch {
                         $ConvertedProperties[$PropName] = "[Hash: $($PropValue[0].Length) bytes]"
                     }
-                } elseif ($PropName -ieq "msLAPS-EncryptedPassword") {
+                } elseif ($PropName -ieq "msLAPS-EncryptedPassword" -or $PropName -ieq "msLAPS-EncryptedDSRMPassword") {
                     # LAPS v2 Encrypted Password (single value) - binary blob, shown with the
                     # decryptor it names (Format-LAPSEncryptedValue)
                     try {
@@ -42295,8 +42316,22 @@ function ConvertFrom-LDAPAttribute {
                         if ($TrustAttr -band 0x00000020) { $TrustAttrFlags += "WITHIN_FOREST" }
                         if ($TrustAttr -band 0x00000040) { $TrustAttrFlags += "TREAT_AS_EXTERNAL" }
                         if ($TrustAttr -band 0x00000080) { $TrustAttrFlags += "USES_RC4_ENCRYPTION" }
+                        if ($TrustAttr -band 0x00000100) { $TrustAttrFlags += "TRUST_USES_AES_KEYS" }
                         if ($TrustAttr -band 0x00000200) { $TrustAttrFlags += "CROSS_ORGANIZATION_NO_TGT_DELEGATION" }
                         if ($TrustAttr -band 0x00000400) { $TrustAttrFlags += "PIM_TRUST" }
+                        # Tickets granted across the trust are trusted for delegation: a TGT
+                        # reaches a host with unconstrained delegation in the partner forest.
+                        if ($TrustAttr -band 0x00000800) { $TrustAttrFlags += "CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION" }
+                        # No domain name validation in NTLM pass-through authentication.
+                        if ($TrustAttr -band 0x00001000) { $TrustAttrFlags += "DISABLE_AUTH_TARGET_VALIDATION" }
+
+                        # A bit the spec reserves or a later one: named by its value rather than
+                        # dropped, so the reader sees that the trust carries more than is decoded.
+                        $unknownTrustBits = $TrustAttr -band (-bnot 0x00001FFF)
+                        for ($bit = 13; $bit -le 31 -and $unknownTrustBits -ne 0; $bit++) {
+                            $mask = [Int32](1 -shl $bit)
+                            if ($unknownTrustBits -band $mask) { $TrustAttrFlags += ('UNKNOWN_0x{0:X8}' -f $mask) }
+                        }
 
                         if ($TrustAttrFlags.Count -gt 0) {
                             $ConvertedProperties[$PropName] = $TrustAttrFlags
@@ -42327,16 +42362,11 @@ function ConvertFrom-LDAPAttribute {
                     } catch {
                         $ConvertedProperties[$PropName] = $PropValue[0]
                     }
-                # There used to be a branch here rendering the five domain policy intervals
-                # as "42 days" / "30 minutes" / "Not set" / "Never". It was dead code: all
-                # five are listed in $Script:LDAPFileTimeAttributes, so the FileTime branch
-                # above claims them first and never falls through to here. What consumers
-                # actually receive is the raw interval string, and Get-DomainPasswordPolicy
-                # converts it itself - deliberately, see the note at the head of this file.
-                # Removed rather than made reachable: reviving it would change the value of
-                # maxPwdAge, minPwdAge, lockoutDuration, lockOutObservationWindow and
-                # forceLogoff for every consumer, which is a decision about report data, not
-                # a cleanup.
+                # The five domain policy intervals (maxPwdAge, minPwdAge, lockoutDuration,
+                # lockOutObservationWindow, forceLogoff) get no branch here: they are in
+                # $Script:LDAPFileTimeAttributes, consumers receive the raw interval string,
+                # and Get-DomainPasswordPolicy converts it itself - see the note at the head
+                # of this file. A rendering here would change that value for every consumer.
                 } elseif ($PropNameLower -eq 'ms-mcs-admpwdexpirationtime' -or $PropNameLower -eq 'mslaps-passwordexpirationtime') {
                     # LAPS Expiration Times
                     try {
@@ -42950,6 +42980,8 @@ function Invoke-LDAPSearch {
                 'msds-managedpasswordpreviousid', 'ms-ds-consistencyguid', 'logonhours',
                 'msds-allowedtoactonbehalfofotheridentity', 'mslaps-encryptedpassword',
                 'mslaps-encryptedpasswordhistory', 'mslaps-encrypteddsconfigurationdata',
+                # The Directory Services Restore Mode password of a domain controller, same blob.
+                'mslaps-encrypteddsrmpassword', 'mslaps-encrypteddsrmpasswordhistory',
                 'msfve-recoveryguid', 'msfve-volumeguid',
                 'thumbnailphoto', 'jpegphoto', 'usercertificate', 'cacertificate',
                 'msds-keyversionnumber', 'repluptodatevector', 'replpropertymeta',
@@ -116778,7 +116810,9 @@ function Get-DomainInformation {
 
             try {
                 Write-Log "[Get-DomainInformation] Querying Domain Controllers with full details"
-                $DCs = Get-DomainComputer -LDAPFilter "(primaryGroupID=516)" @PSBoundParameters
+                # -DomainController, not (primaryGroupID=516): a read-only domain controller is in
+                # group 521 and holds credentials too.
+                $DCs = Get-DomainComputer -DomainController @PSBoundParameters
 
                 if ($DCs) {
                     # Filter to current domain only (referral-chasing defense-in-depth)
@@ -117381,6 +117415,10 @@ function Get-DomainInformation {
                     $roles = @()
                     if ($FSMOByDC.ContainsKey($dcName)) {
                         $roles = $FSMOByDC[$dcName]
+                    }
+
+                    if (@($dc.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' -or [string]$dc.primaryGroupID -eq '521') {
+                        $dcHostName = "$dcHostName (read-only)"
                     }
 
                     if (@($roles).Count -gt 0) {
@@ -119159,8 +119197,8 @@ function Get-LDAPConfiguration {
     Analyzes LDAP security configuration on Domain Controllers:
 
     1. LDAP Signing: Protects against LDAP Relay attacks
-       - None (0): Insecure
-       - Optional (1): Partially Secure
+       - None (1, or 0): Insecure. 1 is what Group Policy writes for "None"
+         (sceregvl.inf); a domain controller knows no negotiated middle level
        - Required (2): Secure
 
     2. LDAP Channel Binding: Protection against Man-in-the-Middle
@@ -119469,9 +119507,11 @@ function Get-LDAPConfiguration {
                         if ($ldapConfigured -or $nullSessionConfigured) {
 
                             $signingLevel = if ($null -ne $ldapSigningValue) {
+                                # sceregvl.inf: 1 = None, 2 = Require signing. 0 is not offered by
+                                # the editor and requires nothing either.
                                 switch ($ldapSigningValue) {
                                     0 { "None" }
-                                    1 { "Optional" }
+                                    1 { "None" }
                                     2 { "Required" }
                                     default { "Unknown" }
                                 }
@@ -119613,7 +119653,7 @@ function Get-LDAPConfiguration {
                     if ($leftoverValues.ContainsKey('LDAPServerIntegrity')) {
                         $signingLevel = switch ($leftoverValues['LDAPServerIntegrity']) {
                             0 { "None" }
-                            1 { "Optional" }
+                            1 { "None" }
                             2 { "Required" }
                             default { "Unknown" }
                         }
@@ -119686,7 +119726,7 @@ function Get-LDAPConfiguration {
                 NoneFoundText     = "No LDAP Security configuration found in any GPO - all $dcCount DC(s) potentially vulnerable"
                 NoneClass         = 'Finding'
                 ValueClass        = @{
-                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Optional' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
+                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                     ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                 }
             }
@@ -123967,9 +124007,17 @@ function Get-AuthNBroadCondition {
         [string]$Sddl
     )
 
-    # The SDDL aliases a condition can name for a broad group. Domain-relative ones (DU, DC)
-    # are written as full SIDs by GetSddlForm, which Test-IsBroadTrustee reads by RID.
+    # The SDDL aliases a condition can name for a broad group. GetSddlForm writes the
+    # domain-relative groups of the scanning host's own domain as aliases too - SID(DC) for
+    # Domain Computers (measured on a domain-joined host); for a host joined to the target
+    # domain that is the target domain. Elsewhere they stay full SIDs, read by RID.
     $aliases = @{ 'WD' = 'S-1-1-0'; 'AU' = 'S-1-5-11'; 'BU' = 'S-1-5-32-545'; 'IU' = 'S-1-5-4' }
+    $domainSID = if ($Script:LDAPContext) { [string]$Script:LDAPContext['DomainSID'] } else { '' }
+    if ($domainSID) {
+        $aliases['DU'] = "$domainSID-513"
+        $aliases['DG'] = "$domainSID-514"
+        $aliases['DC'] = "$domainSID-515"
+    }
     $broadSIDs = @()
 
     $aces = @([regex]::Matches($Sddl, '\((?<type>[A-Z]+);[^;]*;[^;]*;[^;]*;[^;]*;(?<sid>[^;)]+)(?:;(?<cond>\(.*?\)))?\)(?=\(|$)'))
@@ -133881,28 +133929,21 @@ function Get-OutdatedComputers {
             # expressed as one: a machine past the date everyone stopped getting updates,
             # but inside a paid Extended Security Updates window its owner may or may not
             # have bought. Reporting that as a plain finding accuses every ESU customer;
-            # reporting it as clean - which the lifecycle table used to do, by carrying the
-            # ESU end as the support end - hides the most common end-of-life server there
-            # is. It gets its own count and its own sentence.
+            # reporting it as clean hides the most common end-of-life server there is. It
+            # gets its own count and its own sentence.
             $esuOnlyComputerDNs = @()
 
-            # A recognized product this table cannot place: a Windows 11 machine whose
-            # build is absent or unknown. Counted and named, because "not assessable" is
-            # not "supported" -
-            # and Windows 11 used to fall into exactly this gap silently, for every build.
+            # A Microsoft system this table cannot place: a Windows 11 build it does not
+            # list, or a Windows name it does not know. Counted and named, because "not
+            # assessable" is not "supported".
             $notAssessableCount = 0
-            # Which systems, not only how many. Keyed by the OS string, so the output
-            # names the build the table is missing - that is what lets a reader look the
-            # support date up, and what says which entry has to be added here. The
-            # comment above claimed these were "counted and named"; only the count was
-            # ever kept.
+            # Keyed by the OS string, so the output names the build or product the table
+            # is missing - what a reader needs to look the support date up.
             $notAssessableOS = @{}
 
             if (@($computers).Count -gt 0) {
-                # Get enabled computers with activity details.
-                # -InactiveDays has to be handed on: the parameter was declared, defaulted
-                # and documented here, but never reached Test-AccountActivity, which then
-                # fell back to the session default. "-InactiveDays 365" silently did nothing.
+                # -InactiveDays handed on, or Test-AccountActivity falls back to the session
+                # default.
                 $computersWithActivity = $computers | Test-AccountActivity -IncludeDetails -InactiveDays $InactiveDays
 
                 $currentIndex = 0
@@ -133922,13 +133963,9 @@ function Get-OutdatedComputers {
                         continue
                     }
 
-                    # Check if OS is outdated using central lifecycle module.
-                    #
-                    # An operating system the lifecycle table does not know is simply not
-                    # this check's subject. The question is whether a Microsoft operating
-                    # system has run out of support, and a Linux member, an appliance or a
-                    # network printer has no answer to it - every domain has some, and
-                    # counting them told the reader a number they could do nothing with.
+                    # A system that is not Microsoft's - a Linux member, an appliance, a
+                    # network printer - comes back Unknown and is not this check's subject:
+                    # it has no Microsoft support date to run out.
                     $eolCheck = Test-IsOutdatedOS -OSName $computer.operatingSystem -OSVersion $computer.operatingSystemVersion
 
                     if ($eolCheck.SupportState -eq 'NotAssessable' -and $computer.ActivityDetails.IsActive) {
@@ -133981,10 +134018,6 @@ function Get-OutdatedComputers {
             }
 
             if ($notAssessableCount -gt 0) {
-                # Ten lines above, this check explains why it skips an operating system it
-                # does not know: "counting them told the reader a number they could do
-                # nothing with". This counter did exactly that - a number, no name, no
-                # version, nothing to act on. Now it says which build is missing.
                 Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place:" -Class "Note"
                 foreach ($osLabel in ($notAssessableOS.Keys | Sort-Object)) {
                     Show-Line "  $osLabel - $($notAssessableOS[$osLabel]) computer(s)" -Class "Hint"
@@ -143847,6 +143880,14 @@ function Get-ADCSVulnerabilities {
                         Description = "Allows creating/modifying certificate templates"
                     },
                     @{
+                        # Every certificationAuthority object here goes into the enterprise
+                        # Trusted Root store of each domain member. Write access adds a root CA
+                        # every machine of the forest trusts.
+                        DN = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
+                        Name = "Certification Authorities Container"
+                        Description = "Controls the root CAs every domain member trusts"
+                    },
+                    @{
                         DN = "CN=Enrollment Services,CN=Public Key Services,CN=Services,$configNC"
                         Name = "Enrollment Services Container"
                         Description = "Controls certificate enrollment services"
@@ -145081,10 +145122,15 @@ function Get-WeakCertificateMapping {
             $lightProperties = @('distinguishedName', 'sAMAccountName', 'objectSid', 'altSecurityIdentities')
 
             foreach ($user in @(Get-DomainUser -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-                if ($user) { $candidates += [PSCustomObject]@{ Object = $user; IsComputer = $false } }
+                if ($user) { $candidates += [PSCustomObject]@{ Object = $user; Kind = 'User' } }
             }
             foreach ($computer in @(Get-DomainComputer -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
-                if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; IsComputer = $true } }
+                if ($computer) { $candidates += [PSCustomObject]@{ Object = $computer; Kind = 'Computer' } }
+            }
+            # Managed service accounts have an objectCategory of their own, so neither query
+            # above returns them, and a certificate mapped to one logs on as that account.
+            foreach ($serviceAccount in @(Get-DomainUser -GMSA -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
+                if ($serviceAccount) { $candidates += [PSCustomObject]@{ Object = $serviceAccount; Kind = 'ManagedServiceAccount' } }
             }
         }
         catch {
@@ -145121,12 +145167,9 @@ function Get-WeakCertificateMapping {
             if (@($weakMappings).Count -eq 0) { continue }
 
             # .IsPrivileged, not [bool] of the result: Test-IsPrivileged returns an object,
-            # and [bool] of any object is $true - so every weak mapping was reported as
-            # sitting on a privileged principal. And no connection splat: the function takes
-            # Identity, IncludeOperators and NoCache and nothing else, so passing Domain or
-            # Server threw, which the catch below turned into "not privileged" for every
-            # principal. The answer was wrong in one direction or the other depending only
-            # on whether the caller had named a domain.
+            # and [bool] of any object is $true. No connection splat: it takes Identity,
+            # IncludeOperators and NoCache only, and Domain or Server would throw, which the
+            # catch below reads as "not privileged".
             $isPrivileged = $false
             try {
                 $isPrivileged = ((Test-IsPrivileged -Identity $principal.objectSid).IsPrivileged -eq $true)
@@ -145139,10 +145182,10 @@ function Get-WeakCertificateMapping {
             # finding rather than per candidate.
             $displayObject = $null
             try {
-                $displayObject = if ($candidate.IsComputer) {
-                    @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0]
-                } else {
-                    @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0]
+                $displayObject = switch ($candidate.Kind) {
+                    'Computer'              { @(Get-DomainComputer -Identity $principal.distinguishedName @connectionParams)[0] }
+                    'ManagedServiceAccount' { @(Get-DomainUser -GMSA -Identity $principal.distinguishedName @connectionParams)[0] }
+                    default                 { @(Get-DomainUser -Identity $principal.distinguishedName @connectionParams)[0] }
                 }
             } catch {
                 Write-Log "[Get-WeakCertificateMapping] Could not re-read '$($principal.distinguishedName)': $_"
@@ -145222,10 +145265,8 @@ function Get-WeakCertificateMapping {
             # carries adminCount=1 - and a write to altSecurityIdentities on a domain
             # controller is DC impersonation by certificate, the most valuable target this
             # check has. Get-DomainUser filters
-            # (objectCategory=person)(objectClass=user)(!(objectClass=computer)), so every
-            # computer account and every managed service account fell out of the query, and
-            # the section closed with "No non-privileged principal can write
-            # altSecurityIdentities on a privileged account".
+            # (objectCategory=person)(objectClass=user)(!(objectClass=computer)), which leaves
+            # out every computer account and every managed service account.
             # A delegated managed service account has an objectCategory of its own and
             # derives from computer, not from the MSA class, so it needs a term of its own.
             $privilegedFilter = '(&(adminCount=1)(|(objectCategory=person)(objectCategory=computer)' +
@@ -150726,6 +150767,11 @@ function Resolve-LAPSEncryptedComputer {
     .PARAMETER Computer
     A computer object from a -Raw query, carrying msLAPS-EncryptedPassword.
 
+    .PARAMETER Attribute
+    The attribute that holds the blob: msLAPS-EncryptedPassword, or on a domain controller
+    msLAPS-EncryptedDSRMPassword, the password of its Directory Services Restore Mode
+    administrator. The same envelope either way.
+
     .PARAMETER DecryptionError
     Optional. Receives why the blob did not open - the reason ConvertFrom-LAPSEncryptedPassword
     gives - and $null when it opened or there was no blob to try.
@@ -150741,12 +150787,16 @@ function Resolve-LAPSEncryptedComputer {
         $Computer,
 
         [Parameter(Mandatory = $false)]
-        [ref]$DecryptionError
+        [ref]$DecryptionError,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword')]
+        [string]$Attribute = 'msLAPS-EncryptedPassword'
     )
 
     if ($DecryptionError) { $DecryptionError.Value = $null }
     if (-not $Computer) { return $false }
-    $blob = $Computer.'msLAPS-EncryptedPassword'
+    $blob = $Computer.$Attribute
     if (-not $blob) { return $false }
 
     $decryptedInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob -Decrypt
@@ -150759,14 +150809,21 @@ function Resolve-LAPSEncryptedComputer {
         return $false
     }
 
-    Convert-LAPSRawComputer -Computer $Computer -Except @('msLAPS-EncryptedPassword')
+    Convert-LAPSRawComputer -Computer $Computer -Except @($Attribute)
+
+    # The account says which password this is: a domain controller's restore mode
+    # administrator is not the local administrator a member's LAPS password belongs to.
+    $account = $decryptedInfo.Account
+    if ($Attribute -eq 'msLAPS-EncryptedDSRMPassword') {
+        $account = if ($account) { "$account (Directory Services Restore Mode)" } else { 'Directory Services Restore Mode administrator' }
+    }
 
     $Computer | Add-Member -NotePropertyName 'msLAPS-Password' -NotePropertyValue $decryptedInfo.Password -Force
-    $Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $decryptedInfo.Account -Force
+    $Computer | Add-Member -NotePropertyName 'msLAPS-Account' -NotePropertyValue $account -Force
     $Computer | Add-Member -NotePropertyName 'msLAPS-Updated' -NotePropertyValue $decryptedInfo.UpdateTimestamp -Force
     # The envelope has served its purpose, and leaving it on the object would have the row
     # claim both states at once.
-    $Computer.PSObject.Properties.Remove('msLAPS-EncryptedPassword')
+    $Computer.PSObject.Properties.Remove($Attribute)
 
     return $true
 }
@@ -150782,7 +150839,8 @@ function Get-LAPSCredentialAccess {
     This check:
     - Attempts to read ms-Mcs-AdmPwd (Legacy LAPS) from computers
     - Attempts to read msLAPS-Password (Windows LAPS v2 plaintext) from computers
-    - Attempts to read msLAPS-EncryptedPassword (Windows LAPS v2 encrypted) from computers
+    - Attempts to read msLAPS-EncryptedPassword (Windows LAPS v2 encrypted) from computers,
+      and msLAPS-EncryptedDSRMPassword (the restore mode password) from domain controllers
     - Parses encrypted LAPS metadata (timestamp, target SID)
     - Attempts decryption via NCryptUnprotectSecret if authorized
     - Reports which computers' passwords are accessible
@@ -151040,6 +151098,9 @@ function Get-LAPSCredentialAccess {
             # 3. Parse Target SID from each blob locally (<1ms)
             # 4. Check if Target SID is in our token groups (local check)
             # 5. For authorized: decrypt blob directly (no second LDAP query!)
+            # A domain controller keeps no local administrator for LAPS; Windows LAPS backs up
+            # its Directory Services Restore Mode password instead, always encrypted.
+            $encryptedFilter = '(|(msLAPS-EncryptedPassword=*)(msLAPS-EncryptedDSRMPassword=*))'
             if ($windowsLAPSSchemaPresent) {
                 Write-Log "[Get-LAPSCredentialAccess] Checking encrypted LAPS passwords (optimized)"
 
@@ -151050,7 +151111,7 @@ function Get-LAPSCredentialAccess {
 
                     # Step 2: Query all computers with encrypted LAPS - ALL properties, -Raw: an
                     # ordinary query turns the blob into display text, and decrypting needs its bytes
-                    $encryptedComputers = @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)' -AsRaw)
+                    $encryptedComputers = @(& $getLAPSComputers -Filter $encryptedFilter -AsRaw)
 
                     if (@($encryptedComputers).Count -gt 0) {
                         Write-Log "[Get-LAPSCredentialAccess] Found $($encryptedComputers.Count) computers with encrypted LAPS"
@@ -151074,7 +151135,8 @@ function Get-LAPSCredentialAccess {
                             # Reset per computer: a blob that does not parse must not inherit
                             # the previous computer's decryptor.
                             $decryptorName = $null
-                            $blob = $comp.'msLAPS-EncryptedPassword'
+                            $blobAttribute = if ($comp.'msLAPS-EncryptedPassword') { 'msLAPS-EncryptedPassword' } else { 'msLAPS-EncryptedDSRMPassword' }
+                            $blob = $comp.$blobAttribute
                             if ($blob) {
                                 # Parse metadata only (no decryption attempt) - very fast, <1ms
                                 $lapsInfo = ConvertFrom-LAPSEncryptedPassword -Blob $blob
@@ -151092,12 +151154,13 @@ function Get-LAPSCredentialAccess {
                                                 Object     = $comp
                                                 Info       = $lapsInfo
                                                 BlobLength = $blobLength
+                                                Attribute  = $blobAttribute
                                                 Reason     = 'Not tried - this host is not domain-joined'
                                             }
                                             Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, not decrypted outside a domain: '$($comp.distinguishedName)'"
                                         } else {
                                             $decryptionError = $null
-                                            $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError)
+                                            $readable = Resolve-LAPSEncryptedComputer -Computer $comp -DecryptionError ([ref]$decryptionError) -Attribute $blobAttribute
                                             if ($readable) {
                                                 $readableComputers += $comp
                                             } else {
@@ -151116,6 +151179,7 @@ function Get-LAPSCredentialAccess {
                                                     Object     = $comp
                                                     Info       = $lapsInfo
                                                     BlobLength = $blobLength
+                                                    Attribute  = $blobAttribute
                                                     Reason     = "Not decrypted here - $failureText"
                                                 }
                                                 Write-Log "[Get-LAPSCredentialAccess] Decryptor group held, decryption failed for '$($comp.distinguishedName)': $decryptionError"
@@ -151150,7 +151214,7 @@ function Get-LAPSCredentialAccess {
                     # Decrypting anyway would report every blob that opens as a password the
                     # bound account can read - a Finding for an account that may read nothing.
                     Write-Log "[Get-LAPSCredentialAccess] No token groups - encrypted LAPS passwords not tested"
-                    $untestedEncryptedCount += @(& $getLAPSComputers -Filter '(msLAPS-EncryptedPassword=*)').Count
+                    $untestedEncryptedCount += @(& $getLAPSComputers -Filter $encryptedFilter).Count
                 }
             }
 
@@ -151287,8 +151351,8 @@ function Get-LAPSCredentialAccess {
                 # Each computer, with what its blob says and why it was not opened here
                 foreach ($unread in $authorizedUnreadComputers) {
                     $computer = $unread.Object
-                    Convert-LAPSRawComputer -Computer $computer -Except @('msLAPS-EncryptedPassword')
-                    $computer | Add-Member -NotePropertyName 'msLAPS-EncryptedPassword' -NotePropertyValue (
+                    Convert-LAPSRawComputer -Computer $computer -Except @($unread.Attribute)
+                    $computer | Add-Member -NotePropertyName $unread.Attribute -NotePropertyValue (
                         Format-LAPSEncryptedValue -Info $unread.Info -Length $unread.BlobLength) -Force
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSCredential' -Force
                     $computer | Add-Member -NotePropertyName 'lapsDecryption' -NotePropertyValue $unread.Reason -Force
@@ -166135,7 +166199,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1414"
+$Script:adPEASVersion = "2.12.0+20261124-1520"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

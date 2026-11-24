@@ -157,7 +157,9 @@ function Get-DomainInformation {
 
             try {
                 Write-Log "[Get-DomainInformation] Querying Domain Controllers with full details"
-                $DCs = Get-DomainComputer -LDAPFilter "(primaryGroupID=516)" @PSBoundParameters
+                # -DomainController, not (primaryGroupID=516): a read-only domain controller is in
+                # group 521 and holds credentials too.
+                $DCs = Get-DomainComputer -DomainController @PSBoundParameters
 
                 if ($DCs) {
                     # Filter to current domain only (referral-chasing defense-in-depth)
@@ -760,6 +762,10 @@ function Get-DomainInformation {
                     $roles = @()
                     if ($FSMOByDC.ContainsKey($dcName)) {
                         $roles = $FSMOByDC[$dcName]
+                    }
+
+                    if (@($dc.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' -or [string]$dc.primaryGroupID -eq '521') {
+                        $dcHostName = "$dcHostName (read-only)"
                     }
 
                     if (@($roles).Count -gt 0) {

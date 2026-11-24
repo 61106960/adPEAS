@@ -190,6 +190,7 @@ Get-DomainPasswordPolicy
 - Selective authentication configuration
 - The Kerberos encryption types allowed across the trust, from `msDS-SupportedEncryptionTypes` on the trust object - a trust without the attribute supports RC4 and no AES (KB4492348), and the 2026 change that made AES the default for accounts does not cover trusts. A trust without AES is a hint.
 - The domain SID of the partner (`securityIdentifier` on the trust object)
+- `trustAttributes` with every flag of MS-ADTS 6.1.6.7.9, among them `CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION` (tickets granted across the trust are trusted for delegation) and `DISABLE_AUTH_TARGET_VALIDATION`; a reserved bit is listed by its value, `UNKNOWN_0x...`, rather than dropped
 - On a trust the partner extends to this domain: when the password of its interdomain trust account `<flatName>$` was last changed. The trusting domain changes it about every 30 days; 90 days or more is a hint - the rotation has stopped, and a trust key extracted before stays valid.
 
 **Security Impact**: External trusts may allow lateral movement. Bidirectional trusts expose both domains. SID filtering disabled enables SID history attacks. A trust without AES keeps RC4 in use across it; on a realm trust to MIT Kerberos with an administrator-chosen password, the trust key can be cracked offline from a referral ticket.
@@ -206,7 +207,9 @@ Get-DomainTrusts
 **Purpose**: Checks LDAP security configuration on Domain Controllers.
 
 **What it checks**:
-- LDAP signing requirement
+- LDAP signing requirement. `LDAPServerIntegrity` 1 is what Group Policy writes for "None" -
+  the value of an untouched Default Domain Controllers Policy - and counts as not required,
+  like 0; only 2 requires signing
 - LDAP channel binding enforcement
 - `dsHeuristics` on `CN=Directory Service` - one string for the whole forest, which no GPO
   governs. Four of its characters switch a protection off on every domain controller:
@@ -258,6 +261,7 @@ Identifies credential exposure vectors.
 - Actual read access to LAPS password attributes
 - Which computers' LAPS passwords are accessible
 - Encrypted Windows LAPS: the decryptor group named in each `msLAPS-EncryptedPassword` blob is compared with the bound account's groups, and the blobs it may open are decrypted on this machine
+- On a domain controller the same for `msLAPS-EncryptedDSRMPassword`, the Directory Services Restore Mode password Windows LAPS backs up there; a readable one is listed with `msLAPS-Account` naming the restore mode administrator
 
 Windows obtains the key itself. It asks a Domain Controller with the credentials of the Windows logon session: a Kerberos session of `Connect-adPEAS` imports its ticket there, so the key is requested as the bound account; after an NTLM bind Windows uses the logon's own credentials. It keeps the key in a per-user cache, from which later blobs open without asking at all - which is how a session bound as a standard user decrypted a blob protected for a group that user is not in (measured). Windows requests a key only on a domain member, of any domain - membership of the scanned domain is not needed. On a host in a workgroup it asks no Domain Controller and the decryption fails (measured with one blob and one authorized account: decrypted from a member of an unrelated domain over a Kerberos session, not from a workgroup host until that host was joined).
 
@@ -843,6 +847,7 @@ any directory scan can see.
 **ESC5 Details**: Checks dangerous permissions on PKI container objects:
 - `CN=Public Key Services` - Root PKI container
 - `CN=Certificate Templates` - Allows creating/modifying templates
+- `CN=Certification Authorities` - The root CAs every domain member puts into its Trusted Root store
 - `CN=Enrollment Services` - Controls enrollment services
 - `CN=NTAuthCertificates` - Controls trusted CAs for Kerberos
 - `CN=AIA` - Controls the CA certificates published for chain building
@@ -1570,6 +1575,8 @@ Uses a central lifecycle database (`adPEAS-SoftwareLifecycle.ps1`) with EOL date
 | Windows Server 2008 (R2) | 2023-01-10 | EOL (incl. ESU) |
 | Windows Server 2012 (R2) | 2026-10-13 | EOL (incl. ESU) |
 | Windows Server 2016 | 2027-01-12 | Approaching EOL |
+
+Windows 11 is dated per release from its build. Enterprise and Education follow the longer schedule; Home, Pro, Pro Education, Pro for Workstations and SE the shorter one. A trademark sign in the name (`Windows Server(R) 2008`) is ignored. A Microsoft system the table cannot place - a Windows 11 build it does not list, or a Windows name it does not know, such as Small Business Server, Hyper-V Server or an Embedded edition - is counted and named instead of passing as supported. A system not made by Microsoft is not this check's subject.
 
 **Security Impact**: End-of-life systems no longer receive security patches and are vulnerable to known exploits.
 

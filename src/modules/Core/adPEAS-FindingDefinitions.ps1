@@ -5245,7 +5245,6 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'LDAPSigning'; Pattern = '^(None|Disabled|Not Required|Unknown)$'; Severity = 'Finding' }
-            @{ Attribute = 'LDAPSigning'; Pattern = '^Optional$'; Severity = 'Hint' }
             @{ Attribute = 'LDAPSigning'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }

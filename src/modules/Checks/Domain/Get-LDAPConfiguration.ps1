@@ -249,8 +249,8 @@ function Get-LDAPConfiguration {
     Analyzes LDAP security configuration on Domain Controllers:
 
     1. LDAP Signing: Protects against LDAP Relay attacks
-       - None (0): Insecure
-       - Optional (1): Partially Secure
+       - None (1, or 0): Insecure. 1 is what Group Policy writes for "None"
+         (sceregvl.inf); a domain controller knows no negotiated middle level
        - Required (2): Secure
 
     2. LDAP Channel Binding: Protection against Man-in-the-Middle
@@ -559,9 +559,11 @@ function Get-LDAPConfiguration {
                         if ($ldapConfigured -or $nullSessionConfigured) {
 
                             $signingLevel = if ($null -ne $ldapSigningValue) {
+                                # sceregvl.inf: 1 = None, 2 = Require signing. 0 is not offered by
+                                # the editor and requires nothing either.
                                 switch ($ldapSigningValue) {
                                     0 { "None" }
-                                    1 { "Optional" }
+                                    1 { "None" }
                                     2 { "Required" }
                                     default { "Unknown" }
                                 }
@@ -703,7 +705,7 @@ function Get-LDAPConfiguration {
                     if ($leftoverValues.ContainsKey('LDAPServerIntegrity')) {
                         $signingLevel = switch ($leftoverValues['LDAPServerIntegrity']) {
                             0 { "None" }
-                            1 { "Optional" }
+                            1 { "None" }
                             2 { "Required" }
                             default { "Unknown" }
                         }
@@ -776,7 +778,7 @@ function Get-LDAPConfiguration {
                 NoneFoundText     = "No LDAP Security configuration found in any GPO - all $dcCount DC(s) potentially vulnerable"
                 NoneClass         = 'Finding'
                 ValueClass        = @{
-                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Optional' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
+                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                     ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                 }
             }

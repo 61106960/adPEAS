@@ -883,6 +883,14 @@ function Get-ADCSVulnerabilities {
                         Description = "Allows creating/modifying certificate templates"
                     },
                     @{
+                        # Every certificationAuthority object here goes into the enterprise
+                        # Trusted Root store of each domain member. Write access adds a root CA
+                        # every machine of the forest trusts.
+                        DN = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
+                        Name = "Certification Authorities Container"
+                        Description = "Controls the root CAs every domain member trusts"
+                    },
+                    @{
                         DN = "CN=Enrollment Services,CN=Public Key Services,CN=Services,$configNC"
                         Name = "Enrollment Services Container"
                         Description = "Controls certificate enrollment services"

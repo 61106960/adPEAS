@@ -100,7 +100,8 @@ $Script:PrimaryAttributes = @{
 
         # 4. CREDENTIAL EXPOSURE (LAPS)
         # Note: servicePrincipalName moved to extended view (too verbose for primary display)
-        'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-Account',
+        # msLAPS-EncryptedDSRMPassword: a domain controller's restore mode password.
+        'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword', 'msLAPS-Account',
 
         # 5. DESCRIPTION/INFO (may contain credentials)
         'description', 'info',
