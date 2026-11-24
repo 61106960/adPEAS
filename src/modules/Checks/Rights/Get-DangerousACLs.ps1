@@ -160,6 +160,28 @@ function Get-DangerousACLs {
                     $isObjectSpecific = ($objectType -and $objectType -ne '' -and $objectType -ne '00000000-0000-0000-0000-000000000000')
 
                     if ($isObjectSpecific) {
+                        # CreateChild limited to a class creates objects of that class: a
+                        # computer its creator controls (an RBCD source), a user, or a
+                        # managed service account the creator then owns.
+                        $creatableClass = $null
+                        if (@($ace.RightsRaw) -contains 'CreateChild') {
+                            foreach ($className in @('computer', 'user', 'msDS-GroupManagedServiceAccount', 'msDS-DelegatedManagedServiceAccount')) {
+                                $classGuid = $Script:SchemaClassGUIDs[$className]
+                                if ($classGuid -and ([string]$classGuid).ToLowerInvariant() -eq ([string]$objectType).ToLowerInvariant()) {
+                                    $creatableClass = $className
+                                    break
+                                }
+                            }
+                        }
+                        if ($creatableClass) {
+                            $dangerousRightsAccounts += [PSCustomObject]@{
+                                SID = $trusteeSID
+                                Name = $trusteeName
+                                Rights = @("CreateChild ($creatableClass)")
+                            }
+                            continue
+                        }
+
                         # Most object-specific ACEs hand nothing over; these do. Write
                         # access to GP-Link links a GPO to the domain object - code
                         # execution on every machine, DCs included.
@@ -186,9 +208,11 @@ function Get-DangerousACLs {
                     # object (gPLink, ms-DS-MachineAccountQuota, minPwdLength), and a plain
                     # WriteProperty mask does not contain GenericWrite (0x00020028).
                     # Self stays out: no validated write applies to the domain object
-                    # (Validated-MS-DS-Behavior-Version applies to NTDS-DSA).
+                    # (Validated-MS-DS-Behavior-Version applies to NTDS-DSA). CreateChild
+                    # without a class creates any child, computers and managed service
+                    # accounts among them.
                     $dangerousRights = @($ace.RightsRaw | Where-Object {
-                        $_ -in @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty')
+                        $_ -in @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty', 'CreateChild')
                     })
 
                     if (@($dangerousRights).Count -gt 0) {
@@ -331,44 +355,47 @@ function Get-DangerousACLs {
                 foreach ($group in $groupedAccounts) {
                     $sid = $group.Name
                     $accountName = $group.Group[0].Name
-                    $allRights = @()
 
-                    $allRawRights = @()
-                    $itemScope = 'DomainRootACL'
-                    foreach ($item in $group.Group) {
-                        $allRights += $item.Rights
-                        if ($item.PSObject.Properties['RawRights']) { $allRawRights += @($item.RawRights) }
-                        if ($item.PSObject.Properties['Scope'] -and $item.Scope) { $itemScope = $item.Scope }
+                    # Each scope judges its own rights: the replication scope knows which
+                    # replication right a group holds by default, the domain root scope
+                    # everything else. Judged together, the default replication right of
+                    # the read-only domain controllers waved a WriteDacl beside it through.
+                    $keptRights = @()
+                    $keptSeverities = @()
+                    $scopeGroups = @($group.Group | Group-Object -Property {
+                        if ($_.PSObject.Properties['Scope'] -and $_.Scope) { [string]$_.Scope } else { 'DomainRootACL' }
+                    })
+                    foreach ($scopeGroup in $scopeGroups) {
+                        $itemScope = [string]$scopeGroup.Name
+                        $scopeRights = @($scopeGroup.Group | ForEach-Object { $_.Rights } | Select-Object -Unique)
+                        $scopeRawRights = @($scopeGroup.Group | ForEach-Object {
+                            if ($_.PSObject.Properties['RawRights']) { $_.RawRights }
+                        } | Select-Object -Unique)
+
+                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $scopeRawRights -ReturnDetails
+                        if (-not $IncludePrivileged -and $scopeResult.Severity -eq 'Expected') {
+                            Write-Log "[Get-DangerousACLs] Dangerous rights (expected): $accountName - $($scopeRights -join ', ') - $($scopeResult.Reason)"
+                            continue
+                        }
+                        if (-not $IncludePrivileged -and $scopeResult.Severity -eq 'Attention') {
+                            Write-Log "[Get-DangerousACLs] Dangerous rights (attention): $accountName - $($scopeRights -join ', ') - $($scopeResult.Reason) - skipped (use -IncludePrivileged to include)"
+                            continue
+                        }
+                        $keptRights += $scopeRights
+                        $keptSeverities += [string]$scopeResult.Severity
                     }
+                    if (@($keptRights).Count -eq 0) { continue }
 
-                    $allRights = $allRights | Select-Object -Unique
-                    $allRawRights = @($allRawRights | Select-Object -Unique)
-                    $rightsDisplay = $allRights -join ', '
-
+                    $rightsDisplay = @($keptRights | Select-Object -Unique) -join ', '
                     if (Test-TrusteeIsBroad -SID $sid) {
                         $rightsDisplay += $broadGroupNote
                     }
 
-                    $severity = 'Finding'
-
-                    if (-not $IncludePrivileged) {
-                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $allRawRights -ReturnDetails
-
-                        if ($scopeResult.Severity -eq 'Expected') {
-                            Write-Log "[Get-DangerousACLs] Dangerous rights (expected): $accountName - $rightsDisplay - $($scopeResult.Reason)"
-                            continue
-                        }
-
-                        if ($scopeResult.Severity -eq 'Attention') {
-                            Write-Log "[Get-DangerousACLs] Dangerous rights (attention): $accountName - $rightsDisplay - $($scopeResult.Reason) - skipped (use -IncludePrivileged to include)"
-                            continue
-                        }
-
-                        $severity = $scopeResult.Severity
-                    } else {
-                        # -IncludePrivileged: Show ALL accounts, but mark privileged ones for yellow display
-                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $allRawRights -ReturnDetails
-                        $severity = $scopeResult.Severity
+                    # -IncludePrivileged keeps the expected ones and marks them for yellow
+                    $severity = @($keptSeverities)[0]
+                    if ($keptSeverities -contains 'Finding') { $severity = 'Finding' }
+                    elseif ($keptSeverities -contains 'Attention') { $severity = 'Attention' }
+                    if ($IncludePrivileged) {
                         Write-Log "[Get-DangerousACLs] IncludePrivileged: Including $accountName ($sid) with severity $severity"
                     }
 

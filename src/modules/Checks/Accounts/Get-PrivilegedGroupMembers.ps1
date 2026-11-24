@@ -1127,6 +1127,9 @@ function Get-PrivilegedGroupMembers {
             Show-SubHeader "Checking AdminSDHolder ACLs..." -ObjectType "AdminSDHolderACL"
 
             $AdminSDHolderFindings = @()
+            # Set before the read, so the verdict below can count them on every path
+            $inheritedControllers = @()
+            $denyTrustees = @()
             # The template's rules, for step 5c; $null while it could not be read.
             $AdminSDHolderRules = $null
             $DomainDN = $Script:LDAPContext.DomainDN
@@ -1486,7 +1489,9 @@ function Get-PrivilegedGroupMembers {
                 # Not the Secure message below: a blind check must not look like a clean one.
                 Show-Line "AdminSDHolder could not be read - its ACLs were not evaluated" -Class Finding
             }
-            elseif (@($AdminSDHolderFindings).Count -eq 0) {
+            elseif (@($AdminSDHolderFindings).Count -eq 0 -and @($inheritedControllers).Count -eq 0 -and @($denyTrustees).Count -eq 0) {
+                # An inherited controller or a Deny trustee is printed above as a line, not
+                # as a finding object, and still rules the verdict out.
                 Show-Line "AdminSDHolder ACLs are secure" -Class Secure
             }
 
@@ -1635,8 +1640,12 @@ function Get-PrivilegedGroupMembers {
                             $finding | Add-Member -NotePropertyName 'prewin2000DefaultMember' -NotePropertyValue $MemberName -Force
                             $memberClass = 'Hint'
                         } else {
-                            # Everyone, or anyone added by hand. The legacy mode.
+                            # Everyone, Domain Users, Domain Computers: Authenticated Users or a
+                            # part of it, so no more than the group grants as shipped (user
+                            # decision). Everyone adds anonymous users only where "Let Everyone
+                            # permissions apply to anonymous users" is enabled.
                             $finding | Add-Member -NotePropertyName 'prewin2000BroadMember' -NotePropertyValue $MemberName -Force
+                            $memberClass = 'Hint'
                         }
 
                         $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PreWindows2000Access' -Force

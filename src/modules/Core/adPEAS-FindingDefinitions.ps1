@@ -1067,7 +1067,7 @@ $Script:FindingDefinitions = @{
             # "unresolved - a principal ..." is a SID of another domain, or one nothing could
             # identify. A SID of this domain whose principal is gone reads "deleted" and is no
             # finding: nobody can hold that entry (Get-UnresolvedSIDState).
-            @{ Attribute = 'rbcdPrincipalRisk'; Pattern = 'a broad group|not an identity this domain expects|unresolved - a principal'; Severity = 'Finding' }
+            @{ Attribute = 'rbcdPrincipalRisk'; Pattern = 'a broad group|a user account|unresolved - a principal'; Severity = 'Finding' }
 
             # The attribute itself follows the verdict rather than carrying one: red where
             # the check found something to say, and otherwise the colour its own row earns.
@@ -5513,10 +5513,10 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
     # ============================================================================
 
     'SID_HISTORY_INJECTION' = @{
-        Title = "Privileged SID of This Domain in SID History"
+        Title = "Privileged SID in SID History That No Migration Explains"
         Risk = "Finding"
         BaseScore = 80
-        Description = "This account carries a privileged SID of this very domain in sIDHistory. sIDHistory exists to hold the SID an account had in a *source* domain, so no migration can produce an entry from the domain the object already lives in - somebody wrote it. The account is granted everything that SID is granted, with no group membership to show it."
+        Description = "This account carries a privileged SID in sIDHistory that no migration can have written. sIDHistory exists to hold the SID an account had in a *source* domain, and DsAddSidHistory writes only the source principal's own SID, only across forests, a well-known RID such as Domain Admins only into a principal with the same RID, and no well-known SID at all. A SID of this domain, of no domain, of another domain of this forest, or a well-known privileged RID of another forest on an account without that RID - somebody wrote it. The account is granted everything that SID is granted where it is honoured, with no group membership to show it."
         Impact = @(
             "Account may have hidden privileged access through historical SIDs"
             "Access is granted based on SID History without group membership visibility"
@@ -5636,7 +5636,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "Privileged SID of Another Domain in SID History"
         Risk = "Hint"
         BaseScore = 35
-        Description = "This account carries a privileged SID of another domain in sIDHistory. That is the documented result of a domain migration: ADMT writes the source SID of every account it moves, so every migrated administrator ends up with the -512 of the domain they came from. It is also how cross-forest SID history injection presents, and the two look identical in the directory. What separates them is whether SID filtering is enforced on the trust, and whether the source domain still exists."
+        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known group of another forest into the group with the same RID when that group is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
         Impact = @(
             "If SID filtering is not enforced on the trust, the SID is honoured and grants privileged access from the other domain"
             "If the source domain is gone, the SID still lands in the token at every logon here and is honoured by every ACL that names it - sidHistorySource says whether a trust or the forest still leads to it"
@@ -8335,7 +8335,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Resource-Based Constrained Delegation Configured"
         Risk = "Hint"
         BaseScore = 20
-        Description = "This resource has msDS-AllowedToActOnBehalfOfOtherIdentity set, and the principals it names were assessed: none of them is a broad group, none is an identity this domain does not expect to delegate, and the resource itself is not a domain controller. RBCD is a feature rather than a misconfiguration - it is how a front-end service is allowed to act for a user against a back-end, and Microsoft documents it as the successor to the older constrained delegation. What makes it a finding is who may use it and on what, which is the other card: RBCD_DANGEROUS_PRINCIPALS."
+        Description = "This resource has msDS-AllowedToActOnBehalfOfOtherIdentity set, and the principals it names were assessed: none of them is a broad group, a user account or an unresolved principal, and the resource itself is not a domain controller. RBCD is a feature rather than a misconfiguration - it is how a front-end service is allowed to act for a user against a back-end, and Microsoft documents it as the successor to the older constrained delegation. What makes it a finding is who may use it and on what, which is the other card: RBCD_DANGEROUS_PRINCIPALS."
         Impact = @(
             "Whoever controls a principal listed here can obtain a service ticket to this resource as any account the resource accepts"
             "That is the intended behaviour of the feature, so the question is whether the principals are the ones that should hold it"
@@ -12549,10 +12549,11 @@ $acl.Access | Where-Object {
         Tools = @("GPO analysis", "secedit", "PowerView")
         MITRE = "T1136.002"
         Triggers = @(
-            # Dangerous: broad groups that allow any authenticated user to join computers
-            @{ Attribute = 'accounts'; Pattern = 'Authenticated Users|Everyone|INTERACTIVE|NETWORK'; Severity = 'Hint' }
-            # Restricted: all other values (e.g., Administrators only) -> secure configuration
-            @{ Attribute = 'accounts'; ExcludePattern = 'Authenticated Users|Everyone|INTERACTIVE|NETWORK'; Severity = 'Secure' }
+            # By the SIDs the check read, not by the names: the names are localized, and
+            # Domain Users or BUILTIN\Users hold the privilege as widely as Authenticated
+            # Users do (Test-IsBroadTrustee).
+            @{ Attribute = 'accounts'; Custom = 'machine_account_holder_is_broad'; Severity = 'Hint' }
+            @{ Attribute = 'accounts'; Custom = 'machine_account_holder_is_restricted'; Severity = 'Secure' }
         )
     }
 
@@ -13604,9 +13605,9 @@ $acl.Access | Where-Object {
 
     'PREWIN2000_BROAD_MEMBER' = @{
         Title = "Broad Principal in Pre-Windows 2000 Compatible Access"
-        Risk = "Finding"
-        BaseScore = 45
-        Description = "The Pre-Windows 2000 Compatible Access group grants its members read access to every user and group object in the domain. A broad principal is a member - Everyone, Authenticated Users, Domain Users, Domain Computers or a comparable group - so any account in the domain, including the least privileged one and every machine account, can read the whole directory."
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "The Pre-Windows 2000 Compatible Access group grants its members read access to every user and group object in the domain. A broad principal other than the default Authenticated Users is a member - Everyone, Domain Users, Domain Computers or a comparable group - so any account in the domain, including the least privileged one and every machine account, can read the whole directory. Each of them is Authenticated Users or a part of it, so the group grants no more than it does as shipped; Everyone takes in anonymous users only where 'Network access: Let Everyone permissions apply to anonymous users' is enabled on the domain controllers, and Anonymous Logon itself is the card that is a finding."
         Impact = @(
             "Any single compromised account or machine account reads the full user, group and computer inventory"
             "Account descriptions, SPNs, group memberships and account flags are all exposed, which is the input for Kerberoasting and for choosing a target"
@@ -13640,7 +13641,7 @@ $acl.Access | Where-Object {
         Tools = @("PowerView", "BloodHound", "ldapsearch")
         MITRE = "T1087.002"
         Triggers = @(
-            @{ Attribute = 'prewin2000BroadMember'; Severity = 'Finding' }
+            @{ Attribute = 'prewin2000BroadMember'; Severity = 'Hint' }
         )
     }
 
@@ -18281,17 +18282,28 @@ function Test-CustomTrigger {
             return ($severity -ne 'Standard')
         }
 
+        'machine_account_holder_is_broad' {
+            # A policy granting SeMachineAccountPrivilege to a broad group (Get-AddComputerRights).
+            return ($null -ne $SourceObject -and $SourceObject._HasBroadHolder -eq $true)
+        }
+
+        'machine_account_holder_is_restricted' {
+            # The same policy granting it to no broad group - only where the check decided it.
+            return ($null -ne $SourceObject -and $null -ne $SourceObject.PSObject.Properties['_HasBroadHolder'] -and
+                    $SourceObject._HasBroadHolder -eq $false)
+        }
+
         'rbcd_principal_is_dangerous' {
             # Whether the check's own assessment of the principals found something. It
             # reads what the check decided rather than deciding again - see
             # Get-ResourceBasedConstrainedDelegation for the three cases that qualify: a
-            # broad group, a principal the domain does not expect to delegate, and an
-            # unresolved trustee - of another domain, or unidentifiable - that may still
-            # hold the delegation. A deleted principal of this domain does not: nobody can.
+            # broad group, a user account, and an unresolved trustee - of another domain,
+            # or unidentifiable - that may still hold the delegation. A deleted principal
+            # of this domain does not: nobody can.
             if ($SourceObject -and $SourceObject.rbcdTarget) { return $true }
             foreach ($entry in @($SourceObject.rbcdPrincipalRisk)) {
                 if ([string]::IsNullOrWhiteSpace($entry)) { continue }
-                if ($entry -match 'a broad group|not an identity this domain expects|unresolved - a principal') { return $true }
+                if ($entry -match 'a broad group|a user account|unresolved - a principal') { return $true }
             }
             return $false
         }

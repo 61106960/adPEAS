@@ -990,7 +990,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Computers, users and managed service accounts with msDS-AllowedToActOnBehalfOfOtherIdentity"
             "Which principals are allowed to delegate to the resource"
             "Whether an entry grants anything: one with generic rights only (GA) is accepted by AD but ignored by the KDC, and is reported as inert"
-            "Whether any of them is a broad group, or an identity this domain does not expect to delegate"
+            "Whether any of them is a broad group or a user account (a computer or service account is the front-end case RBCD is made for)"
             "An entry that names only a SID: an account holding it through sIDHistory is judged as that account; a SID of this domain nothing holds any more is a deleted principal and delegates nothing; one of another domain stays a finding"
             "Whether the resource itself is a Domain Controller"
             "Not tested: who may write the attribute, which decides who can add themselves to it - the ACL and ownership sections answer that"

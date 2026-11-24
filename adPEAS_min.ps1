@@ -1252,8 +1252,7 @@ $Script:SecurityScopes = @{
         ExpectedRIDSuffixes = @(
             '-500',
             '-512',
-            '-519',
-            '-520'
+            '-519'
         )
         AttentionBroadGroups = @()
     }
@@ -5612,7 +5611,7 @@ $Script:FindingDefinitions = @{
         MITRE = "T1550.003"
         Triggers = @(
             @{ Attribute = 'rbcdTarget'; Severity = 'Finding' }
-            @{ Attribute = 'rbcdPrincipalRisk'; Pattern = 'a broad group|not an identity this domain expects|unresolved - a principal'; Severity = 'Finding' }
+            @{ Attribute = 'rbcdPrincipalRisk'; Pattern = 'a broad group|a user account|unresolved - a principal'; Severity = 'Finding' }
             @{ Attribute = 'msDS-AllowedToActOnBehalfOfOtherIdentity'; Custom = 'rbcd_principal_is_dangerous'; Severity = 'Finding'; SeverityOnly = $true }
             @{ Attribute = 'msDS-AllowedToActOnBehalfOfOtherIdentity'; Severity = 'Hint'; SeverityOnly = $true }
         )
@@ -9731,10 +9730,10 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         )
     }
     'SID_HISTORY_INJECTION' = @{
-        Title = "Privileged SID of This Domain in SID History"
+        Title = "Privileged SID in SID History That No Migration Explains"
         Risk = "Finding"
         BaseScore = 80
-        Description = "This account carries a privileged SID of this very domain in sIDHistory. sIDHistory exists to hold the SID an account had in a *source* domain, so no migration can produce an entry from the domain the object already lives in - somebody wrote it. The account is granted everything that SID is granted, with no group membership to show it."
+        Description = "This account carries a privileged SID in sIDHistory that no migration can have written. sIDHistory exists to hold the SID an account had in a *source* domain, and DsAddSidHistory writes only the source principal's own SID, only across forests, a well-known RID such as Domain Admins only into a principal with the same RID, and no well-known SID at all. A SID of this domain, of no domain, of another domain of this forest, or a well-known privileged RID of another forest on an account without that RID - somebody wrote it. The account is granted everything that SID is granted where it is honoured, with no group membership to show it."
         Impact = @(
             "Account may have hidden privileged access through historical SIDs"
             "Access is granted based on SID History without group membership visibility"
@@ -9841,7 +9840,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "Privileged SID of Another Domain in SID History"
         Risk = "Hint"
         BaseScore = 35
-        Description = "This account carries a privileged SID of another domain in sIDHistory. That is the documented result of a domain migration: ADMT writes the source SID of every account it moves, so every migrated administrator ends up with the -512 of the domain they came from. It is also how cross-forest SID history injection presents, and the two look identical in the directory. What separates them is whether SID filtering is enforced on the trust, and whether the source domain still exists."
+        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known group of another forest into the group with the same RID when that group is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
         Impact = @(
             "If SID filtering is not enforced on the trust, the SID is honoured and grants privileged access from the other domain"
             "If the source domain is gone, the SID still lands in the token at every logon here and is honoured by every ACL that names it - sidHistorySource says whether a trust or the forest still leads to it"
@@ -12310,7 +12309,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Resource-Based Constrained Delegation Configured"
         Risk = "Hint"
         BaseScore = 20
-        Description = "This resource has msDS-AllowedToActOnBehalfOfOtherIdentity set, and the principals it names were assessed: none of them is a broad group, none is an identity this domain does not expect to delegate, and the resource itself is not a domain controller. RBCD is a feature rather than a misconfiguration - it is how a front-end service is allowed to act for a user against a back-end, and Microsoft documents it as the successor to the older constrained delegation. What makes it a finding is who may use it and on what, which is the other card: RBCD_DANGEROUS_PRINCIPALS."
+        Description = "This resource has msDS-AllowedToActOnBehalfOfOtherIdentity set, and the principals it names were assessed: none of them is a broad group, a user account or an unresolved principal, and the resource itself is not a domain controller. RBCD is a feature rather than a misconfiguration - it is how a front-end service is allowed to act for a user against a back-end, and Microsoft documents it as the successor to the older constrained delegation. What makes it a finding is who may use it and on what, which is the other card: RBCD_DANGEROUS_PRINCIPALS."
         Impact = @(
             "Whoever controls a principal listed here can obtain a service ticket to this resource as any account the resource accepts"
             "That is the intended behaviour of the feature, so the question is whether the principals are the ones that should hold it"
@@ -16151,8 +16150,8 @@ $acl.Access | Where-Object {
         Tools = @("GPO analysis", "secedit", "PowerView")
         MITRE = "T1136.002"
         Triggers = @(
-            @{ Attribute = 'accounts'; Pattern = 'Authenticated Users|Everyone|INTERACTIVE|NETWORK'; Severity = 'Hint' }
-            @{ Attribute = 'accounts'; ExcludePattern = 'Authenticated Users|Everyone|INTERACTIVE|NETWORK'; Severity = 'Secure' }
+            @{ Attribute = 'accounts'; Custom = 'machine_account_holder_is_broad'; Severity = 'Hint' }
+            @{ Attribute = 'accounts'; Custom = 'machine_account_holder_is_restricted'; Severity = 'Secure' }
         )
     }
     'BLOODHOUND_COLLECTION_COMPLETE' = @{
@@ -17120,9 +17119,9 @@ $acl.Access | Where-Object {
     }
     'PREWIN2000_BROAD_MEMBER' = @{
         Title = "Broad Principal in Pre-Windows 2000 Compatible Access"
-        Risk = "Finding"
-        BaseScore = 45
-        Description = "The Pre-Windows 2000 Compatible Access group grants its members read access to every user and group object in the domain. A broad principal is a member - Everyone, Authenticated Users, Domain Users, Domain Computers or a comparable group - so any account in the domain, including the least privileged one and every machine account, can read the whole directory."
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "The Pre-Windows 2000 Compatible Access group grants its members read access to every user and group object in the domain. A broad principal other than the default Authenticated Users is a member - Everyone, Domain Users, Domain Computers or a comparable group - so any account in the domain, including the least privileged one and every machine account, can read the whole directory. Each of them is Authenticated Users or a part of it, so the group grants no more than it does as shipped; Everyone takes in anonymous users only where 'Network access: Let Everyone permissions apply to anonymous users' is enabled on the domain controllers, and Anonymous Logon itself is the card that is a finding."
         Impact = @(
             "Any single compromised account or machine account reads the full user, group and computer inventory"
             "Account descriptions, SPNs, group memberships and account flags are all exposed, which is the input for Kerberoasting and for choosing a target"
@@ -17156,7 +17155,7 @@ $acl.Access | Where-Object {
         Tools = @("PowerView", "BloodHound", "ldapsearch")
         MITRE = "T1087.002"
         Triggers = @(
-            @{ Attribute = 'prewin2000BroadMember'; Severity = 'Finding' }
+            @{ Attribute = 'prewin2000BroadMember'; Severity = 'Hint' }
         )
     }
     'ANON_LDAP_READABLE_ATTRS' = @{
@@ -20862,11 +20861,18 @@ function Test-CustomTrigger {
             }
             return ($severity -ne 'Standard')
         }
+        'machine_account_holder_is_broad' {
+            return ($null -ne $SourceObject -and $SourceObject._HasBroadHolder -eq $true)
+        }
+        'machine_account_holder_is_restricted' {
+            return ($null -ne $SourceObject -and $null -ne $SourceObject.PSObject.Properties['_HasBroadHolder'] -and
+                    $SourceObject._HasBroadHolder -eq $false)
+        }
         'rbcd_principal_is_dangerous' {
             if ($SourceObject -and $SourceObject.rbcdTarget) { return $true }
             foreach ($entry in @($SourceObject.rbcdPrincipalRisk)) {
                 if ([string]::IsNullOrWhiteSpace($entry)) { continue }
-                if ($entry -match 'a broad group|not an identity this domain expects|unresolved - a principal') { return $true }
+                if ($entry -match 'a broad group|a user account|unresolved - a principal') { return $true }
             }
             return $false
         }
@@ -23530,7 +23536,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Computers, users and managed service accounts with msDS-AllowedToActOnBehalfOfOtherIdentity"
             "Which principals are allowed to delegate to the resource"
             "Whether an entry grants anything: one with generic rights only (GA) is accepted by AD but ignored by the KDC, and is reported as inert"
-            "Whether any of them is a broad group, or an identity this domain does not expect to delegate"
+            "Whether any of them is a broad group or a user account (a computer or service account is the front-end case RBCD is made for)"
             "An entry that names only a SID: an account holding it through sIDHistory is judged as that account; a SID of this domain nothing holds any more is a deleted principal and delegates nothing; one of another domain stays a finding"
             "Whether the resource itself is a Domain Controller"
             "Not tested: who may write the attribute, which decides who can add themselves to it - the ACL and ownership sections answer that"
@@ -77141,6 +77147,8 @@ function Get-PrivilegedGroupMembers {
             }
             Show-SubHeader "Checking AdminSDHolder ACLs..." -ObjectType "AdminSDHolderACL"
             $AdminSDHolderFindings = @()
+            $inheritedControllers = @()
+            $denyTrustees = @()
             $AdminSDHolderRules = $null
             $DomainDN = $Script:LDAPContext.DomainDN
             $AdminSDHolderDN = "CN=AdminSDHolder,CN=System,$DomainDN"
@@ -77368,7 +77376,7 @@ function Get-PrivilegedGroupMembers {
             if (-not $adminSDHolderRead) {
                 Show-Line "AdminSDHolder could not be read - its ACLs were not evaluated" -Class Finding
             }
-            elseif (@($AdminSDHolderFindings).Count -eq 0) {
+            elseif (@($AdminSDHolderFindings).Count -eq 0 -and @($inheritedControllers).Count -eq 0 -and @($denyTrustees).Count -eq 0) {
                 Show-Line "AdminSDHolder ACLs are secure" -Class Secure
             }
             try {
@@ -77460,6 +77468,7 @@ function Get-PrivilegedGroupMembers {
                             $memberClass = 'Hint'
                         } else {
                             $finding | Add-Member -NotePropertyName 'prewin2000BroadMember' -NotePropertyValue $MemberName -Force
+                            $memberClass = 'Hint'
                         }
                         $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PreWindows2000Access' -Force
                         $PreWin2000Findings += $finding
@@ -80141,12 +80150,16 @@ function Get-SIDHistoryInjection {
                             Category = $privilegeCheck.Category
                             Reason = $privilegeCheck.Reason
                         }
-                        $isPrivilegedRID = ($privilegeCheck.Category -in @('Privileged', 'Operator'))
+                        $ridSuffix = Get-SIDRIDSuffix -SID $sidString
+                        $isWellKnownPrivilegedRID = [bool]($ridSuffix -and
+                            ($ridSuffix -in $Script:PrivilegedRIDSuffixes -or $ridSuffix -in $Script:OperatorRIDSuffixes))
+                        $isPrivilegedRID = ($privilegeCheck.Category -in @('Privileged', 'Operator')) -or $isWellKnownPrivilegedRID
                         $isOwnDomain = $false
                         if ($ownDomainSID) { $isOwnDomain = ($sidString -like "$ownDomainSID-*") }
+                        $isDomainSID = ($sidString -like 'S-1-5-21-*')
                         $isForeignDomain = $false
                         if ($ownDomainSID) {
-                            $isForeignDomain = ($sidString -like 'S-1-5-21-*') -and (-not $isOwnDomain)
+                            $isForeignDomain = $isDomainSID -and (-not $isOwnDomain)
                         }
                         if ($isForeignDomain) {
                             $sourceDomainSID = $sidString -replace '-\d+$', ''
@@ -80164,13 +80177,27 @@ function Get-SIDHistoryInjection {
                                 }
                             }
                         }
-                        if ($isPrivilegedRID -and -not $isForeignDomain) {
+                        $injectedForeign = $false
+                        if ($isPrivilegedRID -and $isForeignDomain -and $isWellKnownPrivilegedRID) {
+                            $sourceDomainOfSID = $sidString -replace '-\d+$', ''
+                            $fromThisForest = ($null -ne $forestDomains -and $forestDomains.ContainsKey($sourceDomainOfSID))
+                            $objectRID = Get-SIDRIDSuffix -SID ([string]$obj.objectSid)
+                            $isSameRIDGroup = (@($obj.objectClass) -contains 'group') -and ($objectRID -eq $ridSuffix)
+                            if ($fromThisForest) {
+                                $injectedForeign = $true
+                                $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'Forest' -Force
+                            } elseif (-not $isSameRIDGroup) {
+                                $injectedForeign = $true
+                                $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'OtherForest' -Force
+                            }
+                        }
+                        if ($isPrivilegedRID -and (-not $isForeignDomain -or $injectedForeign)) {
                             $privilegedSIDs += $sidInfo
-                            Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID that is not from a source domain in sIDHistory: $sidString ($resolvedName)"
+                            Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID no migration explains in sIDHistory: $sidString ($resolvedName)"
                         } elseif ($isPrivilegedRID) {
                             $foreignPrivilegedSIDs += $sidInfo
                             Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID of another domain in sIDHistory: $sidString ($resolvedName)"
-                        } elseif ($isOwnDomain) {
+                        } elseif ($isOwnDomain -or ($ownDomainSID -and -not $isDomainSID)) {
                             $ownDomainSIDs += $sidInfo
                             Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a SID of this domain in sIDHistory: $sidString ($resolvedName)"
                         } else {
@@ -80190,11 +80217,25 @@ function Get-SIDHistoryInjection {
                         }) -join ", "
                         $obj | Add-Member -NotePropertyName 'privilegedSIDHistory' -NotePropertyValue $privilegedSIDsDisplay -Force
                         $obj | Add-Member -NotePropertyName 'privilegedSIDHistoryCount' -NotePropertyValue @($privilegedSIDs).Count -Force
+                        if ($sourceDisplay.Count -gt 0) {
+                            $obj | Add-Member -NotePropertyName 'sidHistorySource' -NotePropertyValue $sourceDisplay -Force
+                        }
+                        $origins = @($privilegedSIDs | ForEach-Object { [string]$_.Origin })
+                        $reasons = @()
+                        if (@($origins | Where-Object { -not $_ }).Count -gt 0) {
+                            $reasons += 'it belongs to this very domain or to no domain at all'
+                        }
+                        if ($origins -contains 'Forest') {
+                            $reasons += 'it belongs to another domain of this forest, and a migration within a forest carries the account''s own SID'
+                        }
+                        if ($origins -contains 'OtherForest') {
+                            $reasons += 'it is a well-known privileged RID of another forest on an object that does not carry that RID, where DsAddSidHistory writes it only into a group with the same RID'
+                        }
                         $obj | Add-Member -NotePropertyName 'sidHistoryNotFromSourceDomain' -NotePropertyValue (
                             $(if ($ownDomainSID) {
-                                'This is a privileged SID that no migration can have written: it belongs either to this very domain or to no domain at all. sIDHistory holds the SID an account had in a source domain, so this entry was put there deliberately.'
+                                "This is a privileged SID that no migration can have written: $($reasons -join '; '). The entry was put there deliberately."
                             } else {
-                                'This is a privileged SID. The SID of this domain could not be read, so whether the entry comes from here or from a source domain is undecided - it is reported as it would have been before that comparison existed.'
+                                'This is a privileged SID. The SID of this domain could not be read, so whether the entry comes from here or from a source domain is undecided.'
                             })
                         ) -Force
                         $privilegedFindings += $obj
@@ -80205,7 +80246,7 @@ function Get-SIDHistoryInjection {
                         }) -join ", "
                         $obj | Add-Member -NotePropertyName 'ownDomainSIDHistory' -NotePropertyValue $ownDomainDisplay -Force
                         $obj | Add-Member -NotePropertyName 'sidHistoryOwnDomain' -NotePropertyValue (
-                            'This SID belongs to this domain. sIDHistory holds the SID an account had in a source domain, so an entry from the local domain is an anomaly whatever its RID - the account it points at may be unprivileged and still hold the access an attacker wanted.'
+                            'This SID belongs to this domain, or to no domain at all. sIDHistory holds the SID an account had in a source domain, so such an entry is an anomaly whatever its RID - the account it points at may be unprivileged and still hold the access an attacker wanted.'
                         ) -Force
                         $ownDomainFindings += $obj
                     }
@@ -80215,7 +80256,7 @@ function Get-SIDHistoryInjection {
                         }) -join ", "
                         $obj | Add-Member -NotePropertyName 'foreignPrivilegedSIDHistory' -NotePropertyValue $foreignPrivilegedDisplay -Force
                         $obj | Add-Member -NotePropertyName 'sidHistoryForeignPrivileged' -NotePropertyValue (
-                            'This is a privileged SID of another domain, which is what a migration leaves behind - every account moved with ADMT from an administrative group carries one. It is also how cross-forest injection presents, so what decides between them is whether SID filtering is enforced on the trust - and sidHistorySource says whether a trust still leads to the source domain.'
+                            'This is a privileged SID of another domain that a migration can explain - a well-known group migrated with DsAddSidHistory carries it in a group with the same RID. Across a trust without SID filtering it is honoured as what it was in the source domain, and sidHistorySource says whether a trust still leads there.'
                         ) -Force
                         $obj | Add-Member -NotePropertyName 'sidHistorySource' -NotePropertyValue $sourceDisplay -Force
                         $foreignPrivilegedFindings += $obj
@@ -80239,17 +80280,17 @@ function Get-SIDHistoryInjection {
             }
             if ($totalObjects -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking SID history" -Completed }
             if (@($privilegedFindings).Count -gt 0) {
-                Show-Line "Found $(@($privilegedFindings).Count) account(s) with a privileged SID in sIDHistory that no source domain explains:" -Class Finding
+                Show-Line "Found $(@($privilegedFindings).Count) account(s) with a privileged SID in sIDHistory that no migration explains:" -Class Finding
                 foreach ($finding in $privilegedFindings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Privileged' -Force
                     Show-Object $finding -Class Finding
                 }
-            } else {
-                Show-Line "No account holds a privileged SID in sIDHistory that did not come from a source domain" -Class Secure
+            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0) {
+                Show-Line "No account holds a privileged SID in sIDHistory that no migration explains" -Class Secure
             }
             if (@($ownDomainFindings).Count -gt 0) {
-                Show-Line "Found $(@($ownDomainFindings).Count) account(s) whose sIDHistory holds a SID of this domain (not a migration artifact):" -Class Finding
+                Show-Line "Found $(@($ownDomainFindings).Count) account(s) whose sIDHistory holds a SID of this domain or of no domain (not a migration artifact):" -Class Finding
                 foreach ($finding in $ownDomainFindings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Local SID' -Force
@@ -80925,7 +80966,8 @@ function Get-ResourceBasedConstrainedDelegation {
             $total = @($rbcdAccounts).Count
             $populations = "$totalComputers computers, $totalUsers users"
             if ($totalMSAs -gt 0) { $populations = "$populations, $totalMSAs managed service accounts" }
-            Show-Line "Found $total account(s) with Resource-Based Constrained Delegation ($populations):" -Class "Finding"
+            $principalKinds = @{}
+            $judged = @()
             $dcIdentity = @{}
             try {
                 foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name' @PSBoundParameters)) {
@@ -81012,7 +81054,7 @@ function Get-ResourceBasedConstrainedDelegation {
                             }
                         }
                         $principalSID = $null
-                        try { $principalSID = ConvertTo-SID -Identity $evalName @PSBoundParameters } catch { }
+                        try { $principalSID = ConvertTo-SID -Identity $evalName } catch { }
                         if ($principalSID -and (Test-IsBroadTrustee -SID ([string]$principalSID))) {
                             $risks += "${label}: a broad group - every member of it can impersonate any account to this resource"
                             $rbcdClass = 'Finding'
@@ -81024,15 +81066,33 @@ function Get-ResourceBasedConstrainedDelegation {
                         } catch {
                             Write-Log "[Get-ResourceBasedConstrainedDelegation] Scope check failed for '$evalName': $_"
                         }
-                        if ($verdict -and $verdict.Severity -eq 'Secure') {
+                        if ($verdict -and $verdict.Severity -eq 'Expected') {
                             $risks += "${label}: expected - $($verdict.Reason)"
-                        } elseif ($verdict -and $verdict.Severity -eq 'Finding') {
-                            $risks += "${label}: $($verdict.Reason)"
-                            $rbcdClass = 'Finding'
-                        } elseif ($verdict -and $verdict.Reason) {
-                            $risks += "${label}: $($verdict.Reason)"
-                        } else {
-                            $risks += "${label}: not assessed - the principal could not be resolved"
+                            continue
+                        }
+                        $principalKind = 'Unknown'
+                        if ($principalSID) {
+                            $sidKey = [string]$principalSID
+                            if (-not $principalKinds.ContainsKey($sidKey)) {
+                                $principalKinds[$sidKey] = Get-RBCDPrincipalKind -SID $sidKey -ConnectionParams $connectionParams
+                            }
+                            $principalKind = $principalKinds[$sidKey]
+                        }
+                        switch ($principalKind) {
+                            'User' {
+                                $risks += "${label}: a user account - whoever knows its password can impersonate any account to this resource"
+                                $rbcdClass = 'Finding'
+                            }
+                            'Computer' {
+                                $risks += "${label}: a computer or service account - the front-end case RBCD is made for"
+                            }
+                            'Group' {
+                                $risks += "${label}: a group - each of its members can impersonate any account to this resource"
+                            }
+                            default {
+                                $risks += "${label}: unresolved - a principal that could not be identified and may still hold the delegation"
+                                $rbcdClass = 'Finding'
+                            }
                         }
                     }
                     if ($risks.Count -gt 0) {
@@ -81041,7 +81101,14 @@ function Get-ResourceBasedConstrainedDelegation {
                     if ($delegatesNobody) { $rbcdClass = 'Note' }
                 }
                 if ($targetIsDC -and -not $delegatesNobody) { $rbcdClass = 'Finding' }
-                Show-Object $account -Class $rbcdClass
+                $judged += [PSCustomObject]@{ Account = $account; Class = $rbcdClass }
+            }
+            $leadClass = 'Note'
+            if (@($judged | Where-Object { $_.Class -eq 'Finding' }).Count -gt 0) { $leadClass = 'Finding' }
+            elseif (@($judged | Where-Object { $_.Class -eq 'Hint' }).Count -gt 0) { $leadClass = 'Hint' }
+            Show-Line "Found $total account(s) with Resource-Based Constrained Delegation ($populations):" -Class $leadClass
+            foreach ($entry in $judged) {
+                Show-Object $entry.Account -Class $entry.Class
             }
         } catch {
             Write-Log "[Get-ResourceBasedConstrainedDelegation] Error: $_" -Level Error
@@ -81051,6 +81118,28 @@ function Get-ResourceBasedConstrainedDelegation {
     end {
         Write-Log "[Get-ResourceBasedConstrainedDelegation] Check completed"
     }
+}
+function Get-RBCDPrincipalKind {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SID,
+        [Parameter(Mandatory = $false)]
+        [hashtable]$ConnectionParams = @{}
+    )
+    try {
+        $principal = @(Get-DomainObject -LDAPFilter "(objectSid=$SID)" -Properties 'objectClass' @ConnectionParams)[0]
+    } catch {
+        Write-Log "[Get-RBCDPrincipalKind] Lookup of $SID failed: $_"
+        return 'Unknown'
+    }
+    if (-not $principal) { return 'Unknown' }
+    $classes = @($principal.objectClass | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    if ($classes -contains 'computer') { return 'Computer' }
+    if ($classes -contains 'group') { return 'Group' }
+    if ($classes -contains 'user') { return 'User' }
+    return 'Unknown'
 }
 function Get-DangerousACLs {
     [CmdletBinding()]
@@ -81128,6 +81217,24 @@ function Get-DangerousACLs {
                 if (-not $hasDCSync) {
                     $isObjectSpecific = ($objectType -and $objectType -ne '' -and $objectType -ne '00000000-0000-0000-0000-000000000000')
                     if ($isObjectSpecific) {
+                        $creatableClass = $null
+                        if (@($ace.RightsRaw) -contains 'CreateChild') {
+                            foreach ($className in @('computer', 'user', 'msDS-GroupManagedServiceAccount', 'msDS-DelegatedManagedServiceAccount')) {
+                                $classGuid = $Script:SchemaClassGUIDs[$className]
+                                if ($classGuid -and ([string]$classGuid).ToLowerInvariant() -eq ([string]$objectType).ToLowerInvariant()) {
+                                    $creatableClass = $className
+                                    break
+                                }
+                            }
+                        }
+                        if ($creatableClass) {
+                            $dangerousRightsAccounts += [PSCustomObject]@{
+                                SID = $trusteeSID
+                                Name = $trusteeName
+                                Rights = @("CreateChild ($creatableClass)")
+                            }
+                            continue
+                        }
                         if ($criticalDomainObjectTypes -contains $ace.ObjectTypeName) {
                             $objectRight = $ace.Rights
                             if ($ace.RightsRaw -notcontains $ace.ObjectTypeName) {
@@ -81144,7 +81251,7 @@ function Get-DangerousACLs {
                         continue
                     }
                     $dangerousRights = @($ace.RightsRaw | Where-Object {
-                        $_ -in @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty')
+                        $_ -in @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty', 'CreateChild')
                     })
                     if (@($dangerousRights).Count -gt 0) {
                         $dangerousRightsAccounts += [PSCustomObject]@{
@@ -81240,35 +81347,38 @@ function Get-DangerousACLs {
                 foreach ($group in $groupedAccounts) {
                     $sid = $group.Name
                     $accountName = $group.Group[0].Name
-                    $allRights = @()
-                    $allRawRights = @()
-                    $itemScope = 'DomainRootACL'
-                    foreach ($item in $group.Group) {
-                        $allRights += $item.Rights
-                        if ($item.PSObject.Properties['RawRights']) { $allRawRights += @($item.RawRights) }
-                        if ($item.PSObject.Properties['Scope'] -and $item.Scope) { $itemScope = $item.Scope }
+                    $keptRights = @()
+                    $keptSeverities = @()
+                    $scopeGroups = @($group.Group | Group-Object -Property {
+                        if ($_.PSObject.Properties['Scope'] -and $_.Scope) { [string]$_.Scope } else { 'DomainRootACL' }
+                    })
+                    foreach ($scopeGroup in $scopeGroups) {
+                        $itemScope = [string]$scopeGroup.Name
+                        $scopeRights = @($scopeGroup.Group | ForEach-Object { $_.Rights } | Select-Object -Unique)
+                        $scopeRawRights = @($scopeGroup.Group | ForEach-Object {
+                            if ($_.PSObject.Properties['RawRights']) { $_.RawRights }
+                        } | Select-Object -Unique)
+                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $scopeRawRights -ReturnDetails
+                        if (-not $IncludePrivileged -and $scopeResult.Severity -eq 'Expected') {
+                            Write-Log "[Get-DangerousACLs] Dangerous rights (expected): $accountName - $($scopeRights -join ', ') - $($scopeResult.Reason)"
+                            continue
+                        }
+                        if (-not $IncludePrivileged -and $scopeResult.Severity -eq 'Attention') {
+                            Write-Log "[Get-DangerousACLs] Dangerous rights (attention): $accountName - $($scopeRights -join ', ') - $($scopeResult.Reason) - skipped (use -IncludePrivileged to include)"
+                            continue
+                        }
+                        $keptRights += $scopeRights
+                        $keptSeverities += [string]$scopeResult.Severity
                     }
-                    $allRights = $allRights | Select-Object -Unique
-                    $allRawRights = @($allRawRights | Select-Object -Unique)
-                    $rightsDisplay = $allRights -join ', '
+                    if (@($keptRights).Count -eq 0) { continue }
+                    $rightsDisplay = @($keptRights | Select-Object -Unique) -join ', '
                     if (Test-TrusteeIsBroad -SID $sid) {
                         $rightsDisplay += $broadGroupNote
                     }
-                    $severity = 'Finding'
-                    if (-not $IncludePrivileged) {
-                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $allRawRights -ReturnDetails
-                        if ($scopeResult.Severity -eq 'Expected') {
-                            Write-Log "[Get-DangerousACLs] Dangerous rights (expected): $accountName - $rightsDisplay - $($scopeResult.Reason)"
-                            continue
-                        }
-                        if ($scopeResult.Severity -eq 'Attention') {
-                            Write-Log "[Get-DangerousACLs] Dangerous rights (attention): $accountName - $rightsDisplay - $($scopeResult.Reason) - skipped (use -IncludePrivileged to include)"
-                            continue
-                        }
-                        $severity = $scopeResult.Severity
-                    } else {
-                        $scopeResult = Test-IsExpectedInScope -Identity $sid -Scope $itemScope -Rights $allRawRights -ReturnDetails
-                        $severity = $scopeResult.Severity
+                    $severity = @($keptSeverities)[0]
+                    if ($keptSeverities -contains 'Finding') { $severity = 'Finding' }
+                    elseif ($keptSeverities -contains 'Attention') { $severity = 'Attention' }
+                    if ($IncludePrivileged) {
                         Write-Log "[Get-DangerousACLs] IncludePrivileged: Including $accountName ($sid) with severity $severity"
                     }
                     $dangerousRightsFindings += [PSCustomObject]@{
@@ -82254,10 +82364,6 @@ function Get-AddComputerRights {
                             Write-Log "[Get-AddComputerRights] Skipping expected identity: $($ace.Trustee) ($trusteeSID) - $($expectedCheck.Reason)"
                             continue
                         }
-                        if ($trusteeSID -eq 'S-1-5-11' -and $quotaValue -gt 0) {
-                            Write-Log "[Get-AddComputerRights] Skipping Authenticated Users ACL (already covered by quota)"
-                            continue
-                        }
                         $severity = 'Finding'
                         if (-not $IncludePrivileged) {
                             $scopeResult = Test-IsExpectedInScope -Identity $trusteeSID -Scope 'ComputerContainerACL' -ReturnDetails
@@ -82288,7 +82394,7 @@ function Get-AddComputerRights {
             $effectiveGPO = @($gpoFindings | Where-Object {
                 $_._IsEffective -eq $true -and $_._PrecedenceScope -in @('DomainControllers', 'Domain')
             })[0]
-            $effectiveIsDangerous = $effectiveGPO -and ($effectiveGPO._HasAuthenticatedUsers -or $effectiveGPO._HasEveryone)
+            $effectiveIsDangerous = $effectiveGPO -and $effectiveGPO._HasBroadHolder
             if ($quotaValue -eq 0) {
                 Show-Line "ms-DS-MachineAccountQuota is 0 - computer creation restricted to explicit permissions" -Class Secure
             } else {
@@ -82391,7 +82497,7 @@ function Get-AddComputerRights {
                 foreach ($gpo in $sortedGPOs) {
                     $gpo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AddComputerGPO' -Force
                     $isWinner = $effectiveGPO -and ("$($gpo.Name)" -eq "$($effectiveGPO.Name)")
-                    $isDangerous = $gpo._HasAuthenticatedUsers -or $gpo._HasEveryone
+                    $isDangerous = $gpo._HasBroadHolder
                     $objectClass = if ($gpo._ReachInactive) {
                         'Note'
                     } elseif ($isWinner) {
@@ -82489,6 +82595,7 @@ function Check-GPOAddComputerRights {
                 if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
                 $gpo = $gpoByGuid[$Matches[1].ToUpper()]
                 if (-not $gpo) { continue }
+                $gpo = $gpo.PSObject.Copy()
                 $currentGPOIndex++
                 if ($totalGPOs -gt $Script:ProgressThreshold) {
                     Show-Progress -Activity "Scanning GPO user rights assignment" -Current $currentGPOIndex -Total $totalGPOs -ObjectName $gpo.DisplayName
@@ -82503,6 +82610,7 @@ function Check-GPOAddComputerRights {
                             $accountNames = @()
                             $hasAuthenticatedUsers = $false
                             $hasEveryone = $false
+                            $hasBroadHolder = $false
                             foreach ($account in $accounts) {
                                 if ([string]::IsNullOrWhiteSpace($account)) { continue }
                                 $accountName = ConvertFrom-SID -SID $account
@@ -82510,6 +82618,7 @@ function Check-GPOAddComputerRights {
                                 $accountSid = ([string]$account).Trim().TrimStart('*')
                                 if ($accountSid -eq 'S-1-5-11') { $hasAuthenticatedUsers = $true }
                                 if ($accountSid -eq 'S-1-1-0')  { $hasEveryone = $true }
+                                if ($accountSid -match '^S-1-' -and (Test-IsBroadTrustee -SID $accountSid)) { $hasBroadHolder = $true }
                             }
                             $gpoLinkage = Get-GPOLinkage
                             $gpoGUIDKey = $gpo.Name.ToUpper()
@@ -82549,6 +82658,7 @@ function Check-GPOAddComputerRights {
                             $gpo | Add-Member -NotePropertyName '_PrecedenceOrder'        -NotePropertyValue $precedenceOrder -Force
                             $gpo | Add-Member -NotePropertyName '_HasAuthenticatedUsers'  -NotePropertyValue $hasAuthenticatedUsers -Force
                             $gpo | Add-Member -NotePropertyName '_HasEveryone'            -NotePropertyValue $hasEveryone -Force
+                            $gpo | Add-Member -NotePropertyName '_HasBroadHolder'         -NotePropertyValue $hasBroadHolder -Force
                             $Script:gpoAddComputerFindings += $gpo
                         }
                     }
@@ -83221,16 +83331,19 @@ function Get-LAPSPermissions {
                             $caSID = [string]$caFinding.SID
                             if ($caSID) { $controlAccessBySID[$caSID] = $true }
                         }
+                        $severityRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Info' = 1 }
                         foreach ($finding in $ouPerms.Findings) {
                             $principal = $finding.Principal
                             $sid = $finding.SID
                             $severity = $finding.Severity
+                            if ($severity -notin $allowedSeverities) { continue }
                             $holdsControlAccess = ($finding.GrantsControlAccess -eq $true) -or
                                                   ($controlAccessBySID.ContainsKey([string]$finding.SID))
                             $blockedByConfidentialFlag = ((-not $holdsControlAccess) -and
                                                           ($Script:LAPSSchemaInfo.PasswordConfidential -eq $true))
                             if ($finding.Right -match 'ms-Mcs-AdmPwd') {
-                                if ($sid -notin @($legacyReaders | ForEach-Object { $_.SID })) {
+                                $existingLegacy = @($legacyReaders | Where-Object { $_.SID -eq $sid })[0]
+                                if (-not $existingLegacy) {
                                     $legacyReaders += [PSCustomObject]@{
                                         Principal = $principal
                                         SID = $sid
@@ -83238,6 +83351,9 @@ function Get-LAPSPermissions {
                                         BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                         Generation = 'Legacy'
                                     }
+                                } elseif ($severityRank[[string]$severity] -gt $severityRank[[string]$existingLegacy.Severity]) {
+                                    $existingLegacy.Severity = $severity
+                                    $existingLegacy.BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                 }
                             }
                             elseif ($finding.Right -match 'msLAPS-' -or $finding.Right -match 'All Properties') {
@@ -83260,6 +83376,10 @@ function Get-LAPSPermissions {
                                 } elseif ($existingNative.Generation -eq 'Windows LAPS (encrypted)' -and
                                           $thisGeneration -ne 'Windows LAPS (encrypted)') {
                                     $existingNative.Generation = $thisGeneration
+                                }
+                                if ($existingNative -and $severityRank[[string]$severity] -gt $severityRank[[string]$existingNative.Severity]) {
+                                    $existingNative.Severity = $severity
+                                    $existingNative.BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                 }
                             }
                         }
@@ -86170,10 +86290,13 @@ function Get-GPOPermissions {
                         }
                         $enrichedGPO | Add-Member -NotePropertyName "IsDomainWide" -NotePropertyValue $isDomainWide -Force
                         $vulnerableGPOsHash[$gpoGUID] = $enrichedGPO
+                    } elseif ($ownerFinding) {
+                        $ownerOnlyGPOs[$gpoGUID] = @{ GPO = $gpo; Owner = $ownerFinding }
                     }
                 }
                 catch {
                     Write-Log "[Get-GPOPermissions] Error analyzing GPO $gpoDisplayName : $_"
+                    $unreadGPOs += $gpoDisplayName
                 }
             }
             if ($totalGPOs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking GPO permissions" -Completed }
@@ -106153,7 +106276,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261124-1012"
+$Script:adPEASVersion = "2.12.0+20261124-1300"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

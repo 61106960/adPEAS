@@ -167,10 +167,19 @@ function Get-LAPSPermissions {
                             if ($caSID) { $controlAccessBySID[$caSID] = $true }
                         }
 
+                        # One entry per principal keeps the heaviest of its findings.
+                        $severityRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Info' = 1 }
+
                         foreach ($finding in $ouPerms.Findings) {
                             $principal = $finding.Principal
                             $sid = $finding.SID
                             $severity = $finding.Severity
+
+                            # Filtered before the lists below keep one entry per principal: a
+                            # read of msLAPS-PasswordExpirationTime (Low) that comes first in
+                            # the DACL would otherwise take the place of the same principal's
+                            # read of the password.
+                            if ($severity -notin $allowedSeverities) { continue }
 
                             # A read short of CONTROL_ACCESS does not reach a LAPS password
                             # while the attribute is confidential in the schema: MS-ADTS
@@ -207,7 +216,8 @@ function Get-LAPSPermissions {
 
                             # Match Legacy LAPS (ms-Mcs-AdmPwd)
                             if ($finding.Right -match 'ms-Mcs-AdmPwd') {
-                                if ($sid -notin @($legacyReaders | ForEach-Object { $_.SID })) {
+                                $existingLegacy = @($legacyReaders | Where-Object { $_.SID -eq $sid })[0]
+                                if (-not $existingLegacy) {
                                     $legacyReaders += [PSCustomObject]@{
                                         Principal = $principal
                                         SID = $sid
@@ -215,6 +225,9 @@ function Get-LAPSPermissions {
                                         BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                         Generation = 'Legacy'
                                     }
+                                } elseif ($severityRank[[string]$severity] -gt $severityRank[[string]$existingLegacy.Severity]) {
+                                    $existingLegacy.Severity = $severity
+                                    $existingLegacy.BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                 }
                             }
                             # Match Windows LAPS (msLAPS-*) - includes EncryptedPassword, EncryptedPasswordHistory, Password, etc.
@@ -255,6 +268,10 @@ function Get-LAPSPermissions {
                                     # what this check reports - and stops the order the
                                     # findings happen to arrive in deciding the verdict.
                                     $existingNative.Generation = $thisGeneration
+                                }
+                                if ($existingNative -and $severityRank[[string]$severity] -gt $severityRank[[string]$existingNative.Severity]) {
+                                    $existingNative.Severity = $severity
+                                    $existingNative.BlockedByConfidentialFlag = $blockedByConfidentialFlag
                                 }
                             }
                         }

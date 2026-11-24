@@ -85,17 +85,17 @@ function Get-ResourceBasedConstrainedDelegation {
 
             $populations = "$totalComputers computers, $totalUsers users"
             if ($totalMSAs -gt 0) { $populations = "$populations, $totalMSAs managed service accounts" }
-            Show-Line "Found $total account(s) with Resource-Based Constrained Delegation ($populations):" -Class "Finding"
+
+            # SID -> User, Computer, Group or Unknown, for the principals named below
+            $principalKinds = @{}
+            # Each resource with its class; the lead line takes the heaviest, after all are judged
+            $judged = @()
 
             # Which of these resources is a domain controller. One query for the whole
-            # check, names only - these objects are never displayed.
-            #
-            # An RBCD entry on a domain controller's own computer account is a path to the
-            # whole domain: whoever is listed may ask for a ticket to it as any account,
-            # including a Domain Admin. The constrained-delegation check asks the same
-            # question about its targets (DelegationTargetsOnDC) and this one did not, so
-            # an entry on a file server and an attacker-set entry on a DC carried the same
-            # title - "Misconfiguration" - and the same score.
+            # check, names only - these objects are never displayed. An RBCD entry on a
+            # domain controller's own computer account is a path to the whole domain:
+            # whoever is listed may ask for a ticket to it as any account, including a
+            # Domain Admin.
             $dcIdentity = @{}
             try {
                 foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name' @PSBoundParameters)) {
@@ -128,9 +128,8 @@ function Get-ResourceBasedConstrainedDelegation {
                 # of the security descriptor, or the sentinel below when the descriptor is
                 # there and allows nobody.
                 #
-                # A descriptor the decoder could not read arrives as the raw byte array.
-                # Iterating that yields one "principal" per byte, which is how the first
-                # version of this block produced rows called 1, 2, 3 and 4.
+                # A descriptor the decoder could not read arrives as the raw byte array;
+                # iterated, it would yield one "principal" per byte.
                 $rawPrincipals = $account.'msDS-AllowedToActOnBehalfOfOtherIdentity'
                 $undecoded = ($rawPrincipals -is [byte[]])
                 $principals = @()
@@ -140,15 +139,13 @@ function Get-ResourceBasedConstrainedDelegation {
                 # An entry the decoder marked inert carries generic rights only. AD accepts
                 # it, the KDC does not honour it (see ConvertFrom-LDAPAttribute): it names a
                 # principal and lets it delegate nothing. A descriptor of such entries only is
-                # a leftover, like one that allows nobody - on a domain controller too, where
-                # it was a finding.
+                # a leftover, like one that allows nobody - on a domain controller too.
                 $inertPattern = '^(.+) \[inert: generic rights only\]$'
 
                 # What an entry that names only a SID stands for (Get-UnresolvedSIDState). A
                 # SID of this domain that no object carries and no account holds in its
                 # sIDHistory is a deleted principal: SIDs are never issued again, so nobody
-                # can ever use the entry. It was reported as "a deleted or foreign principal
-                # that still holds the delegation" - a finding for an entry nobody holds.
+                # can ever use the entry.
                 $sidStates = @{}
                 foreach ($principal in $principals) {
                     $sidText = ([string]$principal).Trim()
@@ -173,8 +170,8 @@ function Get-ResourceBasedConstrainedDelegation {
                     $account | Add-Member -NotePropertyName 'rbcdPrincipalRisk' -NotePropertyValue (
                         'Unknown - the security descriptor could not be decoded, so who may delegate to this resource is not visible here') -Force
                 } elseif ($emptyDescriptor) {
-                    # A descriptor that allows nobody delegates nothing. It is a leftover of
-                    # a removed configuration, and it was reported as a finding.
+                    # A descriptor that allows nobody delegates nothing: a leftover of a
+                    # removed configuration.
                     $account | Add-Member -NotePropertyName 'rbcdPrincipalRisk' -NotePropertyValue (
                         'None - the attribute is set and its descriptor allows nobody, which is a leftover rather than a delegation') -Force
                     $rbcdClass = 'Note'
@@ -226,7 +223,7 @@ function Get-ResourceBasedConstrainedDelegation {
                         }
 
                         $principalSID = $null
-                        try { $principalSID = ConvertTo-SID -Identity $evalName @PSBoundParameters } catch { }
+                        try { $principalSID = ConvertTo-SID -Identity $evalName } catch { }
 
                         if ($principalSID -and (Test-IsBroadTrustee -SID ([string]$principalSID))) {
                             # Everyone, Authenticated Users, Domain Users, Domain Computers:
@@ -242,17 +239,38 @@ function Get-ResourceBasedConstrainedDelegation {
                         } catch {
                             Write-Log "[Get-ResourceBasedConstrainedDelegation] Scope check failed for '$evalName': $_"
                         }
-
-                        if ($verdict -and $verdict.Severity -eq 'Secure') {
+                        if ($verdict -and $verdict.Severity -eq 'Expected') {
                             $risks += "${label}: expected - $($verdict.Reason)"
-                        } elseif ($verdict -and $verdict.Severity -eq 'Finding') {
-                            $risks += "${label}: $($verdict.Reason)"
-                            $rbcdClass = 'Finding'
-                        } elseif ($verdict -and $verdict.Reason) {
-                            $risks += "${label}: $($verdict.Reason)"
-                        } else {
-                            # No verdict available: say that rather than imply one.
-                            $risks += "${label}: not assessed - the principal could not be resolved"
+                            continue
+                        }
+
+                        # The kind of account decides (user decision). A computer or a service
+                        # account is the front-end case RBCD is made for. A user account is
+                        # not: whoever knows its password can ask for a ticket to this
+                        # resource as any account.
+                        $principalKind = 'Unknown'
+                        if ($principalSID) {
+                            $sidKey = [string]$principalSID
+                            if (-not $principalKinds.ContainsKey($sidKey)) {
+                                $principalKinds[$sidKey] = Get-RBCDPrincipalKind -SID $sidKey -ConnectionParams $connectionParams
+                            }
+                            $principalKind = $principalKinds[$sidKey]
+                        }
+                        switch ($principalKind) {
+                            'User' {
+                                $risks += "${label}: a user account - whoever knows its password can impersonate any account to this resource"
+                                $rbcdClass = 'Finding'
+                            }
+                            'Computer' {
+                                $risks += "${label}: a computer or service account - the front-end case RBCD is made for"
+                            }
+                            'Group' {
+                                $risks += "${label}: a group - each of its members can impersonate any account to this resource"
+                            }
+                            default {
+                                $risks += "${label}: unresolved - a principal that could not be identified and may still hold the delegation"
+                                $rbcdClass = 'Finding'
+                            }
                         }
                     }
 
@@ -266,7 +284,15 @@ function Get-ResourceBasedConstrainedDelegation {
                 # as long as the descriptor lets anybody delegate at all.
                 if ($targetIsDC -and -not $delegatesNobody) { $rbcdClass = 'Finding' }
 
-                Show-Object $account -Class $rbcdClass
+                $judged += [PSCustomObject]@{ Account = $account; Class = $rbcdClass }
+            }
+
+            $leadClass = 'Note'
+            if (@($judged | Where-Object { $_.Class -eq 'Finding' }).Count -gt 0) { $leadClass = 'Finding' }
+            elseif (@($judged | Where-Object { $_.Class -eq 'Hint' }).Count -gt 0) { $leadClass = 'Hint' }
+            Show-Line "Found $total account(s) with Resource-Based Constrained Delegation ($populations):" -Class $leadClass
+            foreach ($entry in $judged) {
+                Show-Object $entry.Account -Class $entry.Class
             }
 
         } catch {
@@ -278,4 +304,48 @@ function Get-ResourceBasedConstrainedDelegation {
     end {
         Write-Log "[Get-ResourceBasedConstrainedDelegation] Check completed"
     }
+}
+
+function Get-RBCDPrincipalKind {
+    <#
+    .SYNOPSIS
+    Whether a principal named in msDS-AllowedToActOnBehalfOfOtherIdentity is a user, a
+    computer or service account, or a group.
+
+    .DESCRIPTION
+    By objectClass. Managed service accounts (sMSA, gMSA, dMSA) derive from computer and
+    count as computers; inetOrgPerson derives from user and counts as a user.
+
+    .PARAMETER SID
+    The principal's SID.
+
+    .PARAMETER ConnectionParams
+    Domain, Server and Credential of the session.
+
+    .OUTPUTS
+    User, Computer, Group, or Unknown when the object could not be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SID,
+
+        [Parameter(Mandatory = $false)]
+        [hashtable]$ConnectionParams = @{}
+    )
+
+    try {
+        $principal = @(Get-DomainObject -LDAPFilter "(objectSid=$SID)" -Properties 'objectClass' @ConnectionParams)[0]
+    } catch {
+        Write-Log "[Get-RBCDPrincipalKind] Lookup of $SID failed: $_"
+        return 'Unknown'
+    }
+    if (-not $principal) { return 'Unknown' }
+
+    $classes = @($principal.objectClass | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    if ($classes -contains 'computer') { return 'Computer' }
+    if ($classes -contains 'group') { return 'Group' }
+    if ($classes -contains 'user') { return 'User' }
+    return 'Unknown'
 }

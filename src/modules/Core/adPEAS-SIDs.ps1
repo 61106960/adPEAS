@@ -884,11 +884,13 @@ $Script:SecurityScopes = @{
             'S-1-5-18',       # SYSTEM
             'S-1-5-32-544'    # BUILTIN\Administrators
         )
+        # Not Group Policy Creator Owners (user decision): the group may create policies and
+        # holds no right on an existing one. A right of one of its members on a GPO is the
+        # creator's own ACE - the classic way a policy that gets linked later is taken over.
         ExpectedRIDSuffixes = @(
             '-500',   # Built-in Administrator
             '-512',   # Domain Admins
-            '-519',   # Enterprise Admins
-            '-520'    # Group Policy Creator Owners
+            '-519'    # Enterprise Admins
         )
         AttentionBroadGroups = @()
     }

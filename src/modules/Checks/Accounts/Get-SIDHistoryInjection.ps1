@@ -71,30 +71,24 @@ function Get-SIDHistoryInjection {
             # Query all objects with sIDHistory attribute set
             $objectsWithSIDHistory = Get-DomainObject -LDAPFilter "(sIDHistory=*)" @connectionParams
 
-            # The yardstick the check was missing. sIDHistory holds, by definition, a SID
-            # an account used to have in a *source* domain, so where the SID comes from
-            # decides what the entry means:
+            # sIDHistory holds the SID an account had in a *source* domain, and what can
+            # be written there is narrow ("Using DsAddSidHistory", Microsoft): the source
+            # principal's own SID; source and destination in different forests; a source
+            # with a well-known RID (Administrator, Domain Admins, ...) only into a
+            # destination with the same RID; no well-known SID such as BUILTIN at all. A
+            # move within the forest carries the account's own SID as well. So:
             #
-            #   own domain + privileged RID -> injection. The only way this arises is that
-            #       somebody wrote it: no migration produces a SID of the domain the object
-            #       already lives in.
-            #   own domain + any other RID  -> the same anomaly with a less obvious target.
-            #       An unprivileged account can still be the one with the DCSync ACE or the
-            #       wide share access.
-            #   foreign domain + privileged RID -> the documented ADMT result. Every
-            #       migrated administrator carries the -512 of the domain they came from.
-            #       Worth a look, because without SID filtering at the trust it is also how
-            #       cross-forest injection presents - but it is not evidence on its own.
-            #   foreign domain + other RID -> ordinary migration leftover.
-            #
-            # Without this comparison the check read the RID alone, so it reported a
-            # CRITICAL injection for every migrated admin in every migrated domain, and
-            # stayed silent on the one case that actually proves injection.
+            #   own domain, or no domain at all -> no migration wrote it. Privileged:
+            #       injection. Any other RID: the same anomaly with a less obvious target.
+            #   well-known privileged RID of a domain of this forest -> injection.
+            #   well-known privileged RID of another forest -> injection, unless the object
+            #       is a group with that very RID (a migrated well-known group).
+            #   any other SID of another domain -> migration leftover.
             $ownDomainSID = $Script:LDAPContext.DomainSID
             if ([string]::IsNullOrWhiteSpace($ownDomainSID)) {
-                # Unknown origin is not the same statement as either answer. The check
-                # falls back to the RID-only reading it had before and says so, rather
-                # than accusing or clearing an account on a comparison it could not make.
+                # Unknown origin is not the same statement as either answer: the RID alone
+                # decides then, rather than accusing or clearing an account on a comparison
+                # the check could not make.
                 Write-Log "[Get-SIDHistoryInjection] Domain SID unknown - sIDHistory entries cannot be sorted by source domain" -Level Warning
                 $ownDomainSID = $null
             }
@@ -176,7 +170,14 @@ function Get-SIDHistoryInjection {
                             Reason = $privilegeCheck.Reason
                         }
 
-                        $isPrivilegedRID = ($privilegeCheck.Category -in @('Privileged', 'Operator'))
+                        # Privileged in the source domain is decided by the RID there: a
+                        # trusted forest's -519 is that forest's Enterprise Admins, which is
+                        # what makes it worth injecting. Test-IsPrivileged answers for this
+                        # forest only.
+                        $ridSuffix = Get-SIDRIDSuffix -SID $sidString
+                        $isWellKnownPrivilegedRID = [bool]($ridSuffix -and
+                            ($ridSuffix -in $Script:PrivilegedRIDSuffixes -or $ridSuffix -in $Script:OperatorRIDSuffixes))
+                        $isPrivilegedRID = ($privilegeCheck.Category -in @('Privileged', 'Operator')) -or $isWellKnownPrivilegedRID
 
                         # -like with the domain SID plus a dash, not -match: the SID is a
                         # value, not a pattern, and the trailing dash is what keeps a
@@ -187,16 +188,16 @@ function Get-SIDHistoryInjection {
 
                         # Only an S-1-5-21 SID belongs to a domain at all, and only such a
                         # SID can be a migration record. A BUILTIN or NT AUTHORITY SID -
-                        # S-1-5-32-548 and the like - is not from any source domain: ADMT
-                        # does not write them, so one sitting in sIDHistory is an anomaly
-                        # and belongs with the injections, not with the leftovers.
+                        # S-1-5-32-548 and the like - is not from any source domain:
+                        # DsAddSidHistory refuses them.
                         #
                         # Without a domain SID to compare against, nothing is treated as
-                        # foreign: the check then reports what it reported before rather
-                        # than clearing an account on a comparison it could not make.
+                        # foreign, rather than clearing an account on a comparison the
+                        # check could not make.
+                        $isDomainSID = ($sidString -like 'S-1-5-21-*')
                         $isForeignDomain = $false
                         if ($ownDomainSID) {
-                            $isForeignDomain = ($sidString -like 'S-1-5-21-*') -and (-not $isOwnDomain)
+                            $isForeignDomain = $isDomainSID -and (-not $isOwnDomain)
                         }
 
                         if ($isForeignDomain) {
@@ -216,13 +217,30 @@ function Get-SIDHistoryInjection {
                             }
                         }
 
-                        if ($isPrivilegedRID -and -not $isForeignDomain) {
+                        # A well-known privileged RID of another domain: what DsAddSidHistory
+                        # allows there is a group of the same RID, and only across forests.
+                        $injectedForeign = $false
+                        if ($isPrivilegedRID -and $isForeignDomain -and $isWellKnownPrivilegedRID) {
+                            $sourceDomainOfSID = $sidString -replace '-\d+$', ''
+                            $fromThisForest = ($null -ne $forestDomains -and $forestDomains.ContainsKey($sourceDomainOfSID))
+                            $objectRID = Get-SIDRIDSuffix -SID ([string]$obj.objectSid)
+                            $isSameRIDGroup = (@($obj.objectClass) -contains 'group') -and ($objectRID -eq $ridSuffix)
+                            if ($fromThisForest) {
+                                $injectedForeign = $true
+                                $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'Forest' -Force
+                            } elseif (-not $isSameRIDGroup) {
+                                $injectedForeign = $true
+                                $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'OtherForest' -Force
+                            }
+                        }
+
+                        if ($isPrivilegedRID -and (-not $isForeignDomain -or $injectedForeign)) {
                             $privilegedSIDs += $sidInfo
-                            Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID that is not from a source domain in sIDHistory: $sidString ($resolvedName)"
+                            Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID no migration explains in sIDHistory: $sidString ($resolvedName)"
                         } elseif ($isPrivilegedRID) {
                             $foreignPrivilegedSIDs += $sidInfo
                             Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a privileged SID of another domain in sIDHistory: $sidString ($resolvedName)"
-                        } elseif ($isOwnDomain) {
+                        } elseif ($isOwnDomain -or ($ownDomainSID -and -not $isDomainSID)) {
                             $ownDomainSIDs += $sidInfo
                             Write-Log "[Get-SIDHistoryInjection] $($obj.sAMAccountName) has a SID of this domain in sIDHistory: $sidString ($resolvedName)"
                         } else {
@@ -247,17 +265,27 @@ function Get-SIDHistoryInjection {
 
                         $obj | Add-Member -NotePropertyName 'privilegedSIDHistory' -NotePropertyValue $privilegedSIDsDisplay -Force
                         $obj | Add-Member -NotePropertyName 'privilegedSIDHistoryCount' -NotePropertyValue @($privilegedSIDs).Count -Force
+                        if ($sourceDisplay.Count -gt 0) {
+                            $obj | Add-Member -NotePropertyName 'sidHistorySource' -NotePropertyValue $sourceDisplay -Force
+                        }
 
-                        # sidHistoryInjectionRisk = "CRITICAL" used to sit here. No trigger
-                        # matched it, CRITICAL is not an adPEAS severity class, and the row
-                        # rendered as colourless text - it restated the card's own severity
-                        # and carried no information of its own. The statement below says
-                        # what the entry is instead, and names a card.
+                        # Why no migration explains it, by where the SID comes from.
+                        $origins = @($privilegedSIDs | ForEach-Object { [string]$_.Origin })
+                        $reasons = @()
+                        if (@($origins | Where-Object { -not $_ }).Count -gt 0) {
+                            $reasons += 'it belongs to this very domain or to no domain at all'
+                        }
+                        if ($origins -contains 'Forest') {
+                            $reasons += 'it belongs to another domain of this forest, and a migration within a forest carries the account''s own SID'
+                        }
+                        if ($origins -contains 'OtherForest') {
+                            $reasons += 'it is a well-known privileged RID of another forest on an object that does not carry that RID, where DsAddSidHistory writes it only into a group with the same RID'
+                        }
                         $obj | Add-Member -NotePropertyName 'sidHistoryNotFromSourceDomain' -NotePropertyValue (
                             $(if ($ownDomainSID) {
-                                'This is a privileged SID that no migration can have written: it belongs either to this very domain or to no domain at all. sIDHistory holds the SID an account had in a source domain, so this entry was put there deliberately.'
+                                "This is a privileged SID that no migration can have written: $($reasons -join '; '). The entry was put there deliberately."
                             } else {
-                                'This is a privileged SID. The SID of this domain could not be read, so whether the entry comes from here or from a source domain is undecided - it is reported as it would have been before that comparison existed.'
+                                'This is a privileged SID. The SID of this domain could not be read, so whether the entry comes from here or from a source domain is undecided.'
                             })
                         ) -Force
 
@@ -271,7 +299,7 @@ function Get-SIDHistoryInjection {
 
                         $obj | Add-Member -NotePropertyName 'ownDomainSIDHistory' -NotePropertyValue $ownDomainDisplay -Force
                         $obj | Add-Member -NotePropertyName 'sidHistoryOwnDomain' -NotePropertyValue (
-                            'This SID belongs to this domain. sIDHistory holds the SID an account had in a source domain, so an entry from the local domain is an anomaly whatever its RID - the account it points at may be unprivileged and still hold the access an attacker wanted.'
+                            'This SID belongs to this domain, or to no domain at all. sIDHistory holds the SID an account had in a source domain, so such an entry is an anomaly whatever its RID - the account it points at may be unprivileged and still hold the access an attacker wanted.'
                         ) -Force
 
                         $ownDomainFindings += $obj
@@ -284,7 +312,7 @@ function Get-SIDHistoryInjection {
 
                         $obj | Add-Member -NotePropertyName 'foreignPrivilegedSIDHistory' -NotePropertyValue $foreignPrivilegedDisplay -Force
                         $obj | Add-Member -NotePropertyName 'sidHistoryForeignPrivileged' -NotePropertyValue (
-                            'This is a privileged SID of another domain, which is what a migration leaves behind - every account moved with ADMT from an administrative group carries one. It is also how cross-forest injection presents, so what decides between them is whether SID filtering is enforced on the trust - and sidHistorySource says whether a trust still leads to the source domain.'
+                            'This is a privileged SID of another domain that a migration can explain - a well-known group migrated with DsAddSidHistory carries it in a group with the same RID. Across a trust without SID filtering it is honoured as what it was in the source domain, and sidHistorySource says whether a trust still leads there.'
                         ) -Force
                         $obj | Add-Member -NotePropertyName 'sidHistorySource' -NotePropertyValue $sourceDisplay -Force
 
@@ -315,22 +343,23 @@ function Get-SIDHistoryInjection {
 
             # Output results
             if (@($privilegedFindings).Count -gt 0) {
-                Show-Line "Found $(@($privilegedFindings).Count) account(s) with a privileged SID in sIDHistory that no source domain explains:" -Class Finding
+                Show-Line "Found $(@($privilegedFindings).Count) account(s) with a privileged SID in sIDHistory that no migration explains:" -Class Finding
 
                 foreach ($finding in $privilegedFindings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Privileged' -Force
                     Show-Object $finding -Class Finding
                 }
-            } else {
-                Show-Line "No account holds a privileged SID in sIDHistory that did not come from a source domain" -Class Secure
+            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0) {
+                # Only where nothing below follows: a Secure line outranks a Hint on the card.
+                Show-Line "No account holds a privileged SID in sIDHistory that no migration explains" -Class Secure
             }
 
             # A SID of this domain with any RID. Reported whether or not
             # -IncludeNonPrivileged was given: this is not a migration artifact, and the
             # account the SID points at can hold access that no group membership shows.
             if (@($ownDomainFindings).Count -gt 0) {
-                Show-Line "Found $(@($ownDomainFindings).Count) account(s) whose sIDHistory holds a SID of this domain (not a migration artifact):" -Class Finding
+                Show-Line "Found $(@($ownDomainFindings).Count) account(s) whose sIDHistory holds a SID of this domain or of no domain (not a migration artifact):" -Class Finding
 
                 foreach ($finding in $ownDomainFindings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
@@ -339,8 +368,8 @@ function Get-SIDHistoryInjection {
                 }
             }
 
-            # A privileged SID of another domain: the documented result of a migration,
-            # and worth a look rather than an accusation.
+            # A migrated well-known group, or a SID privileged in its source domain by more
+            # than its RID: worth a look rather than an accusation.
             if (@($foreignPrivilegedFindings).Count -gt 0) {
                 Show-Line "Found $(@($foreignPrivilegedFindings).Count) account(s) whose sIDHistory holds a privileged SID of another domain (check SID filtering on the trust):" -Class Hint
 

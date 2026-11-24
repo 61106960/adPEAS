@@ -944,14 +944,16 @@ Get-PrivilegedGroupMembers -IncludePrivileged
 
 **Security Impact**: SID History Injection allows attackers to add privileged SIDs to an account's sIDHistory, granting those privileges without being a direct member of the privileged group. This is a critical persistence and privilege escalation technique.
 
-| SID Type in sIDHistory | Severity |
-|-----------------------|----------|
-| Domain Admins (-512) | Critical |
-| Enterprise Admins (-519) | Critical |
-| Administrators (S-1-5-32-544) | Critical |
-| Account Operators (S-1-5-32-548) | High |
-| Backup Operators (S-1-5-32-551) | High |
-| Non-privileged SIDs | Info (migration artifact) |
+What decides is whether a migration can have written the entry. DsAddSidHistory copies the source principal's own SID, works only across forests, writes a well-known RID (Domain Admins, Enterprise Admins, Administrator) only into a principal with the same RID, and refuses well-known SIDs such as BUILTIN altogether.
+
+| SID in sIDHistory | Class |
+|-------------------|-------|
+| Privileged SID of this domain, or a privileged well-known SID (BUILTIN\Administrators, Account Operators) | Finding |
+| Well-known privileged RID of another domain of this forest | Finding |
+| Well-known privileged RID of another forest on an object without that RID | Finding |
+| Any other SID of this domain, or an unprivileged well-known SID | Finding (not a migration artifact) |
+| Well-known privileged RID of another forest on the group with the same RID | Hint (a migrated well-known group) |
+| Any other SID of another domain | Hint, with `-IncludeNonPrivileged` (migration artifact) |
 
 **Usage**:
 ```powershell
@@ -971,7 +973,8 @@ Get-SIDHistoryInjection -IncludeNonPrivileged
 **Output Properties**:
 - `privilegedSIDHistory`: Formatted list of privileged SIDs found
 - `privilegedSIDHistoryCount`: Number of privileged SIDs
-- `sidHistoryInjectionRisk`: Risk level (CRITICAL for privileged SIDs)
+- `sidHistoryNotFromSourceDomain`: Why no migration explains the entry
+- `sidHistorySource`: The source domain of each foreign SID - a domain of this forest, a trusted domain, or neither
 
 ---
 

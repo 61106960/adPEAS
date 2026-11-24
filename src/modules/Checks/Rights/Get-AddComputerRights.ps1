@@ -169,11 +169,8 @@ function Get-AddComputerRights {
                             continue
                         }
 
-                        # With a quota > 0 the quota row already covers Authenticated Users
-                        if ($trusteeSID -eq 'S-1-5-11' -and $quotaValue -gt 0) {
-                            Write-Log "[Get-AddComputerRights] Skipping Authenticated Users ACL (already covered by quota)"
-                            continue
-                        }
+                        # Not covered by the quota row: CreateChild on the container creates
+                        # computers without the quota and without SeMachineAccountPrivilege.
 
                         $severity = 'Finding'
 
@@ -220,7 +217,7 @@ function Get-AddComputerRights {
             $effectiveGPO = @($gpoFindings | Where-Object {
                 $_._IsEffective -eq $true -and $_._PrecedenceScope -in @('DomainControllers', 'Domain')
             })[0]
-            $effectiveIsDangerous = $effectiveGPO -and ($effectiveGPO._HasAuthenticatedUsers -or $effectiveGPO._HasEveryone)
+            $effectiveIsDangerous = $effectiveGPO -and $effectiveGPO._HasBroadHolder
 
             # ===== Step 4: Output findings as objects =====
 
@@ -381,7 +378,7 @@ function Get-AddComputerRights {
                     # effective there, and restricting the privilege where it does not take
                     # effect protects nothing.
                     $isWinner = $effectiveGPO -and ("$($gpo.Name)" -eq "$($effectiveGPO.Name)")
-                    $isDangerous = $gpo._HasAuthenticatedUsers -or $gpo._HasEveryone
+                    $isDangerous = $gpo._HasBroadHolder
                     $objectClass = if ($gpo._ReachInactive) {
                         # Grey whatever the accounts say: the privilege is granted to nobody
                         # while the policy reaches nothing; EffectiveSetting says why.
@@ -521,6 +518,9 @@ function Check-GPOAddComputerRights {
                 if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
                 $gpo = $gpoByGuid[$Matches[1].ToUpper()]
                 if (-not $gpo) { continue }
+                # A copy: Get-DomainGPO hands out its session cache, and the rows added below
+                # would show on every other card built from the same GPO.
+                $gpo = $gpo.PSObject.Copy()
 
                 $currentGPOIndex++
                 if ($totalGPOs -gt $Script:ProgressThreshold) {
@@ -542,6 +542,9 @@ function Check-GPOAddComputerRights {
                             $accountNames = @()
                             $hasAuthenticatedUsers = $false
                             $hasEveryone = $false
+                            # Broad by SID: Domain Users, BUILTIN\Users, INTERACTIVE hold the
+                            # privilege as widely as Authenticated Users do.
+                            $hasBroadHolder = $false
 
                             foreach ($account in $accounts) {
                                 if ([string]::IsNullOrWhiteSpace($account)) { continue }
@@ -554,6 +557,7 @@ function Check-GPOAddComputerRights {
                                 $accountSid = ([string]$account).Trim().TrimStart('*')
                                 if ($accountSid -eq 'S-1-5-11') { $hasAuthenticatedUsers = $true }
                                 if ($accountSid -eq 'S-1-1-0')  { $hasEveryone = $true }
+                                if ($accountSid -match '^S-1-' -and (Test-IsBroadTrustee -SID $accountSid)) { $hasBroadHolder = $true }
                             }
 
                             $gpoLinkage = Get-GPOLinkage
@@ -617,6 +621,7 @@ function Check-GPOAddComputerRights {
                             $gpo | Add-Member -NotePropertyName '_PrecedenceOrder'        -NotePropertyValue $precedenceOrder -Force
                             $gpo | Add-Member -NotePropertyName '_HasAuthenticatedUsers'  -NotePropertyValue $hasAuthenticatedUsers -Force
                             $gpo | Add-Member -NotePropertyName '_HasEveryone'            -NotePropertyValue $hasEveryone -Force
+                            $gpo | Add-Member -NotePropertyName '_HasBroadHolder'         -NotePropertyValue $hasBroadHolder -Force
 
                             $Script:gpoAddComputerFindings += $gpo
                         }

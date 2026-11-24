@@ -590,10 +590,17 @@ function Get-GPOPermissions {
                         $enrichedGPO | Add-Member -NotePropertyName "IsDomainWide" -NotePropertyValue $isDomainWide -Force
 
                         $vulnerableGPOsHash[$gpoGUID] = $enrichedGPO
+                    } elseif ($ownerFinding) {
+                        # Every GPO carries write ACEs of Domain Admins, Enterprise Admins and
+                        # SYSTEM, so once those are expected a non-default owner is often all
+                        # that is left - and the owner can grant itself every right.
+                        $ownerOnlyGPOs[$gpoGUID] = @{ GPO = $gpo; Owner = $ownerFinding }
                     }
                 }
                 catch {
                     Write-Log "[Get-GPOPermissions] Error analyzing GPO $gpoDisplayName : $_"
+                    # A GPO that could not be evaluated is not a clean one.
+                    $unreadGPOs += $gpoDisplayName
                 }
             }
             if ($totalGPOs -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking GPO permissions" -Completed }
