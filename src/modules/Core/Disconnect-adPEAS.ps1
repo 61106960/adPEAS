@@ -259,6 +259,8 @@ function Clear-SessionState {
     # Privileged check cache (Test-IsPrivileged)
     $Script:PrivilegedCheckCache = @{}
     $Script:GroupMembershipCache = @{}
+    # The forest's domain SIDs (Test-IsForestDomainSID): the next session may be another forest
+    $Script:ForestDomainSIDSet = $null
 
     # Token groups cache (Get-CurrentUserTokenGroups)
     $Script:CurrentUserTokenGroups = $null

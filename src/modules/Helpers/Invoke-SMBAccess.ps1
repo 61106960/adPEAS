@@ -512,7 +512,7 @@ function Get-CachedSYSVOLFiles {
         $Script:SYSVOLCacheSkipped = @()
         $Script:SYSVOLCacheReachable = $false
 
-        if (-not (Test-Path $SYSVOLPath)) {
+        if (-not (Test-Path -LiteralPath $SYSVOLPath)) {
             Write-Log "[Get-CachedSYSVOLFiles] SYSVOL path not accessible: $SYSVOLPath"
             $Script:SYSVOLFileCache = @()
             return @()
@@ -521,16 +521,21 @@ function Get-CachedSYSVOLFiles {
 
         # Enumerate per top-level subdirectory (typically Policies/{GUID} folders) with progress
         # This avoids a single blocking Get-ChildItem -Recurse over the entire SYSVOL tree
-        $topLevelDirs = @(Get-ChildItem -Force -Path $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+        $topLevelDirs = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
         $allFiles = [System.Collections.Generic.List[object]]::new()
 
         if ($topLevelDirs.Count -gt 0) {
             # Count total subdirectories for progress (Policies folder typically has one subdir per GPO)
             $subDirs = [System.Collections.Generic.List[object]]::new()
             foreach ($topDir in $topLevelDirs) {
-                $childDirs = @(Get-ChildItem -Force -Path $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+                $childDirs = @(Get-ChildItem -Force -LiteralPath $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
                 if ($childDirs.Count -gt 0) {
                     foreach ($cd in $childDirs) { $subDirs.Add($cd) }
+                    # The subfolders are walked below; the files beside them are not, and
+                    # in scripts\ that is where the logon scripts sit.
+                    foreach ($f in @(Get-ChildItem -Force -LiteralPath $topDir.FullName -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)) {
+                        $allFiles.Add($f)
+                    }
                 } else {
                     # Top-level dir has no subdirs (e.g., Scripts folder) - treat as single unit
                     $subDirs.Add($topDir)
@@ -546,7 +551,7 @@ function Get-CachedSYSVOLFiles {
                 if ($showProgress) {
                     Show-Progress -Activity "Building SYSVOL file cache" -Current $currentDirIndex -Total $totalDirs -ObjectName $dir.Name
                 }
-                $dirFiles = @(Get-ChildItem -Force -Path $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                $dirFiles = @(Get-ChildItem -Force -LiteralPath $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
                 foreach ($f in $dirFiles) { $allFiles.Add($f) }
             }
 
@@ -555,12 +560,12 @@ function Get-CachedSYSVOLFiles {
             }
 
             # Also get files directly in the top-level SYSVOL path (not in subdirectories)
-            $rootFiles = @(Get-ChildItem -Force -Path $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+            $rootFiles = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
             foreach ($f in $rootFiles) { $allFiles.Add($f) }
         } else {
             # No subdirectories - fall back to flat recursive scan
             $allFiles = [System.Collections.Generic.List[object]]::new(
-                @(Get-ChildItem -Force -Path $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
             )
         }
 
@@ -625,21 +630,66 @@ function Get-CachedSYSVOLContent {
         return $Script:SYSVOLContentCache[$cacheKey]
     }
 
-    if (-not (Test-Path $Path)) {
+    if (-not (Test-Path -LiteralPath $Path)) {
         return $null
     }
 
-    $readErrors = $null
-    $content = Get-Content -Path $Path -Raw -ErrorAction SilentlyContinue -ErrorVariable readErrors
-    if ($null -ne $content) {
-        $Script:SYSVOLContentCache[$cacheKey] = $content
-    } elseif (@($readErrors).Count -gt 0) {
-        # There, and not readable: a gap, not an empty file. An empty file reads as $null
-        # with no error, and has nothing in it to miss.
-        Register-SYSVOLFileGap -Path $Path -ErrorRecord @($readErrors)[0]
+    $bytes = $null
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+    } catch {
+        # There, and not readable: a gap, not an empty file. An empty file has nothing in
+        # it to miss.
+        Register-SYSVOLFileGap -Path $Path -ErrorRecord $_
+        return $null
+    }
+    if ($bytes.Length -eq 0) { return $null }
+
+    $content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
+    $Script:SYSVOLContentCache[$cacheKey] = $content
+    return $content
+}
+
+<#
+.SYNOPSIS
+    Decodes the bytes of a SYSVOL text file.
+.DESCRIPTION
+    GptTmpl.inf and scripts.ini are UTF-16LE with a byte order mark, policy XML is UTF-8,
+    often without one, and a hand-edited file may be ANSI. A mark decides. Without one,
+    bytes that are valid UTF-8 are UTF-8 - plain ASCII is too - and anything else is the
+    ANSI code page. Get-Content on Windows PowerShell 5.1 reads every file without a mark
+    as ANSI, UTF-8 included, which turns a non-ASCII group name into two wrong characters.
+.PARAMETER Bytes
+    The file content.
+.OUTPUTS
+    [string]
+#>
+function ConvertFrom-SYSVOLFileBytes {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $length = $Bytes.Length
+    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
     }
 
-    return $content
+    try {
+        # throwOnInvalidBytes: a byte sequence UTF-8 does not allow ends the attempt
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
+    } catch {
+        return [System.Text.Encoding]::Default.GetString($Bytes)
+    }
 }
 
 <#

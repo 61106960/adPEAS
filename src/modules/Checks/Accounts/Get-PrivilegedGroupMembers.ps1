@@ -1288,7 +1288,7 @@ function Get-PrivilegedGroupMembers {
 
                         $defaultRights = @()
                         if ($holderTable) {
-                            $holderRID = Get-SIDRIDSuffix -SID $TrusteeSID
+                            $holderRID = Get-ForestSIDRIDSuffix -SID $TrusteeSID
                             if ($holderTable.ContainsKey($TrusteeSID)) { $defaultRights = @($holderTable[$TrusteeSID]) }
                             elseif ($holderRID -and $holderTable.ContainsKey($holderRID)) { $defaultRights = @($holderTable[$holderRID]) }
                         }
@@ -1921,7 +1921,7 @@ function Show-UnprotectedGroupACL {
             # SELF and CREATOR OWNER: the group itself cannot sign in, and the creator's
             # rights are the owner's, which is read below.
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
 
             $objectType = $ace.ObjectType
             $objectTypeIsEmpty = (-not $objectType -or $objectType -eq [Guid]::Empty)
@@ -2352,7 +2352,7 @@ function Show-PrivilegedAccountACL {
             # SELF, CREATOR OWNER and the account itself: whoever holds them is the account.
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
             if ($account.SID -and $trusteeSID -eq [string]$account.SID) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
 
             $rights = @(Get-AccountTakeoverRight -Rule $ace -ObjectClass ([string]$account.ObjectClass))
             if ($isProtected -and -not $ace.IsInherited) {

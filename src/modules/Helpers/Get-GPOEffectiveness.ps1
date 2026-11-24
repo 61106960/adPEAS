@@ -1460,28 +1460,29 @@ function Get-GPODCPrecedence {
     Group Policy precedence is per setting, not per policy. "Not configured" is the absence
     of an instruction: a policy higher in the order that does not configure a value leaves
     whatever a lower one wrote; it does not reset it. Each value therefore comes from the
-    highest-ranked policy that actually sets it.
-
-    Both signing checks used to elect one winner per policy and call every other policy
-    overridden. A Default Domain Policy that alone sets channel binding was reported as
-    overridden by a Domain Controllers policy that only sets LDAP signing - while its value
-    was the one in force. In the dangerous direction that made a weak value read as
-    ineffective: a false negative.
+    highest-ranked policy that actually sets it. One winner per policy would call a Default
+    Domain Policy that alone sets channel binding overridden by a Domain Controllers policy
+    that only sets LDAP signing - and a weak value in force would read as ineffective.
 
     The contest is the policies Get-GPODCPrecedence filed as DomainControllers, Domain or
     Site, ordered by its rank, then link order, then display name - the last only so that a
     tie the directory cannot produce does not come out by hashtable order.
 
-    A site policy is part of it since coverage item A11: applied before the domain's, it
-    loses every setting the domain or an OU above a domain controller configures, unless it
-    is enforced - but a setting nobody else configures is the site policy's, and it used to
-    be left out of the contest altogether.
+    A site policy is applied before the domain's: it loses every setting the domain or an
+    OU above a domain controller configures, unless it is enforced, and keeps a setting
+    nobody else configures.
 
 .PARAMETER Finding
-    The GPO findings, carrying _PrecedenceScope, _PrecedenceRank and _PrecedenceOrder.
+    The GPO findings, carrying _PrecedenceScope, _PrecedenceRank and _PrecedenceOrder, with
+    the GUID in Name.
 
 .PARAMETER Setting
     The settings to decide, each @{ Property = '<attribute>'; Label = '<words>' }.
+
+.PARAMETER GPOStatusMap
+    From Get-GPOStatusMap. A policy whose computer configuration is disabled writes none of
+    its computer settings, so it takes no part - otherwise it wins a setting it never
+    applies, and the policy actually in force reads as overridden.
 
 .OUTPUTS
     [hashtable] Property -> the winning finding, for every setting some policy configures.
@@ -1495,10 +1496,17 @@ function Resolve-GPOSettingPrecedence {
         $Finding,
 
         [Parameter(Mandatory=$true)]
-        [hashtable[]]$Setting
+        [hashtable[]]$Setting,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
 
-    $contest = @(@($Finding) | Where-Object { $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') } |
+    $contest = @(@($Finding) | Where-Object {
+            $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') -and
+            -not (Test-GPOComputerSettingsDisabled -GUID ([string]$_.Name) -GPOStatusMap $GPOStatusMap)
+        } |
         Sort-Object @{ Expression = { [int]$_._PrecedenceRank } },
                     @{ Expression = { [int]$_._PrecedenceOrder } },
                     @{ Expression = { [string]$_.DisplayName } })
@@ -1543,6 +1551,10 @@ function Resolve-GPOSettingPrecedence {
 .PARAMETER Linkage
     Get-GPOLinkage's map, keyed by upper-case GUID.
 
+.PARAMETER GPOStatusMap
+    From Get-GPOStatusMap: a policy whose computer configuration is disabled takes no part,
+    as in Resolve-GPOSettingPrecedence.
+
 .OUTPUTS
     [hashtable] Property -> the winning finding, for every setting some policy configures.
 #>
@@ -1559,7 +1571,11 @@ function Resolve-GPOMemberBaselinePrecedence {
 
         [Parameter(Mandatory=$false)]
         [AllowNull()]
-        [hashtable]$Linkage
+        [hashtable]$Linkage,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
 
     $contest = @()
@@ -1568,6 +1584,7 @@ function Resolve-GPOMemberBaselinePrecedence {
         # case - a GPO whose GUID comes in lower case is found all the same.
         $guid = [string]$policy.Name
         if ($null -eq $Linkage -or -not $Linkage.ContainsKey($guid)) { continue }
+        if (Test-GPOComputerSettingsDisabled -GUID $guid -GPOStatusMap $GPOStatusMap) { continue }
 
         # The policy's best link at the domain root or on a site.
         $best = $null
@@ -1606,6 +1623,33 @@ function Resolve-GPOMemberBaselinePrecedence {
         }
     }
     return $winners
+}
+
+<#
+.SYNOPSIS
+    Whether a policy's computer configuration is disabled, by its entry in Get-GPOStatusMap.
+
+.DESCRIPTION
+    "Computer configuration disabled" and "All settings disabled" both mean the computer
+    half is not processed. No map, or no entry for the GUID, answers $false: a policy whose
+    status is unknown keeps its place in the contest, as everywhere else.
+#>
+function Test-GPOComputerSettingsDisabled {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyString()]
+        [string]$GUID,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
+    )
+
+    if (-not $GUID -or $null -eq $GPOStatusMap -or -not ($GPOStatusMap -is [hashtable])) { return $false }
+    if (-not $GPOStatusMap.ContainsKey($GUID)) { return $false }
+    return [bool]$GPOStatusMap[$GUID].ComputerDisabled
 }
 
 <#

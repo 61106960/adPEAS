@@ -1002,12 +1002,46 @@ function Test-IsOperatorSID {
     )
     return $Script:OperatorSIDs -contains $SID
 }
+function Test-IsForestDomainSID {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$SID
+    )
+    if ($SID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $false }
+    $domainPart = $Matches[1]
+    $ownDomainSID = $null
+    if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) { $ownDomainSID = [string]$Script:LDAPContext.DomainSID }
+    if ($ownDomainSID -and $domainPart -eq $ownDomainSID) { return $true }
+    if ($null -eq $Script:ForestDomainSIDSet) {
+        $forestDomains = $null
+        if (Get-Command -Name Get-ForestDomainSID -ErrorAction SilentlyContinue) {
+            try { $forestDomains = Get-ForestDomainSID } catch { $forestDomains = $null }
+        }
+        $known = @{}
+        if ($forestDomains -is [hashtable] -and $forestDomains.Count -gt 0) {
+            foreach ($forestDomainSID in $forestDomains.Keys) { $known[[string]$forestDomainSID] = $true }
+            if ($ownDomainSID) { $known[$ownDomainSID] = $true }
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $true; SIDs = $known }
+        } else {
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $false; SIDs = $known }
+        }
+        if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
+            Write-Log "[Test-IsForestDomainSID] Forest domains read: $($Script:ForestDomainSIDSet.Read) ($($known.Count) domain SID(s))"
+        }
+    }
+    if (-not $Script:ForestDomainSIDSet.Read) { return $true }
+    return $Script:ForestDomainSIDSet.SIDs.ContainsKey($domainPart)
+}
 function Test-IsPrivilegedRID {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
     foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
             return $suffix
@@ -1021,6 +1055,7 @@ function Test-IsOperatorRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
     foreach ($suffix in $Script:OperatorRIDSuffixes) {
         if ($SID -like "*$suffix") {
             return $suffix
@@ -1042,6 +1077,7 @@ function Test-IsDCSyncPrivilegedRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
     foreach ($suffix in $Script:DCSyncPrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
             return $suffix
@@ -29231,6 +29267,7 @@ function Clear-SessionState {
     $Script:NameToSIDCache = @{}
     $Script:PrivilegedCheckCache = @{}
     $Script:GroupMembershipCache = @{}
+    $Script:ForestDomainSIDSet = $null
     $Script:CurrentUserTokenGroups = $null
     $Script:ForeignDomainCache = @{}
     $Script:ComputerHostnameCache = $null
@@ -43109,6 +43146,15 @@ function Get-SIDRIDSuffix {
     }
     return $null
 }
+function Get-ForestSIDRIDSuffix {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$SID
+    )
+    if (-not (Test-IsForestDomainSID -SID $SID)) { return $null }
+    return (Get-SIDRIDSuffix -SID $SID)
+}
 function Get-IsPrivilegedFromCategory {
     [CmdletBinding()]
     param(
@@ -43467,6 +43513,7 @@ function Test-IsPrivileged {
             return $resultCopy
         }
         $ridSuffix = Get-SIDRIDSuffix -SID $sid
+        $forestRIDSuffix = Get-ForestSIDRIDSuffix -SID $sid
         if ($sid -in $Script:OperatorSIDs) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
@@ -43479,11 +43526,11 @@ function Test-IsPrivileged {
             Write-Log "[Test-IsPrivileged] Operator detected: $sid"
             return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
         }
-        if ($ridSuffix -and $ridSuffix -in $Script:OperatorRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:OperatorRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Operator'
-                Reason = "Operator group (RID suffix $ridSuffix)"
+                Reason = "Operator group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -43503,11 +43550,11 @@ function Test-IsPrivileged {
             Write-Log "[Test-IsPrivileged] Privileged via static SID: $sid"
             return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
         }
-        if ($ridSuffix -and $ridSuffix -in $Script:PrivilegedRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:PrivilegedRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Privileged'
-                Reason = "Privileged group (RID suffix $ridSuffix)"
+                Reason = "Privileged group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -43572,7 +43619,7 @@ function Test-IsPrivileged {
                                 continue
                             }
                             Write-Log "[Test-IsPrivileged] Checking sIDHistory entry: $historySIDString"
-                            $historyRIDSuffix = Get-SIDRIDSuffix -SID $historySIDString
+                            $historyRIDSuffix = Get-ForestSIDRIDSuffix -SID $historySIDString
                             if (-not $historyPrivilegedSID -and $historySIDString -in $Script:PrivilegedSIDs) {
                                 $historyPrivilegedSID = $historySIDString
                                 $historyPrivilegedReason = "sIDHistory contains privileged SID (SID History Injection risk)"
@@ -43892,7 +43939,7 @@ function Test-IsExpectedInScope {
             if ($scopeDef.DefaultRightHolders.ContainsKey($sid)) {
                 $holderKey = $sid
             } else {
-                $holderRID = Get-SIDRIDSuffix -SID $sid
+                $holderRID = Get-ForestSIDRIDSuffix -SID $sid
                 if ($holderRID -and $scopeDef.DefaultRightHolders.ContainsKey($holderRID)) {
                     $holderKey = $holderRID
                 }
@@ -43929,7 +43976,7 @@ function Test-IsExpectedInScope {
             return 'Expected'
         }
         if ($sid) {
-            $ridSuffix = Get-SIDRIDSuffix -SID $sid
+            $ridSuffix = Get-ForestSIDRIDSuffix -SID $sid
             if ($ridSuffix -and $scopeDef.ExpectedRIDSuffixes -and $ridSuffix -in $scopeDef.ExpectedRIDSuffixes) {
                 if ($ReturnDetails) {
                     return [PSCustomObject]@{
@@ -44234,9 +44281,11 @@ function Test-IsDefaultOwner {
     if ($Script:DefaultOwnerStaticSIDs -contains $SID) {
         return $true
     }
-    foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
-        if ($SID -like "S-1-5-21-*$ridSuffix") {
-            return $true
+    if (Test-IsForestDomainSID -SID $SID) {
+        foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
+            if ($SID -like "S-1-5-21-*$ridSuffix") {
+                return $true
+            }
         }
     }
     return $false
@@ -47447,20 +47496,23 @@ function Get-CachedSYSVOLFiles {
         $enumErrors = @()
         $Script:SYSVOLCacheSkipped = @()
         $Script:SYSVOLCacheReachable = $false
-        if (-not (Test-Path $SYSVOLPath)) {
+        if (-not (Test-Path -LiteralPath $SYSVOLPath)) {
             Write-Log "[Get-CachedSYSVOLFiles] SYSVOL path not accessible: $SYSVOLPath"
             $Script:SYSVOLFileCache = @()
             return @()
         }
         $Script:SYSVOLCacheReachable = $true
-        $topLevelDirs = @(Get-ChildItem -Force -Path $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+        $topLevelDirs = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
         $allFiles = [System.Collections.Generic.List[object]]::new()
         if ($topLevelDirs.Count -gt 0) {
             $subDirs = [System.Collections.Generic.List[object]]::new()
             foreach ($topDir in $topLevelDirs) {
-                $childDirs = @(Get-ChildItem -Force -Path $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+                $childDirs = @(Get-ChildItem -Force -LiteralPath $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
                 if ($childDirs.Count -gt 0) {
                     foreach ($cd in $childDirs) { $subDirs.Add($cd) }
+                    foreach ($f in @(Get-ChildItem -Force -LiteralPath $topDir.FullName -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)) {
+                        $allFiles.Add($f)
+                    }
                 } else {
                     $subDirs.Add($topDir)
                 }
@@ -47473,17 +47525,17 @@ function Get-CachedSYSVOLFiles {
                 if ($showProgress) {
                     Show-Progress -Activity "Building SYSVOL file cache" -Current $currentDirIndex -Total $totalDirs -ObjectName $dir.Name
                 }
-                $dirFiles = @(Get-ChildItem -Force -Path $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                $dirFiles = @(Get-ChildItem -Force -LiteralPath $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
                 foreach ($f in $dirFiles) { $allFiles.Add($f) }
             }
             if ($showProgress) {
                 Show-Progress -Activity "Building SYSVOL file cache" -Completed
             }
-            $rootFiles = @(Get-ChildItem -Force -Path $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+            $rootFiles = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
             foreach ($f in $rootFiles) { $allFiles.Add($f) }
         } else {
             $allFiles = [System.Collections.Generic.List[object]]::new(
-                @(Get-ChildItem -Force -Path $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
             )
         }
         $Script:SYSVOLCacheSkipped = @(Select-SYSVOLCoverageGaps -ErrorRecords @($enumErrors))
@@ -47518,17 +47570,44 @@ function Get-CachedSYSVOLContent {
     if ($Script:SYSVOLContentCache.ContainsKey($cacheKey)) {
         return $Script:SYSVOLContentCache[$cacheKey]
     }
-    if (-not (Test-Path $Path)) {
+    if (-not (Test-Path -LiteralPath $Path)) {
         return $null
     }
-    $readErrors = $null
-    $content = Get-Content -Path $Path -Raw -ErrorAction SilentlyContinue -ErrorVariable readErrors
-    if ($null -ne $content) {
-        $Script:SYSVOLContentCache[$cacheKey] = $content
-    } elseif (@($readErrors).Count -gt 0) {
-        Register-SYSVOLFileGap -Path $Path -ErrorRecord @($readErrors)[0]
+    $bytes = $null
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+    } catch {
+        Register-SYSVOLFileGap -Path $Path -ErrorRecord $_
+        return $null
     }
+    if ($bytes.Length -eq 0) { return $null }
+    $content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
+    $Script:SYSVOLContentCache[$cacheKey] = $content
     return $content
+}
+function ConvertFrom-SYSVOLFileBytes {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+    $length = $Bytes.Length
+    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
+    }
+    try {
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
+    } catch {
+        return [System.Text.Encoding]::Default.GetString($Bytes)
+    }
 }
 function Get-DirectoryAccessRules {
     [CmdletBinding()]
@@ -59817,9 +59896,15 @@ function Resolve-GPOSettingPrecedence {
         [AllowNull()]
         $Finding,
         [Parameter(Mandatory=$true)]
-        [hashtable[]]$Setting
+        [hashtable[]]$Setting,
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
-    $contest = @(@($Finding) | Where-Object { $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') } |
+    $contest = @(@($Finding) | Where-Object {
+            $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') -and
+            -not (Test-GPOComputerSettingsDisabled -GUID ([string]$_.Name) -GPOStatusMap $GPOStatusMap)
+        } |
         Sort-Object @{ Expression = { [int]$_._PrecedenceRank } },
                     @{ Expression = { [int]$_._PrecedenceOrder } },
                     @{ Expression = { [string]$_.DisplayName } })
@@ -59845,12 +59930,16 @@ function Resolve-GPOMemberBaselinePrecedence {
         [hashtable[]]$Setting,
         [Parameter(Mandatory=$false)]
         [AllowNull()]
-        [hashtable]$Linkage
+        [hashtable]$Linkage,
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
     $contest = @()
     foreach ($policy in @(@($Finding) | Where-Object { $_ })) {
         $guid = [string]$policy.Name
         if ($null -eq $Linkage -or -not $Linkage.ContainsKey($guid)) { continue }
+        if (Test-GPOComputerSettingsDisabled -GUID $guid -GPOStatusMap $GPOStatusMap) { continue }
         $best = $null
         foreach ($link in @($Linkage[$guid])) {
             if (-not $link -or $link.IsDisabled) { continue }
@@ -59883,6 +59972,21 @@ function Resolve-GPOMemberBaselinePrecedence {
         }
     }
     return $winners
+}
+function Test-GPOComputerSettingsDisabled {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyString()]
+        [string]$GUID,
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
+    )
+    if (-not $GUID -or $null -eq $GPOStatusMap -or -not ($GPOStatusMap -is [hashtable])) { return $false }
+    if (-not $GPOStatusMap.ContainsKey($GUID)) { return $false }
+    return [bool]$GPOStatusMap[$GUID].ComputerDisabled
 }
 function Test-GPOSettingConfigured {
     [CmdletBinding()]
@@ -60824,8 +60928,17 @@ function Test-ACEFullyDenied {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)] $ACE,
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
     )
+    $ruleOrder = $null
+    $allowPosition = -1
+    if ($null -ne $AccessRules) {
+        $ruleOrder = @($AccessRules)
+        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
+        }
+    }
     $allowMask = ConvertTo-ExpandedADRightsValue -Rights $ACE.ActiveDirectoryRights
     if (-not $allowMask) { return $false }
     $ci = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit
@@ -60834,7 +60947,15 @@ function Test-ACEFullyDenied {
     $allowKids = ($ACE.InheritanceFlags -band $ci) -or ($ACE.InheritanceFlags -band $oi)
     foreach ($deny in $DenyACEs) {
         if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
-        if ($deny.IsInherited -and -not $ACE.IsInherited) { continue }
+        if ($allowPosition -ge 0) {
+            $denyPosition = -1
+            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
+            }
+            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
+        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
+            continue
+        }
         $denyObjectType = $deny.ObjectType
         $denyCoversEveryRight = (-not $denyObjectType) -or ($denyObjectType -eq [GUID]::Empty)
         if (-not $denyCoversEveryRight -and ($denyObjectType -ne $ACE.ObjectType)) { continue }
@@ -60906,14 +61027,16 @@ function Get-OUPermissions {
                 $Script:OUPermissionsCache = @{}
             }
             $cacheKey = $DistinguishedName.ToLowerInvariant()
+            if ($ExcludeInherited) { $cacheKey = "$cacheKey|explicit-only" }
             if ($Script:OUPermissionsCache.ContainsKey($cacheKey)) {
                 $cached = $Script:OUPermissionsCache[$cacheKey]
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
                 return [PSCustomObject]@{
-                    OU       = $DistinguishedName
-                    Findings = $filteredFindings
-                    Read     = $true
+                    OU                = $DistinguishedName
+                    Findings          = $filteredFindings
+                    Read              = $true
+                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
                 }
             }
             Write-Log "[Get-OUPermissions] Analyzing: $DistinguishedName"
@@ -60964,8 +61087,8 @@ function Get-OUPermissions {
                 if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
-                    Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
+                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                    Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
                     continue
                 }
@@ -74723,9 +74846,11 @@ function Get-DomainKerberosPolicy {
     $settingNames = @('MaxTicketAge', 'MaxRenewAge', 'MaxServiceAge', 'MaxClockSkew')
     try {
         $gpoByGuid = @{}
-        foreach ($gpo in @(Get-DomainGPO @ConnectionParams)) {
+        $allGPOs = @(Get-DomainGPO @ConnectionParams)
+        foreach ($gpo in $allGPOs) {
             if ($gpo.Name) { $gpoByGuid[([string]$gpo.Name).ToUpper()] = $gpo }
         }
+        $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
         $linkage = Get-GPOLinkage
         if ($null -eq $linkage) {
             Write-Log "[Get-DomainKerberosPolicy] GPO linkage could not be resolved"
@@ -74735,6 +74860,7 @@ function Get-DomainKerberosPolicy {
         foreach ($guid in @($linkage.Keys)) {
             $domainLinks = @(@($linkage[$guid]) | Where-Object { $_ -and $_.Scope -eq 'Domain' -and -not $_.IsDisabled })
             if ($domainLinks.Count -eq 0) { continue }
+            if (Test-GPOComputerSettingsDisabled -GUID ([string]$guid).ToUpper() -GPOStatusMap $gpoStatusMap) { continue }
             $best = @($domainLinks | ForEach-Object {
                 [PSCustomObject]@{
                     Rank  = $(if ($_.IsEnforced -eq $true) { 0 } else { 1 })
@@ -75511,7 +75637,7 @@ function Show-DCPolicySettingSection {
         $gpoFinding | Add-Member -NotePropertyName '_HasAnyLink' -NotePropertyValue $precedence.HasAnyLink -Force
         $gpoFinding | Add-Member -NotePropertyName '_IsEffective' -NotePropertyValue $false -Force
     }
-    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting
+    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting -GPOStatusMap $GPOStatusMap
     foreach ($gpoFinding in $findings) {
         if ($gpoFinding._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site')) {
             $winsSomething = @($Setting | Where-Object {
@@ -76146,7 +76272,7 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings
+                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
                 foreach ($gpoFinding in $gpoFindings) {
                     if ($gpoFinding._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site')) {
                         $winsSomething = @($smbSettings | Where-Object {
@@ -76207,7 +76333,7 @@ function Get-SMBSigningStatus {
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
                     if ($memberRequired.Count -eq 0) {
-                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage
+                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                         $memberServer = 'Not required (Windows default before Server 2025)'
                         if ($memberWinners['ServerSigning']) {
                             $memberServer = "Not required ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
@@ -77100,7 +77226,7 @@ function Get-PrivilegedGroupMembers {
                         $collected = $trusteeRights[$TrusteeSID]
                         $defaultRights = @()
                         if ($holderTable) {
-                            $holderRID = Get-SIDRIDSuffix -SID $TrusteeSID
+                            $holderRID = Get-ForestSIDRIDSuffix -SID $TrusteeSID
                             if ($holderTable.ContainsKey($TrusteeSID)) { $defaultRights = @($holderTable[$TrusteeSID]) }
                             elseif ($holderRID -and $holderTable.ContainsKey($holderRID)) { $defaultRights = @($holderTable[$holderRID]) }
                         }
@@ -77467,7 +77593,7 @@ function Show-UnprotectedGroupACL {
             if (([string]$ace.PropagationFlags) -match 'InheritOnly') { continue }
             $trusteeSID = $ace.IdentityReference.Value
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
             $objectType = $ace.ObjectType
             $objectTypeIsEmpty = (-not $objectType -or $objectType -eq [Guid]::Empty)
             $objectTypeIsMember = ($objectType -and $memberGUID -and $objectType -eq $memberGUID)
@@ -77747,7 +77873,7 @@ function Show-PrivilegedAccountACL {
             $trusteeSID = $ace.IdentityReference.Value
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
             if ($account.SID -and $trusteeSID -eq [string]$account.SID) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
             $rights = @(Get-AccountTakeoverRight -Rule $ace -ObjectClass ([string]$account.ObjectClass))
             if ($isProtected -and -not $ace.IsInherited) {
                 $rights = @($rights | Where-Object { -not $templatePairs.ContainsKey("$trusteeSID|$($_.Key)") })
@@ -106027,7 +106153,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261123-2254"
+$Script:adPEASVersion = "2.12.0+20261124-1012"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

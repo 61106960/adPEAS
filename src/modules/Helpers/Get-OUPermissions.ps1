@@ -221,10 +221,14 @@ function Get-ACEInheritanceSource {
 .SYNOPSIS
     Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
 .DESCRIPTION
-    Deny ACEs count, they are not skipped. In the canonical DACL order a Deny
-    precedes the Allow entries and wins for the same right and the same trustee, so a
-    delegation a Deny neutralises is not access anybody has - and reporting it is the
-    finding type that loses an argument with the person who hardened the domain.
+    Deny ACEs count, they are not skipped. Windows evaluates the DACL in order and the
+    first ACE that decides a right wins, so a Deny cancels only an Allow it precedes. In
+    the canonical order explicit ACEs come before inherited ones, and inherited ACEs come
+    in generations - the parent's before the grandparent's ("Order of ACEs in a DACL",
+    Microsoft). A Deny the domain root passes down therefore takes nothing from an Allow
+    an OU closer to the object passes down. A delegation a Deny does neutralise is not
+    access anybody has - and reporting it is the finding type that loses an argument with
+    the person who hardened the domain.
 
     Deliberately conservative. True is returned only when ONE Deny ACE for the same
     trustee SID covers every right bit the Allow grants, carries the same ObjectType or
@@ -240,13 +244,30 @@ function Get-ACEInheritanceSource {
     The Allow ACE under test.
 .PARAMETER DenyACEs
     The Deny ACEs of the same security descriptor.
+.PARAMETER AccessRules
+    All rules of the same descriptor in DACL order, as GetAccessRules returns them. With
+    them a Deny counts only where it comes before the Allow. Without them the only order
+    known is explicit before inherited, so an inherited Deny still cancels any inherited
+    Allow.
 #>
 function Test-ACEFullyDenied {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)] $ACE,
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
     )
+
+    # Positions by reference: two ACEs with the same trustee, mask and flags are still two
+    # entries at two places in the DACL.
+    $ruleOrder = $null
+    $allowPosition = -1
+    if ($null -ne $AccessRules) {
+        $ruleOrder = @($AccessRules)
+        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
+        }
+    }
 
     # Through ConvertTo-ExpandedADRightsValue, not the raw enum: a mask written with a
     # generic bit ("(A;;GA;;;<sid>)") has no named value, and a raw comparison would
@@ -263,9 +284,16 @@ function Test-ACEFullyDenied {
     foreach ($deny in $DenyACEs) {
         if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
 
-        # An inherited Deny is evaluated after every explicit ACE, so it takes nothing from
-        # an Allow written on this object.
-        if ($deny.IsInherited -and -not $ACE.IsInherited) { continue }
+        if ($allowPosition -ge 0) {
+            $denyPosition = -1
+            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
+            }
+            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
+        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
+            # An inherited Deny is evaluated after every explicit ACE.
+            continue
+        }
 
         # ObjectType limits a Deny to one attribute or one extended right. An empty
         # GUID means all of them, which covers whatever the Allow names.
@@ -367,17 +395,24 @@ function Get-OUPermissions {
                 $Script:OUPermissionsCache = @{}
             }
 
+            # -ExcludeInherited reads a different set of ACEs, so it keys its own entry: a
+            # run without it must not hand back an answer that drops inherited rights, and
+            # the other way round.
             $cacheKey = $DistinguishedName.ToLowerInvariant()
+            if ($ExcludeInherited) { $cacheKey = "$cacheKey|explicit-only" }
 
             if ($Script:OUPermissionsCache.ContainsKey($cacheKey)) {
                 $cached = $Script:OUPermissionsCache[$cacheKey]
                 # Filter cached full-scan results for requested CheckType
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
+                # The Deny count is taken before any CheckType test, so the cached one is
+                # this call's as well.
                 return [PSCustomObject]@{
-                    OU       = $DistinguishedName
-                    Findings = $filteredFindings
-                    Read     = $true
+                    OU                = $DistinguishedName
+                    Findings          = $filteredFindings
+                    Read              = $true
+                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
                 }
             }
 
@@ -472,8 +507,8 @@ function Get-OUPermissions {
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
-                    Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
+                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                    Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
                     continue
                 }

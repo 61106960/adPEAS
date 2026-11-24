@@ -187,13 +187,14 @@ function Test-IsDefaultOwner {
         return $true
     }
 
-    # Check domain-relative RID suffixes
-    # Use pattern matching (S-1-5-21-*-512) to support multi-domain environments
-    # where the owner may be Domain Admins/Enterprise Admins from ANY domain
-    # (e.g. child domain objects owned by child domain's DA)
-    foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
-        if ($SID -like "S-1-5-21-*$ridSuffix") {
-            return $true
+    # Domain-relative RIDs of any domain of this forest: a child domain's objects are owned
+    # by the child's Domain Admins, and the forest root's Enterprise Admins own objects in
+    # every domain. A trusted forest's Domain Admins own nothing here by default.
+    if (Test-IsForestDomainSID -SID $SID) {
+        foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
+            if ($SID -like "S-1-5-21-*$ridSuffix") {
+                return $true
+            }
         }
     }
 

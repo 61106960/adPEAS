@@ -127,6 +127,26 @@ function Get-SIDRIDSuffix {
 
 <#
 .SYNOPSIS
+    The RID suffix of a SID a domain of this forest issued; $null for every other SID.
+.DESCRIPTION
+    For the tables of well-known RIDs that make a principal privileged or expected: they
+    hold for this forest's domains only (Test-IsForestDomainSID). Breadth is not a matter of
+    origin - a trusted forest's Domain Users is still everyone there - so the broad-group
+    tests keep Get-SIDRIDSuffix.
+#>
+function Get-ForestSIDRIDSuffix {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$SID
+    )
+
+    if (-not (Test-IsForestDomainSID -SID $SID)) { return $null }
+    return (Get-SIDRIDSuffix -SID $SID)
+}
+
+<#
+.SYNOPSIS
     Internal helper to compute IsPrivileged boolean from Category.
 .DESCRIPTION
     Applies IncludeOperators logic to determine boolean.
@@ -722,8 +742,10 @@ function Test-IsPrivileged {
             return $resultCopy
         }
 
-        # Extract RID suffix
+        # The RID for the breadth test, and the RID once more where it only counts for a
+        # domain of this forest: a trusted forest's -512 is not privileged here.
         $ridSuffix = Get-SIDRIDSuffix -SID $sid
+        $forestRIDSuffix = Get-ForestSIDRIDSuffix -SID $sid
 
         # ===== PHASE 3: Static SID Checks =====
         # 3a. Check Operator SIDs FIRST (separate category)
@@ -741,11 +763,11 @@ function Test-IsPrivileged {
         }
 
         # 3a2. Check Operator RID suffixes (domain-relative, e.g., Cert Publishers -517)
-        if ($ridSuffix -and $ridSuffix -in $Script:OperatorRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:OperatorRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Operator'
-                Reason = "Operator group (RID suffix $ridSuffix)"
+                Reason = "Operator group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -769,11 +791,11 @@ function Test-IsPrivileged {
         }
 
         # 3c. Check Privileged RID suffixes (precise matching)
-        if ($ridSuffix -and $ridSuffix -in $Script:PrivilegedRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:PrivilegedRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Privileged'
-                Reason = "Privileged group (RID suffix $ridSuffix)"
+                Reason = "Privileged group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -873,7 +895,7 @@ function Test-IsPrivileged {
                             Write-Log "[Test-IsPrivileged] Checking sIDHistory entry: $historySIDString"
 
                             # Check if this sIDHistory SID is privileged
-                            $historyRIDSuffix = Get-SIDRIDSuffix -SID $historySIDString
+                            $historyRIDSuffix = Get-ForestSIDRIDSuffix -SID $historySIDString
 
                             # Check Privileged SIDs in sIDHistory
                             if (-not $historyPrivilegedSID -and $historySIDString -in $Script:PrivilegedSIDs) {
@@ -1396,7 +1418,7 @@ function Test-IsExpectedInScope {
             if ($scopeDef.DefaultRightHolders.ContainsKey($sid)) {
                 $holderKey = $sid
             } else {
-                $holderRID = Get-SIDRIDSuffix -SID $sid
+                $holderRID = Get-ForestSIDRIDSuffix -SID $sid
                 if ($holderRID -and $scopeDef.DefaultRightHolders.ContainsKey($holderRID)) {
                     $holderKey = $holderRID
                 }
@@ -1438,7 +1460,7 @@ function Test-IsExpectedInScope {
 
         # ===== Check Expected RID Suffixes (precise matching) =====
         if ($sid) {
-            $ridSuffix = Get-SIDRIDSuffix -SID $sid
+            $ridSuffix = Get-ForestSIDRIDSuffix -SID $sid
             if ($ridSuffix -and $scopeDef.ExpectedRIDSuffixes -and $ridSuffix -in $scopeDef.ExpectedRIDSuffixes) {
                 if ($ReturnDetails) {
                     return [PSCustomObject]@{

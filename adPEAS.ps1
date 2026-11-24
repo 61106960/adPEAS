@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-23 22:54:10
-    Version: 2.12.0+20261123-2254
+    Build: 2026-11-24 10:12:37
+    Version: 2.12.0+20261124-1012
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -2572,7 +2572,66 @@ function Test-IsOperatorSID {
 
 <#
 .SYNOPSIS
+    Tests whether a domain SID was issued by a domain of the forest being scanned.
+.DESCRIPTION
+    A well-known RID makes a principal privileged only in the forest that issued it. The
+    -512 of a trusted forest is that forest's Domain Admins: an outsider here, whose rights
+    in this domain are a finding, not a default. Every RID test in this file and in
+    Test-IsPrivileged asks this first.
+
+    The forest's domains come from the Global Catalog (Get-ForestDomainSID), read once per
+    session. When they cannot be read, every domain SID counts as this forest's: the other
+    answer would turn this forest's own Enterprise Admins into outsiders on every ACL of a
+    child domain.
+.PARAMETER SID
+    The Security Identifier to check.
+.OUTPUTS
+    Boolean - $false for anything that is not a domain SID (S-1-5-21-x-y-z-RID).
+#>
+function Test-IsForestDomainSID {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$SID
+    )
+
+    if ($SID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $false }
+    $domainPart = $Matches[1]
+
+    $ownDomainSID = $null
+    if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) { $ownDomainSID = [string]$Script:LDAPContext.DomainSID }
+    if ($ownDomainSID -and $domainPart -eq $ownDomainSID) { return $true }
+
+    if ($null -eq $Script:ForestDomainSIDSet) {
+        $forestDomains = $null
+        if (Get-Command -Name Get-ForestDomainSID -ErrorAction SilentlyContinue) {
+            try { $forestDomains = Get-ForestDomainSID } catch { $forestDomains = $null }
+        }
+
+        $known = @{}
+        if ($forestDomains -is [hashtable] -and $forestDomains.Count -gt 0) {
+            foreach ($forestDomainSID in $forestDomains.Keys) { $known[[string]$forestDomainSID] = $true }
+            if ($ownDomainSID) { $known[$ownDomainSID] = $true }
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $true; SIDs = $known }
+        } else {
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $false; SIDs = $known }
+        }
+        if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
+            Write-Log "[Test-IsForestDomainSID] Forest domains read: $($Script:ForestDomainSIDSet.Read) ($($known.Count) domain SID(s))"
+        }
+    }
+
+    if (-not $Script:ForestDomainSIDSet.Read) { return $true }
+    return $Script:ForestDomainSIDSet.SIDs.ContainsKey($domainPart)
+}
+
+<#
+.SYNOPSIS
     Tests if a SID matches a privileged RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -2584,6 +2643,8 @@ function Test-IsPrivilegedRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
@@ -2597,6 +2658,8 @@ function Test-IsPrivilegedRID {
 <#
 .SYNOPSIS
     Tests if a SID matches an Operator RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -2608,6 +2671,8 @@ function Test-IsOperatorRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:OperatorRIDSuffixes) {
         if ($SID -like "*$suffix") {
@@ -2639,6 +2704,8 @@ function Test-IsDCSyncPrivilegedSID {
 <#
 .SYNOPSIS
     Tests if a SID matches a DCSync-specific privileged RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -2650,6 +2717,8 @@ function Test-IsDCSyncPrivilegedRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:DCSyncPrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
@@ -40588,6 +40657,8 @@ function Clear-SessionState {
     # Privileged check cache (Test-IsPrivileged)
     $Script:PrivilegedCheckCache = @{}
     $Script:GroupMembershipCache = @{}
+    # The forest's domain SIDs (Test-IsForestDomainSID): the next session may be another forest
+    $Script:ForestDomainSIDSet = $null
 
     # Token groups cache (Get-CurrentUserTokenGroups)
     $Script:CurrentUserTokenGroups = $null
@@ -63729,6 +63800,26 @@ function Get-SIDRIDSuffix {
 
 <#
 .SYNOPSIS
+    The RID suffix of a SID a domain of this forest issued; $null for every other SID.
+.DESCRIPTION
+    For the tables of well-known RIDs that make a principal privileged or expected: they
+    hold for this forest's domains only (Test-IsForestDomainSID). Breadth is not a matter of
+    origin - a trusted forest's Domain Users is still everyone there - so the broad-group
+    tests keep Get-SIDRIDSuffix.
+#>
+function Get-ForestSIDRIDSuffix {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$SID
+    )
+
+    if (-not (Test-IsForestDomainSID -SID $SID)) { return $null }
+    return (Get-SIDRIDSuffix -SID $SID)
+}
+
+<#
+.SYNOPSIS
     Internal helper to compute IsPrivileged boolean from Category.
 .DESCRIPTION
     Applies IncludeOperators logic to determine boolean.
@@ -64324,8 +64415,10 @@ function Test-IsPrivileged {
             return $resultCopy
         }
 
-        # Extract RID suffix
+        # The RID for the breadth test, and the RID once more where it only counts for a
+        # domain of this forest: a trusted forest's -512 is not privileged here.
         $ridSuffix = Get-SIDRIDSuffix -SID $sid
+        $forestRIDSuffix = Get-ForestSIDRIDSuffix -SID $sid
 
         # ===== PHASE 3: Static SID Checks =====
         # 3a. Check Operator SIDs FIRST (separate category)
@@ -64343,11 +64436,11 @@ function Test-IsPrivileged {
         }
 
         # 3a2. Check Operator RID suffixes (domain-relative, e.g., Cert Publishers -517)
-        if ($ridSuffix -and $ridSuffix -in $Script:OperatorRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:OperatorRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Operator'
-                Reason = "Operator group (RID suffix $ridSuffix)"
+                Reason = "Operator group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -64371,11 +64464,11 @@ function Test-IsPrivileged {
         }
 
         # 3c. Check Privileged RID suffixes (precise matching)
-        if ($ridSuffix -and $ridSuffix -in $Script:PrivilegedRIDSuffixes) {
+        if ($forestRIDSuffix -and $forestRIDSuffix -in $Script:PrivilegedRIDSuffixes) {
             $result = [PSCustomObject]@{
                 IsPrivileged = $false
                 Category = 'Privileged'
-                Reason = "Privileged group (RID suffix $ridSuffix)"
+                Reason = "Privileged group (RID suffix $forestRIDSuffix)"
                 MatchedSID = $sid
                 MatchedGroup = $null
                 Identity = $Identity
@@ -64475,7 +64568,7 @@ function Test-IsPrivileged {
                             Write-Log "[Test-IsPrivileged] Checking sIDHistory entry: $historySIDString"
 
                             # Check if this sIDHistory SID is privileged
-                            $historyRIDSuffix = Get-SIDRIDSuffix -SID $historySIDString
+                            $historyRIDSuffix = Get-ForestSIDRIDSuffix -SID $historySIDString
 
                             # Check Privileged SIDs in sIDHistory
                             if (-not $historyPrivilegedSID -and $historySIDString -in $Script:PrivilegedSIDs) {
@@ -64998,7 +65091,7 @@ function Test-IsExpectedInScope {
             if ($scopeDef.DefaultRightHolders.ContainsKey($sid)) {
                 $holderKey = $sid
             } else {
-                $holderRID = Get-SIDRIDSuffix -SID $sid
+                $holderRID = Get-ForestSIDRIDSuffix -SID $sid
                 if ($holderRID -and $scopeDef.DefaultRightHolders.ContainsKey($holderRID)) {
                     $holderKey = $holderRID
                 }
@@ -65040,7 +65133,7 @@ function Test-IsExpectedInScope {
 
         # ===== Check Expected RID Suffixes (precise matching) =====
         if ($sid) {
-            $ridSuffix = Get-SIDRIDSuffix -SID $sid
+            $ridSuffix = Get-ForestSIDRIDSuffix -SID $sid
             if ($ridSuffix -and $scopeDef.ExpectedRIDSuffixes -and $ridSuffix -in $scopeDef.ExpectedRIDSuffixes) {
                 if ($ReturnDetails) {
                     return [PSCustomObject]@{
@@ -65627,13 +65720,14 @@ function Test-IsDefaultOwner {
         return $true
     }
 
-    # Check domain-relative RID suffixes
-    # Use pattern matching (S-1-5-21-*-512) to support multi-domain environments
-    # where the owner may be Domain Admins/Enterprise Admins from ANY domain
-    # (e.g. child domain objects owned by child domain's DA)
-    foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
-        if ($SID -like "S-1-5-21-*$ridSuffix") {
-            return $true
+    # Domain-relative RIDs of any domain of this forest: a child domain's objects are owned
+    # by the child's Domain Admins, and the forest root's Enterprise Admins own objects in
+    # every domain. A trusted forest's Domain Admins own nothing here by default.
+    if (Test-IsForestDomainSID -SID $SID) {
+        foreach ($ridSuffix in $Script:DefaultOwnerRIDSuffixes) {
+            if ($SID -like "S-1-5-21-*$ridSuffix") {
+                return $true
+            }
         }
     }
 
@@ -71604,7 +71698,7 @@ function Get-CachedSYSVOLFiles {
         $Script:SYSVOLCacheSkipped = @()
         $Script:SYSVOLCacheReachable = $false
 
-        if (-not (Test-Path $SYSVOLPath)) {
+        if (-not (Test-Path -LiteralPath $SYSVOLPath)) {
             Write-Log "[Get-CachedSYSVOLFiles] SYSVOL path not accessible: $SYSVOLPath"
             $Script:SYSVOLFileCache = @()
             return @()
@@ -71613,16 +71707,21 @@ function Get-CachedSYSVOLFiles {
 
         # Enumerate per top-level subdirectory (typically Policies/{GUID} folders) with progress
         # This avoids a single blocking Get-ChildItem -Recurse over the entire SYSVOL tree
-        $topLevelDirs = @(Get-ChildItem -Force -Path $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+        $topLevelDirs = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
         $allFiles = [System.Collections.Generic.List[object]]::new()
 
         if ($topLevelDirs.Count -gt 0) {
             # Count total subdirectories for progress (Policies folder typically has one subdir per GPO)
             $subDirs = [System.Collections.Generic.List[object]]::new()
             foreach ($topDir in $topLevelDirs) {
-                $childDirs = @(Get-ChildItem -Force -Path $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+                $childDirs = @(Get-ChildItem -Force -LiteralPath $topDir.FullName -Directory -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
                 if ($childDirs.Count -gt 0) {
                     foreach ($cd in $childDirs) { $subDirs.Add($cd) }
+                    # The subfolders are walked below; the files beside them are not, and
+                    # in scripts\ that is where the logon scripts sit.
+                    foreach ($f in @(Get-ChildItem -Force -LiteralPath $topDir.FullName -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)) {
+                        $allFiles.Add($f)
+                    }
                 } else {
                     # Top-level dir has no subdirs (e.g., Scripts folder) - treat as single unit
                     $subDirs.Add($topDir)
@@ -71638,7 +71737,7 @@ function Get-CachedSYSVOLFiles {
                 if ($showProgress) {
                     Show-Progress -Activity "Building SYSVOL file cache" -Current $currentDirIndex -Total $totalDirs -ObjectName $dir.Name
                 }
-                $dirFiles = @(Get-ChildItem -Force -Path $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                $dirFiles = @(Get-ChildItem -Force -LiteralPath $dir.FullName -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
                 foreach ($f in $dirFiles) { $allFiles.Add($f) }
             }
 
@@ -71647,12 +71746,12 @@ function Get-CachedSYSVOLFiles {
             }
 
             # Also get files directly in the top-level SYSVOL path (not in subdirectories)
-            $rootFiles = @(Get-ChildItem -Force -Path $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
+            $rootFiles = @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -File -ErrorAction SilentlyContinue -ErrorVariable +enumErrors)
             foreach ($f in $rootFiles) { $allFiles.Add($f) }
         } else {
             # No subdirectories - fall back to flat recursive scan
             $allFiles = [System.Collections.Generic.List[object]]::new(
-                @(Get-ChildItem -Force -Path $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
+                @(Get-ChildItem -Force -LiteralPath $SYSVOLPath -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { -not $_.PSIsContainer })
             )
         }
 
@@ -71717,21 +71816,66 @@ function Get-CachedSYSVOLContent {
         return $Script:SYSVOLContentCache[$cacheKey]
     }
 
-    if (-not (Test-Path $Path)) {
+    if (-not (Test-Path -LiteralPath $Path)) {
         return $null
     }
 
-    $readErrors = $null
-    $content = Get-Content -Path $Path -Raw -ErrorAction SilentlyContinue -ErrorVariable readErrors
-    if ($null -ne $content) {
-        $Script:SYSVOLContentCache[$cacheKey] = $content
-    } elseif (@($readErrors).Count -gt 0) {
-        # There, and not readable: a gap, not an empty file. An empty file reads as $null
-        # with no error, and has nothing in it to miss.
-        Register-SYSVOLFileGap -Path $Path -ErrorRecord @($readErrors)[0]
+    $bytes = $null
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+    } catch {
+        # There, and not readable: a gap, not an empty file. An empty file has nothing in
+        # it to miss.
+        Register-SYSVOLFileGap -Path $Path -ErrorRecord $_
+        return $null
+    }
+    if ($bytes.Length -eq 0) { return $null }
+
+    $content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
+    $Script:SYSVOLContentCache[$cacheKey] = $content
+    return $content
+}
+
+<#
+.SYNOPSIS
+    Decodes the bytes of a SYSVOL text file.
+.DESCRIPTION
+    GptTmpl.inf and scripts.ini are UTF-16LE with a byte order mark, policy XML is UTF-8,
+    often without one, and a hand-edited file may be ANSI. A mark decides. Without one,
+    bytes that are valid UTF-8 are UTF-8 - plain ASCII is too - and anything else is the
+    ANSI code page. Get-Content on Windows PowerShell 5.1 reads every file without a mark
+    as ANSI, UTF-8 included, which turns a non-ASCII group name into two wrong characters.
+.PARAMETER Bytes
+    The file content.
+.OUTPUTS
+    [string]
+#>
+function ConvertFrom-SYSVOLFileBytes {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $length = $Bytes.Length
+    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
     }
 
-    return $content
+    try {
+        # throwOnInvalidBytes: a byte sequence UTF-8 does not allow ends the attempt
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
+    } catch {
+        return [System.Text.Encoding]::Default.GetString($Bytes)
+    }
 }
 
 <#
@@ -92908,28 +93052,29 @@ function Get-GPODCPrecedence {
     Group Policy precedence is per setting, not per policy. "Not configured" is the absence
     of an instruction: a policy higher in the order that does not configure a value leaves
     whatever a lower one wrote; it does not reset it. Each value therefore comes from the
-    highest-ranked policy that actually sets it.
-
-    Both signing checks used to elect one winner per policy and call every other policy
-    overridden. A Default Domain Policy that alone sets channel binding was reported as
-    overridden by a Domain Controllers policy that only sets LDAP signing - while its value
-    was the one in force. In the dangerous direction that made a weak value read as
-    ineffective: a false negative.
+    highest-ranked policy that actually sets it. One winner per policy would call a Default
+    Domain Policy that alone sets channel binding overridden by a Domain Controllers policy
+    that only sets LDAP signing - and a weak value in force would read as ineffective.
 
     The contest is the policies Get-GPODCPrecedence filed as DomainControllers, Domain or
     Site, ordered by its rank, then link order, then display name - the last only so that a
     tie the directory cannot produce does not come out by hashtable order.
 
-    A site policy is part of it since coverage item A11: applied before the domain's, it
-    loses every setting the domain or an OU above a domain controller configures, unless it
-    is enforced - but a setting nobody else configures is the site policy's, and it used to
-    be left out of the contest altogether.
+    A site policy is applied before the domain's: it loses every setting the domain or an
+    OU above a domain controller configures, unless it is enforced, and keeps a setting
+    nobody else configures.
 
 .PARAMETER Finding
-    The GPO findings, carrying _PrecedenceScope, _PrecedenceRank and _PrecedenceOrder.
+    The GPO findings, carrying _PrecedenceScope, _PrecedenceRank and _PrecedenceOrder, with
+    the GUID in Name.
 
 .PARAMETER Setting
     The settings to decide, each @{ Property = '<attribute>'; Label = '<words>' }.
+
+.PARAMETER GPOStatusMap
+    From Get-GPOStatusMap. A policy whose computer configuration is disabled writes none of
+    its computer settings, so it takes no part - otherwise it wins a setting it never
+    applies, and the policy actually in force reads as overridden.
 
 .OUTPUTS
     [hashtable] Property -> the winning finding, for every setting some policy configures.
@@ -92943,10 +93088,17 @@ function Resolve-GPOSettingPrecedence {
         $Finding,
 
         [Parameter(Mandatory=$true)]
-        [hashtable[]]$Setting
+        [hashtable[]]$Setting,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
 
-    $contest = @(@($Finding) | Where-Object { $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') } |
+    $contest = @(@($Finding) | Where-Object {
+            $_ -and $_._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site') -and
+            -not (Test-GPOComputerSettingsDisabled -GUID ([string]$_.Name) -GPOStatusMap $GPOStatusMap)
+        } |
         Sort-Object @{ Expression = { [int]$_._PrecedenceRank } },
                     @{ Expression = { [int]$_._PrecedenceOrder } },
                     @{ Expression = { [string]$_.DisplayName } })
@@ -92991,6 +93143,10 @@ function Resolve-GPOSettingPrecedence {
 .PARAMETER Linkage
     Get-GPOLinkage's map, keyed by upper-case GUID.
 
+.PARAMETER GPOStatusMap
+    From Get-GPOStatusMap: a policy whose computer configuration is disabled takes no part,
+    as in Resolve-GPOSettingPrecedence.
+
 .OUTPUTS
     [hashtable] Property -> the winning finding, for every setting some policy configures.
 #>
@@ -93007,7 +93163,11 @@ function Resolve-GPOMemberBaselinePrecedence {
 
         [Parameter(Mandatory=$false)]
         [AllowNull()]
-        [hashtable]$Linkage
+        [hashtable]$Linkage,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
     )
 
     $contest = @()
@@ -93016,6 +93176,7 @@ function Resolve-GPOMemberBaselinePrecedence {
         # case - a GPO whose GUID comes in lower case is found all the same.
         $guid = [string]$policy.Name
         if ($null -eq $Linkage -or -not $Linkage.ContainsKey($guid)) { continue }
+        if (Test-GPOComputerSettingsDisabled -GUID $guid -GPOStatusMap $GPOStatusMap) { continue }
 
         # The policy's best link at the domain root or on a site.
         $best = $null
@@ -93054,6 +93215,33 @@ function Resolve-GPOMemberBaselinePrecedence {
         }
     }
     return $winners
+}
+
+<#
+.SYNOPSIS
+    Whether a policy's computer configuration is disabled, by its entry in Get-GPOStatusMap.
+
+.DESCRIPTION
+    "Computer configuration disabled" and "All settings disabled" both mean the computer
+    half is not processed. No map, or no entry for the GUID, answers $false: a policy whose
+    status is unknown keeps its place in the contest, as everywhere else.
+#>
+function Test-GPOComputerSettingsDisabled {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyString()]
+        [string]$GUID,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
+    )
+
+    if (-not $GUID -or $null -eq $GPOStatusMap -or -not ($GPOStatusMap -is [hashtable])) { return $false }
+    if (-not $GPOStatusMap.ContainsKey($GUID)) { return $false }
+    return [bool]$GPOStatusMap[$GUID].ComputerDisabled
 }
 
 <#
@@ -95001,10 +95189,14 @@ function Get-ACEInheritanceSource {
 .SYNOPSIS
     Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
 .DESCRIPTION
-    Deny ACEs count, they are not skipped. In the canonical DACL order a Deny
-    precedes the Allow entries and wins for the same right and the same trustee, so a
-    delegation a Deny neutralises is not access anybody has - and reporting it is the
-    finding type that loses an argument with the person who hardened the domain.
+    Deny ACEs count, they are not skipped. Windows evaluates the DACL in order and the
+    first ACE that decides a right wins, so a Deny cancels only an Allow it precedes. In
+    the canonical order explicit ACEs come before inherited ones, and inherited ACEs come
+    in generations - the parent's before the grandparent's ("Order of ACEs in a DACL",
+    Microsoft). A Deny the domain root passes down therefore takes nothing from an Allow
+    an OU closer to the object passes down. A delegation a Deny does neutralise is not
+    access anybody has - and reporting it is the finding type that loses an argument with
+    the person who hardened the domain.
 
     Deliberately conservative. True is returned only when ONE Deny ACE for the same
     trustee SID covers every right bit the Allow grants, carries the same ObjectType or
@@ -95020,13 +95212,30 @@ function Get-ACEInheritanceSource {
     The Allow ACE under test.
 .PARAMETER DenyACEs
     The Deny ACEs of the same security descriptor.
+.PARAMETER AccessRules
+    All rules of the same descriptor in DACL order, as GetAccessRules returns them. With
+    them a Deny counts only where it comes before the Allow. Without them the only order
+    known is explicit before inherited, so an inherited Deny still cancels any inherited
+    Allow.
 #>
 function Test-ACEFullyDenied {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)] $ACE,
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
     )
+
+    # Positions by reference: two ACEs with the same trustee, mask and flags are still two
+    # entries at two places in the DACL.
+    $ruleOrder = $null
+    $allowPosition = -1
+    if ($null -ne $AccessRules) {
+        $ruleOrder = @($AccessRules)
+        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
+        }
+    }
 
     # Through ConvertTo-ExpandedADRightsValue, not the raw enum: a mask written with a
     # generic bit ("(A;;GA;;;<sid>)") has no named value, and a raw comparison would
@@ -95043,9 +95252,16 @@ function Test-ACEFullyDenied {
     foreach ($deny in $DenyACEs) {
         if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
 
-        # An inherited Deny is evaluated after every explicit ACE, so it takes nothing from
-        # an Allow written on this object.
-        if ($deny.IsInherited -and -not $ACE.IsInherited) { continue }
+        if ($allowPosition -ge 0) {
+            $denyPosition = -1
+            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
+            }
+            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
+        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
+            # An inherited Deny is evaluated after every explicit ACE.
+            continue
+        }
 
         # ObjectType limits a Deny to one attribute or one extended right. An empty
         # GUID means all of them, which covers whatever the Allow names.
@@ -95147,17 +95363,24 @@ function Get-OUPermissions {
                 $Script:OUPermissionsCache = @{}
             }
 
+            # -ExcludeInherited reads a different set of ACEs, so it keys its own entry: a
+            # run without it must not hand back an answer that drops inherited rights, and
+            # the other way round.
             $cacheKey = $DistinguishedName.ToLowerInvariant()
+            if ($ExcludeInherited) { $cacheKey = "$cacheKey|explicit-only" }
 
             if ($Script:OUPermissionsCache.ContainsKey($cacheKey)) {
                 $cached = $Script:OUPermissionsCache[$cacheKey]
                 # Filter cached full-scan results for requested CheckType
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
+                # The Deny count is taken before any CheckType test, so the cached one is
+                # this call's as well.
                 return [PSCustomObject]@{
-                    OU       = $DistinguishedName
-                    Findings = $filteredFindings
-                    Read     = $true
+                    OU                = $DistinguishedName
+                    Findings          = $filteredFindings
+                    Read              = $true
+                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
                 }
             }
 
@@ -95252,8 +95475,8 @@ function Get-OUPermissions {
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs)) {
-                    Write-Log "[Get-OUPermissions] ACE neutralised by an explicit Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
+                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                    Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
                     $neutralisedByDeny++
                     continue
                 }
@@ -117372,9 +117595,8 @@ function Get-SysvolReplication {
     The Kerberos policy is the [Kerberos Policy] section of GptTmpl.inf in a GPO linked to
     the domain - MaxTicketAge in hours, MaxRenewAge in days, MaxServiceAge and MaxClockSkew
     in minutes - and the domain controllers take it from there and from nowhere else. The
-    check used to read maxTicketAge and maxRenewAge from the domain object; per the schema
-    those attributes belong to class Domain-Policy, not to the domain, so the row always
-    said Unknown and KERBEROS_TICKET_LIFETIME_EXTENDED could never fire.
+    maxTicketAge and maxRenewAge attributes belong to class Domain-Policy per the schema,
+    not to the domain object, which carries neither.
 
     Per setting, the value comes from the highest-ranked domain-linked GPO that sets it: an
     enforced link before the others, then link order. None setting it is the Windows
@@ -117396,20 +117618,25 @@ function Get-DomainKerberosPolicy {
 
     try {
         $gpoByGuid = @{}
-        foreach ($gpo in @(Get-DomainGPO @ConnectionParams)) {
+        $allGPOs = @(Get-DomainGPO @ConnectionParams)
+        foreach ($gpo in $allGPOs) {
             if ($gpo.Name) { $gpoByGuid[([string]$gpo.Name).ToUpper()] = $gpo }
         }
+        $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
         $linkage = Get-GPOLinkage
         if ($null -eq $linkage) {
             Write-Log "[Get-DomainKerberosPolicy] GPO linkage could not be resolved"
             return $null
         }
 
-        # The candidates: every GPO with an active link on the domain object, ranked.
+        # The candidates: every GPO with an active link on the domain object, ranked. The
+        # Kerberos policy is a computer setting, so a policy whose computer configuration
+        # is disabled sets none of it.
         $candidates = @()
         foreach ($guid in @($linkage.Keys)) {
             $domainLinks = @(@($linkage[$guid]) | Where-Object { $_ -and $_.Scope -eq 'Domain' -and -not $_.IsDisabled })
             if ($domainLinks.Count -eq 0) { continue }
+            if (Test-GPOComputerSettingsDisabled -GUID ([string]$guid).ToUpper() -GPOStatusMap $gpoStatusMap) { continue }
             $best = @($domainLinks | ForEach-Object {
                 [PSCustomObject]@{
                     Rank  = $(if ($_.IsEnforced -eq $true) { 0 } else { 1 })
@@ -118822,7 +119049,7 @@ function Show-DCPolicySettingSection {
     # Precedence is per setting, not per policy: a Default Domain Policy that alone sets
     # channel binding is in force for it beside a Domain Controllers policy that only sets
     # LDAP signing. Each value comes from the highest-ranked policy that sets it.
-    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting
+    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting -GPOStatusMap $GPOStatusMap
 
     # The verdict goes out as a sentence. In the contest it names which of the policy's
     # settings are in force and who overrides the rest; elsewhere it keeps the wording that
@@ -119898,7 +120125,7 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings
+                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
 
                 # The verdict goes out as a sentence. In the contest it names which of the
                 # policy's settings are in force and who overrides the rest; elsewhere it
@@ -120017,7 +120244,7 @@ function Get-SMBSigningStatus {
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
 
                     if ($memberRequired.Count -eq 0) {
-                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage
+                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                         # The winner can only weaken: a policy reaching members that
                         # requires server signing keeps this block from running.
                         $memberServer = 'Not required (Windows default before Server 2025)'
@@ -121380,7 +121607,7 @@ function Get-PrivilegedGroupMembers {
 
                         $defaultRights = @()
                         if ($holderTable) {
-                            $holderRID = Get-SIDRIDSuffix -SID $TrusteeSID
+                            $holderRID = Get-ForestSIDRIDSuffix -SID $TrusteeSID
                             if ($holderTable.ContainsKey($TrusteeSID)) { $defaultRights = @($holderTable[$TrusteeSID]) }
                             elseif ($holderRID -and $holderTable.ContainsKey($holderRID)) { $defaultRights = @($holderTable[$holderRID]) }
                         }
@@ -122013,7 +122240,7 @@ function Show-UnprotectedGroupACL {
             # SELF and CREATOR OWNER: the group itself cannot sign in, and the creator's
             # rights are the owner's, which is read below.
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
 
             $objectType = $ace.ObjectType
             $objectTypeIsEmpty = (-not $objectType -or $objectType -eq [Guid]::Empty)
@@ -122444,7 +122671,7 @@ function Show-PrivilegedAccountACL {
             # SELF, CREATOR OWNER and the account itself: whoever holds them is the account.
             if ($trusteeSID -in @('S-1-5-10', 'S-1-3-0')) { continue }
             if ($account.SID -and $trusteeSID -eq [string]$account.SID) { continue }
-            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules)) { continue }
+            if ($denyRules.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $denyRules -AccessRules $rules)) { continue }
 
             $rights = @(Get-AccountTakeoverRight -Rule $ace -ObjectClass ([string]$account.ObjectClass))
             if ($isProtected -and -not $ace.IsInherited) {
@@ -165633,7 +165860,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261123-2254"
+$Script:adPEASVersion = "2.12.0+20261124-1012"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

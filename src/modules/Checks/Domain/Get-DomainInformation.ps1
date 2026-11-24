@@ -988,9 +988,8 @@ function Get-SysvolReplication {
     The Kerberos policy is the [Kerberos Policy] section of GptTmpl.inf in a GPO linked to
     the domain - MaxTicketAge in hours, MaxRenewAge in days, MaxServiceAge and MaxClockSkew
     in minutes - and the domain controllers take it from there and from nowhere else. The
-    check used to read maxTicketAge and maxRenewAge from the domain object; per the schema
-    those attributes belong to class Domain-Policy, not to the domain, so the row always
-    said Unknown and KERBEROS_TICKET_LIFETIME_EXTENDED could never fire.
+    maxTicketAge and maxRenewAge attributes belong to class Domain-Policy per the schema,
+    not to the domain object, which carries neither.
 
     Per setting, the value comes from the highest-ranked domain-linked GPO that sets it: an
     enforced link before the others, then link order. None setting it is the Windows
@@ -1012,20 +1011,25 @@ function Get-DomainKerberosPolicy {
 
     try {
         $gpoByGuid = @{}
-        foreach ($gpo in @(Get-DomainGPO @ConnectionParams)) {
+        $allGPOs = @(Get-DomainGPO @ConnectionParams)
+        foreach ($gpo in $allGPOs) {
             if ($gpo.Name) { $gpoByGuid[([string]$gpo.Name).ToUpper()] = $gpo }
         }
+        $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
         $linkage = Get-GPOLinkage
         if ($null -eq $linkage) {
             Write-Log "[Get-DomainKerberosPolicy] GPO linkage could not be resolved"
             return $null
         }
 
-        # The candidates: every GPO with an active link on the domain object, ranked.
+        # The candidates: every GPO with an active link on the domain object, ranked. The
+        # Kerberos policy is a computer setting, so a policy whose computer configuration
+        # is disabled sets none of it.
         $candidates = @()
         foreach ($guid in @($linkage.Keys)) {
             $domainLinks = @(@($linkage[$guid]) | Where-Object { $_ -and $_.Scope -eq 'Domain' -and -not $_.IsDisabled })
             if ($domainLinks.Count -eq 0) { continue }
+            if (Test-GPOComputerSettingsDisabled -GUID ([string]$guid).ToUpper() -GPOStatusMap $gpoStatusMap) { continue }
             $best = @($domainLinks | ForEach-Object {
                 [PSCustomObject]@{
                     Rank  = $(if ($_.IsEnforced -eq $true) { 0 } else { 1 })

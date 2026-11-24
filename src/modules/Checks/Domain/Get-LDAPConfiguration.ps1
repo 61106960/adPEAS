@@ -153,7 +153,7 @@ function Show-DCPolicySettingSection {
     # Precedence is per setting, not per policy: a Default Domain Policy that alone sets
     # channel binding is in force for it beside a Domain Controllers policy that only sets
     # LDAP signing. Each value comes from the highest-ranked policy that sets it.
-    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting
+    $settingWinners = Resolve-GPOSettingPrecedence -Finding $findings -Setting $Setting -GPOStatusMap $GPOStatusMap
 
     # The verdict goes out as a sentence. In the contest it names which of the policy's
     # settings are in force and who overrides the rest; elsewhere it keeps the wording that

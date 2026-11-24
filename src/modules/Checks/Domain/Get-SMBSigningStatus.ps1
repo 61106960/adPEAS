@@ -407,7 +407,7 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings
+                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
 
                 # The verdict goes out as a sentence. In the contest it names which of the
                 # policy's settings are in force and who overrides the rest; elsewhere it
@@ -526,7 +526,7 @@ function Get-SMBSigningStatus {
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
 
                     if ($memberRequired.Count -eq 0) {
-                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage
+                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                         # The winner can only weaken: a policy reaching members that
                         # requires server signing keeps this block from running.
                         $memberServer = 'Not required (Windows default before Server 2025)'

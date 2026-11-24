@@ -419,7 +419,66 @@ function Test-IsOperatorSID {
 
 <#
 .SYNOPSIS
+    Tests whether a domain SID was issued by a domain of the forest being scanned.
+.DESCRIPTION
+    A well-known RID makes a principal privileged only in the forest that issued it. The
+    -512 of a trusted forest is that forest's Domain Admins: an outsider here, whose rights
+    in this domain are a finding, not a default. Every RID test in this file and in
+    Test-IsPrivileged asks this first.
+
+    The forest's domains come from the Global Catalog (Get-ForestDomainSID), read once per
+    session. When they cannot be read, every domain SID counts as this forest's: the other
+    answer would turn this forest's own Enterprise Admins into outsiders on every ACL of a
+    child domain.
+.PARAMETER SID
+    The Security Identifier to check.
+.OUTPUTS
+    Boolean - $false for anything that is not a domain SID (S-1-5-21-x-y-z-RID).
+#>
+function Test-IsForestDomainSID {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$SID
+    )
+
+    if ($SID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $false }
+    $domainPart = $Matches[1]
+
+    $ownDomainSID = $null
+    if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) { $ownDomainSID = [string]$Script:LDAPContext.DomainSID }
+    if ($ownDomainSID -and $domainPart -eq $ownDomainSID) { return $true }
+
+    if ($null -eq $Script:ForestDomainSIDSet) {
+        $forestDomains = $null
+        if (Get-Command -Name Get-ForestDomainSID -ErrorAction SilentlyContinue) {
+            try { $forestDomains = Get-ForestDomainSID } catch { $forestDomains = $null }
+        }
+
+        $known = @{}
+        if ($forestDomains -is [hashtable] -and $forestDomains.Count -gt 0) {
+            foreach ($forestDomainSID in $forestDomains.Keys) { $known[[string]$forestDomainSID] = $true }
+            if ($ownDomainSID) { $known[$ownDomainSID] = $true }
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $true; SIDs = $known }
+        } else {
+            $Script:ForestDomainSIDSet = [PSCustomObject]@{ Read = $false; SIDs = $known }
+        }
+        if (Get-Command -Name Write-Log -ErrorAction SilentlyContinue) {
+            Write-Log "[Test-IsForestDomainSID] Forest domains read: $($Script:ForestDomainSIDSet.Read) ($($known.Count) domain SID(s))"
+        }
+    }
+
+    if (-not $Script:ForestDomainSIDSet.Read) { return $true }
+    return $Script:ForestDomainSIDSet.SIDs.ContainsKey($domainPart)
+}
+
+<#
+.SYNOPSIS
     Tests if a SID matches a privileged RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -431,6 +490,8 @@ function Test-IsPrivilegedRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
@@ -444,6 +505,8 @@ function Test-IsPrivilegedRID {
 <#
 .SYNOPSIS
     Tests if a SID matches an Operator RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -455,6 +518,8 @@ function Test-IsOperatorRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:OperatorRIDSuffixes) {
         if ($SID -like "*$suffix") {
@@ -486,6 +551,8 @@ function Test-IsDCSyncPrivilegedSID {
 <#
 .SYNOPSIS
     Tests if a SID matches a DCSync-specific privileged RID suffix.
+.DESCRIPTION
+    A domain SID matches only when a domain of this forest issued it (Test-IsForestDomainSID).
 .PARAMETER SID
     The Security Identifier to check.
 .OUTPUTS
@@ -497,6 +564,8 @@ function Test-IsDCSyncPrivilegedRID {
         [Parameter(Mandatory=$true)]
         [string]$SID
     )
+
+    if ($SID -like 'S-1-5-21-*' -and -not (Test-IsForestDomainSID -SID $SID)) { return $null }
 
     foreach ($suffix in $Script:DCSyncPrivilegedRIDSuffixes) {
         if ($SID -like "*$suffix") {
