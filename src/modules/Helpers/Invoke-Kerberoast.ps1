@@ -147,7 +147,7 @@ function Invoke-Kerberoast {
             $sessionAuthMethod = $Script:LDAPContext['AuthMethod']
             # Only Windows API works for Kerberos-based auth (TGT is in the ticket cache)
             # For all other methods (SimpleBind, NTLM Impersonation), use in-memory if credentials available
-            if ($sessionAuthMethod -in @('Kerberos', 'WindowsSSPI')) {
+            if ($sessionAuthMethod -in @('Kerberos', 'WindowsAuth')) {
                 Write-Log "[Invoke-Kerberoast] Kerberos auth detected ($sessionAuthMethod) - using Windows API method"
             }
             elseif ($Script:LDAPContext['Credential']) {

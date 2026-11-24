@@ -383,15 +383,38 @@ function Parse-ScriptIni {
             # rewritten as if it were relative.
             $cmdLine = $cmdLine.Trim().Trim('"')
 
+            # An interpreter on the PATH, or a path built from an environment variable, is no
+            # file of the policy store: "powershell.exe -File \\fs01\deploy\startup.ps1" runs
+            # the script on the share, "%LOGONSERVER%\NETLOGON\boot.cmd" the one in NETLOGON.
+            $interpreterNames = @('powershell.exe', 'powershell', 'pwsh.exe', 'pwsh', 'cmd.exe', 'cmd',
+                                  'cscript.exe', 'cscript', 'wscript.exe', 'wscript', 'mshta.exe', 'mshta')
+            $commandLeaf = ($cmdLine -split '\\')[-1].ToLowerInvariant()
+            $isInterpreter = $interpreterNames -contains $commandLeaf
+            $hasVariable = ($cmdLine -match '%[^%]+%')
+
             # Resolve relative paths to full SYSVOL path
             # scripts.ini lives in .../Policies/{GUID}/Machine|User/Scripts/Scripts.ini
             # Relative scripts are stored in .../Policies/{GUID}/Machine|User/Scripts/<Section>/<script>
-            if ($cmdLine -notmatch '^\\\\' -and $cmdLine -notmatch '^[A-Za-z]:\\') {
+            if (-not $isInterpreter -and -not $hasVariable -and $cmdLine -notmatch '^\\\\' -and $cmdLine -notmatch '^[A-Za-z]:\\') {
                 $scriptsDir = Split-Path $FilePath -Parent
                 $cmdLine = Join-Path (Join-Path $scriptsDir $section) $cmdLine
             }
 
             $fullCommand = if ($parameters) { "$cmdLine $parameters" } else { $cmdLine }
+
+            # The file that runs. For an interpreter it is the first absolute or UNC path in
+            # the parameter line; without one the parameter line is the command itself, and
+            # that sits in scripts.ini, in the policy store.
+            $scriptFile = $cmdLine
+            $inlineCommand = $false
+            if ($isInterpreter) {
+                $pathMatch = [regex]::Match([string]$parameters, '"((?:\\\\|[A-Za-z]:\\|%[^%]+%\\)[^"]+)"|((?:\\\\|[A-Za-z]:\\|%[^%]+%\\)\S+)')
+                if ($pathMatch.Success) {
+                    $scriptFile = $pathMatch.Groups[1].Value + $pathMatch.Groups[2].Value
+                } else {
+                    $inlineCommand = $true
+                }
+            }
 
             # Determine script type from section name
             $scriptType = switch ($section) {
@@ -410,7 +433,7 @@ function Parse-ScriptIni {
             $hasUNCPath = $fullCommand -match '\\\\[^\\]+\\'
 
             # Detect script type from file extension (always extension-based, even for psscripts.ini)
-            $scriptExtension = if ($cmdLine -match '\.(\w+)$') { $Matches[1].ToLower() } else { 'unknown' }
+            $scriptExtension = if ($scriptFile -match '\.(\w+)$') { $Matches[1].ToLower() } else { 'unknown' }
             $scriptLanguage = switch ($scriptExtension) {
                 'ps1'  { 'PowerShell' }
                 'bat'  { 'Batch' }
@@ -430,9 +453,9 @@ function Parse-ScriptIni {
             # whose file permissions no GPO decides. Anything else is a file on a share or a
             # local disk whose permissions this parser has not seen
             # (Set-GPOScriptWriteAccess reads those of a share).
-            $pathIsInsidePolicyStore = ($cmdLine -match '(?i)\\Policies\\\{')
+            $pathIsInsidePolicyStore = $inlineCommand -or ($scriptFile -match '(?i)\\Policies\\\{')
             $pathIsInSysvolShare = (-not $pathIsInsidePolicyStore) -and
-                                   ($cmdLine -match '(?i)\\(SYSVOL|NETLOGON)\\')
+                                   ($scriptFile -match '(?i)\\(SYSVOL|NETLOGON)\\')
 
             # And what that is worth. NETLOGON is a hint under SYSTEM and a note otherwise:
             # its default permissions let administrators write, but they are not the GPO's
@@ -446,6 +469,10 @@ function Parse-ScriptIni {
                 $scriptRisk = 'Runs as SYSTEM from a path outside the policy store - whoever may write that file executes code as SYSTEM on every machine in scope. The permissions of that path were not checked'
             } elseif (-not $pathIsInsidePolicyStore) {
                 $scriptRisk = 'Runs as the logged-on user from a path outside the policy store - whoever may write that file executes code as every user in scope. The permissions of that path were not checked'
+            } elseif ($inlineCommand -and $runsAsSystem) {
+                $scriptRisk = "Runs as SYSTEM as a command line for $commandLeaf, held in the policy store, where the GPO permissions decide who may change it"
+            } elseif ($inlineCommand) {
+                $scriptRisk = "Runs as the logged-on user as a command line for $commandLeaf, held in the policy store, where the GPO permissions decide who may change it"
             } elseif ($runsAsSystem) {
                 $scriptRisk = 'Runs as SYSTEM from the policy store, where the GPO permissions decide who may change it'
             } else {
@@ -455,7 +482,9 @@ function Parse-ScriptIni {
             # A credential in the parameter line of a script that every machine or every user
             # runs, and that any authenticated user can read out of SYSVOL.
             $parameterCredential = ''
-            if ($parameters -and $parameters -match '(?i)(^|[\s/-])(pass(word)?|pwd|secret|credential)\s*[:=]\s*\S|(?i)/user:\S+\s+\S') {
+            # "password=x", "/user:name secret", and the named-parameter form of a PowerShell
+            # script, "-Password x" - not "-Password $x", which passes nothing literal.
+            if ($parameters -and $parameters -match '(?i)(^|[\s/-])(pass(word)?|pwd|secret|credential)\s*[:=]\s*\S|(?i)/user:\S+\s+\S|(?i)(^|\s)[-/](pass(word)?|pwd|secret|credential|p)\s+[^\s$-]') {
                 $parameterCredential = 'The parameter line carries what looks like a credential, and every authenticated user can read this file out of SYSVOL'
             }
 
@@ -467,7 +496,7 @@ function Parse-ScriptIni {
                 # script that .ini points at.
                 SourceFile     = Get-GPORelativePath -Path $FilePath
                 ScriptType     = $scriptType
-                ScriptPath     = $cmdLine
+                ScriptPath     = $scriptFile
                 Parameters     = $parameters
                 FullCommand    = $fullCommand
                 ScriptLanguage = $scriptLanguage
@@ -548,7 +577,7 @@ function Set-GPOScriptWriteAccess {
 
     $path = [string]$Finding.ScriptPath
     if ($path -notmatch '^\\\\[^\\]+\\[^\\]+') {
-        if ($path -match '^[A-Za-z]:\\') {
+        if ($path -match '^[A-Za-z]:\\|^%[^%]+%\\') {
             $Finding.scriptRisk = [string]$Finding.scriptRisk + ' - a local path exists on each computer and is not read over the network'
         }
         return

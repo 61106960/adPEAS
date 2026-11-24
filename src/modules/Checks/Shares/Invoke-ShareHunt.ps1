@@ -709,7 +709,9 @@ function Invoke-ShareHunt {
                     try {
                         $found = @()
                         if ($file.Extension -ieq '.xml') {
-                            $text = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop
+                            # Decoded by byte order mark, then UTF-8, then ANSI: Get-Content on
+                            # Windows PowerShell 5.1 reads a UTF-8 file without a mark as ANSI.
+                            $text = ConvertFrom-SYSVOLFileBytes -Bytes ([System.IO.File]::ReadAllBytes($file.FullName))
                             $document = ConvertTo-UntrustedXml -Text $text
                             if ($document) {
                                 $found = @(Find-XmlFileCredential -XmlContent $document -FilePath $file.FullName -FileName $file.Name -FileTime $file.LastWriteTime)

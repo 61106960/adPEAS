@@ -231,6 +231,41 @@ function Read-CredentialScanText {
     return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
 
+function Get-CredentialScanFile {
+    <#
+    .SYNOPSIS
+    The files below a path whose names match one of the given patterns.
+
+    .DESCRIPTION
+    By literal path: Get-ChildItem -Path reads brackets in a folder name as a wildcard and
+    skips that folder without an error. -Include does not filter under -LiteralPath on
+    Windows PowerShell 5.1, so the names are matched here.
+
+    .PARAMETER Path
+    The folder to walk.
+
+    .PARAMETER Include
+    Name patterns, such as '*.xml'.
+
+    .OUTPUTS
+    FileInfo objects.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Include
+    )
+
+    foreach ($file in @(Get-ChildItem -Force -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue)) {
+        foreach ($pattern in $Include) {
+            if ($file.Name -like $pattern) { $file; break }
+        }
+    }
+}
+
 function Read-CredentialXml {
     <#
     .SYNOPSIS
@@ -992,7 +1027,8 @@ function Find-ScriptFileCredential {
     }
 
     # net use with a password on it
-    foreach ($match in [Regex]::Matches($Content, $Script:CredentialNetUsePattern)) {
+    # IgnoreCase: cmd.exe takes NET USE and /USER: in any case.
+    foreach ($match in [Regex]::Matches($Content, $Script:CredentialNetUsePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
         $foundUsername = $match.Groups["username"].Value
         $foundPassword = $match.Groups["password"].Value
         $foundDomain = $match.Groups["domain"].Value
@@ -1202,19 +1238,19 @@ function Get-CredentialExposure {
                 }
                 elseif ($Path -match '^\\\\') {
                     # UNC path without credentials - test access with current user
-                    if (-not (Test-Path $Path)) {
+                    if (-not (Test-Path -LiteralPath $Path)) {
                         Show-Line "Cannot access path: $Path (try using -Credential for authentication)" -Class "Finding"
                         return
                     }
                 }
-                elseif (-not (Test-Path $Path)) {
+                elseif (-not (Test-Path -LiteralPath $Path)) {
                     Show-Line "Cannot access path: $Path" -Class "Finding"
                     return
                 }
 
                 try {
                 # Scan XML files for GPP passwords and AutoAdminLogon
-                $xmlFiles = Get-ChildItem -Force -Path $scanPath -Recurse -Include "*.xml" -ErrorAction SilentlyContinue
+                $xmlFiles = @(Get-CredentialScanFile -Path $scanPath -Include @('*.xml'))
                 if (@($xmlFiles).Count -gt 0) {
                     Write-Log "[Get-CredentialExposure] Found $(@($xmlFiles).Count) XML file(s) in custom path"
                     foreach ($xmlFile in $xmlFiles) {
@@ -1241,7 +1277,7 @@ function Get-CredentialExposure {
 
                 # And the Administrative Template files, which are binary and which no other
                 # pass reads for credentials.
-                foreach ($polFile in @(Get-ChildItem -Force -Path $scanPath -Recurse -Include 'Registry.pol' -ErrorAction SilentlyContinue)) {
+                foreach ($polFile in @(Get-CredentialScanFile -Path $scanPath -Include @('Registry.pol'))) {
                     try {
                         $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
                         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive) -FilePath $polFile.FullName)) {
@@ -1259,7 +1295,7 @@ function Get-CredentialExposure {
 
                 # Scan script/config files
                 $searchExtensions = $Script:CredentialScanExtensions
-                $files = @(Get-ChildItem -Force -Path $scanPath -Recurse -Include $searchExtensions -ErrorAction SilentlyContinue |
+                $files = @(Get-CredentialScanFile -Path $scanPath -Include $searchExtensions |
                     Where-Object { $Script:CredentialScanSkippedFiles -notcontains $_.Name })
 
                 if (@($files).Count -gt 0) {

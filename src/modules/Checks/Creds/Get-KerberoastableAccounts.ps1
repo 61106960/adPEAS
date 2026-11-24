@@ -102,7 +102,7 @@ function Get-KerberoastableAccounts {
                 }
 
                 # Check if credentials are available for in-memory Kerberoasting (non-Kerberos auth)
-                # Kerberos/WindowsSSPI auth has a TGT in the ticket cache - Windows API works directly
+                # Kerberos and Windows authentication have a TGT in the ticket cache - Windows API works directly
                 # All other auth methods (SimpleBind, NTLM Impersonation) need credentials for in-memory TGS requests
                 $authMethod = if ($Script:LDAPContext -and $Script:LDAPContext['AuthMethod']) {
                     $Script:LDAPContext['AuthMethod']
@@ -110,7 +110,8 @@ function Get-KerberoastableAccounts {
                     'Unknown'
                 }
 
-                if ($authMethod -notin @('Kerberos', 'WindowsSSPI') -and $canTestKerberoasting) {
+                # 'WindowsAuth' is what Connect-LDAP writes for a session on the logged-on user
+                if ($authMethod -notin @('Kerberos', 'WindowsAuth') -and $canTestKerberoasting) {
                     $hasCredentials = $false
                     if ($Credential) {
                         $hasCredentials = $true

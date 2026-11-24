@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 13:00:59
-    Version: 2.12.0+20261124-1300
+    Build: 2026-11-24 14:14:10
+    Version: 2.12.0+20261124-1414
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -80140,7 +80140,7 @@ function Invoke-Kerberoast {
             $sessionAuthMethod = $Script:LDAPContext['AuthMethod']
             # Only Windows API works for Kerberos-based auth (TGT is in the ticket cache)
             # For all other methods (SimpleBind, NTLM Impersonation), use in-memory if credentials available
-            if ($sessionAuthMethod -in @('Kerberos', 'WindowsSSPI')) {
+            if ($sessionAuthMethod -in @('Kerberos', 'WindowsAuth')) {
                 Write-Log "[Invoke-Kerberoast] Kerberos auth detected ($sessionAuthMethod) - using Windows API method"
             }
             elseif ($Script:LDAPContext['Credential']) {
@@ -136789,7 +136789,9 @@ function Invoke-ShareHunt {
                     try {
                         $found = @()
                         if ($file.Extension -ieq '.xml') {
-                            $text = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop
+                            # Decoded by byte order mark, then UTF-8, then ANSI: Get-Content on
+                            # Windows PowerShell 5.1 reads a UTF-8 file without a mark as ANSI.
+                            $text = ConvertFrom-SYSVOLFileBytes -Bytes ([System.IO.File]::ReadAllBytes($file.FullName))
                             $document = ConvertTo-UntrustedXml -Text $text
                             if ($document) {
                                 $found = @(Find-XmlFileCredential -XmlContent $document -FilePath $file.FullName -FileName $file.Name -FileTime $file.LastWriteTime)
@@ -139231,6 +139233,13 @@ function Parse-ScheduledTasksXML {
         $taskNodes = $xmlContent.SelectNodes("//Task | //TaskV2 | //ImmediateTask | //ImmediateTaskV2")
 
         foreach ($taskNode in $taskNodes) {
+            # An item switched off in the Group Policy Preferences editor is never applied
+            # (disabled="1" on the item itself), as in Groups.xml and Registry.xml.
+            if ([string]$taskNode.GetAttribute('disabled') -eq '1') {
+                Write-Log "[Parse-ScheduledTasksXML] Disabled item in $FilePath - not applied, not reported"
+                continue
+            }
+
             # GetAttribute, not property access: $node.name returns the XmlElement's own Name
             # member ("Properties") when the attribute is absent, and the fallback below would
             # never apply.
@@ -139249,6 +139258,11 @@ function Parse-ScheduledTasksXML {
                 'D'     { 'Delete' }
                 default { $actionCode }
             }
+
+            # A group as the principal (logonType="Group", or a GroupId): the task runs in the
+            # session of whichever member is logged on, with that member's token. No credential
+            # is stored and the group's privilege is not the task's - its members' is.
+            $isGroupPrincipal = ($taskNode.Properties -and [string]$taskNode.Properties.GetAttribute('logonType') -eq 'Group')
 
             # Every Exec action, as a pair each. A task may carry several, and
             # $taskXml.Actions.Exec then hands over all of them at once: .Command off that
@@ -139277,7 +139291,10 @@ function Parse-ScheduledTasksXML {
                     $innerPrincipal = @($taskXml.Principals.Principal)[0]
                     if ($innerPrincipal) {
                         $innerId = [string]$innerPrincipal.UserId
-                        if ([string]::IsNullOrWhiteSpace($innerId)) { $innerId = [string]$innerPrincipal.GroupId }
+                        if ([string]::IsNullOrWhiteSpace($innerId)) {
+                            $innerId = [string]$innerPrincipal.GroupId
+                            if (-not [string]::IsNullOrWhiteSpace($innerId)) { $isGroupPrincipal = $true }
+                        }
                         if (-not [string]::IsNullOrWhiteSpace($innerId)) { $runAs = $innerId }
                     }
                 }
@@ -139359,7 +139376,7 @@ function Parse-ScheduledTasksXML {
             # also colours the RunAs row (_RunAsSeverity).
             $isPrivilegedAccount = $false
             $runAsCategory = $null
-            if (-not $isSystemAccount -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
+            if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
                     $accountSID = $null
                     if ($runAs -match '^S-1-') {
@@ -139411,6 +139428,7 @@ function Parse-ScheduledTasksXML {
             }
 
             $runAsLabel = if ($runAs -and $runAs -ne 'Unknown') { $runAs } else { 'an account the file does not name' }
+            if ($isGroupPrincipal) { $runAsLabel = "each logged-on member of $runAs" }
 
             # cmd.exe /c handed an unquoted program path with a space - the one place a
             # task's command line is split after all. See Get-CmdUnquotedTruncation.
@@ -140502,15 +140520,38 @@ function Parse-ScriptIni {
             # rewritten as if it were relative.
             $cmdLine = $cmdLine.Trim().Trim('"')
 
+            # An interpreter on the PATH, or a path built from an environment variable, is no
+            # file of the policy store: "powershell.exe -File \\fs01\deploy\startup.ps1" runs
+            # the script on the share, "%LOGONSERVER%\NETLOGON\boot.cmd" the one in NETLOGON.
+            $interpreterNames = @('powershell.exe', 'powershell', 'pwsh.exe', 'pwsh', 'cmd.exe', 'cmd',
+                                  'cscript.exe', 'cscript', 'wscript.exe', 'wscript', 'mshta.exe', 'mshta')
+            $commandLeaf = ($cmdLine -split '\\')[-1].ToLowerInvariant()
+            $isInterpreter = $interpreterNames -contains $commandLeaf
+            $hasVariable = ($cmdLine -match '%[^%]+%')
+
             # Resolve relative paths to full SYSVOL path
             # scripts.ini lives in .../Policies/{GUID}/Machine|User/Scripts/Scripts.ini
             # Relative scripts are stored in .../Policies/{GUID}/Machine|User/Scripts/<Section>/<script>
-            if ($cmdLine -notmatch '^\\\\' -and $cmdLine -notmatch '^[A-Za-z]:\\') {
+            if (-not $isInterpreter -and -not $hasVariable -and $cmdLine -notmatch '^\\\\' -and $cmdLine -notmatch '^[A-Za-z]:\\') {
                 $scriptsDir = Split-Path $FilePath -Parent
                 $cmdLine = Join-Path (Join-Path $scriptsDir $section) $cmdLine
             }
 
             $fullCommand = if ($parameters) { "$cmdLine $parameters" } else { $cmdLine }
+
+            # The file that runs. For an interpreter it is the first absolute or UNC path in
+            # the parameter line; without one the parameter line is the command itself, and
+            # that sits in scripts.ini, in the policy store.
+            $scriptFile = $cmdLine
+            $inlineCommand = $false
+            if ($isInterpreter) {
+                $pathMatch = [regex]::Match([string]$parameters, '"((?:\\\\|[A-Za-z]:\\|%[^%]+%\\)[^"]+)"|((?:\\\\|[A-Za-z]:\\|%[^%]+%\\)\S+)')
+                if ($pathMatch.Success) {
+                    $scriptFile = $pathMatch.Groups[1].Value + $pathMatch.Groups[2].Value
+                } else {
+                    $inlineCommand = $true
+                }
+            }
 
             # Determine script type from section name
             $scriptType = switch ($section) {
@@ -140529,7 +140570,7 @@ function Parse-ScriptIni {
             $hasUNCPath = $fullCommand -match '\\\\[^\\]+\\'
 
             # Detect script type from file extension (always extension-based, even for psscripts.ini)
-            $scriptExtension = if ($cmdLine -match '\.(\w+)$') { $Matches[1].ToLower() } else { 'unknown' }
+            $scriptExtension = if ($scriptFile -match '\.(\w+)$') { $Matches[1].ToLower() } else { 'unknown' }
             $scriptLanguage = switch ($scriptExtension) {
                 'ps1'  { 'PowerShell' }
                 'bat'  { 'Batch' }
@@ -140549,9 +140590,9 @@ function Parse-ScriptIni {
             # whose file permissions no GPO decides. Anything else is a file on a share or a
             # local disk whose permissions this parser has not seen
             # (Set-GPOScriptWriteAccess reads those of a share).
-            $pathIsInsidePolicyStore = ($cmdLine -match '(?i)\\Policies\\\{')
+            $pathIsInsidePolicyStore = $inlineCommand -or ($scriptFile -match '(?i)\\Policies\\\{')
             $pathIsInSysvolShare = (-not $pathIsInsidePolicyStore) -and
-                                   ($cmdLine -match '(?i)\\(SYSVOL|NETLOGON)\\')
+                                   ($scriptFile -match '(?i)\\(SYSVOL|NETLOGON)\\')
 
             # And what that is worth. NETLOGON is a hint under SYSTEM and a note otherwise:
             # its default permissions let administrators write, but they are not the GPO's
@@ -140565,6 +140606,10 @@ function Parse-ScriptIni {
                 $scriptRisk = 'Runs as SYSTEM from a path outside the policy store - whoever may write that file executes code as SYSTEM on every machine in scope. The permissions of that path were not checked'
             } elseif (-not $pathIsInsidePolicyStore) {
                 $scriptRisk = 'Runs as the logged-on user from a path outside the policy store - whoever may write that file executes code as every user in scope. The permissions of that path were not checked'
+            } elseif ($inlineCommand -and $runsAsSystem) {
+                $scriptRisk = "Runs as SYSTEM as a command line for $commandLeaf, held in the policy store, where the GPO permissions decide who may change it"
+            } elseif ($inlineCommand) {
+                $scriptRisk = "Runs as the logged-on user as a command line for $commandLeaf, held in the policy store, where the GPO permissions decide who may change it"
             } elseif ($runsAsSystem) {
                 $scriptRisk = 'Runs as SYSTEM from the policy store, where the GPO permissions decide who may change it'
             } else {
@@ -140574,7 +140619,9 @@ function Parse-ScriptIni {
             # A credential in the parameter line of a script that every machine or every user
             # runs, and that any authenticated user can read out of SYSVOL.
             $parameterCredential = ''
-            if ($parameters -and $parameters -match '(?i)(^|[\s/-])(pass(word)?|pwd|secret|credential)\s*[:=]\s*\S|(?i)/user:\S+\s+\S') {
+            # "password=x", "/user:name secret", and the named-parameter form of a PowerShell
+            # script, "-Password x" - not "-Password $x", which passes nothing literal.
+            if ($parameters -and $parameters -match '(?i)(^|[\s/-])(pass(word)?|pwd|secret|credential)\s*[:=]\s*\S|(?i)/user:\S+\s+\S|(?i)(^|\s)[-/](pass(word)?|pwd|secret|credential|p)\s+[^\s$-]') {
                 $parameterCredential = 'The parameter line carries what looks like a credential, and every authenticated user can read this file out of SYSVOL'
             }
 
@@ -140586,7 +140633,7 @@ function Parse-ScriptIni {
                 # script that .ini points at.
                 SourceFile     = Get-GPORelativePath -Path $FilePath
                 ScriptType     = $scriptType
-                ScriptPath     = $cmdLine
+                ScriptPath     = $scriptFile
                 Parameters     = $parameters
                 FullCommand    = $fullCommand
                 ScriptLanguage = $scriptLanguage
@@ -140667,7 +140714,7 @@ function Set-GPOScriptWriteAccess {
 
     $path = [string]$Finding.ScriptPath
     if ($path -notmatch '^\\\\[^\\]+\\[^\\]+') {
-        if ($path -match '^[A-Za-z]:\\') {
+        if ($path -match '^[A-Za-z]:\\|^%[^%]+%\\') {
             $Finding.scriptRisk = [string]$Finding.scriptRisk + ' - a local path exists on each computer and is not read over the network'
         }
         return
@@ -148445,7 +148492,7 @@ function Get-KerberoastableAccounts {
                 }
 
                 # Check if credentials are available for in-memory Kerberoasting (non-Kerberos auth)
-                # Kerberos/WindowsSSPI auth has a TGT in the ticket cache - Windows API works directly
+                # Kerberos and Windows authentication have a TGT in the ticket cache - Windows API works directly
                 # All other auth methods (SimpleBind, NTLM Impersonation) need credentials for in-memory TGS requests
                 $authMethod = if ($Script:LDAPContext -and $Script:LDAPContext['AuthMethod']) {
                     $Script:LDAPContext['AuthMethod']
@@ -148453,7 +148500,8 @@ function Get-KerberoastableAccounts {
                     'Unknown'
                 }
 
-                if ($authMethod -notin @('Kerberos', 'WindowsSSPI') -and $canTestKerberoasting) {
+                # 'WindowsAuth' is what Connect-LDAP writes for a session on the logged-on user
+                if ($authMethod -notin @('Kerberos', 'WindowsAuth') -and $canTestKerberoasting) {
                     $hasCredentials = $false
                     if ($Credential) {
                         $hasCredentials = $true
@@ -149206,6 +149254,41 @@ function Read-CredentialScanText {
     )
 
     return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
+}
+
+function Get-CredentialScanFile {
+    <#
+    .SYNOPSIS
+    The files below a path whose names match one of the given patterns.
+
+    .DESCRIPTION
+    By literal path: Get-ChildItem -Path reads brackets in a folder name as a wildcard and
+    skips that folder without an error. -Include does not filter under -LiteralPath on
+    Windows PowerShell 5.1, so the names are matched here.
+
+    .PARAMETER Path
+    The folder to walk.
+
+    .PARAMETER Include
+    Name patterns, such as '*.xml'.
+
+    .OUTPUTS
+    FileInfo objects.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Include
+    )
+
+    foreach ($file in @(Get-ChildItem -Force -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue)) {
+        foreach ($pattern in $Include) {
+            if ($file.Name -like $pattern) { $file; break }
+        }
+    }
 }
 
 function Read-CredentialXml {
@@ -149969,7 +150052,8 @@ function Find-ScriptFileCredential {
     }
 
     # net use with a password on it
-    foreach ($match in [Regex]::Matches($Content, $Script:CredentialNetUsePattern)) {
+    # IgnoreCase: cmd.exe takes NET USE and /USER: in any case.
+    foreach ($match in [Regex]::Matches($Content, $Script:CredentialNetUsePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
         $foundUsername = $match.Groups["username"].Value
         $foundPassword = $match.Groups["password"].Value
         $foundDomain = $match.Groups["domain"].Value
@@ -150179,19 +150263,19 @@ function Get-CredentialExposure {
                 }
                 elseif ($Path -match '^\\\\') {
                     # UNC path without credentials - test access with current user
-                    if (-not (Test-Path $Path)) {
+                    if (-not (Test-Path -LiteralPath $Path)) {
                         Show-Line "Cannot access path: $Path (try using -Credential for authentication)" -Class "Finding"
                         return
                     }
                 }
-                elseif (-not (Test-Path $Path)) {
+                elseif (-not (Test-Path -LiteralPath $Path)) {
                     Show-Line "Cannot access path: $Path" -Class "Finding"
                     return
                 }
 
                 try {
                 # Scan XML files for GPP passwords and AutoAdminLogon
-                $xmlFiles = Get-ChildItem -Force -Path $scanPath -Recurse -Include "*.xml" -ErrorAction SilentlyContinue
+                $xmlFiles = @(Get-CredentialScanFile -Path $scanPath -Include @('*.xml'))
                 if (@($xmlFiles).Count -gt 0) {
                     Write-Log "[Get-CredentialExposure] Found $(@($xmlFiles).Count) XML file(s) in custom path"
                     foreach ($xmlFile in $xmlFiles) {
@@ -150218,7 +150302,7 @@ function Get-CredentialExposure {
 
                 # And the Administrative Template files, which are binary and which no other
                 # pass reads for credentials.
-                foreach ($polFile in @(Get-ChildItem -Force -Path $scanPath -Recurse -Include 'Registry.pol' -ErrorAction SilentlyContinue)) {
+                foreach ($polFile in @(Get-CredentialScanFile -Path $scanPath -Include @('Registry.pol'))) {
                     try {
                         $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
                         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive) -FilePath $polFile.FullName)) {
@@ -150236,7 +150320,7 @@ function Get-CredentialExposure {
 
                 # Scan script/config files
                 $searchExtensions = $Script:CredentialScanExtensions
-                $files = @(Get-ChildItem -Force -Path $scanPath -Recurse -Include $searchExtensions -ErrorAction SilentlyContinue |
+                $files = @(Get-CredentialScanFile -Path $scanPath -Include $searchExtensions |
                     Where-Object { $Script:CredentialScanSkippedFiles -notcontains $_.Name })
 
                 if (@($files).Count -gt 0) {
@@ -152001,13 +152085,6 @@ function Get-CredentialRoaming {
 
             # ----- Step 1: who has roamed material? -----
             #
-            # Before the schema, not after. Whether the attributes are confidential only
-            # matters once something is in them, and in a domain that never switched Credential
-            # Roaming on - the common case, and the first one this met - reading the schema
-            # partition first was a query for an answer nobody uses. The comment on
-            # Get-CredentialRoamingConfidentiality already claimed the caller "only asks once
-            # material has been found"; now it does.
-            #
             # Two presence filters rather than one with the blobs requested. The filter
             # establishes presence server-side, so only the identity and the timestamp
             # travel - the private keys and master keys never leave the directory. Asking
@@ -152016,6 +152093,7 @@ function Get-CredentialRoaming {
             $lightProperties = @('sAMAccountName', 'distinguishedName', 'objectSid', 'msPKIRoamingTimeStamp')
 
             $byDN = @{}
+            $queryFailed = $false
 
             foreach ($pair in @(
                 @{ Filter = '(msPKIDPAPIMasterKeys=*)';    Material = 'DPAPI master keys' }
@@ -152036,17 +152114,37 @@ function Get-CredentialRoaming {
                     }
                 }
                 catch {
-                    # One attribute failing must not hide the other. A forest that never had
-                    # Credential Roaming has no such attribute in the schema at all, and the
-                    # query then errors rather than returning nothing.
+                    # One attribute failing must not hide the other.
                     Write-Log "[Get-CredentialRoaming] Query $($pair.Filter) failed: $($_.Exception.Message)"
+                    $queryFailed = $true
                 }
             }
 
-            # Nothing after this point runs when there is no material, which is the point of
-            # the ordering above: no schema read, and no container ACL sweep either.
+            # An empty answer is clean only where the query ran and the attributes are
+            # visible to this account. A presence filter is evaluated with the reader's
+            # rights: on a confidential attribute an account without Control Access sees no
+            # value, so no object matches whether material is there or not.
             if ($byDN.Count -eq 0) {
-                Show-Line "No user object carries roamed credential material" -Class Secure
+                if ($queryFailed) {
+                    Show-Line "The roaming attributes could not be queried - roamed credential material was not checked" -Class Note
+                    return
+                }
+                $emptyConfidentiality = Get-CredentialRoamingConfidentiality @CredParams
+                $readerSeesAll = ($emptyConfidentiality.Confidential -eq $false)
+                if (-not $readerSeesAll) {
+                    # Domain Admins, Enterprise Admins and BUILTIN\Administrators hold
+                    # Control Access on user objects by default.
+                    $tokenSIDs = @()
+                    try { $tokenSIDs = @(Get-CurrentUserTokenGroups) } catch { $tokenSIDs = @() }
+                    $readerSeesAll = @($tokenSIDs | Where-Object {
+                        $_ -and (([string]$_ -eq 'S-1-5-32-544') -or ((Test-IsPrivilegedRID -SID ([string]$_)) -in @('-512', '-519')))
+                    }).Count -gt 0
+                }
+                if ($readerSeesAll) {
+                    Show-Line "No user object carries roamed credential material" -Class Secure
+                } else {
+                    Show-Line "The roaming attributes are confidential and this account cannot read them - an empty answer, not checked" -Class Note
+                }
                 return
             }
 
@@ -166037,7 +166135,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1300"
+$Script:adPEASVersion = "2.12.0+20261124-1414"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

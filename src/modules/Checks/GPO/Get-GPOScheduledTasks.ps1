@@ -391,6 +391,13 @@ function Parse-ScheduledTasksXML {
         $taskNodes = $xmlContent.SelectNodes("//Task | //TaskV2 | //ImmediateTask | //ImmediateTaskV2")
 
         foreach ($taskNode in $taskNodes) {
+            # An item switched off in the Group Policy Preferences editor is never applied
+            # (disabled="1" on the item itself), as in Groups.xml and Registry.xml.
+            if ([string]$taskNode.GetAttribute('disabled') -eq '1') {
+                Write-Log "[Parse-ScheduledTasksXML] Disabled item in $FilePath - not applied, not reported"
+                continue
+            }
+
             # GetAttribute, not property access: $node.name returns the XmlElement's own Name
             # member ("Properties") when the attribute is absent, and the fallback below would
             # never apply.
@@ -409,6 +416,11 @@ function Parse-ScheduledTasksXML {
                 'D'     { 'Delete' }
                 default { $actionCode }
             }
+
+            # A group as the principal (logonType="Group", or a GroupId): the task runs in the
+            # session of whichever member is logged on, with that member's token. No credential
+            # is stored and the group's privilege is not the task's - its members' is.
+            $isGroupPrincipal = ($taskNode.Properties -and [string]$taskNode.Properties.GetAttribute('logonType') -eq 'Group')
 
             # Every Exec action, as a pair each. A task may carry several, and
             # $taskXml.Actions.Exec then hands over all of them at once: .Command off that
@@ -437,7 +449,10 @@ function Parse-ScheduledTasksXML {
                     $innerPrincipal = @($taskXml.Principals.Principal)[0]
                     if ($innerPrincipal) {
                         $innerId = [string]$innerPrincipal.UserId
-                        if ([string]::IsNullOrWhiteSpace($innerId)) { $innerId = [string]$innerPrincipal.GroupId }
+                        if ([string]::IsNullOrWhiteSpace($innerId)) {
+                            $innerId = [string]$innerPrincipal.GroupId
+                            if (-not [string]::IsNullOrWhiteSpace($innerId)) { $isGroupPrincipal = $true }
+                        }
                         if (-not [string]::IsNullOrWhiteSpace($innerId)) { $runAs = $innerId }
                     }
                 }
@@ -519,7 +534,7 @@ function Parse-ScheduledTasksXML {
             # also colours the RunAs row (_RunAsSeverity).
             $isPrivilegedAccount = $false
             $runAsCategory = $null
-            if (-not $isSystemAccount -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
+            if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
                     $accountSID = $null
                     if ($runAs -match '^S-1-') {
@@ -571,6 +586,7 @@ function Parse-ScheduledTasksXML {
             }
 
             $runAsLabel = if ($runAs -and $runAs -ne 'Unknown') { $runAs } else { 'an account the file does not name' }
+            if ($isGroupPrincipal) { $runAsLabel = "each logged-on member of $runAs" }
 
             # cmd.exe /c handed an unquoted program path with a space - the one place a
             # task's command line is split after all. See Get-CmdUnquotedTruncation.

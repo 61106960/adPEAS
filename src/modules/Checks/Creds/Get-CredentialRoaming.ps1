@@ -132,13 +132,6 @@ function Get-CredentialRoaming {
 
             # ----- Step 1: who has roamed material? -----
             #
-            # Before the schema, not after. Whether the attributes are confidential only
-            # matters once something is in them, and in a domain that never switched Credential
-            # Roaming on - the common case, and the first one this met - reading the schema
-            # partition first was a query for an answer nobody uses. The comment on
-            # Get-CredentialRoamingConfidentiality already claimed the caller "only asks once
-            # material has been found"; now it does.
-            #
             # Two presence filters rather than one with the blobs requested. The filter
             # establishes presence server-side, so only the identity and the timestamp
             # travel - the private keys and master keys never leave the directory. Asking
@@ -147,6 +140,7 @@ function Get-CredentialRoaming {
             $lightProperties = @('sAMAccountName', 'distinguishedName', 'objectSid', 'msPKIRoamingTimeStamp')
 
             $byDN = @{}
+            $queryFailed = $false
 
             foreach ($pair in @(
                 @{ Filter = '(msPKIDPAPIMasterKeys=*)';    Material = 'DPAPI master keys' }
@@ -167,17 +161,37 @@ function Get-CredentialRoaming {
                     }
                 }
                 catch {
-                    # One attribute failing must not hide the other. A forest that never had
-                    # Credential Roaming has no such attribute in the schema at all, and the
-                    # query then errors rather than returning nothing.
+                    # One attribute failing must not hide the other.
                     Write-Log "[Get-CredentialRoaming] Query $($pair.Filter) failed: $($_.Exception.Message)"
+                    $queryFailed = $true
                 }
             }
 
-            # Nothing after this point runs when there is no material, which is the point of
-            # the ordering above: no schema read, and no container ACL sweep either.
+            # An empty answer is clean only where the query ran and the attributes are
+            # visible to this account. A presence filter is evaluated with the reader's
+            # rights: on a confidential attribute an account without Control Access sees no
+            # value, so no object matches whether material is there or not.
             if ($byDN.Count -eq 0) {
-                Show-Line "No user object carries roamed credential material" -Class Secure
+                if ($queryFailed) {
+                    Show-Line "The roaming attributes could not be queried - roamed credential material was not checked" -Class Note
+                    return
+                }
+                $emptyConfidentiality = Get-CredentialRoamingConfidentiality @CredParams
+                $readerSeesAll = ($emptyConfidentiality.Confidential -eq $false)
+                if (-not $readerSeesAll) {
+                    # Domain Admins, Enterprise Admins and BUILTIN\Administrators hold
+                    # Control Access on user objects by default.
+                    $tokenSIDs = @()
+                    try { $tokenSIDs = @(Get-CurrentUserTokenGroups) } catch { $tokenSIDs = @() }
+                    $readerSeesAll = @($tokenSIDs | Where-Object {
+                        $_ -and (([string]$_ -eq 'S-1-5-32-544') -or ((Test-IsPrivilegedRID -SID ([string]$_)) -in @('-512', '-519')))
+                    }).Count -gt 0
+                }
+                if ($readerSeesAll) {
+                    Show-Line "No user object carries roamed credential material" -Class Secure
+                } else {
+                    Show-Line "The roaming attributes are confidential and this account cannot read them - an empty answer, not checked" -Class Note
+                }
                 return
             }
 
