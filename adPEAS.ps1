@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 15:20:07
-    Version: 2.12.0+20261124-1520
+    Build: 2026-11-24 15:51:56
+    Version: 2.12.0+20261124-1551
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7396,6 +7396,7 @@ $Script:PrimaryAttributes = @{
         # forest" is the answer a reader of a child-domain trust needs as much as a red
         # one, and a summary line under all trusts said the opposite.
         'sidFiltering',
+        'tgtDelegation',
         'trustEncryptionTypes',
         'trustPasswordLastSet'
     )
@@ -17668,6 +17669,51 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
         Triggers = @(
             @{ Attribute = 'isCrossOrg'; Pattern = '^True$'; Severity = 'Secure' }
+        )
+    }
+
+    'TRUST_TGT_DELEGATION_ENABLED' = @{
+        Title = "TGT Delegation Enabled Across a Trust"
+        Risk = "Finding"
+        BaseScore = 60
+        Description = "This trust carries TRUST_ATTRIBUTE_CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION, which netdom /EnableTGTDelegation:Yes sets. MS-ADTS 6.1.6.7.9: tickets granted under this trust are trusted for delegation. A user of this domain who signs on to a service on the other side whose account has unconstrained delegation hands that service a usable copy of the user's TGT, and whoever controls such a host - in a forest or domain this domain does not administer - acts as that user here. Since the 2019 updates the setting is off by default; it is on here because somebody turned it on."
+        Impact = @(
+            "The TGT of every user of this domain who reaches an unconstrained-delegation host over there is exposed on that host"
+            "An administrator of the partner, or an attacker who owns one of its unconstrained-delegation hosts, can act as users of this domain - Domain Admins included"
+            "Coercion (PrinterBug, PetitPotam) against a domain controller of this domain delivers that controller's own TGT to such a host"
+        )
+        Attack = @(
+            "1. Attacker controls a host with unconstrained delegation in the partner forest or domain"
+            "2. Coerces a domain controller of this domain, or waits for a user of it, to authenticate to that host"
+            "3. Extracts the forwarded TGT from memory and uses it against this domain - DCSync with a domain controller's TGT"
+        )
+        Remediation = @(
+            "Turn TGT delegation off on this trust unless an application genuinely needs unconstrained delegation across it"
+            "Where it is needed, replace unconstrained delegation on the partner's services with resource-based constrained delegation"
+            "Put administrative accounts into Protected Users or mark them sensitive and not delegatable, so their TGT is never forwarded"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show whether TGT delegation is enabled on the trusts of this domain"
+                Command = "Get-ADTrust -Filter * | Select-Object Name, Direction, TGTDelegation, TrustAttributes"
+            }
+            @{
+                Description = "Disable TGT delegation for the users of this domain on the partner's servers (run in this domain; KB4490425)"
+                Command = "netdom trust THIS.DOMAIN /domain:PARTNER.DOMAIN /EnableTGTDelegation:No"
+            }
+        )
+        References = @(
+            @{ Title = "Updates to TGT delegation across incoming trusts in Windows Server (KB4490425)"; Url = "https://support.microsoft.com/en-us/help/4490425" }
+            @{ Title = "Trust Attributes - MS-ADTS 6.1.6.7.9"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e9a2d23c-c31e-4a6f-88a0-6646fdb51a3c" }
+            @{ Title = "netdom trust"; Url = "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netdom-trust" }
+        )
+        Tools = @("netdom", "Get-ADTrust", "Rubeus", "Mimikatz")
+        MITRE = "T1558"
+        Triggers = @(
+            # Written only on a trust another domain extends to this one, outside the
+            # forest and without quarantine: the one place the flag hands out a TGT of
+            # this domain.
+            @{ Attribute = 'tgtDelegation'; Pattern = '^Enabled'; Severity = 'Finding' }
         )
     }
 
@@ -30306,6 +30352,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "SID filtering, per trust (sidFiltering): whether SID history from the partner is filtered here. 'Not applied - within the forest' means it is honoured - a forest is one security boundary, and whoever controls one of its domains can reach the others. On a trust this domain does not extend, the exposure is the partner's"
             "Selective authentication settings"
             "Trust transitivity"
+            "TGT delegation (tgtDelegation), on a trust another forest or domain extends to this one: whether a TGT of a user of this domain is handed to hosts with unconstrained delegation over there"
             "The Kerberos encryption types allowed across the trust (msDS-SupportedEncryptionTypes on the trust object). 'Not set' means RC4 and no AES. The USES_RC4_ENCRYPTION bit in trustAttributes is defined for a realm trust to MIT Kerberos only; on any other trust it says nothing about the key"
             "The domain SID of the partner, and on an inbound trust when the password of its interdomain trust account was last changed"
         )
@@ -118912,9 +118959,30 @@ function Get-DomainTrusts {
                     # trust; on any other trust it is left over and says nothing about the
                     # key. trustAttributes still names it, and the card says what it means.
 
-                    # The class of the object: the SID filtering verdict, raised to a hint
-                    # by a key without AES or a password that is no longer changed.
+                    # TGT delegation across the trust. The setting lives in the trusted domain,
+                    # per trust (KB4490425): CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION on the trust
+                    # a partner extends to this domain lets the TGT of a user of this domain go
+                    # with a ticket to a host with unconstrained delegation on the other side,
+                    # and whoever controls that host holds the user's TGT. Within the forest TGTs
+                    # are delegated anyway, a quarantined trust cannot have it enabled
+                    # (KB4490425), and an outbound-only trust takes no user of this domain there.
+                    $tgtDelegationEnabled = $false
+                    if ($direction -in @('Inbound', 'Bidirectional') -and $type -eq 'Active Directory' -and
+                        -not $isWithinForest -and -not $isQuarantined) {
+                        if ($attrFlags -contains 'CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION') {
+                            $tgtDelegationEnabled = $true
+                            $trustObject | Add-Member -NotePropertyName 'tgtDelegation' -NotePropertyValue (
+                                "Enabled - a TGT of a user of this domain reaches hosts with unconstrained delegation in $($trust.trustPartner)") -Force
+                        } else {
+                            $trustObject | Add-Member -NotePropertyName 'tgtDelegation' -NotePropertyValue 'Not enabled' -Force
+                        }
+                    }
+
+                    # The class of the object: the SID filtering verdict, raised to a finding
+                    # by TGT delegation and to a hint by a key without AES or a password that
+                    # is no longer changed.
                     $objectClass = $verdict.Severity
+                    if ($tgtDelegationEnabled) { $objectClass = 'Finding' }
                     if (($keyWeakness -or $passwordStale) -and $objectClass -ne 'Finding') { $objectClass = 'Hint' }
 
                     $trustObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTrust' -Force
@@ -166199,7 +166267,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-1520"
+$Script:adPEASVersion = "2.12.0+20261124-1551"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

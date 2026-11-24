@@ -8625,6 +8625,51 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
     }
 
+    'TRUST_TGT_DELEGATION_ENABLED' = @{
+        Title = "TGT Delegation Enabled Across a Trust"
+        Risk = "Finding"
+        BaseScore = 60
+        Description = "This trust carries TRUST_ATTRIBUTE_CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION, which netdom /EnableTGTDelegation:Yes sets. MS-ADTS 6.1.6.7.9: tickets granted under this trust are trusted for delegation. A user of this domain who signs on to a service on the other side whose account has unconstrained delegation hands that service a usable copy of the user's TGT, and whoever controls such a host - in a forest or domain this domain does not administer - acts as that user here. Since the 2019 updates the setting is off by default; it is on here because somebody turned it on."
+        Impact = @(
+            "The TGT of every user of this domain who reaches an unconstrained-delegation host over there is exposed on that host"
+            "An administrator of the partner, or an attacker who owns one of its unconstrained-delegation hosts, can act as users of this domain - Domain Admins included"
+            "Coercion (PrinterBug, PetitPotam) against a domain controller of this domain delivers that controller's own TGT to such a host"
+        )
+        Attack = @(
+            "1. Attacker controls a host with unconstrained delegation in the partner forest or domain"
+            "2. Coerces a domain controller of this domain, or waits for a user of it, to authenticate to that host"
+            "3. Extracts the forwarded TGT from memory and uses it against this domain - DCSync with a domain controller's TGT"
+        )
+        Remediation = @(
+            "Turn TGT delegation off on this trust unless an application genuinely needs unconstrained delegation across it"
+            "Where it is needed, replace unconstrained delegation on the partner's services with resource-based constrained delegation"
+            "Put administrative accounts into Protected Users or mark them sensitive and not delegatable, so their TGT is never forwarded"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show whether TGT delegation is enabled on the trusts of this domain"
+                Command = "Get-ADTrust -Filter * | Select-Object Name, Direction, TGTDelegation, TrustAttributes"
+            }
+            @{
+                Description = "Disable TGT delegation for the users of this domain on the partner's servers (run in this domain; KB4490425)"
+                Command = "netdom trust THIS.DOMAIN /domain:PARTNER.DOMAIN /EnableTGTDelegation:No"
+            }
+        )
+        References = @(
+            @{ Title = "Updates to TGT delegation across incoming trusts in Windows Server (KB4490425)"; Url = "https://support.microsoft.com/en-us/help/4490425" }
+            @{ Title = "Trust Attributes - MS-ADTS 6.1.6.7.9"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e9a2d23c-c31e-4a6f-88a0-6646fdb51a3c" }
+            @{ Title = "netdom trust"; Url = "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netdom-trust" }
+        )
+        Tools = @("netdom", "Get-ADTrust", "Rubeus", "Mimikatz")
+        MITRE = "T1558"
+        Triggers = @(
+            # Written only on a trust another domain extends to this one, outside the
+            # forest and without quarantine: the one place the flag hands out a TGT of
+            # this domain.
+            @{ Attribute = 'tgtDelegation'; Pattern = '^Enabled'; Severity = 'Finding' }
+        )
+    }
+
     'TRUST_TREAT_AS_EXTERNAL' = @{
         Title = "Forest Trust Relaxed to External SID Filtering"
         Risk = "Finding"

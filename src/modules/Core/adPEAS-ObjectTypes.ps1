@@ -165,6 +165,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "SID filtering, per trust (sidFiltering): whether SID history from the partner is filtered here. 'Not applied - within the forest' means it is honoured - a forest is one security boundary, and whoever controls one of its domains can reach the others. On a trust this domain does not extend, the exposure is the partner's"
             "Selective authentication settings"
             "Trust transitivity"
+            "TGT delegation (tgtDelegation), on a trust another forest or domain extends to this one: whether a TGT of a user of this domain is handed to hosts with unconstrained delegation over there"
             "The Kerberos encryption types allowed across the trust (msDS-SupportedEncryptionTypes on the trust object). 'Not set' means RC4 and no AES. The USES_RC4_ENCRYPTION bit in trustAttributes is defined for a realm trust to MIT Kerberos only; on any other trust it says nothing about the key"
             "The domain SID of the partner, and on an inbound trust when the password of its interdomain trust account was last changed"
         )

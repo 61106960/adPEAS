@@ -354,9 +354,30 @@ function Get-DomainTrusts {
                     # trust; on any other trust it is left over and says nothing about the
                     # key. trustAttributes still names it, and the card says what it means.
 
-                    # The class of the object: the SID filtering verdict, raised to a hint
-                    # by a key without AES or a password that is no longer changed.
+                    # TGT delegation across the trust. The setting lives in the trusted domain,
+                    # per trust (KB4490425): CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION on the trust
+                    # a partner extends to this domain lets the TGT of a user of this domain go
+                    # with a ticket to a host with unconstrained delegation on the other side,
+                    # and whoever controls that host holds the user's TGT. Within the forest TGTs
+                    # are delegated anyway, a quarantined trust cannot have it enabled
+                    # (KB4490425), and an outbound-only trust takes no user of this domain there.
+                    $tgtDelegationEnabled = $false
+                    if ($direction -in @('Inbound', 'Bidirectional') -and $type -eq 'Active Directory' -and
+                        -not $isWithinForest -and -not $isQuarantined) {
+                        if ($attrFlags -contains 'CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION') {
+                            $tgtDelegationEnabled = $true
+                            $trustObject | Add-Member -NotePropertyName 'tgtDelegation' -NotePropertyValue (
+                                "Enabled - a TGT of a user of this domain reaches hosts with unconstrained delegation in $($trust.trustPartner)") -Force
+                        } else {
+                            $trustObject | Add-Member -NotePropertyName 'tgtDelegation' -NotePropertyValue 'Not enabled' -Force
+                        }
+                    }
+
+                    # The class of the object: the SID filtering verdict, raised to a finding
+                    # by TGT delegation and to a hint by a key without AES or a password that
+                    # is no longer changed.
                     $objectClass = $verdict.Severity
+                    if ($tgtDelegationEnabled) { $objectClass = 'Finding' }
                     if (($keyWeakness -or $passwordStale) -and $objectClass -ne 'Finding') { $objectClass = 'Hint' }
 
                     $trustObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTrust' -Force

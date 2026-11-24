@@ -356,6 +356,7 @@ $Script:PrimaryAttributes = @{
         # forest" is the answer a reader of a child-domain trust needs as much as a red
         # one, and a summary line under all trusts said the opposite.
         'sidFiltering',
+        'tgtDelegation',
         'trustEncryptionTypes',
         'trustPasswordLastSet'
     )
