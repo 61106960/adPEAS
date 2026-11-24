@@ -163,9 +163,12 @@ function Get-AuthenticationPolicySilos {
                     if ($policyDN) { $silo.$policyAttribute = Get-AuthNObjectName -DistinguishedName $policyDN }
                 }
 
-                $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$silo.distinguishedName) -Attribute $siloAttributes -ConnectionParams $connectionParams)
+                $aclUnread = $false
+                $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$silo.distinguishedName) -Attribute $siloAttributes -ConnectionParams $connectionParams -Unread ([ref]$aclUnread))
                 if ($writers.Count -gt 0) {
                     $silo | Add-Member -NotePropertyName 'siloWritableBy' -NotePropertyValue $writers -Force
+                } elseif ($aclUnread) {
+                    $silo | Add-Member -NotePropertyName 'siloWritableBy' -NotePropertyValue 'Unknown - the ACL could not be read' -Force
                 }
 
                 $siloClass = 'Standard'
@@ -173,6 +176,8 @@ function Get-AuthenticationPolicySilos {
                     $siloClass = 'Finding'
                 } elseif ($status -ne 'Enforced' -or $membersNotAssigned.Count -gt 0 -or $assignedNotMembers.Count -gt 0 -or $silo.PSObject.Properties['siloExemptAccount']) {
                     $siloClass = 'Hint'
+                } elseif ($aclUnread) {
+                    $siloClass = 'Note'
                 }
                 $silo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AuthNPolicySilo' -Force
                 $siloClasses += $siloClass
@@ -228,9 +233,12 @@ function Get-AuthenticationPolicySilos {
                     $policy | Add-Member -NotePropertyName 'broadConditions' -NotePropertyValue $broadConditions -Force
                 }
 
-                $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$policy.distinguishedName) -Attribute $policyAttributes -ConnectionParams $connectionParams)
+                $aclUnread = $false
+                $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$policy.distinguishedName) -Attribute $policyAttributes -ConnectionParams $connectionParams -Unread ([ref]$aclUnread))
                 if ($writers.Count -gt 0) {
                     $policy | Add-Member -NotePropertyName 'policyWritableBy' -NotePropertyValue $writers -Force
+                } elseif ($aclUnread) {
+                    $policy | Add-Member -NotePropertyName 'policyWritableBy' -NotePropertyValue 'Unknown - the ACL could not be read' -Force
                 }
 
                 $policyClass = 'Standard'
@@ -238,6 +246,8 @@ function Get-AuthenticationPolicySilos {
                     $policyClass = 'Finding'
                 } elseif ($status -like 'Audit only*' -or $broadConditions.Count -gt 0 -or $policy.PSObject.Properties['policyExemptAccount']) {
                     $policyClass = 'Hint'
+                } elseif ($aclUnread) {
+                    $policyClass = 'Note'
                 }
                 $policy | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AuthNPolicy' -Force
                 $policyClasses += $policyClass
@@ -278,7 +288,8 @@ function Get-AuthenticationPolicySilos {
                 }
             }
 
-            if (-not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
+            # Only over silos: with none configured there is nothing for "every silo" to say.
+            if ($silos.Count -gt 0 -and -not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
                 Show-Line "Every silo is enforced with its members enrolled, and only Tier 0 can change silos and policies" -Class Secure
             }
 
@@ -507,6 +518,10 @@ function Get-AuthNBroadCondition {
 .PARAMETER ConnectionParams
     Domain, Server and Credential of the calling check.
 
+.PARAMETER Unread
+    Set to $true when the ACL could not be read - then nothing is returned, and nothing
+    returned does not mean that only Tier 0 may write.
+
 .OUTPUTS
     One string per principal: "NAME (rights)".
 #>
@@ -520,16 +535,23 @@ function Get-AuthNObjectWriter {
         [string[]]$Attribute = @(),
 
         [Parameter(Mandatory = $false)]
-        [hashtable]$ConnectionParams = @{}
+        [hashtable]$ConnectionParams = @{},
+
+        [Parameter(Mandatory = $false)]
+        [ref]$Unread
     )
 
+    if ($Unread) { $Unread.Value = $false }
     $aclResult = $null
     try {
         $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly @ConnectionParams
     } catch {
         Write-Log "[Get-AuthenticationPolicySilos] The ACL of $DistinguishedName could not be read: $_"
     }
-    if (-not $aclResult) { return }
+    if (-not $aclResult) {
+        if ($Unread) { $Unread.Value = $true }
+        return
+    }
 
     $attributeByGuid = @{}
     foreach ($name in $Attribute) {

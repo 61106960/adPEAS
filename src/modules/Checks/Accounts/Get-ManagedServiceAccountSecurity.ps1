@@ -278,8 +278,7 @@ function Get-ManagedServiceAccountSecurity {
 
                 # Readers that no longer exist, on a gMSA with no other reader to report. A
                 # deleted principal cannot retrieve anything - the entry is stale, and worth
-                # removing, not a password access. These were reported as non-privileged
-                # access: the SID resolved to nothing and was taken for an unknown reader.
+                # removing, not a password access.
                 if (@($orphanedReaderGMSAs).Count -gt 0) {
                     $orphanCount = @($orphanedReaderGMSAs).Count
                     # Worded around "password readers" on purpose: the readers are named by the
@@ -306,18 +305,30 @@ function Get-ManagedServiceAccountSecurity {
                         $unanalyzedCount = $totalGMSAs - $analyzedGMSAs
                         if ($unanalyzedCount -gt 0) {
                             Show-Line "gMSA password access is restricted to privileged accounts and service hosts ($unanalyzedCount of $totalGMSAs not analyzed)" -Class Note
-                        } else {
+                        } elseif (@($descriptorOwnerFindings).Count -eq 0) {
+                            # Not beside an owner finding: the owner of the descriptor may
+                            # rewrite who reads the password.
                             Show-Line "All gMSA password access is properly restricted to privileged accounts and service hosts" -Class Secure
                         }
                     }
                 }
 
                 # What was not analyzed, named rather than left out of the report
+                # Each with its object, as a note: shown, and not under the heading that says
+                # the password access is configured properly.
                 if (@($undelegatedGMSAs).Count -gt 0) {
                     Show-Line "No password access is delegated on $(@($undelegatedGMSAs).Count) gMSA(s), or msDS-GroupMSAMembership was not readable: $(@($undelegatedGMSAs) -join ', ')" -Class Note
+                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($undelegatedGMSAs) -contains $_.sAMAccountName })) {
+                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+                        Show-Object $unreadGMSA -Class Note
+                    }
                 }
                 if (@($unparsedGMSAs).Count -gt 0) {
                     Show-Line "msDS-GroupMSAMembership could not be parsed on $(@($unparsedGMSAs).Count) gMSA(s) - their password access is unknown: $(@($unparsedGMSAs) -join ', ')" -Class Note
+                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($unparsedGMSAs) -contains $_.sAMAccountName })) {
+                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+                        Show-Object $unreadGMSA -Class Note
+                    }
                 }
                 # ----- What the gMSA objects themselves say -----
                 #
@@ -357,9 +368,7 @@ function Get-ManagedServiceAccountSecurity {
                     # service running under the account stops authenticating when it passes.
                     #
                     # The value arrives converted: ConvertFrom-LDAPAttribute turns a real date
-                    # into a DateTime and leaves only the two "never" values as numbers. This
-                    # used to parse every value as a number, so a date never got through and
-                    # the note never appeared.
+                    # into a DateTime and leaves only the two "never" values as numbers.
                     $expiresRaw = @($gmsa.accountExpires)[0]
                     $expiryText = $null
                     if ($expiresRaw -is [DateTime]) {
@@ -491,7 +500,7 @@ function Get-ManagedServiceAccountSecurity {
                 # (measured), so the test below holds for those. A simple bind on 389 is not
                 # encrypted: there the attribute does not arrive for an entitled caller
                 # either, and without an error. An empty result is then no evidence about
-                # anyone's permissions, which is what the secure line below used to claim.
+                # anyone's permissions.
                 $encryptedSession = $false
                 try {
                     if ($Script:LdapConnection -and $Script:LdapConnection.SessionOptions -and $Script:LdapConnection.SessionOptions.SecureSocketLayer) {
@@ -513,7 +522,7 @@ function Get-ManagedServiceAccountSecurity {
                     } elseif ($readFailures -eq $totalGMSAs) {
                         Show-Line "gMSA password access could not be tested - every read failed" -Class Note
                     } elseif ($readFailures -gt 0) {
-                        Show-Line "Current user cannot retrieve any gMSA passwords ($readFailures of $totalGMSAs could not be tested)" -Class Secure
+                        Show-Line "Current user cannot retrieve any gMSA passwords ($readFailures of $totalGMSAs could not be tested)" -Class Note
                     } else {
                         Show-Line "Current user cannot retrieve any gMSA passwords" -Class Secure
                     }
@@ -523,16 +532,19 @@ function Get-ManagedServiceAccountSecurity {
 
                 # Output all gMSAs for visibility (they will show adminCount, delegation, SPNs via Show-Object)
                 # Neither kind of finding belongs under "proper password access
-                # configuration". The owner findings were left out of this filter, so a gMSA
-                # whose only problem is the owner of its descriptor was printed twice - as
-                # the finding, and again as properly configured.
+                # configuration", or a gMSA whose only problem is the owner of its descriptor
+                # is printed twice - as the finding, and again as properly configured.
                 $ownerFindingNames = @($descriptorOwnerFindings | ForEach-Object { $_.gMSA })
                 # Nor do stale readers: those gMSAs are shown above, as a hint.
                 $orphanedReaderNames = @($orphanedReaderGMSAs | ForEach-Object { $_.gMSA })
+                # Nor do the ones whose readers were not read or not parsed: named in the
+                # notes above, not configured properly as far as this check knows.
                 $gmsasWithoutFindings = @($gmsaAccounts | Where-Object {
                     $_.sAMAccountName -notin ($nonPrivilegedAccessFindings | ForEach-Object { $_.gMSA }) -and
                     $_.sAMAccountName -notin $ownerFindingNames -and
-                    $_.sAMAccountName -notin $orphanedReaderNames
+                    $_.sAMAccountName -notin $orphanedReaderNames -and
+                    $_.sAMAccountName -notin @($undelegatedGMSAs) -and
+                    $_.sAMAccountName -notin @($unparsedGMSAs)
                 })
 
                 if ($gmsasWithoutFindings.Count -gt 0) {

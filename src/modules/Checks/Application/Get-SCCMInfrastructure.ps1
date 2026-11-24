@@ -175,6 +175,7 @@ function Get-SCCMInfrastructure {
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying mSSMSSite: $_" -Level Warning
+                Show-Line "The SCCM site objects could not be read - not checked" -Class Note
             }
 
             # ===== Step 4: Management Points + Site Hierarchy =====
@@ -287,6 +288,7 @@ function Get-SCCMInfrastructure {
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying mSSMSManagementPoint: $_" -Level Warning
+                Show-Line "The SCCM management points could not be read - not checked" -Class Note
             }
 
             # ===== Step 5: Enumerate SCCM Servers =====
@@ -495,6 +497,7 @@ function Get-SCCMInfrastructure {
             Show-SubHeader "Searching for PXE/WDS boot servers..." -ObjectType "SCCMPXEServer"
 
             $pxeServersFound = $false
+            $pxeUnread = $false
 
             try {
                 # PXE Boot Servers via connectionPoint with netbootserver
@@ -523,6 +526,7 @@ function Get-SCCMInfrastructure {
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying PXE connectionPoints: $_" -Level Warning
+                $pxeUnread = $true
             }
 
             try {
@@ -549,10 +553,13 @@ function Get-SCCMInfrastructure {
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying intellimirrorSCP: $_" -Level Warning
+                $pxeUnread = $true
             }
 
             if ($pxeServersFound) {
                 Show-Line "PXE/WDS servers detected" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+            } elseif ($pxeUnread) {
+                Show-Line "The PXE and WDS boot server objects could not be read - not checked" -Class Note
             } else {
                 Show-Line "No PXE/WDS boot servers found" -Class Note
             }
@@ -570,7 +577,8 @@ function Get-SCCMInfrastructure {
                     Show-Object $account -Class Hint
                 }
             } else {
-                Show-Line "No SCCM service accounts found" -Class Secure
+                # Absence, not a posture: an account without an SMS* SPN is not found this way.
+                Show-Line "No SCCM service accounts found" -Class Note
             }
 
             # ===== Step 8: SCCM-Related Groups =====

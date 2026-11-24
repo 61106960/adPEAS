@@ -779,6 +779,9 @@ function Get-ExchangeInfrastructure {
                 catch {
                     Write-Log "[Get-ExchangeInfrastructure] Error resolving SMTP extended rights: $_" -Level Error
                 }
+                # Without the rights' GUIDs an ACE scoped to one of them reads as no grant, and
+                # every connector would come out as authenticated senders only.
+                $smtpRightsUnread = ($smtpRightsByGuid.Count -eq 0)
 
                 # Security descriptors for all connectors in one query. Get-ObjectACL reads
                 # a single object per call, so handing it the bytes keeps this at one round
@@ -956,6 +959,10 @@ function Get-ExchangeInfrastructure {
                     elseif (@($anonymousGrants).Count -gt 0) {
                         $verdict = 'Anonymous submission only - expected on an internet-facing connector'
                         $consoleClass = 'Standard'
+                    }
+                    elseif ($smtpRightsUnread) {
+                        $verdict = 'Unknown - the SMTP extended rights could not be resolved, so the permissions scoped to them were not read'
+                        $consoleClass = 'Note'
                     }
                     else {
                         $verdict = 'Authenticated senders only'

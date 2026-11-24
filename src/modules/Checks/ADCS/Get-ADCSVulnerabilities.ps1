@@ -870,6 +870,8 @@ function Get-ADCSVulnerabilities {
             # grants enrollment, or changes the NTAuth store.
             try {
                 Show-SubHeader "Checking PKI container permissions..." -ObjectType "PKIContainer"
+                # PKI objects that exist and whose permissions were not read.
+                $unreadContainers = @()
 
                 $pkiContainers = @(
                     @{
@@ -999,12 +1001,14 @@ function Get-ADCSVulnerabilities {
                 }
                 catch {
                     Write-Log "[Get-ADCSVulnerabilities] ESC5: Issuance policy objects could not be read: $_" -Level Warning
+                    $unreadContainers += 'the issuance policies in CN=OID'
                 }
 
                 $allFindings = @()
 
                 foreach ($container in $pkiContainers) {
                     Write-Log "[Get-ADCSVulnerabilities] ESC5: Checking $($container.Name)..."
+                    $containerObj = $null
 
                     try {
                         # Configuration partition DNs need SearchBase configNC; -Raw returns
@@ -1016,6 +1020,11 @@ function Get-ADCSVulnerabilities {
                         } else {
                             $containerObj = @(Invoke-LDAPSearch -Filter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
+                        }
+                        # An object that exists and brought no descriptor was not read; one the
+                        # search did not find is absent, and an absent container grants nothing.
+                        if (-not $containerDescriptor -and ($container.IssuancePolicy -or $containerObj)) {
+                            $unreadContainers += [string]$container.Name
                         }
 
                         $containerACL = @()
@@ -1187,7 +1196,13 @@ function Get-ADCSVulnerabilities {
                     }
                     catch {
                         Write-Log "[Get-ADCSVulnerabilities] Error checking $($container.Name): $_" -Level Warning
+                        $unreadContainers += [string]$container.Name
                     }
+                }
+
+                $unreadContainers = @($unreadContainers | Select-Object -Unique)
+                if (@($unreadContainers).Count -gt 0) {
+                    Show-Line "The permissions of $(@($unreadContainers).Count) PKI object(s) could not be read - not checked: $(@($unreadContainers) -join ', ')" -Class Note
                 }
 
                 # ===== Output findings with full AD objects =====
@@ -1264,6 +1279,8 @@ function Get-ADCSVulnerabilities {
                             Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                         }
                     }
+                } elseif (@($unreadContainers).Count -gt 0) {
+                    Show-Line "PKI container permissions are restricted on the objects that could be read" -Class Note
                 } else {
                     Show-Line "PKI container permissions are properly restricted" -Class Secure
                 }
@@ -1290,6 +1307,9 @@ function Get-ADCSVulnerabilities {
 
             $totalVulnerabilities = 0
             $interestingTemplates = @()
+            # Templates whose enrollment rights or descriptor could not be read: named, and
+            # the verdict below does not call them restricted.
+            $unreadTemplateNames = @()
 
             # Issuance policy OID -> group link, read once for ESC13
             $oidToGroupLink = @{}
@@ -1378,6 +1398,7 @@ function Get-ADCSVulnerabilities {
                     Write-Log "[Get-ADCSVulnerabilities] Template '$($template.Name)': no principal holds Certificate-Enrollment - skipping ESC1/2/3/9/15"
                 } elseif ($enrollmentRightsUnknown) {
                     Write-Log "[Get-ADCSVulnerabilities] Template '$($template.Name)': enrollment rights could not be read - ESC1/2/3/9/15 cannot be decided" -Level Warning
+                    $unreadTemplateNames += [string]$template.Name
                 }
 
                 # Registration Authority barrier: a template that demands co-signatures cannot be
@@ -1480,6 +1501,7 @@ function Get-ADCSVulnerabilities {
                         $templateSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
                         if ($templateSDObj) { $rawDescriptor = $templateSDObj.nTSecurityDescriptor }
                     }
+                    if (-not $rawDescriptor) { $unreadTemplateNames += [string]$template.Name }
 
                     $securityDescriptor = $null
                     if ($rawDescriptor) {
@@ -1650,6 +1672,7 @@ function Get-ADCSVulnerabilities {
                 }
                 catch {
                     Write-Log "[Get-ADCSVulnerabilities] ESC4 check failed for template '$($template.Name)': $_"
+                    $unreadTemplateNames += [string]$template.Name
                 }
 
                 # ===== ESC9: No Security Extension + Client Auth =====
@@ -1877,6 +1900,11 @@ function Get-ADCSVulnerabilities {
             if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing templates for vulnerabilities" -Completed }
 
             $interestingCount = @($interestingTemplates).Count
+            $unreadTemplateNames = @($unreadTemplateNames | Select-Object -Unique)
+            if (@($unreadTemplateNames).Count -gt 0) {
+                Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - not checked: $(@($unreadTemplateNames) -join ', ')" -Class Note
+            }
+
             if ($interestingCount -gt 0) {
                 if ($totalVulnerabilities -gt 0) {
                     # Counted apart: a template listed for its non-privileged enrollment
@@ -1897,11 +1925,12 @@ function Get-ADCSVulnerabilities {
                     # non-privileged enrollment alone is the hint the other headline calls it.
                     Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
                 }
+            } elseif (@($unreadTemplateNames).Count -gt 0) {
+                Show-Line "No findings in the $($templates.Count - @($unreadTemplateNames).Count) template(s) whose rights could be read" -Class Note
             } else {
-                $totalFindings = $totalVulnerabilities + $caVulnerabilityCount
-                if ($totalFindings -eq 0) {
-                    Show-Line "No findings in $($templates.Count) analyzed template(s) - all enrollment restricted to privileged users" -Class Secure
-                }
+                # The templates' own verdict, whatever the CA section found: it has a header
+                # of its own, which is empty otherwise.
+                Show-Line "No findings in $($templates.Count) analyzed template(s) - all enrollment restricted to privileged users" -Class Secure
             }
 
         }

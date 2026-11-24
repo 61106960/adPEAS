@@ -76116,15 +76116,20 @@ function Get-AuthenticationPolicySilos {
 	                $policyDN = [string]@($silo.$policyAttribute)[0]
 	                if ($policyDN) { $silo.$policyAttribute = Get-AuthNObjectName -DistinguishedName $policyDN }
 	            }
-	            $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$silo.distinguishedName) -Attribute $siloAttributes -ConnectionParams $connectionParams)
+	            $aclUnread = $false
+	            $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$silo.distinguishedName) -Attribute $siloAttributes -ConnectionParams $connectionParams -Unread ([ref]$aclUnread))
 	            if ($writers.Count -gt 0) {
 	                $silo | Add-Member -NotePropertyName 'siloWritableBy' -NotePropertyValue $writers -Force
+	            } elseif ($aclUnread) {
+	                $silo | Add-Member -NotePropertyName 'siloWritableBy' -NotePropertyValue 'Unknown - the ACL could not be read' -Force
 	            }
 	            $siloClass = 'Standard'
 	            if ($writers.Count -gt 0) {
 	                $siloClass = 'Finding'
 	            } elseif ($status -ne 'Enforced' -or $membersNotAssigned.Count -gt 0 -or $assignedNotMembers.Count -gt 0 -or $silo.PSObject.Properties['siloExemptAccount']) {
 	                $siloClass = 'Hint'
+	            } elseif ($aclUnread) {
+	                $siloClass = 'Note'
 	            }
 	            $silo | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AuthNPolicySilo' -Force
 	            $siloClasses += $siloClass
@@ -76167,15 +76172,20 @@ function Get-AuthenticationPolicySilos {
 	            if ($broadConditions.Count -gt 0) {
 	                $policy | Add-Member -NotePropertyName 'broadConditions' -NotePropertyValue $broadConditions -Force
 	            }
-	            $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$policy.distinguishedName) -Attribute $policyAttributes -ConnectionParams $connectionParams)
+	            $aclUnread = $false
+	            $writers = @(Get-AuthNObjectWriter -DistinguishedName ([string]$policy.distinguishedName) -Attribute $policyAttributes -ConnectionParams $connectionParams -Unread ([ref]$aclUnread))
 	            if ($writers.Count -gt 0) {
 	                $policy | Add-Member -NotePropertyName 'policyWritableBy' -NotePropertyValue $writers -Force
+	            } elseif ($aclUnread) {
+	                $policy | Add-Member -NotePropertyName 'policyWritableBy' -NotePropertyValue 'Unknown - the ACL could not be read' -Force
 	            }
 	            $policyClass = 'Standard'
 	            if ($writers.Count -gt 0) {
 	                $policyClass = 'Finding'
 	            } elseif ($status -like 'Audit only*' -or $broadConditions.Count -gt 0 -or $policy.PSObject.Properties['policyExemptAccount']) {
 	                $policyClass = 'Hint'
+	            } elseif ($aclUnread) {
+	                $policyClass = 'Note'
 	            }
 	            $policy | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AuthNPolicy' -Force
 	            $policyClasses += $policyClass
@@ -76206,7 +76216,7 @@ function Get-AuthenticationPolicySilos {
 	                }
 	            }
 	        }
-	        if (-not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
+	        if ($silos.Count -gt 0 -and -not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
 	            Show-Line "Every silo is enforced with its members enrolled, and only Tier 0 can change silos and policies" -Class Secure
 	        }
 	    } catch {
@@ -76318,14 +76328,20 @@ function Get-AuthNObjectWriter {
 	    [Parameter(Mandatory = $false)]
 	    [string[]]$Attribute = @(),
 	    [Parameter(Mandatory = $false)]
-	    [hashtable]$ConnectionParams = @{}
+	    [hashtable]$ConnectionParams = @{},
+	    [Parameter(Mandatory = $false)]
+	    [ref]$Unread
 	)
+	if ($Unread) { $Unread.Value = $false }
 	$aclResult = $null
 	try {
 	    $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly @ConnectionParams
 	} catch {
 	}
-	if (-not $aclResult) { return }
+	if (-not $aclResult) {
+	    if ($Unread) { $Unread.Value = $true }
+	    return
+	}
 	$attributeByGuid = @{}
 	foreach ($name in $Attribute) {
 	    if ($Script:PropertyGUIDs.ContainsKey($name)) { $attributeByGuid[$Script:PropertyGUIDs[$name].ToString().ToLowerInvariant()] = $name }
@@ -76499,8 +76515,10 @@ function Get-RODCPasswordReplication {
 	        foreach ($rodc in $rodcs) {
 	            $rodcName = ([string]$rodc.sAMAccountName).TrimEnd('$')
 	            $allowed = @{}
+	            $unresolvedAllowed = 0
 	            foreach ($dn in @($rodc.'msDS-RevealOnDemandGroup')) {
-	                if ($dn -and $sidByDN[[string]$dn]) { $allowed[$sidByDN[[string]$dn]] = $true }
+	                if (-not $dn) { continue }
+	                if ($sidByDN[[string]$dn]) { $allowed[$sidByDN[[string]$dn]] = $true } else { $unresolvedAllowed++ }
 	            }
 	            $denied = @{}
 	            $unresolvedDenied = 0
@@ -76531,6 +76549,10 @@ function Get-RODCPasswordReplication {
 	            if (-not $denied.ContainsKey($deniedGroupSID)) {
 	                $issues++
 	                Show-Line "$rodcName - the Denied RODC Password Replication Group is not on its deny list" -Class Hint -FindingId 'RODC_DENIED_GROUP_MISSING'
+	            }
+	            if ($unresolvedAllowed -gt 0) {
+	                $issues++
+	                Show-Line "$rodcName - $unresolvedAllowed member(s) of its allow list could not be resolved, so whether they admit a privileged account was not checked" -Class Note
 	            }
 	            if ($unresolvedDenied -gt 0) {
 	                $issues++
@@ -77036,16 +77058,24 @@ function Get-ManagedServiceAccountSecurity {
 	                    $unanalyzedCount = $totalGMSAs - $analyzedGMSAs
 	                    if ($unanalyzedCount -gt 0) {
 	                        Show-Line "gMSA password access is restricted to privileged accounts and service hosts ($unanalyzedCount of $totalGMSAs not analyzed)" -Class Note
-	                    } else {
+	                    } elseif (@($descriptorOwnerFindings).Count -eq 0) {
 	                        Show-Line "All gMSA password access is properly restricted to privileged accounts and service hosts" -Class Secure
 	                    }
 	                }
 	            }
 	            if (@($undelegatedGMSAs).Count -gt 0) {
 	                Show-Line "No password access is delegated on $(@($undelegatedGMSAs).Count) gMSA(s), or msDS-GroupMSAMembership was not readable: $(@($undelegatedGMSAs) -join ', ')" -Class Note
+	                foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($undelegatedGMSAs) -contains $_.sAMAccountName })) {
+	                    $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+	                    Show-Object $unreadGMSA -Class Note
+	                }
 	            }
 	            if (@($unparsedGMSAs).Count -gt 0) {
 	                Show-Line "msDS-GroupMSAMembership could not be parsed on $(@($unparsedGMSAs).Count) gMSA(s) - their password access is unknown: $(@($unparsedGMSAs) -join ', ')" -Class Note
+	                foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($unparsedGMSAs) -contains $_.sAMAccountName })) {
+	                    $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+	                    Show-Object $unreadGMSA -Class Note
+	                }
 	            }
 	            if (@($descriptorOwnerFindings).Count -gt 0) {
 	                $ownerList = @($descriptorOwnerFindings | ForEach-Object { "$($_.gMSA) ($($_.Owner))" }) -join ', '
@@ -77155,7 +77185,7 @@ function Get-ManagedServiceAccountSecurity {
 	                } elseif ($readFailures -eq $totalGMSAs) {
 	                    Show-Line "gMSA password access could not be tested - every read failed" -Class Note
 	                } elseif ($readFailures -gt 0) {
-	                    Show-Line "Current user cannot retrieve any gMSA passwords ($readFailures of $totalGMSAs could not be tested)" -Class Secure
+	                    Show-Line "Current user cannot retrieve any gMSA passwords ($readFailures of $totalGMSAs could not be tested)" -Class Note
 	                } else {
 	                    Show-Line "Current user cannot retrieve any gMSA passwords" -Class Secure
 	                }
@@ -77167,7 +77197,9 @@ function Get-ManagedServiceAccountSecurity {
 	            $gmsasWithoutFindings = @($gmsaAccounts | Where-Object {
 	                $_.sAMAccountName -notin ($nonPrivilegedAccessFindings | ForEach-Object { $_.gMSA }) -and
 	                $_.sAMAccountName -notin $ownerFindingNames -and
-	                $_.sAMAccountName -notin $orphanedReaderNames
+	                $_.sAMAccountName -notin $orphanedReaderNames -and
+	                $_.sAMAccountName -notin @($undelegatedGMSAs) -and
+	                $_.sAMAccountName -notin @($unparsedGMSAs)
 	            })
 	            if ($gmsasWithoutFindings.Count -gt 0) {
 	                Show-SubHeader "gMSA accounts with proper password access configuration:" -ObjectType "gMSAPassword"
@@ -77900,12 +77932,17 @@ function Get-NonDefaultUserOwners {
 	        $filteredHealthMailboxes = 0
 	        $currentIndex = 0
 	        $totalUsers = $usersWithOwner.Count
+	        $unreadableOwners = 0
 	        foreach ($user in $usersWithOwner) {
 	            $currentIndex++
 	            if ($totalUsers -gt 50) {
 	                Show-Progress -Activity "Checking user owners" -Current $currentIndex -Total $totalUsers
 	            }
-	            if ($user.OwnerSID -and -not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
+	            if (-not $user.OwnerSID) {
+	                $unreadableOwners++
+	                continue
+	            }
+	            if (-not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
 	                $dn = if ($user.distinguishedName -is [array]) { $user.distinguishedName[0] } else { $user.distinguishedName }
 	                if (-not $IncludeHealthMailboxes) {
 	                    if ($dn -like '*,CN=Monitoring Mailboxes,CN=Microsoft Exchange System Objects,*') {
@@ -77967,12 +78004,19 @@ function Get-NonDefaultUserOwners {
 	                $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultOwner' -Force
 	                Show-Object $user -Class Hint
 	            }
+	        } elseif ($unreadableOwners -ge $totalUsers -and $totalUsers -gt 0) {
+	            Show-Line "User ownership was not evaluated - no security descriptor carried an owner" -Class Note
+	        } elseif ($unreadableOwners -gt 0) {
+	            Show-Line "The users whose owner could be read all have default owners ($unreadableOwners of $totalUsers carried no owner in their security descriptor)" -Class Note
 	        } else {
 	            if ($filteredHealthMailboxes -gt 0) {
 	                Show-Line "All users have default owners (filtered $filteredHealthMailboxes Exchange Health Mailboxes)" -Class Secure
 	            } else {
 	                Show-Line "All users have default owners" -Class Secure
 	            }
+	        }
+	        if ($unreadableOwners -gt 0 -and @($nonDefaultOwnerUsers).Count -gt 0) {
+	            Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
 	        }
 	    } catch {
 	        Show-Line "Error during check - the owners of user accounts could not be evaluated: $_" -Class Finding
@@ -79756,6 +79800,7 @@ function Get-AddComputerRights {
 	        } else {
 	            $quotaValue = 10
 	        }
+	        $quotaDisplay = if ($domainResult) { $quotaValue } else { 'Unknown - the domain object could not be read (10 unless changed)' }
 	        $computersContainerDN = "CN=Computers,$domainDN"
 	        try {
 	            $domainObject = @(Get-DomainObject -Identity $domainDN -Properties 'wellKnownObjects' @connectionParams)[0]
@@ -79770,6 +79815,7 @@ function Get-AddComputerRights {
 	        $createComputerAccounts = @()
 	        $computerClassGUID = 'bf967a86-0de6-11d0-a285-00aa003049e2'
 	        $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly @connectionParams
+	        $containerUnread = -not $aclResult
 	        if ($aclResult -and $aclResult.ACEs) {
 	            $seenSIDs = @{}
 	            foreach ($ace in $aclResult.ACEs) {
@@ -79845,7 +79891,7 @@ function Get-AddComputerRights {
 	                $quotaClass = 'Hint'
 	            }
 	            $quotaObject = [PSCustomObject]@{
-	                'ms-DS-MachineAccountQuota' = $quotaValue
+	                'ms-DS-MachineAccountQuota' = $quotaDisplay
 	                whoCanAddComputers          = $whoCanAdd
 	                privilegeGrantedBy          = $grantedBy
 	            }
@@ -79932,9 +79978,13 @@ function Get-AddComputerRights {
 	            }
 	            $hasFindings = $true
 	        }
+	        if ($containerUnread) {
+	            Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
+	        }
 	        if (-not $hasFindings) {
 	            $quotaClass = 'Secure'
 	            if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $quotaClass = 'Note' }
+	            if ($containerUnread) { $quotaClass = 'Note' }
 	            Show-Line "Add Computer to Domain rights properly configured" -Class $quotaClass
 	        }
 	    } catch {
@@ -87266,6 +87316,7 @@ function Get-ADCSVulnerabilities {
 	        $policyWritersByOID = @{}
 	        try {
 	            Show-SubHeader "Checking PKI container permissions..." -ObjectType "PKIContainer"
+	            $unreadContainers = @()
 	            $pkiContainers = @(
 	                @{
 	                    DN = "CN=Public Key Services,CN=Services,$configNC"
@@ -87355,9 +87406,11 @@ function Get-ADCSVulnerabilities {
 	                }
 	            }
 	            catch {
+	                $unreadContainers += 'the issuance policies in CN=OID'
 	            }
 	            $allFindings = @()
 	            foreach ($container in $pkiContainers) {
+	                $containerObj = $null
 	                try {
 	                    $containerDescriptor = $null
 	                    if ($container.Descriptor) {
@@ -87365,6 +87418,9 @@ function Get-ADCSVulnerabilities {
 	                    } else {
 	                        $containerObj = @(Invoke-LDAPSearch -Filter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree)[0]
 	                        if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
+	                    }
+	                    if (-not $containerDescriptor -and ($container.IssuancePolicy -or $containerObj)) {
+	                        $unreadContainers += [string]$container.Name
 	                    }
 	                    $containerACL = @()
 	                    if ($containerDescriptor) {
@@ -87477,7 +87533,12 @@ function Get-ADCSVulnerabilities {
 	                    }
 	                }
 	                catch {
+	                    $unreadContainers += [string]$container.Name
 	                }
+	            }
+	            $unreadContainers = @($unreadContainers | Select-Object -Unique)
+	            if (@($unreadContainers).Count -gt 0) {
+	                Show-Line "The permissions of $(@($unreadContainers).Count) PKI object(s) could not be read - not checked: $(@($unreadContainers) -join ', ')" -Class Note
 	            }
 	            if (@($allFindings).Count -gt 0) {
 	                $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
@@ -87534,6 +87595,8 @@ function Get-ADCSVulnerabilities {
 	                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
 	                    }
 	                }
+	            } elseif (@($unreadContainers).Count -gt 0) {
+	                Show-Line "PKI container permissions are restricted on the objects that could be read" -Class Note
 	            } else {
 	                Show-Line "PKI container permissions are properly restricted" -Class Secure
 	            }
@@ -87552,6 +87615,7 @@ function Get-ADCSVulnerabilities {
 	        }
 	        $totalVulnerabilities = 0
 	        $interestingTemplates = @()
+	        $unreadTemplateNames = @()
 	        $oidToGroupLink = @{}
 	        try {
 	            $oidSearchBase = "CN=OID,CN=Public Key Services,CN=Services,$configNC"
@@ -87606,6 +87670,7 @@ function Get-ADCSVulnerabilities {
 	            if ($enrollmentState -eq 'Privileged') {
 	            } elseif ($enrollmentState -eq 'NotEnrollable') {
 	            } elseif ($enrollmentRightsUnknown) {
+	                $unreadTemplateNames += [string]$template.Name
 	            }
 	            $requiresRASignature = $template.RASignatureCount -ge 1
 	            if ($template.EnrolleeSuppliesSubject -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
@@ -87677,6 +87742,7 @@ function Get-ADCSVulnerabilities {
 	                    $templateSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
 	                    if ($templateSDObj) { $rawDescriptor = $templateSDObj.nTSecurityDescriptor }
 	                }
+	                if (-not $rawDescriptor) { $unreadTemplateNames += [string]$template.Name }
 	                $securityDescriptor = $null
 	                if ($rawDescriptor) {
 	                    $securityDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
@@ -87774,6 +87840,7 @@ function Get-ADCSVulnerabilities {
 	                }
 	            }
 	            catch {
+	                $unreadTemplateNames += [string]$template.Name
 	            }
 	            if ($template.NoSecurityExtension -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
 	                $templateVulns += [PSCustomObject]@{
@@ -87921,6 +87988,10 @@ function Get-ADCSVulnerabilities {
 	        }
 	        if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing templates for vulnerabilities" -Completed }
 	        $interestingCount = @($interestingTemplates).Count
+	        $unreadTemplateNames = @($unreadTemplateNames | Select-Object -Unique)
+	        if (@($unreadTemplateNames).Count -gt 0) {
+	            Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - not checked: $(@($unreadTemplateNames) -join ', ')" -Class Note
+	        }
 	        if ($interestingCount -gt 0) {
 	            if ($totalVulnerabilities -gt 0) {
 	                $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities
@@ -87936,11 +88007,10 @@ function Get-ADCSVulnerabilities {
 	                $tmpl | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateTemplate' -Force
 	                Show-Object $tmpl -Class $(if ($tmpl.PSObject.Properties['Vulnerabilities']) { 'Finding' } else { 'Hint' })
 	            }
+	        } elseif (@($unreadTemplateNames).Count -gt 0) {
+	            Show-Line "No findings in the $($templates.Count - @($unreadTemplateNames).Count) template(s) whose rights could be read" -Class Note
 	        } else {
-	            $totalFindings = $totalVulnerabilities + $caVulnerabilityCount
-	            if ($totalFindings -eq 0) {
-	                Show-Line "No findings in $($templates.Count) analyzed template(s) - all enrollment restricted to privileged users" -Class Secure
-	            }
+	            Show-Line "No findings in $($templates.Count) analyzed template(s) - all enrollment restricted to privileged users" -Class Secure
 	        }
 	    }
 	    catch {
@@ -88009,6 +88079,7 @@ function Get-WeakCertificateMapping {
 	    }
 	    Show-SubHeader "Analyzing explicit certificate mappings..." -ObjectType "WeakCertificateMapping"
 	    $candidates = @()
+	    $mappingsUnread = $false
 	    try {
 	        $lightProperties = @('distinguishedName', 'sAMAccountName', 'objectSid', 'altSecurityIdentities')
 	        foreach ($user in @(Get-DomainUser -LDAPFilter '(altSecurityIdentities=*)' -Properties $lightProperties @connectionParams)) {
@@ -88023,7 +88094,8 @@ function Get-WeakCertificateMapping {
 	    }
 	    catch {
 	        Show-Line "Could not read explicit certificate mappings: $($_.Exception.Message)" -Class Note
-	        return
+	        $candidates = @()
+	        $mappingsUnread = $true
 	    }
 	    $weakFindings = @()
 	    foreach ($candidate in $candidates) {
@@ -88083,6 +88155,8 @@ function Get-WeakCertificateMapping {
 	            Show-Object $finding.Object -Class $mappingClass
 	        }
 	    }
+	    elseif ($mappingsUnread) {
+	    }
 	    elseif (@($candidates).Count -gt 0) {
 	        Show-Line "All $(@($candidates).Count) explicit certificate mapping(s) use a strong format" -Class Secure
 	    }
@@ -88093,6 +88167,8 @@ function Get-WeakCertificateMapping {
 	    $writableFindings = @()
 	    $exchangeOnlyFindings = @()
 	    $writeAnalysisFailed = $false
+	    $unreadTargets = @()
+	    $propertySetUnread = $false
 	    try {
 	        $privilegedFilter = '(&(adminCount=1)(|(objectCategory=person)(objectCategory=computer)' +
 	                            '(objectClass=msDS-ManagedServiceAccount)(objectClass=msDS-GroupManagedServiceAccount)' +
@@ -88102,15 +88178,18 @@ function Get-WeakCertificateMapping {
 	        $altSecPropertySet = Get-AltSecurityIdentitiesPropertySet -CredParams $connectionParams
 	        if ($altSecPropertySet) {
 	        } elseif (@($privilegedTargets).Count -gt 0) {
+	            $propertySetUnread = $true
 	            Show-Line "The property set containing altSecurityIdentities could not be read - a delegation naming the set is not examined" -Class Note
 	        }
 	        foreach ($target in $privilegedTargets) {
 	            if (-not $target.distinguishedName) { continue }
-	            if (-not $target.nTSecurityDescriptor) { continue }
+	            $targetName = if ($target.sAMAccountName) { [string]$target.sAMAccountName } else { [string]$target.distinguishedName }
+	            if (-not $target.nTSecurityDescriptor) { $unreadTargets += $targetName; continue }
 	            $descriptor = $null
 	            try {
 	                $descriptor = ConvertFrom-SecurityDescriptor -SecurityDescriptorBytes $target.nTSecurityDescriptor
 	            } catch {
+	                $unreadTargets += $targetName
 	                continue
 	            }
 	            $writers = @()
@@ -88222,8 +88301,15 @@ function Get-WeakCertificateMapping {
 	            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design) - use -IncludePrivileged" -Class Note
 	        }
 	    }
+	    if (@($unreadTargets).Count -gt 0) {
+	        Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
+	    }
 	    if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
-	        Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
+	        if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
+	            Show-Line "No non-privileged principal can write altSecurityIdentities on the privileged accounts that could be read in full" -Class Note
+	        } else {
+	            Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
+	        }
 	    }
 	}
 }
@@ -88802,6 +88888,7 @@ function Get-ExchangeInfrastructure {
 	            }
 	            catch {
 	            }
+	            $smtpRightsUnread = ($smtpRightsByGuid.Count -eq 0)
 	            $connectorDescriptors = @{}
 	            try {
 	                $rawConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase -Properties 'distinguishedName','nTSecurityDescriptor' -Raw @PSBoundParameters)
@@ -88921,6 +89008,10 @@ function Get-ExchangeInfrastructure {
 	                elseif (@($anonymousGrants).Count -gt 0) {
 	                    $verdict = 'Anonymous submission only - expected on an internet-facing connector'
 	                    $consoleClass = 'Standard'
+	                }
+	                elseif ($smtpRightsUnread) {
+	                    $verdict = 'Unknown - the SMTP extended rights could not be resolved, so the permissions scoped to them were not read'
+	                    $consoleClass = 'Note'
 	                }
 	                else {
 	                    $verdict = 'Authenticated senders only'
@@ -89511,6 +89602,7 @@ function Get-SCCMInfrastructure {
 	                Show-Line "No mSSMSSite objects found in System Management container" -Class Note
 	            }
 	        } catch {
+	            Show-Line "The SCCM site objects could not be read - not checked" -Class Note
 	        }
 	        Show-SubHeader "Enumerating SCCM Management Points and site hierarchy..." -ObjectType "SCCMManagementPoint"
 	        $casDetected = $false
@@ -89584,6 +89676,7 @@ function Get-SCCMInfrastructure {
 	                Show-Line "No mSSMSManagementPoint objects found in System Management container" -Class Note
 	            }
 	        } catch {
+	            Show-Line "The SCCM management points could not be read - not checked" -Class Note
 	        }
 	        Show-SubHeader "Searching for SCCM site servers..." -ObjectType "SCCMServer"
 	        $sccmServers = [System.Collections.ArrayList]::new()
@@ -89699,6 +89792,7 @@ function Get-SCCMInfrastructure {
 	        }
 	        Show-SubHeader "Searching for PXE/WDS boot servers..." -ObjectType "SCCMPXEServer"
 	        $pxeServersFound = $false
+	        $pxeUnread = $false
 	        try {
 	            $pxePoints = @(Get-DomainObject -LDAPFilter "(&(objectClass=connectionPoint)(netbootserver=*))" -Properties "cn","distinguishedName","netbootserver" @PSBoundParameters)
 	            if ($pxePoints.Count -gt 0) {
@@ -89719,6 +89813,7 @@ function Get-SCCMInfrastructure {
 	                }
 	            }
 	        } catch {
+	            $pxeUnread = $true
 	        }
 	        try {
 	            $wdsPoints = @(Get-DomainObject -LDAPFilter "(objectClass=intellimirrorSCP)" -Properties "cn","distinguishedName","serviceBindingInformation" @PSBoundParameters)
@@ -89740,9 +89835,12 @@ function Get-SCCMInfrastructure {
 	                }
 	            }
 	        } catch {
+	            $pxeUnread = $true
 	        }
 	        if ($pxeServersFound) {
 	            Show-Line "PXE/WDS servers detected" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+	        } elseif ($pxeUnread) {
+	            Show-Line "The PXE and WDS boot server objects could not be read - not checked" -Class Note
 	        } else {
 	            Show-Line "No PXE/WDS boot servers found" -Class Note
 	        }
@@ -89755,7 +89853,7 @@ function Get-SCCMInfrastructure {
 	                Show-Object $account -Class Hint
 	            }
 	        } else {
-	            Show-Line "No SCCM service accounts found" -Class Secure
+	            Show-Line "No SCCM service accounts found" -Class Note
 	        }
 	        Show-SubHeader "Searching for SCCM-related security groups..." -ObjectType "SCCMGroup"
 	        $sccmGroupsFound = [System.Collections.ArrayList]::new()
@@ -90232,6 +90330,8 @@ function Get-UnixPasswordAccounts {
 	            foreach ($entry in $readable) {
 	                Show-Object $entry.Object -Class $entry.Class
 	            }
+	        } elseif (@($withheld).Count -gt 0) {
+	            Show-Line "No password attribute is readable by this account - $(@($withheld).Count) account(s) carry one it was not handed" -Class "Note"
 	        } else {
 	            Show-Line "No accounts with readable password attributes found" -Class "Secure"
 	        }
@@ -92224,6 +92324,7 @@ function Get-PasswordInDescription {
 	        $exchangeAttributes = $Script:CredentialTextExchangeAttributes
 	        $cloudAttributes    = $Script:CredentialTextCloudAttributes
 	        $candidates = @{}
+	        $unreadSets = @()
 	        foreach ($set in @(
 	            @{ Attributes = $baseAttributes;     Optional = $false; Label = 'the base attributes' }
 	            @{ Attributes = $exchangeAttributes; Optional = $true;  Label = 'extensionAttribute1-15' }
@@ -92236,6 +92337,7 @@ function Get-PasswordInDescription {
 	                $found = @(Get-DomainObject -LDAPFilter $presenceFilter -Properties $wanted @connectionParams)
 	            } catch {
 	                if (-not $set.Optional) { throw }
+	                $unreadSets += [string]$set.Label
 	            }
 	            foreach ($obj in $found) {
 	                $dn = [string]$obj.distinguishedName
@@ -92303,8 +92405,13 @@ function Get-PasswordInDescription {
 	        if ($totalCandidates -gt 50) {
 	            Show-Progress -Activity "Checking free-text attributes" -Completed
 	        }
+	        if (@($unreadSets).Count -gt 0) {
+	            Show-Line "$(@($unreadSets) -join ' and ') could not be queried - not checked" -Class Note
+	        }
 	        if ($findingCount -eq 0 -and $hintCount -eq 0) {
-	            if ($unreadableCount -gt 0) {
+	            if (@($unreadSets).Count -gt 0) {
+	                Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
+	            } elseif ($unreadableCount -gt 0) {
 	                Show-Line "Nothing could be reported - every match could not be read again" -Class Note
 	            } else {
 	                Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
@@ -103235,7 +103342,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261124-1551"
+$Script:adPEASVersion = "2.12.0+20261124-1638"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

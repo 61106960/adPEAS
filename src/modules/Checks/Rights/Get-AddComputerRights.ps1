@@ -96,6 +96,9 @@ function Get-AddComputerRights {
                 # Not configured = defaults to 10
                 $quotaValue = 10
             }
+            # An unread domain object is not an unset quota: judged as the default, shown as
+            # unknown.
+            $quotaDisplay = if ($domainResult) { $quotaValue } else { 'Unknown - the domain object could not be read (10 unless changed)' }
 
             # ===== Step 2: Check ACL on the default computer container =====
             # From wellKnownObjects, not assumed: redircmp can point the default location
@@ -122,6 +125,7 @@ function Get-AddComputerRights {
             # computer accounts exactly as an explicit one does.
             $computerClassGUID = 'bf967a86-0de6-11d0-a285-00aa003049e2'
             $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly @connectionParams
+            $containerUnread = -not $aclResult
 
             if ($aclResult -and $aclResult.ACEs) {
                 $seenSIDs = @{}
@@ -260,7 +264,7 @@ function Get-AddComputerRights {
                 }
 
                 $quotaObject = [PSCustomObject]@{
-                    'ms-DS-MachineAccountQuota' = $quotaValue
+                    'ms-DS-MachineAccountQuota' = $quotaDisplay
                     whoCanAddComputers          = $whoCanAdd
                     privilegeGrantedBy          = $grantedBy
                 }
@@ -393,12 +397,17 @@ function Get-AddComputerRights {
                 $hasFindings = $true
             }
 
+            if ($containerUnread) {
+                Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
+            }
+
             if (-not $hasFindings) {
                 # The GPO half of this check reads SeMachineAccountPrivilege out of
                 # GptTmpl.inf, and the SYSVOL walk silently skips a Policies folder it may
                 # not read. A green line over those folders claims more than was looked at.
                 $quotaClass = 'Secure'
                 if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $quotaClass = 'Note' }
+                if ($containerUnread) { $quotaClass = 'Note' }
                 Show-Line "Add Computer to Domain rights properly configured" -Class $quotaClass
             }
 

@@ -99,10 +99,9 @@ function Get-PasswordInDescription {
             # wWWHomePage and url are in every schema, the other two sets are not.
             # extensionAttribute1-15 arrive with the Exchange schema extension, which most
             # but not all domains have; msDS-cloudExtensionAttribute1-20 with the Windows
-            # Server 2012 schema. A filter that names an attribute the schema does not
-            # define does not skip that one clause, the whole search fails with an
-            # undefined-attribute error, so each optional set runs on its own and a failure
-            # there costs that set alone.
+            # Server 2012 schema. An attribute the schema does not define matches nothing
+            # in a filter and raises no error (measured on a domain-joined host); the sets
+            # run apart so that a failed query - a time or size limit - costs that set alone.
             $baseAttributes     = $Script:CredentialTextBaseAttributes
             $exchangeAttributes = $Script:CredentialTextExchangeAttributes
             $cloudAttributes    = $Script:CredentialTextCloudAttributes
@@ -110,6 +109,9 @@ function Get-PasswordInDescription {
             # Merged by distinguishedName: an object can come back from several queries, and
             # reporting it twice would be two findings for one account.
             $candidates = @{}
+            # Attribute sets whose query failed: not read, so the verdict below does not call
+            # them clean.
+            $unreadSets = @()
             foreach ($set in @(
                 @{ Attributes = $baseAttributes;     Optional = $false; Label = 'the base attributes' }
                 @{ Attributes = $exchangeAttributes; Optional = $true;  Label = 'extensionAttribute1-15' }
@@ -123,7 +125,8 @@ function Get-PasswordInDescription {
                     $found = @(Get-DomainObject -LDAPFilter $presenceFilter -Properties $wanted @connectionParams)
                 } catch {
                     if (-not $set.Optional) { throw }
-                    Write-Log "[Get-PasswordInDescription] Optional attribute query failed, schema may not define $($set.Label): $_"
+                    Write-Log "[Get-PasswordInDescription] Query for $($set.Label) failed: $_"
+                    $unreadSets += [string]$set.Label
                 }
 
                 foreach ($obj in $found) {
@@ -190,12 +193,9 @@ function Get-PasswordInDescription {
                         $fullObj = @(Get-DomainObject -Identity $accountName -ShowOwner @connectionParams)[0]
 
                         if ($fullObj) {
-                            # Counted here rather than above. The counter used to be raised
-                            # before this guard, and it is also what suppresses the clean
-                            # line at the end - so a candidate that matched and could not be
-                            # read again left a section with nothing in it at all: no row, no
-                            # finding, and no statement that nothing was found either. In the
-                            # HTML report that is an empty section, which reads as clean.
+                            # Counted here, after the guard: the counter also suppresses the
+                            # clean line at the end, and a candidate that could not be read
+                            # again must not leave a section with nothing in it at all.
                             # An organizational unit has no sAMAccountName, and a Group
                             # Policy object's name is its GUID while displayName is the one
                             # a reader recognises.
@@ -228,8 +228,14 @@ function Get-PasswordInDescription {
                 Show-Progress -Activity "Checking free-text attributes" -Completed
             }
 
+            if (@($unreadSets).Count -gt 0) {
+                Show-Line "$(@($unreadSets) -join ' and ') could not be queried - not checked" -Class Note
+            }
+
             if ($findingCount -eq 0 -and $hintCount -eq 0) {
-                if ($unreadableCount -gt 0) {
+                if (@($unreadSets).Count -gt 0) {
+                    Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
+                } elseif ($unreadableCount -gt 0) {
                     # Not green: a candidate matched and could not be read back, so the
                     # directory was not cleared - it was not fully looked at.
                     Show-Line "Nothing could be reported - every match could not be read again" -Class Note

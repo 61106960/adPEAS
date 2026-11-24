@@ -118,6 +118,7 @@ function Get-WeakCertificateMapping {
         # is what rule 5 permits here: these objects are never shown, they only decide who
         # is worth a second look.
         $candidates = @()
+        $mappingsUnread = $false
         try {
             $lightProperties = @('distinguishedName', 'sAMAccountName', 'objectSid', 'altSecurityIdentities')
 
@@ -134,9 +135,12 @@ function Get-WeakCertificateMapping {
             }
         }
         catch {
+            # Not a return: who may write the attribute (section 2) does not depend on what
+            # is mapped today.
             Write-Log "[Get-WeakCertificateMapping] Query for altSecurityIdentities failed: $_" -Level Warning
             Show-Line "Could not read explicit certificate mappings: $($_.Exception.Message)" -Class Note
-            return
+            $candidates = @()
+            $mappingsUnread = $true
         }
 
         Write-Log "[Get-WeakCertificateMapping] Found $(@($candidates).Count) principal(s) with an explicit mapping"
@@ -233,6 +237,9 @@ function Get-WeakCertificateMapping {
                 Show-Object $finding.Object -Class $mappingClass
             }
         }
+        elseif ($mappingsUnread) {
+            # Said above; nothing here is known to be clean.
+        }
         elseif (@($candidates).Count -gt 0) {
             Show-Line "All $(@($candidates).Count) explicit certificate mapping(s) use a strong format" -Class Secure
         }
@@ -252,6 +259,11 @@ function Get-WeakCertificateMapping {
         $writableFindings = @()
         $exchangeOnlyFindings = @()
         $writeAnalysisFailed = $false
+        # Privileged principals whose descriptor did not arrive or did not parse, and whether
+        # a delegation through the property set could be recognised: either leaves the
+        # verdict below short of "no one can".
+        $unreadTargets = @()
+        $propertySetUnread = $false
         try {
             # One query for every privileged principal and its security descriptor, rather
             # than Get-ObjectACL per account: that helper reads the object it is given, so
@@ -282,19 +294,22 @@ function Get-WeakCertificateMapping {
             if ($altSecPropertySet) {
                 Write-Log "[Get-WeakCertificateMapping] altSecurityIdentities belongs to property set $altSecPropertySet"
             } elseif (@($privilegedTargets).Count -gt 0) {
+                $propertySetUnread = $true
                 Show-Line "The property set containing altSecurityIdentities could not be read - a delegation naming the set is not examined" -Class Note
             }
             Write-Log "[Get-WeakCertificateMapping] Checking altSecurityIdentities write access on $(@($privilegedTargets).Count) privileged principal(s)"
 
             foreach ($target in $privilegedTargets) {
                 if (-not $target.distinguishedName) { continue }
-                if (-not $target.nTSecurityDescriptor) { continue }
+                $targetName = if ($target.sAMAccountName) { [string]$target.sAMAccountName } else { [string]$target.distinguishedName }
+                if (-not $target.nTSecurityDescriptor) { $unreadTargets += $targetName; continue }
 
                 $descriptor = $null
                 try {
                     $descriptor = ConvertFrom-SecurityDescriptor -SecurityDescriptorBytes $target.nTSecurityDescriptor
                 } catch {
                     Write-Log "[Get-WeakCertificateMapping] Could not read the descriptor of '$($target.distinguishedName)': $_"
+                    $unreadTargets += $targetName
                     continue
                 }
 
@@ -341,12 +356,9 @@ function Get-WeakCertificateMapping {
                         if (-not $canRewriteDacl) { continue }
                     }
 
-                    # Same two defects as above, and here they decided the whole section:
-                    # [bool] of the returned object is always $true, so every trustee looked
-                    # privileged and the continue below dropped all of them - this half of
-                    # ESC14 reported nothing at all. With a connection splat it threw
-                    # instead, the empty catch left $false, and SYSTEM and Domain Admins
-                    # were reported as non-privileged writers.
+                    # .IsPrivileged and no connection splat, as above: [bool] of the object
+                    # is always $true and would drop every trustee, and a splat throws, which
+                    # would report SYSTEM and Domain Admins as non-privileged writers.
                     $trusteePrivileged = $false
                     try {
                         $trusteePrivileged = ((Test-IsPrivileged -Identity $trusteeSID).IsPrivileged -eq $true)
@@ -452,8 +464,7 @@ function Get-WeakCertificateMapping {
         }
         catch {
             Write-Log "[Get-WeakCertificateMapping] Write-access analysis failed: $_" -Level Warning
-            # A failed analysis found nothing, which is not the same as nothing to find:
-            # the green line below used to close this section after an exception.
+            # A failed analysis found nothing, which is not the same as nothing to find.
             $writeAnalysisFailed = $true
             Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $_" -Class Finding
         }
@@ -487,8 +498,15 @@ function Get-WeakCertificateMapping {
         # Only the real findings decide this. The Exchange ACL is by design and holds no
         # non-privileged principal, so counting it here meant the green verdict - which is
         # exactly what this line claims - could never be printed in a domain with Exchange.
+        if (@($unreadTargets).Count -gt 0) {
+            Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
+        }
         if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
-            Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
+            if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
+                Show-Line "No non-privileged principal can write altSecurityIdentities on the privileged accounts that could be read in full" -Class Note
+            } else {
+                Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
+            }
         }
     }
 

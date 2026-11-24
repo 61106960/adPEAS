@@ -98,6 +98,9 @@ function Get-NonDefaultUserOwners {
             $filteredHealthMailboxes = 0
             $currentIndex = 0
             $totalUsers = $usersWithOwner.Count
+            # A user whose descriptor came back without an owner was not evaluated - counted,
+            # so the verdict below does not pass it off as a default owner.
+            $unreadableOwners = 0
 
             foreach ($user in $usersWithOwner) {
                 $currentIndex++
@@ -107,8 +110,14 @@ function Get-NonDefaultUserOwners {
                     Show-Progress -Activity "Checking user owners" -Current $currentIndex -Total $totalUsers
                 }
 
+                if (-not $user.OwnerSID) {
+                    $unreadableOwners++
+                    Write-Log "[Get-NonDefaultUserOwners] No owner in the security descriptor of '$($user.distinguishedName)' - not evaluated"
+                    continue
+                }
+
                 # Check if owner is non-default (clientside, no LDAP)
-                if ($user.OwnerSID -and -not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
+                if (-not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
                     $dn = if ($user.distinguishedName -is [array]) { $user.distinguishedName[0] } else { $user.distinguishedName }
 
                     # Filter Exchange Health Mailboxes by default (check DN pattern early to avoid unnecessary full-load)
@@ -160,13 +169,11 @@ function Get-NonDefaultUserOwners {
                     $fullUser | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $finding.Owner -Force
                     $fullUser | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $finding.OwnerSID -Force
 
-                    # Who created the account, and whether that is still who owns it. The
-                    # computer module next door has asked this since it was written and says
-                    # why: an account created through a delegation is owned by its creator,
-                    # which is the ordinary case, while an owner that is NOT the creator was
-                    # re-assigned by somebody with the rights to do it. Without the creator
-                    # the two look identical, and in a real domain the first drowns the
-                    # second. The attribute comes with the full object this loop already
+                    # Who created the account, and whether that is still who owns it: an
+                    # account created through a delegation is owned by its creator, the
+                    # ordinary case, while an owner that is NOT the creator was re-assigned
+                    # by somebody with the rights to do it. Without the creator the two look
+                    # identical. The attribute comes with the full object this loop already
                     # loaded, so it costs no extra query.
                     $creatorSID = [string]$fullUser.'mS-DS-CreatorSID'
                     if ($creatorSID) {
@@ -198,9 +205,7 @@ function Get-NonDefaultUserOwners {
 
             # Output results
             if (@($nonDefaultOwnerUsers).Count -gt 0) {
-                # Hint, as NON_DEFAULT_USER_OWNERS and the Owner row say: the row was
-                # aligned to its card, and this line and the object stayed red - a red
-                # heading over a yellow row, in front of a card rated a hint.
+                # Hint, as NON_DEFAULT_USER_OWNERS and the Owner row say.
                 Show-Line "Found $(@($nonDefaultOwnerUsers).Count) user(s) with non-default owners:" -Class Hint
 
                 foreach ($user in $nonDefaultOwnerUsers) {
@@ -208,12 +213,22 @@ function Get-NonDefaultUserOwners {
                     Show-Object $user -Class Hint
                 }
 
+            } elseif ($unreadableOwners -ge $totalUsers -and $totalUsers -gt 0) {
+                Show-Line "User ownership was not evaluated - no security descriptor carried an owner" -Class Note
+            } elseif ($unreadableOwners -gt 0) {
+                Show-Line "The users whose owner could be read all have default owners ($unreadableOwners of $totalUsers carried no owner in their security descriptor)" -Class Note
             } else {
                 if ($filteredHealthMailboxes -gt 0) {
                     Show-Line "All users have default owners (filtered $filteredHealthMailboxes Exchange Health Mailboxes)" -Class Secure
                 } else {
                     Show-Line "All users have default owners" -Class Secure
                 }
+            }
+
+            # Beside the finding as well: three non-default owners among descriptors of which
+            # a hundred more could not be read is not the same result as one that read all.
+            if ($unreadableOwners -gt 0 -and @($nonDefaultOwnerUsers).Count -gt 0) {
+                Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
             }
 
         } catch {

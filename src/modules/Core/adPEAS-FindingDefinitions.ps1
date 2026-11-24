@@ -209,8 +209,7 @@ $Script:CredentialNoMentionPattern = $Script:CredentialAssignmentPattern +
 # description, info, comment, adminDescription, wWWHomePage and url are in every schema,
 # the other two sets are not: extensionAttribute1-15 arrive with the Exchange schema
 # extension, which most but not all domains have; msDS-cloudExtensionAttribute1-20 with the
-# Windows Server 2012 schema. Kept apart for a caller that filters on them - a filter that
-# names an attribute the schema does not define fails as a whole.
+# Windows Server 2012 schema. Kept apart for a caller that queries each set on its own.
 $Script:CredentialTextBaseAttributes = @('description', 'info', 'comment', 'adminDescription', 'wWWHomePage', 'url',
                                          'scriptPath', 'homeDirectory', 'profilePath')
 $Script:CredentialTextExchangeAttributes = @(1..15 | ForEach-Object { "extensionAttribute$_" })

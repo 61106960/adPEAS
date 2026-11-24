@@ -94,18 +94,15 @@ function Get-UnixPasswordAccounts {
                 $worstRank = 0
                 foreach ($attribute in $passwordAttributes) {
                     # Each value on its own. userPassword and unixUserPassword are
-                    # multi-valued, and the values of one attribute need not share a format.
-                    # Cast to a string, two values were joined with a space: the joined text
-                    # matched no hash shape and was called cleartext, and a cleartext value
-                    # beside a hash vanished into it.
+                    # multi-valued, and the values of one attribute need not share a format;
+                    # cast to one string, two values join with a space and match no hash shape.
                     $values = @(@($user.$attribute) | ForEach-Object { [string]$_ } |
                         Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 
                     for ($valueIndex = 0; $valueIndex -lt $values.Count; $valueIndex++) {
                         # What the value is decides what it is worth: a cleartext password or
                         # an NT hash is usable as it stands, an LM or DES hash falls in hours,
-                        # and a salted $6$ has to be cracked first. All of it used to be one
-                        # red finding with one score.
+                        # and a salted $6$ has to be cracked first.
                         $verdict = Get-UnixPasswordFormat -Value $values[$valueIndex] -Attribute $attribute
                         $label = $attribute
                         if ($values.Count -gt 1) { $label = "$attribute ($($valueIndex + 1) of $($values.Count))" }
@@ -135,6 +132,9 @@ function Get-UnixPasswordAccounts {
                 foreach ($entry in $readable) {
                     Show-Object $entry.Object -Class $entry.Class
                 }
+            } elseif (@($withheld).Count -gt 0) {
+                # The attribute is there; this account was not handed the value. Others may be.
+                Show-Line "No password attribute is readable by this account - $(@($withheld).Count) account(s) carry one it was not handed" -Class "Note"
             } else {
                 Show-Line "No accounts with readable password attributes found" -Class "Secure"
             }

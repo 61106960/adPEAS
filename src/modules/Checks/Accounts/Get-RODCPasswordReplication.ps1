@@ -126,9 +126,14 @@ function Get-RODCPasswordReplication {
             foreach ($rodc in $rodcs) {
                 $rodcName = ([string]$rodc.sAMAccountName).TrimEnd('$')
 
+                # An allow-list entry that does not resolve - a group of another domain, an
+                # object this account cannot read - may admit a privileged account; counted,
+                # like the deny side, rather than dropped.
                 $allowed = @{}
+                $unresolvedAllowed = 0
                 foreach ($dn in @($rodc.'msDS-RevealOnDemandGroup')) {
-                    if ($dn -and $sidByDN[[string]$dn]) { $allowed[$sidByDN[[string]$dn]] = $true }
+                    if (-not $dn) { continue }
+                    if ($sidByDN[[string]$dn]) { $allowed[$sidByDN[[string]$dn]] = $true } else { $unresolvedAllowed++ }
                 }
                 $denied = @{}
                 $unresolvedDenied = 0
@@ -164,6 +169,10 @@ function Get-RODCPasswordReplication {
                 if (-not $denied.ContainsKey($deniedGroupSID)) {
                     $issues++
                     Show-Line "$rodcName - the Denied RODC Password Replication Group is not on its deny list" -Class Hint -FindingId 'RODC_DENIED_GROUP_MISSING'
+                }
+                if ($unresolvedAllowed -gt 0) {
+                    $issues++
+                    Show-Line "$rodcName - $unresolvedAllowed member(s) of its allow list could not be resolved, so whether they admit a privileged account was not checked" -Class Note
                 }
                 if ($unresolvedDenied -gt 0) {
                     $issues++
