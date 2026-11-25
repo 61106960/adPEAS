@@ -7,12 +7,9 @@
     below: Invoke-LDAPSearch calls it once per attribute per object, and every check module
     sees only what it returns.
 
-    The conversion and its three helpers sit at script level, outside Invoke-LDAPSearch, so
-    they can be tested without one: Invoke-LDAPSearch needs a real
-    System.DirectoryServices.Protocols.SearchResponse, and SearchResultEntry has no public
-    constructor. At script level a helper shares one namespace with every other function of
-    the build, and PowerShell function names ignore case - a helper name has to be unique in
-    the build, not only in this file.
+    The conversion and its three helpers sit outside Invoke-LDAPSearch so they can be tested
+    without it: Invoke-LDAPSearch needs a real SearchResponse, and SearchResultEntry has no
+    public constructor.
 
     gPLink is deliberately NOT converted here, and must not be. It used to be rewritten
     into a readable list - "GPO {GUID} [Enabled]" per link - which threw away the GPO's
@@ -305,11 +302,8 @@ function Convert-KeyCredentialToInfo {
     }
 }
 
-# Helper: Convert SID byte array to string.
-# The name must stay distinct from the collector's Convert-SidToString (-SidInput). PowerShell
-# function names ignore case, and the collector, loaded after Core, would replace a function
-# of the same name - every sIDHistory value would then fail with "A parameter cannot be found
-# that matches parameter name 'SIDBytes'" and take the check that read it down.
+# Helper: Convert SID byte array to string. Not named like the collector's Convert-SidToString:
+# function names ignore case, and the definition loaded last replaces the other.
 function ConvertFrom-SIDBytes {
     param([byte[]]$SIDBytes)
     try {

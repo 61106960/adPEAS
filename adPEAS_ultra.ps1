@@ -54454,7 +54454,7 @@ function Import-KerberosTicket {
 	            RenewTill = $null
 	        }
 	        try {
-	            function Read-ASN1Length {
+	            function Read-KrbCredLength {
 	                param([byte[]]$bytes, [int]$offset)
 	                if ($offset -ge $bytes.Length) { return @{ Length = 0; BytesConsumed = 0 } }
 	                $len = $bytes[$offset]
@@ -54474,11 +54474,11 @@ function Import-KerberosTicket {
 	                if (($offset + $length) -gt $bytes.Length) { return "" }
 	                return [System.Text.Encoding]::ASCII.GetString($bytes, $offset, $length)
 	            }
-	            function Read-ASN1Integer {
+	            function Read-KrbCredInteger {
 	                param([byte[]]$bytes, [int]$offset)
 	                if ($offset -ge $bytes.Length -or $bytes[$offset] -ne 0x02) { return @{ Value = 0; NextPos = $offset } }
 	                $offset++
-	                $lenInfo = Read-ASN1Length -bytes $bytes -offset $offset
+	                $lenInfo = Read-KrbCredLength -bytes $bytes -offset $offset
 	                $offset += $lenInfo.BytesConsumed
 	                $value = 0
 	                for ($i = 0; $i -lt $lenInfo.Length; $i++) {
@@ -54491,7 +54491,7 @@ function Import-KerberosTicket {
 	                param([byte[]]$bytes, [int]$offset)
 	                if ($offset -ge $bytes.Length -or $bytes[$offset] -ne 0x18) { return $null }
 	                $offset++
-	                $lenInfo = Read-ASN1Length -bytes $bytes -offset $offset
+	                $lenInfo = Read-KrbCredLength -bytes $bytes -offset $offset
 	                $offset += $lenInfo.BytesConsumed
 	                if ($lenInfo.Length -lt 15) { return $null }
 	                $timeStr = [System.Text.Encoding]::ASCII.GetString($bytes, $offset, $lenInfo.Length)
@@ -54506,11 +54506,11 @@ function Import-KerberosTicket {
 	                return $result
 	            }
 	            $pos++
-	            $lenInfo = Read-ASN1Length -bytes $Data -offset $pos
+	            $lenInfo = Read-KrbCredLength -bytes $Data -offset $pos
 	            $pos += $lenInfo.BytesConsumed
 	            if ($Data[$pos] -ne 0x30) { return $result }
 	            $pos++
-	            $lenInfo = Read-ASN1Length -bytes $Data -offset $pos
+	            $lenInfo = Read-KrbCredLength -bytes $Data -offset $pos
 	            $pos += $lenInfo.BytesConsumed
 	            $krbCredSeqEnd = $pos + $lenInfo.Length
 	            while ($pos -lt $krbCredSeqEnd -and $pos -lt $Data.Length) {
@@ -54522,36 +54522,36 @@ function Import-KerberosTicket {
 	                }
 	                $pos++
 	                if ($pos -ge $Data.Length) { break }
-	                $lenInfo = Read-ASN1Length -bytes $Data -offset $pos
+	                $lenInfo = Read-KrbCredLength -bytes $Data -offset $pos
 	                $pos += $lenInfo.BytesConsumed
 	                $elemLen = $lenInfo.Length
 	                $elemStart = $pos
 	                if ($tag -eq 0xA2) {
 	                    if ($Data[$elemStart] -eq 0x30) {
 	                        $ticketsSeqPos = $elemStart + 1
-	                        $lenInfo = Read-ASN1Length -bytes $Data -offset $ticketsSeqPos
+	                        $lenInfo = Read-KrbCredLength -bytes $Data -offset $ticketsSeqPos
 	                        $ticketsSeqPos += $lenInfo.BytesConsumed
 	                        if ($Data[$ticketsSeqPos] -eq 0x61) {
 	                            $ticketPos = $ticketsSeqPos + 1
-	                            $lenInfo = Read-ASN1Length -bytes $Data -offset $ticketPos
+	                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $ticketPos
 	                            $ticketPos += $lenInfo.BytesConsumed
 	                            if ($Data[$ticketPos] -eq 0x30) {
 	                                $ticketPos++
-	                                $lenInfo = Read-ASN1Length -bytes $Data -offset $ticketPos
+	                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $ticketPos
 	                                $ticketPos += $lenInfo.BytesConsumed
 	                                $ticketSeqEnd = $ticketPos + $lenInfo.Length
 	                                while ($ticketPos -lt $ticketSeqEnd -and $ticketPos -lt $Data.Length) {
 	                                    $ticketTag = $Data[$ticketPos]
 	                                    $ticketPos++
 	                                    if ($ticketPos -ge $Data.Length) { break }
-	                                    $lenInfo = Read-ASN1Length -bytes $Data -offset $ticketPos
+	                                    $lenInfo = Read-KrbCredLength -bytes $Data -offset $ticketPos
 	                                    $ticketPos += $lenInfo.BytesConsumed
 	                                    $ticketElemLen = $lenInfo.Length
 	                                    $ticketElemStart = $ticketPos
 	                                    if ($ticketTag -eq 0xA1) {
 	                                        if ($Data[$ticketElemStart] -eq 0x1B) {
 	                                            $realmPos = $ticketElemStart + 1
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $realmPos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $realmPos
 	                                            $realmPos += $lenInfo.BytesConsumed
 	                                            $result.ServerRealm = Read-GeneralString -bytes $Data -offset $realmPos -length $lenInfo.Length
 	                                            $result.ClientRealm = $result.ServerRealm
@@ -54560,24 +54560,24 @@ function Import-KerberosTicket {
 	                                    if ($ticketTag -eq 0xA2) {
 	                                        if ($Data[$ticketElemStart] -eq 0x30) {
 	                                            $snamePos = $ticketElemStart + 1
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $snamePos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $snamePos
 	                                            $snamePos += $lenInfo.BytesConsumed
 	                                            $snameEnd = $snamePos + $lenInfo.Length
 	                                            while ($snamePos -lt $snameEnd -and $snamePos -lt $Data.Length) {
 	                                                if ($Data[$snamePos] -eq 0xA1) {
 	                                                    $snamePos++
-	                                                    $lenInfo = Read-ASN1Length -bytes $Data -offset $snamePos
+	                                                    $lenInfo = Read-KrbCredLength -bytes $Data -offset $snamePos
 	                                                    $snamePos += $lenInfo.BytesConsumed
 	                                                    if ($Data[$snamePos] -eq 0x30) {
 	                                                        $snamePos++
-	                                                        $lenInfo = Read-ASN1Length -bytes $Data -offset $snamePos
+	                                                        $lenInfo = Read-KrbCredLength -bytes $Data -offset $snamePos
 	                                                        $snamePos += $lenInfo.BytesConsumed
 	                                                        $nameComponents = @()
 	                                                        $nameSeqEnd = $snamePos + $lenInfo.Length
 	                                                        while ($snamePos -lt $nameSeqEnd -and $snamePos -lt $Data.Length) {
 	                                                            if ($Data[$snamePos] -eq 0x1B) {
 	                                                                $snamePos++
-	                                                                $lenInfo = Read-ASN1Length -bytes $Data -offset $snamePos
+	                                                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $snamePos
 	                                                                $snamePos += $lenInfo.BytesConsumed
 	                                                                $nameComponents += Read-GeneralString -bytes $Data -offset $snamePos -length $lenInfo.Length
 	                                                                $snamePos += $lenInfo.Length
@@ -54596,13 +54596,13 @@ function Import-KerberosTicket {
 	                                    if ($ticketTag -eq 0xA3) {
 	                                        if ($Data[$ticketElemStart] -eq 0x30) {
 	                                            $encPos = $ticketElemStart + 1
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $encPos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $encPos
 	                                            $encPos += $lenInfo.BytesConsumed
 	                                            if ($Data[$encPos] -eq 0xA0) {
 	                                                $encPos++
-	                                                $lenInfo = Read-ASN1Length -bytes $Data -offset $encPos
+	                                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $encPos
 	                                                $encPos += $lenInfo.BytesConsumed
-	                                                $intResult = Read-ASN1Integer -bytes $Data -offset $encPos
+	                                                $intResult = Read-KrbCredInteger -bytes $Data -offset $encPos
 	                                                $result.EncryptionType = $intResult.Value
 	                                            }
 	                                        }
@@ -54616,14 +54616,14 @@ function Import-KerberosTicket {
 	                if ($tag -eq 0xA3) {
 	                    if ($Data[$elemStart] -eq 0x30) {
 	                        $encDataPos = $elemStart + 1
-	                        $lenInfo = Read-ASN1Length -bytes $Data -offset $encDataPos
+	                        $lenInfo = Read-KrbCredLength -bytes $Data -offset $encDataPos
 	                        $encDataPos += $lenInfo.BytesConsumed
 	                        $encPartEtype = 0
 	                        if ($Data[$encDataPos] -eq 0xA0) {
 	                            $encDataPos++
-	                            $lenInfo = Read-ASN1Length -bytes $Data -offset $encDataPos
+	                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $encDataPos
 	                            $encDataPos += $lenInfo.BytesConsumed
-	                            $intResult = Read-ASN1Integer -bytes $Data -offset $encDataPos
+	                            $intResult = Read-KrbCredInteger -bytes $Data -offset $encDataPos
 	                            $encPartEtype = $intResult.Value
 	                        }
 	                        if ($encPartEtype -eq 0) {
@@ -54632,17 +54632,17 @@ function Import-KerberosTicket {
 	                            for ($searchPos = $cipherStart; $searchPos -lt $cipherEnd - 20; $searchPos++) {
 	                                if ($Data[$searchPos] -eq 0x7D) {
 	                                    $credPartPos = $searchPos + 1
-	                                    $lenInfo = Read-ASN1Length -bytes $Data -offset $credPartPos
+	                                    $lenInfo = Read-KrbCredLength -bytes $Data -offset $credPartPos
 	                                    $credPartPos += $lenInfo.BytesConsumed
 	                                    $credPartEnd = $credPartPos + $lenInfo.Length
 	                                    for ($i = $credPartPos; $i -lt $credPartEnd - 10; $i++) {
 	                                        if ($Data[$i] -eq 0xA1) {
 	                                            $tempPos = $i + 1
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                            $tempPos += $lenInfo.BytesConsumed
 	                                            if ($Data[$tempPos] -eq 0x1B) {
 	                                                $tempPos++
-	                                                $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                                $tempPos += $lenInfo.BytesConsumed
 	                                                if ($lenInfo.Length -gt 0 -and $lenInfo.Length -lt 100) {
 	                                                    $realm = Read-GeneralString -bytes $Data -offset $tempPos -length $lenInfo.Length
@@ -54657,25 +54657,25 @@ function Import-KerberosTicket {
 	                                    for ($i = $credPartPos; $i -lt $credPartEnd - 15; $i++) {
 	                                        if ($Data[$i] -eq 0xA2) {
 	                                            $tempPos = $i + 1
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                            $tempPos += $lenInfo.BytesConsumed
 	                                            if ($Data[$tempPos] -eq 0x30) {
 	                                                $tempPos++
-	                                                $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                                $tempPos += $lenInfo.BytesConsumed
 	                                                $pnameEnd = $tempPos + $lenInfo.Length
 	                                                while ($tempPos -lt $pnameEnd) {
 	                                                    if ($Data[$tempPos] -eq 0xA1) {
 	                                                        $tempPos++
-	                                                        $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                                        $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                                        $tempPos += $lenInfo.BytesConsumed
 	                                                        if ($Data[$tempPos] -eq 0x30) {
 	                                                            $tempPos++
-	                                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                                            $tempPos += $lenInfo.BytesConsumed
 	                                                            if ($Data[$tempPos] -eq 0x1B) {
 	                                                                $tempPos++
-	                                                                $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                                                $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                                                $tempPos += $lenInfo.BytesConsumed
 	                                                                $result.ClientName = Read-GeneralString -bytes $Data -offset $tempPos -length $lenInfo.Length
 	                                                            }
@@ -54693,7 +54693,7 @@ function Import-KerberosTicket {
 	                                        if ($ctxTag -ge 0xA4 -and $ctxTag -le 0xA7) {
 	                                            $tempPos = $i + 1
 	                                            if ($tempPos -ge $Data.Length) { continue }
-	                                            $lenInfo = Read-ASN1Length -bytes $Data -offset $tempPos
+	                                            $lenInfo = Read-KrbCredLength -bytes $Data -offset $tempPos
 	                                            $tempPos += $lenInfo.BytesConsumed
 	                                            if ($tempPos -ge $Data.Length) { continue }
 	                                            $timeVal = Read-KerberosTime -bytes $Data -offset $tempPos
@@ -103473,7 +103473,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-1223"
+$Script:adPEASVersion = "2.12.0+20261125-1331"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
