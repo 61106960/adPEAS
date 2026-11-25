@@ -229,8 +229,8 @@ function Get-WeakCertificateMapping {
             } else {
                 "$(@($weakFindings).Count) principal(s) with a weak explicit certificate mapping"
             }
-            Show-Line "Found $countText" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
+            Show-Line "Found $($countText):" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 
             # Privileged targets first: those are the ones worth the reader's attention.
             foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
@@ -250,11 +250,9 @@ function Get-WeakCertificateMapping {
         # ==================================================================
         # 2. Who may write altSecurityIdentities on a privileged principal
         # ==================================================================
-        # Its own header. The two halves answer different questions - what is mapped today,
-        # and who could map something tomorrow - and under one header the secure verdict of
-        # the first read as a verdict on ESC14 as a whole, with the findings of the second
-        # contradicting it on the next line.
-        Show-SubHeader "Checking write access to altSecurityIdentities on privileged accounts..." -ObjectType "WeakCertificateMapping"
+        # Its own header and type. The two halves answer different questions - what is
+        # mapped today, and who could map something tomorrow - each with its own verdict.
+        Show-SubHeader "Checking write access to altSecurityIdentities on privileged accounts..." -ObjectType "CertificateMappingWriteAccess"
 
         $writableFindings = @()
         $exchangeOnlyFindings = @()
@@ -453,7 +451,7 @@ function Get-WeakCertificateMapping {
                 if (@($exchangeWriters).Count -gt 0) {
                     $displayObject | Add-Member -NotePropertyName 'exchangeServiceWriters' -NotePropertyValue @($exchangeWriters) -Force
                 }
-                $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'WeakCertificateMapping' -Force
+                $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateMappingWriteAccess' -Force
 
                 if (@($writers).Count -gt 0) {
                     $writableFindings += $displayObject
@@ -469,38 +467,34 @@ function Get-WeakCertificateMapping {
             Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
 
+        # Fine print first: what was not read, and the Exchange accounts held back by
+        # default, the way Get-DangerousACLs holds back an Exchange service group - the ACL
+        # is written by Exchange setup and cannot be removed without breaking Exchange.
+        if (@($unreadTargets).Count -gt 0) {
+            Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
+        }
+        if (@($exchangeOnlyFindings).Count -gt 0 -and -not $IncludePrivileged) {
+            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design) are not listed (-IncludePrivileged to list)" -Class Note
+        }
+
         if (@($writableFindings).Count -gt 0) {
             # Same dampening as above, and for the same reason: the mapping an attacker
             # would add still needs an issuer the domain accepts.
-            Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
+            Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write:" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
             foreach ($finding in $writableFindings) {
                 Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
-
-        if (@($exchangeOnlyFindings).Count -gt 0) {
-            # Held back by default, the way Get-DangerousACLs holds back an Exchange
-            # service group: the ACL is written by Exchange setup and cannot be removed
-            # without breaking Exchange. Not in silence though - one short line says how
-            # many there are, so a reader who has not met the switch can still learn that
-            # Exchange reaches these accounts.
-            if ($IncludePrivileged) {
-                Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
-                foreach ($finding in $exchangeOnlyFindings) {
-                    Show-Object $finding -Class Hint
-                }
-            } else {
-                Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design) - use -IncludePrivileged" -Class Note
+        if (@($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged) {
+            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
+            foreach ($finding in $exchangeOnlyFindings) {
+                Show-Object $finding -Class Hint
             }
         }
 
-        # Only the real findings decide this. The Exchange ACL is by design and holds no
-        # non-privileged principal, so counting it here meant the green verdict - which is
-        # exactly what this line claims - could never be printed in a domain with Exchange.
-        if (@($unreadTargets).Count -gt 0) {
-            Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
-        }
+        # Only the real findings decide this: the Exchange ACL is by design and holds no
+        # non-privileged principal.
         if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
             if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
                 Show-Line "No non-privileged principal can write altSecurityIdentities on the privileged accounts that could be read in full" -Class Note
@@ -533,16 +527,10 @@ function Get-WeakCertificateMapping {
 .SYNOPSIS
     Says why an ESC14 finding was reported as a hint rather than a vulnerability.
 .DESCRIPTION
-    Printed under a finding when this directory publishes no certificate issuer trusted
-    for authentication. Two sentences, because both halves matter: the mapping cannot be
-    used today, and that is not the same as it being harmless.
-
-    The wording stops short of "not exploitable". The Enterprise NTAuth store is a machine
-    store as well as a directory object: certutil -enterprise -addstore NTAuth writes an
-    issuer onto one machine without publishing it, and an issuer added that way on a domain
-    controller is invisible from here. So this is a reason to go and look, not a clean bill
-    of health. Nor is it durable - publishing an issuer tomorrow makes every one of these
-    mappings live without anyone touching an account.
+    Printed above the headline of a finding when this directory publishes no certificate
+    issuer trusted for authentication. It stops short of "not exploitable": an issuer
+    added straight onto a domain controller's own NTAuth store is invisible from here, and
+    publishing one makes every mapping live again. The card's filtering note says so.
 .OUTPUTS
     None. Writes one Note line.
 #>
@@ -550,12 +538,7 @@ function Show-NoTrustAnchorNote {
     [CmdletBinding()]
     param()
 
-    Show-Line ("No issuer is published in the NTAuth store, so no certificate can " +
-               "currently authenticate against these mappings - neither through PKINIT " +
-               "nor through Schannel. Check the domain controllers' own NTAuth store " +
-               "with 'certutil -viewstore -enterprise NTAuth' before ruling it out, " +
-               "because an issuer can be added there without being published, and treat " +
-               "the mappings as live again the moment one is.") -Class Note
+    Show-Line "No issuer is published in the NTAuth store - no certificate can authenticate against these mappings today" -Class Note
 }
 
 function Get-CertificateMappingStrength {

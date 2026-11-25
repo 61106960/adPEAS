@@ -146,9 +146,11 @@ function Get-ADCSVulnerabilities {
                 $enterpriseCAs = @($caResults)
             }
 
-            # Step 0: PKI Trust Infrastructure Overview (Root CAs, NTAuth Store)
+            # Step 0: PKI trust infrastructure - Root CAs, the NTAuth store and the AIA CAs, a
+            # section each, so each type titles its own card. A read that fails is said, not
+            # left as an empty section.
             $configNC = $Script:LDAPContext.ConfigurationNamingContext
-            Show-SubHeader "Checking PKI trust infrastructure..." -ObjectType "PKIInfrastructure"
+            Show-SubHeader "Checking trusted Root CAs..." -ObjectType "RootCA"
 
             # --- Root CAs (trusted root certificates in AD) ---
             try {
@@ -156,7 +158,7 @@ function Get-ADCSVulnerabilities {
                 $rootCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
 
                 if (@($rootCAs).Count -gt 0) {
-                    Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration" -Class Note
+                    Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration:" -Class Note
 
                     foreach ($rootCA in $rootCAs) {
                         $rootCAName = if ($rootCA.cn -is [array]) { $rootCA.cn[0] } else { $rootCA.cn }
@@ -187,9 +189,11 @@ function Get-ADCSVulnerabilities {
             }
             catch {
                 Write-Log "[Get-ADCSVulnerabilities] Error querying Root CAs: $_" -Level Warning
+                Show-Line "The trusted Root CAs could not be read - not checked" -Class Note
             }
 
             # --- NTAuth Store (certificates trusted for domain authentication / PKINIT) ---
+            Show-SubHeader "Checking the NTAuth store..." -ObjectType "NTAuthCertificate"
             try {
                 $ntAuthSearchBase = "CN=Public Key Services,CN=Services,$configNC"
                 $ntAuthResults = @(Invoke-LDAPSearch -Filter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel)
@@ -207,13 +211,11 @@ function Get-ADCSVulnerabilities {
                     }
 
                     if (@($certList).Count -gt 0) {
-                        Show-Line "NTAuth Store contains $(@($certList).Count) certificate(s) trusted for domain authentication (PKINIT)" -Class Note
-
                         # Every issuer in this store may issue a certificate that logs on as
                         # any account. Judged per entry: does an Enterprise CA of this forest
                         # hold it (an Enterprise CA publishes its own certificate here, anything
-                        # else was added by other means), has it expired, is the hash weak.
-                        # Rows are built first so the summary lines can come before them.
+                        # else was added by other means), has it expired, is the hash weak -
+                        # rows of the entry, each with its trigger.
                         $ntAuthRows = @()
                         $ntAuthIssuers = @{}
                         $foreignCount = 0
@@ -263,20 +265,14 @@ function Get-ADCSVulnerabilities {
                             }
                         }
 
+                        # Above the headline: no single entry says it.
                         if ($ntAuthIssuers.Count -gt 1) {
                             Show-Line ("$($ntAuthIssuers.Count) different CAs are trusted to issue a certificate that logs " +
                                        "on as any account - each one is a trust anchor for the whole forest") -Class Hint
                         }
-                        if ($foreignCount -gt 0) {
-                            Show-Line ("$foreignCount NTAuth certificate(s) belong to no Enterprise CA of this forest - " +
-                                       "verify each was added on purpose, and who holds its key") -Class Hint -FindingId 'NTAUTH_FOREIGN_ISSUER'
-                        }
-                        if ($expiredCount -gt 0) {
-                            Show-Line "$expiredCount NTAuth certificate(s) have expired and can be removed from the store" -Class Hint -FindingId 'PKI_CERTIFICATE_EXPIRED'
-                        }
-                        if ($weakCount -gt 0) {
-                            Show-Line "$weakCount NTAuth certificate(s) are signed with a weak hash algorithm" -Class Hint -FindingId 'PKI_WEAK_SIGNATURE_ALGORITHM'
-                        }
+                        $ntAuthClass = 'Note'
+                        if (($foreignCount + $expiredCount + $weakCount) -gt 0) { $ntAuthClass = 'Hint' }
+                        Show-Line "NTAuth Store contains $(@($certList).Count) certificate(s) trusted for domain authentication (PKINIT):" -Class $ntAuthClass
 
                         foreach ($ntAuthRow in $ntAuthRows) {
                             # Damped where the check rates the certificate a hint: the triggers on
@@ -292,15 +288,17 @@ function Get-ADCSVulnerabilities {
             }
             catch {
                 Write-Log "[Get-ADCSVulnerabilities] Error querying NTAuth Store: $_" -Level Warning
+                Show-Line "The NTAuth store could not be read - not checked" -Class Note
             }
 
             # --- AIA CAs (Authority Information Access) ---
+            Show-SubHeader "Checking AIA CAs..." -ObjectType "AIACA"
             try {
                 $aiaSearchBase = "CN=AIA,CN=Public Key Services,CN=Services,$configNC"
                 $aiaCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
 
                 if (@($aiaCAs).Count -gt 0) {
-                    Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s)" -Class Note
+                    Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s):" -Class Note
                     foreach ($aiaCA in $aiaCAs) {
                         $aiaCAName = if ($aiaCA.cn -is [array]) { $aiaCA.cn[0] } else { $aiaCA.cn }
                         $aiaCert = $aiaCA.cACertificate
@@ -324,10 +322,13 @@ function Get-ADCSVulnerabilities {
                         $aiaCAObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AIACA' -Force
                         Show-Object $aiaCAObj -Class Note
                     }
+                } else {
+                    Show-Line "No AIA CA found in AD configuration" -Class Note
                 }
             }
             catch {
                 Write-Log "[Get-ADCSVulnerabilities] Error querying AIA CAs: $_" -Level Warning
+                Show-Line "The AIA CAs could not be read - not checked" -Class Note
             }
 
             # Step 1: Enumerate Certificate Authorities (Infrastructure)
@@ -348,7 +349,7 @@ function Get-ADCSVulnerabilities {
                 return
             }
 
-            Show-Line "Found $($cas.Count) Certificate Authority(s)" -Class Hint
+            Show-Line "Found $($cas.Count) Certificate Authority(s):" -Class Hint
 
             $caVulnerabilityCount = 0
 
@@ -534,6 +535,8 @@ function Get-ADCSVulnerabilities {
                         if ($hasDangerousADPermissions) {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $caComputer | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+                            # The dangerousRights row takes its colour from this property alone.
+                            $caComputer | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
                         }
 
                         if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
@@ -706,6 +709,7 @@ function Get-ADCSVulnerabilities {
                         if ($hasDangerousADPermissions) {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+                            $syntheticCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
                         }
 
                         # Same logic as the caComputer path above
@@ -803,13 +807,19 @@ function Get-ADCSVulnerabilities {
                         Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
                     }
                 } else {
-                    # No DNS hostname - show permissions manually
+                    # No DNS host name to read the CA computer by: the CA as the enrollment
+                    # object names it, with its permissions as rows.
+                    $hostlessCA = [PSCustomObject]@{
+                        caName = $ca.Name
+                        caNote = "The enrollment object names no DNS host - showing data from the Configuration Partition only"
+                    }
                     if ($hasDangerousADPermissions) {
                         $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
-                        $permissionValue = $permissionStrings -join ", "
-                        Show-KeyValue "dangerousADPermissions:" -Value $permissionValue -Class Finding
+                        $hostlessCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+                        $hostlessCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
                     }
-                    Show-EmptyLine
+                    $hostlessCA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateAuthority' -Force
+                    Show-Object $hostlessCA -Class $(if ($hasDangerousADPermissions) { 'Finding' } else { 'Hint' })
                 }
             }
 
@@ -1209,7 +1219,10 @@ function Get-ADCSVulnerabilities {
 
                 # ===== Output findings with full AD objects =====
                 if (@($allFindings).Count -gt 0) {
-                    $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
+                    # Counted as shown: one object per principal, whatever it holds on how many
+                    # containers.
+                    $principalCount = @($allFindings | Group-Object -Property SID).Count
+                    $countText = if ($IncludePrivileged) { "$principalCount principal(s)" } else { "$principalCount non-privileged principal(s)" }
                     # Red unless no entry is a finding: a policy that no logon template carries,
                     # and with -IncludePrivileged an expected or privileged holder, are hints -
                     # the class their objects are shown with below.
@@ -1217,7 +1230,7 @@ function Get-ADCSVulnerabilities {
                     if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0) {
                         $headlineClass = 'Hint'
                     }
-                    Show-Line "Found $countText with dangerous PKI container permissions" -Class $headlineClass
+                    Show-Line "Found $countText with dangerous PKI container permissions:" -Class $headlineClass
 
                     # Who may write which issuance policy, for the template rows. Only the
                     # unprivileged writers: a privileged one listed with -IncludePrivileged

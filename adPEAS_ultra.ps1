@@ -4138,6 +4138,7 @@ $Script:ExcludeAttributes = @(
 	'RiskyMembers',
 	'_memberVerdicts', '_groupBaseSeverity',
 	'MemberCount', 'ProtectedCount',
+	'PublicationUnknown', 'EnrollmentRightsRead', 'EnrollmentPrincipalSIDs',
 	'ActivityDetails',
 	'_adPEASObjectType', '_adPEASContext', '_Severity', '_Risk', '_isExchangeGroup',
 	'_gmsaReaderVerdicts', '_gmsaReaderLabels',
@@ -24343,11 +24344,25 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    WhatWeCheck = @(
 	        "Principals carrying a weak mapping: X509IssuerSubject, X509SubjectOnly, X509RFC822"
 	        "Whether the mapped account is privileged"
-	        "Who may write altSecurityIdentities on a privileged account"
 	    )
-	    FilteringNote = "Strong mappings (X509IssuerSerialNumber, X509SKI, X509SHA1PublicKey) are not reported. Write access is examined for privileged principals only, and trustees that are already privileged are filtered out. The Exchange service groups are reported separately, in their own attribute: their rights on user objects are written by the Exchange setup and land on every privileged account at once, which makes them an escalation path through Exchange rather than a delegation on this account. Both findings are reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against the mapping - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
-	    SecureMessage = "No weak explicit certificate mapping found, and no non-privileged principal can add one to a privileged account."
+	    FilteringNote = "Strong mappings (X509IssuerSerialNumber, X509SKI, X509SHA1PublicKey) are not reported. A weak mapping is reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against the mapping - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
+	    SecureMessage = "No principal carries a weak explicit certificate mapping."
 	    PrimaryFindingId = 'ESC14_WEAK_EXPLICIT_MAPPING'
+	}
+	'CertificateMappingWriteAccess' = @{
+	    TitleFormat = "Writable Certificate Mapping: {Name}"
+	    Module = "ADCS"
+	    Category = "ADCS"
+	    SectionTitle = "Write Access to Certificate Mappings"
+	    Summary = "Finds privileged accounts whose altSecurityIdentities a non-privileged principal may write."
+	    WhyItMatters = "Whoever may write altSecurityIdentities on an account may map a certificate of their own onto it and authenticate as that account - whatever is mapped there today."
+	    WhatWeCheck = @(
+	        "Who may write altSecurityIdentities on a privileged account, directly or through the property set that contains it"
+	        "The Exchange service groups, held back unless -IncludePrivileged"
+	    )
+	    FilteringNote = "Write access is examined for privileged principals only, and trustees that are already privileged are filtered out. The Exchange service groups are reported separately, in their own attribute: their rights on user objects are written by the Exchange setup and land on every privileged account at once, which makes them an escalation path through Exchange rather than a delegation on this account. A writable mapping is reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against a mapping written there - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
+	    SecureMessage = "No non-privileged principal can add a certificate mapping to a privileged account."
+	    PrimaryFindingId = 'ESC14_WRITABLE_MAPPING'
 	}
 	'PasswordResetRight' = @{
 	    TitleFormat = "Password Reset Right: {Name}"
@@ -86961,12 +86976,12 @@ function Get-ADCSVulnerabilities {
 	            $enterpriseCAs = @($caResults)
 	        }
 	        $configNC = $Script:LDAPContext.ConfigurationNamingContext
-	        Show-SubHeader "Checking PKI trust infrastructure..." -ObjectType "PKIInfrastructure"
+	        Show-SubHeader "Checking trusted Root CAs..." -ObjectType "RootCA"
 	        try {
 	            $rootCASearchBase = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
 	            $rootCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
 	            if (@($rootCAs).Count -gt 0) {
-	                Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration" -Class Note
+	                Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration:" -Class Note
 	                foreach ($rootCA in $rootCAs) {
 	                    $rootCAName = if ($rootCA.cn -is [array]) { $rootCA.cn[0] } else { $rootCA.cn }
 	                    $rootCert = $rootCA.cACertificate
@@ -86994,7 +87009,9 @@ function Get-ADCSVulnerabilities {
 	            }
 	        }
 	        catch {
+	            Show-Line "The trusted Root CAs could not be read - not checked" -Class Note
 	        }
+	        Show-SubHeader "Checking the NTAuth store..." -ObjectType "NTAuthCertificate"
 	        try {
 	            $ntAuthSearchBase = "CN=Public Key Services,CN=Services,$configNC"
 	            $ntAuthResults = @(Invoke-LDAPSearch -Filter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel)
@@ -87008,7 +87025,6 @@ function Get-ADCSVulnerabilities {
 	                    $certList = @($ntAuthCerts)
 	                }
 	                if (@($certList).Count -gt 0) {
-	                    Show-Line "NTAuth Store contains $(@($certList).Count) certificate(s) trusted for domain authentication (PKINIT)" -Class Note
 	                    $ntAuthRows = @()
 	                    $ntAuthIssuers = @{}
 	                    $foreignCount = 0
@@ -87052,16 +87068,9 @@ function Get-ADCSVulnerabilities {
 	                        Show-Line ("$($ntAuthIssuers.Count) different CAs are trusted to issue a certificate that logs " +
 	                                   "on as any account - each one is a trust anchor for the whole forest") -Class Hint
 	                    }
-	                    if ($foreignCount -gt 0) {
-	                        Show-Line ("$foreignCount NTAuth certificate(s) belong to no Enterprise CA of this forest - " +
-	                                   "verify each was added on purpose, and who holds its key") -Class Hint -FindingId 'NTAUTH_FOREIGN_ISSUER'
-	                    }
-	                    if ($expiredCount -gt 0) {
-	                        Show-Line "$expiredCount NTAuth certificate(s) have expired and can be removed from the store" -Class Hint -FindingId 'PKI_CERTIFICATE_EXPIRED'
-	                    }
-	                    if ($weakCount -gt 0) {
-	                        Show-Line "$weakCount NTAuth certificate(s) are signed with a weak hash algorithm" -Class Hint -FindingId 'PKI_WEAK_SIGNATURE_ALGORITHM'
-	                    }
+	                    $ntAuthClass = 'Note'
+	                    if (($foreignCount + $expiredCount + $weakCount) -gt 0) { $ntAuthClass = 'Hint' }
+	                    Show-Line "NTAuth Store contains $(@($certList).Count) certificate(s) trusted for domain authentication (PKINIT):" -Class $ntAuthClass
 	                    foreach ($ntAuthRow in $ntAuthRows) {
 	                        Show-Object $ntAuthRow.Object -Class $ntAuthRow.Class -Damped:($ntAuthRow.Class -eq 'Hint')
 	                    }
@@ -87073,12 +87082,14 @@ function Get-ADCSVulnerabilities {
 	            }
 	        }
 	        catch {
+	            Show-Line "The NTAuth store could not be read - not checked" -Class Note
 	        }
+	        Show-SubHeader "Checking AIA CAs..." -ObjectType "AIACA"
 	        try {
 	            $aiaSearchBase = "CN=AIA,CN=Public Key Services,CN=Services,$configNC"
 	            $aiaCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
 	            if (@($aiaCAs).Count -gt 0) {
-	                Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s)" -Class Note
+	                Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s):" -Class Note
 	                foreach ($aiaCA in $aiaCAs) {
 	                    $aiaCAName = if ($aiaCA.cn -is [array]) { $aiaCA.cn[0] } else { $aiaCA.cn }
 	                    $aiaCert = $aiaCA.cACertificate
@@ -87101,9 +87112,12 @@ function Get-ADCSVulnerabilities {
 	                    $aiaCAObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AIACA' -Force
 	                    Show-Object $aiaCAObj -Class Note
 	                }
+	            } else {
+	                Show-Line "No AIA CA found in AD configuration" -Class Note
 	            }
 	        }
 	        catch {
+	            Show-Line "The AIA CAs could not be read - not checked" -Class Note
 	        }
 	        Show-SubHeader "Searching for AD CS Infrastructure..." -ObjectType "CertificateAuthority"
 	        $queryError = $caResults | Where-Object { $_._QueryError -eq $true }
@@ -87116,7 +87130,7 @@ function Get-ADCSVulnerabilities {
 	            Show-Line "No Certificate Authorities found - AD CS not deployed" -Class Note
 	            return
 	        }
-	        Show-Line "Found $($cas.Count) Certificate Authority(s)" -Class Hint
+	        Show-Line "Found $($cas.Count) Certificate Authority(s):" -Class Hint
 	        $caVulnerabilityCount = 0
 	        foreach ($ca in $cas) {
 	            $webEnrollmentResult = $null
@@ -87228,6 +87242,7 @@ function Get-ADCSVulnerabilities {
 	                    if ($hasDangerousADPermissions) {
 	                        $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
 	                        $caComputer | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+	                        $caComputer | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
 	                    }
 	                    if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
 	                        $caComputer | Add-Member -NotePropertyName 'HttpAvailable' -NotePropertyValue $webEnrollmentResult.HttpAvailable -Force
@@ -87343,6 +87358,7 @@ function Get-ADCSVulnerabilities {
 	                    if ($hasDangerousADPermissions) {
 	                        $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
 	                        $syntheticCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+	                        $syntheticCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
 	                    }
 	                    if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
 	                        $syntheticCA | Add-Member -NotePropertyName 'HttpAvailable' -NotePropertyValue $webEnrollmentResult.HttpAvailable -Force
@@ -87424,12 +87440,17 @@ function Get-ADCSVulnerabilities {
 	                    Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
 	                }
 	            } else {
+	                $hostlessCA = [PSCustomObject]@{
+	                    caName = $ca.Name
+	                    caNote = "The enrollment object names no DNS host - showing data from the Configuration Partition only"
+	                }
 	                if ($hasDangerousADPermissions) {
 	                    $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
-	                    $permissionValue = $permissionStrings -join ", "
-	                    Show-KeyValue "dangerousADPermissions:" -Value $permissionValue -Class Finding
+	                    $hostlessCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
+	                    $hostlessCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
 	                }
-	                Show-EmptyLine
+	                $hostlessCA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateAuthority' -Force
+	                Show-Object $hostlessCA -Class $(if ($hasDangerousADPermissions) { 'Finding' } else { 'Hint' })
 	            }
 	        }
 	        $templateResults = @(Get-ADCSTemplate @CredParams)
@@ -87691,12 +87712,13 @@ function Get-ADCSVulnerabilities {
 	                Show-Line "The permissions of $(@($unreadContainers).Count) PKI object(s) could not be read - not checked: $(@($unreadContainers) -join ', ')" -Class Note
 	            }
 	            if (@($allFindings).Count -gt 0) {
-	                $countText = if ($IncludePrivileged) { "$(@($allFindings).Count) finding(s)" } else { "$(@($allFindings).Count) non-privileged finding(s)" }
+	                $principalCount = @($allFindings | Group-Object -Property SID).Count
+	                $countText = if ($IncludePrivileged) { "$principalCount principal(s)" } else { "$principalCount non-privileged principal(s)" }
 	                $headlineClass = 'Finding'
 	                if (@($allFindings | Where-Object { $_.Severity -eq 'Finding' }).Count -eq 0) {
 	                    $headlineClass = 'Hint'
 	                }
-	                Show-Line "Found $countText with dangerous PKI container permissions" -Class $headlineClass
+	                Show-Line "Found $countText with dangerous PKI container permissions:" -Class $headlineClass
 	                foreach ($policyFinding in @($allFindings | Where-Object { $_.IssuancePolicy -and $_.PolicyOID -and $_.Severity -in @('Finding', 'Hint') })) {
 	                    $writerName = ConvertFrom-SID -SID $policyFinding.SID
 	                    if (-not $writerName) { $writerName = $policyFinding.SID }
@@ -88311,8 +88333,8 @@ function Get-WeakCertificateMapping {
 	        } else {
 	            "$(@($weakFindings).Count) principal(s) with a weak explicit certificate mapping"
 	        }
-	        Show-Line "Found $countText" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 	        if ($noTrustAnchor) { Show-NoTrustAnchorNote }
+	        Show-Line "Found $($countText):" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 	        foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
 	            Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
 	        }
@@ -88325,7 +88347,7 @@ function Get-WeakCertificateMapping {
 	    else {
 	        Show-Line "No principal uses an explicit certificate mapping" -Class Secure
 	    }
-	    Show-SubHeader "Checking write access to altSecurityIdentities on privileged accounts..." -ObjectType "WeakCertificateMapping"
+	    Show-SubHeader "Checking write access to altSecurityIdentities on privileged accounts..." -ObjectType "CertificateMappingWriteAccess"
 	    $writableFindings = @()
 	    $exchangeOnlyFindings = @()
 	    $writeAnalysisFailed = $false
@@ -88434,7 +88456,7 @@ function Get-WeakCertificateMapping {
 	            if (@($exchangeWriters).Count -gt 0) {
 	                $displayObject | Add-Member -NotePropertyName 'exchangeServiceWriters' -NotePropertyValue @($exchangeWriters) -Force
 	            }
-	            $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'WeakCertificateMapping' -Force
+	            $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateMappingWriteAccess' -Force
 	            if (@($writers).Count -gt 0) {
 	                $writableFindings += $displayObject
 	            } else {
@@ -88446,25 +88468,24 @@ function Get-WeakCertificateMapping {
 	        $writeAnalysisFailed = $true
 	        Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
+	    if (@($unreadTargets).Count -gt 0) {
+	        Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
+	    }
+	    if (@($exchangeOnlyFindings).Count -gt 0 -and -not $IncludePrivileged) {
+	        Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design) are not listed (-IncludePrivileged to list)" -Class Note
+	    }
 	    if (@($writableFindings).Count -gt 0) {
-	        Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
 	        if ($noTrustAnchor) { Show-NoTrustAnchorNote }
+	        Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write:" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
 	        foreach ($finding in $writableFindings) {
 	            Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
 	        }
 	    }
-	    if (@($exchangeOnlyFindings).Count -gt 0) {
-	        if ($IncludePrivileged) {
-	            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
-	            foreach ($finding in $exchangeOnlyFindings) {
-	                Show-Object $finding -Class Hint
-	            }
-	        } else {
-	            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design) - use -IncludePrivileged" -Class Note
+	    if (@($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged) {
+	        Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
+	        foreach ($finding in $exchangeOnlyFindings) {
+	            Show-Object $finding -Class Hint
 	        }
-	    }
-	    if (@($unreadTargets).Count -gt 0) {
-	        Show-Line "The security descriptor of $(@($unreadTargets).Count) privileged principal(s) could not be read - not checked: $(@($unreadTargets) -join ', ')" -Class Note
 	    }
 	    if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
 	        if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
@@ -88478,12 +88499,7 @@ function Get-WeakCertificateMapping {
 function Show-NoTrustAnchorNote {
 	[CmdletBinding()]
 	param()
-	Show-Line ("No issuer is published in the NTAuth store, so no certificate can " +
-	           "currently authenticate against these mappings - neither through PKINIT " +
-	           "nor through Schannel. Check the domain controllers' own NTAuth store " +
-	           "with 'certutil -viewstore -enterprise NTAuth' before ruling it out, " +
-	           "because an issuer can be added there without being published, and treat " +
-	           "the mappings as live again the moment one is.") -Class Note
+	Show-Line "No issuer is published in the NTAuth store - no certificate can authenticate against these mappings today" -Class Note
 }
 function Get-CertificateMappingStrength {
 	[CmdletBinding()]
@@ -103516,7 +103532,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-1843"
+$Script:adPEASVersion = "2.12.0+20261125-2012"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

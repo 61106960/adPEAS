@@ -940,6 +940,10 @@ $Script:ExcludeAttributes = @(
     '_memberVerdicts', '_groupBaseSeverity',
     # Operator Group internal counts - kept in object but not displayed
     'MemberCount', 'ProtectedCount',
+    # Certificate template working state, read by Get-ADCSVulnerabilities and the
+    # EnrollmentPrincipals transformer. What it decides is on the card already: the
+    # publication note above the templates, the colour of each enrollment principal.
+    'PublicationUnknown', 'EnrollmentRightsRead', 'EnrollmentPrincipalSIDs',
     # Test-AccountActivity's working object (IsActive, DaysSinceActivity,
     # DaysSincePasswordChange, ...), which seven checks read. What it says is on the card
     # already, as activityStatus, pwdLastSet and lastLogonTimestamp; as a row of its own it

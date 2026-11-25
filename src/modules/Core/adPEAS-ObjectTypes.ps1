@@ -1763,11 +1763,26 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Principals carrying a weak mapping: X509IssuerSubject, X509SubjectOnly, X509RFC822"
             "Whether the mapped account is privileged"
-            "Who may write altSecurityIdentities on a privileged account"
         )
-        FilteringNote = "Strong mappings (X509IssuerSerialNumber, X509SKI, X509SHA1PublicKey) are not reported. Write access is examined for privileged principals only, and trustees that are already privileged are filtered out. The Exchange service groups are reported separately, in their own attribute: their rights on user objects are written by the Exchange setup and land on every privileged account at once, which makes them an escalation path through Exchange rather than a delegation on this account. Both findings are reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against the mapping - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
-        SecureMessage = "No weak explicit certificate mapping found, and no non-privileged principal can add one to a privileged account."
+        FilteringNote = "Strong mappings (X509IssuerSerialNumber, X509SKI, X509SHA1PublicKey) are not reported. A weak mapping is reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against the mapping - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
+        SecureMessage = "No principal carries a weak explicit certificate mapping."
         PrimaryFindingId = 'ESC14_WEAK_EXPLICIT_MAPPING'
+    }
+
+    'CertificateMappingWriteAccess' = @{
+        TitleFormat = "Writable Certificate Mapping: {Name}"
+        Module = "ADCS"
+        Category = "ADCS"
+        SectionTitle = "Write Access to Certificate Mappings"
+        Summary = "Finds privileged accounts whose altSecurityIdentities a non-privileged principal may write."
+        WhyItMatters = "Whoever may write altSecurityIdentities on an account may map a certificate of their own onto it and authenticate as that account - whatever is mapped there today."
+        WhatWeCheck = @(
+            "Who may write altSecurityIdentities on a privileged account, directly or through the property set that contains it"
+            "The Exchange service groups, held back unless -IncludePrivileged"
+        )
+        FilteringNote = "Write access is examined for privileged principals only, and trustees that are already privileged are filtered out. The Exchange service groups are reported separately, in their own attribute: their rights on user objects are written by the Exchange setup and land on every privileged account at once, which makes them an escalation path through Exchange rather than a delegation on this account. A writable mapping is reported as a hint instead of a vulnerability when no issuer is published in this domain's NTAuth store, because nothing can then authenticate against a mapping written there - neither through PKINIT nor through Schannel, which needs NTAuth as well. A published root CA does not change that: it governs chain validation in general, not permission to authenticate as an account. The dampening is not a clearance - the Enterprise NTAuth store is a machine store as well as a directory object, so an issuer added straight onto a domain controller is invisible from the directory, and publishing one makes every mapping live again. If the Configuration partition cannot be read, nothing is dampened: unknown is not absent."
+        SecureMessage = "No non-privileged principal can add a certificate mapping to a privileged account."
+        PrimaryFindingId = 'ESC14_WRITABLE_MAPPING'
     }
 
     'PasswordResetRight' = @{
