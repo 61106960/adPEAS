@@ -77,7 +77,7 @@ function Get-NonDefaultUserOwners {
 
             # OPSEC mode: Skip heavy-load enumeration
             if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping user owner enumeration (would check all enabled users)" -Class "Hint"
+                Show-Line "OPSEC mode: Skipping the owners of user accounts (reading them takes the security descriptor of every user)" -Class Note
                 return
             }
 
@@ -205,6 +205,11 @@ function Get-NonDefaultUserOwners {
 
             # Output results
             if (@($nonDefaultOwnerUsers).Count -gt 0) {
+                # Above the headline: three non-default owners among descriptors of which a
+                # hundred more could not be read is not the same result as one that read all.
+                if ($unreadableOwners -gt 0) {
+                    Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
+                }
                 # Hint, as NON_DEFAULT_USER_OWNERS and the Owner row say.
                 Show-Line "Found $(@($nonDefaultOwnerUsers).Count) user(s) with non-default owners:" -Class Hint
 
@@ -223,12 +228,6 @@ function Get-NonDefaultUserOwners {
                 } else {
                     Show-Line "All users have default owners" -Class Secure
                 }
-            }
-
-            # Beside the finding as well: three non-default owners among descriptors of which
-            # a hundred more could not be read is not the same result as one that read all.
-            if ($unreadableOwners -gt 0 -and @($nonDefaultOwnerUsers).Count -gt 0) {
-                Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
             }
 
         } catch {

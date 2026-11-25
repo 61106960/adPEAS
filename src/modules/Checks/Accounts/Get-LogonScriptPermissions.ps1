@@ -153,16 +153,18 @@ function Get-LogonScriptPermissions {
                     Write-Log "[Get-LogonScriptPermissions] Could not tell the privileged accounts apart: $_"
                 }
 
-                Show-Line "Found $($writable.Count) logon script(s) a principal beyond the administrators may change" -Class Finding -FindingId 'LOGON_SCRIPT_WRITABLE'
+                # What could not be read stands above the headline, as on every card.
+                Show-LogonScriptCoverage -Unchecked $unchecked -LocalAccounts $localAccounts
+                Show-Line "Found $($writable.Count) logon script(s) a principal beyond the administrators may change:" -Class Finding -FindingId 'LOGON_SCRIPT_WRITABLE'
                 foreach ($item in $writable) {
                     $runBy = @($item.Entry.Accounts)
                     $privilegedNames = @($runBy |
                         Where-Object { $privilegedSIDs.ContainsKey([string]$_.objectSid) } |
                         ForEach-Object { [string]$_.sAMAccountName } | Sort-Object)
 
-                    $risk = "$(@($item.Access.Writers) -join ', ') can change it by NTFS permission (see logonScriptPermissions), and so run code as each of the $($runBy.Count) account(s) that run it at logon"
-                    if ($privilegedNames.Count -gt 0) { $risk += " - $($privilegedNames.Count) of them privileged" }
-                    $risk += '. The share permissions, which can narrow this over the network, were not read'
+                    # The count, the privileged ones and the unread share permissions are
+                    # rows of their own and the card's note.
+                    $risk = "$(@($item.Access.Writers) -join ', ') can change it by NTFS permission, and so run code as the accounts that run it at logon"
 
                     $row = [PSCustomObject]@{
                         Name                   = $item.Entry.Path
@@ -179,15 +181,8 @@ function Get-LogonScriptPermissions {
                 }
             }
 
-            if ($unchecked.Count -gt 0) {
-                $distinctReasons = @($unchecked | Select-Object -Unique)
-                $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
-                if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
-                Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
-            }
-
-            if ($localAccounts -gt 0) {
-                Show-Line "$localAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note
+            if ($writable.Count -eq 0) {
+                Show-LogonScriptCoverage -Unchecked $unchecked -LocalAccounts $localAccounts
             }
 
             if ($writable.Count -eq 0 -and $readClean -gt 0) {
@@ -206,5 +201,20 @@ function Get-LogonScriptPermissions {
 
     end {
         Write-Log "[Get-LogonScriptPermissions] Check completed"
+    }
+}
+
+# The scripts that were not read, said once above the headline or the verdict.
+function Show-LogonScriptCoverage {
+    param([string[]]$Unchecked, [int]$LocalAccounts)
+
+    if (@($Unchecked).Count -gt 0) {
+        $distinctReasons = @($Unchecked | Select-Object -Unique)
+        $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
+        if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
+        Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
+    }
+    if ($LocalAccounts -gt 0) {
+        Show-Line "$LocalAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note
     }
 }

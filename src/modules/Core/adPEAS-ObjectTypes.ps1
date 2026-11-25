@@ -963,6 +963,23 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         PrimaryFindingId = 'UNCONSTRAINED_DELEGATION'
     }
 
+    'DelegationExposedAccount' = @{
+        TitleFormat = "Delegation-Exposed Account: {Name}"
+        Module = "Delegation"
+        Category = "Delegation"
+        SectionTitle = "Privileged Accounts Exposed to Unconstrained Delegation"
+        Summary = "Lists the privileged accounts that hand their TGT to the hosts with unconstrained delegation."
+        WhyItMatters = "A Kerberos logon to a host trusted for unconstrained delegation leaves a copy of the client's TGT on the host. Two controls stop it: the flag 'Account is sensitive and cannot be delegated', and Protected Users at domain functional level Windows Server 2012 R2 or higher."
+        WhatWeCheck = @(
+            "Enabled privileged user and managed service accounts, operators included"
+            "The NOT_DELEGATED flag in userAccountControl"
+            "Membership in Protected Users, recursive and by primary group, where the functional level lets it count"
+            "Only while an account other than a Domain Controller has unconstrained delegation"
+        )
+        SecureMessage = "Every privileged account is marked as sensitive or is in Protected Users, so none of them hands its TGT to a host with unconstrained delegation. A coerced Domain Controller still hands over its own."
+        PrimaryFindingId = 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
+    }
+
     'ConstrainedDelegation' = @{
         TitleFormat = "Constrained Delegation: {Name}"
         Module = "Delegation"
@@ -1038,6 +1055,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 
     'ComputerObjectACL' = @{
         TitleFormat = "Explicit Computer Permission: {Computer}"
+        SecureMessage = "No principal outside Tier-0 holds an explicit permission on a computer object that would let it take the computer over."
         Module = "Computer"
         Category = "Computers"
         SectionTitle = "Explicit Permissions on Computer Objects"
@@ -1326,12 +1344,24 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Which domain each entry comes from - this one, another one, or no domain at all"
             "Non-privileged SID History entries (migration artifacts)"
         )
-        # "Whether SID History is legitimate or suspicious" used to stand in the list
-        # above while the check compared the RID suffix alone, which cannot tell the two
-        # apart: a migrated administrator and an injected SID have the same RID. The line
-        # it has been replaced with is the question that actually decides it.
+        # The RID alone does not tell legitimate from injected: a migrated administrator and
+        # an injected SID have the same one. The domain an entry comes from decides.
         SecureMessage = "No account holds a privileged SID in sIDHistory that did not come from a source domain. Entries that did are reported separately, because a migration leaves them behind legitimately and only SID filtering on the trust decides whether they still grant anything."
         PrimaryFindingId = 'SID_HISTORY_INJECTION'
+    }
+
+    'SIDHistoryMigration' = @{
+        TitleFormat = "SID History Migration Artifact: {Name}"
+        Module = "Accounts"
+        Category = "Accounts"
+        SectionTitle = "SID History Migration Artifacts"
+        Summary = "Lists the accounts whose sIDHistory holds non-privileged SIDs of another domain - leftovers of a migration."
+        WhyItMatters = "A migration copies an account's old SID into sIDHistory so that it keeps its access in the source domain. Once the migration is over, the entries grant access that no group membership shows, for as long as SID filtering on the trust lets them through."
+        WhatWeCheck = @(
+            "sIDHistory entries that are not privileged in their source domain"
+            "The domain each entry comes from, and whether this domain still trusts it"
+            "Shown with -IncludeNonPrivileged only"
+        )
     }
 
     'AdminSDHolderACL' = @{

@@ -193,48 +193,31 @@ function Get-ConstrainedDelegation {
                 }
             }
 
-            # Categorize accounts
+            # Counted by kind. A managed service account has objectClass computer, and is
+            # named apart as the rows name it. A target on a Domain Controller and protocol
+            # transition without a target are rows of each account, not lines of the card.
             $totalComputers = 0
             $totalUsers = 0
+            $totalMSAs = 0
             $totalProtocolTransition = 0
-            $totalOnDC = 0
-            $totalNoTarget = 0
 
-            $totalAccounts = @($constrainedAccounts).Count
-            $currentIndex = 0
             foreach ($account in $constrainedAccounts) {
-                $currentIndex++
-                if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing constrained delegation" -Current $currentIndex -Total $totalAccounts -ObjectName $account.sAMAccountName }
-                $isComputer = $account.objectClass -icontains "computer"
-                if ($isComputer) {
+                if ([string]$account.accountKind -eq 'Managed service account') {
+                    $totalMSAs++
+                } elseif ($account.objectClass -icontains "computer") {
                     $totalComputers++
                 } else {
                     $totalUsers++
                 }
-
-                # Check for Protocol Transition (TRUSTED_TO_AUTH_FOR_DELEGATION)
-                $uacFlags = $account.userAccountControl
-                if ($uacFlags -contains "TRUSTED_TO_AUTH_FOR_DELEGATION") {
+                if (@($account.userAccountControl) -contains "TRUSTED_TO_AUTH_FOR_DELEGATION") {
                     $totalProtocolTransition++
                 }
-
-                if ($account.PSObject.Properties['DelegationTargetsOnDC']) { $totalOnDC++ }
-                if ($account.PSObject.Properties['DelegationAnomaly']) { $totalNoTarget++ }
             }
-            if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing constrained delegation" -Completed }
 
             $total = @($constrainedAccounts).Count
-
-            Show-Line "Found $total account(s) with Constrained Delegation ($totalComputers computers, $totalUsers users, $totalProtocolTransition with Protocol Transition):" -Class "Finding"
-
-            # Called out separately because it is the difference between "delegation exists"
-            # and "there is a path to Domain Admin here".
-            if ($totalOnDC -gt 0) {
-                Show-Line "$totalOnDC of them delegate to a Domain Controller - treat these as a direct path to Domain Admin" -Class "Finding"
-            }
-            if ($totalNoTarget -gt 0) {
-                Show-Line "$totalNoTarget carry protocol transition without any delegation target" -Class "Hint"
-            }
+            $populations = "$totalComputers computers, $totalUsers users"
+            if ($totalMSAs -gt 0) { $populations = "$populations, $totalMSAs managed service accounts" }
+            Show-Line "Found $total account(s) with Constrained Delegation ($populations, $totalProtocolTransition with Protocol Transition):" -Class "Finding"
 
             $totalAccounts = @($constrainedAccounts).Count
             $currentIndex = 0

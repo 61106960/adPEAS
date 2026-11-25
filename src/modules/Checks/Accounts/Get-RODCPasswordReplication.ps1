@@ -123,8 +123,13 @@ function Get-RODCPasswordReplication {
 
             $deniedGroupSID = "$($Script:LDAPContext.DomainSID)-572"
 
+            # One object per read-only Domain Controller; what is wrong with it is a row of
+            # it, every name listed, and its class the heaviest of them. What could not be
+            # read keeps it from being called clean.
+            $rows = @()
             foreach ($rodc in $rodcs) {
-                $rodcName = ([string]$rodc.sAMAccountName).TrimEnd('$')
+                $rowClass = 'Secure'
+                $unread = $false
 
                 # An allow-list entry that does not resolve - a group of another domain, an
                 # object this account cannot read - may admit a privileged account; counted,
@@ -157,26 +162,25 @@ function Get-RODCPasswordReplication {
                 }
                 $revealedNames = @($privileged | Where-Object { $revealedDNs.ContainsKey($_.DistinguishedName) } | ForEach-Object { $_.Name })
 
-                $issues = 0
                 if ($exposedNames.Count -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $($exposedNames.Count) privileged account(s) may have their password cached, allowed and not denied by its password replication policy: $(Format-RODCAccountList $exposedNames)" -Class Finding -FindingId 'RODC_PRIVILEGED_PASSWORD_ALLOWED'
+                    $rodc | Add-Member -NotePropertyName 'rodcCacheAllowed' -NotePropertyValue @($exposedNames | Sort-Object) -Force
+                    $rowClass = 'Finding'
                 }
                 if ($revealedNames.Count -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - the secrets of $($revealedNames.Count) privileged account(s) are cached on it already: $(Format-RODCAccountList $revealedNames)" -Class Finding -FindingId 'RODC_PRIVILEGED_PASSWORD_REVEALED'
+                    $rodc | Add-Member -NotePropertyName 'rodcCachedPrivileged' -NotePropertyValue @($revealedNames | Sort-Object) -Force
+                    $rowClass = 'Finding'
                 }
                 if (-not $denied.ContainsKey($deniedGroupSID)) {
-                    $issues++
-                    Show-Line "$rodcName - the Denied RODC Password Replication Group is not on its deny list" -Class Hint -FindingId 'RODC_DENIED_GROUP_MISSING'
+                    $rodc | Add-Member -NotePropertyName 'rodcDeniedGroupMissing' -NotePropertyValue 'The Denied RODC Password Replication Group is not on the deny list' -Force
+                    if ($rowClass -ne 'Finding') { $rowClass = 'Hint' }
                 }
                 if ($unresolvedAllowed -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $unresolvedAllowed member(s) of its allow list could not be resolved, so whether they admit a privileged account was not checked" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcAllowListUnresolved' -NotePropertyValue "$unresolvedAllowed member(s) could not be resolved - whether they admit a privileged account was not checked" -Force
+                    $unread = $true
                 }
                 if ($unresolvedDenied -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $unresolvedDenied member(s) of its deny list could not be resolved and were not counted" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcDenyListUnresolved' -NotePropertyValue "$unresolvedDenied member(s) could not be resolved and were not counted" -Force
+                    $unread = $true
                 }
 
                 # Who administers it. The principal in managedBy is an implicit member of
@@ -187,21 +191,21 @@ function Get-RODCPasswordReplication {
                 if ($managedByDN) {
                     $adminSID = $sidByDN[$managedByDN]
                     if (-not $adminSID) {
-                        $issues++
-                        Show-Line "$rodcName - its managedBy could not be resolved, so its administrator was not checked: $managedByDN" -Class Note
+                        $rodc | Add-Member -NotePropertyName 'rodcAdministratorUnresolved' -NotePropertyValue "$managedByDN could not be resolved - the administrator was not checked" -Force
+                        $unread = $true
                     } else {
                         $adminName = $nameByDN[$managedByDN]
                         # A foreign security principal - Authenticated Users, for one - has
                         # no sAMAccountName, only its SID.
                         if (-not $adminName) { $adminName = ConvertFrom-SID -SID $adminSID }
                         if (Test-IsBroadTrustee -SID $adminSID) {
-                            $issues++
-                            Show-Line "$rodcName - managedBy makes $adminName, a broad group, an administrator of it" -Class Finding -FindingId 'RODC_ADMIN_BROAD_GROUP'
+                            $rodc | Add-Member -NotePropertyName 'rodcBroadAdministrator' -NotePropertyValue $adminName -Force
+                            $rowClass = 'Finding'
                         } elseif ((Test-IsPrivileged -Identity $adminSID).Category -ne 'Privileged') {
                             # An operator group counts: it is not administrator on a Domain
                             # Controller by default.
-                            $issues++
-                            Show-Line "$rodcName - managedBy makes $adminName an administrator of it" -Class Finding -FindingId 'RODC_DELEGATED_ADMIN'
+                            $rodc | Add-Member -NotePropertyName 'rodcDelegatedAdministrator' -NotePropertyValue $adminName -Force
+                            $rowClass = 'Finding'
                         }
                     }
                 }
@@ -215,8 +219,8 @@ function Get-RODCPasswordReplication {
                     Write-Log "[Get-RODCPasswordReplication] The ACL of '$($rodc.distinguishedName)' could not be read: $_"
                 }
                 if (-not $aclResult) {
-                    $issues++
-                    Show-Line "$rodcName - its ACL could not be read, so who may write its managedBy was not checked" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcACLUnread' -NotePropertyValue 'The ACL could not be read - who may write managedBy was not checked' -Force
+                    $unread = $true
                 } else {
                     $writerEntries = @()
                     foreach ($writer in @(Get-RODCManagedByWriter -ACL $aclResult -ObjectSID ([string]$rodc.objectSid))) {
@@ -226,15 +230,22 @@ function Get-RODCPasswordReplication {
                         $writerEntries += "$($writer.Name) ($(@($writer.Rights) -join '/'))"
                     }
                     if ($writerEntries.Count -gt 0) {
-                        $issues++
-                        Show-Line "$rodcName - $($writerEntries.Count) principal(s) outside Tier-0 may write its managedBy and make themselves its administrator: $(Format-RODCAccountList $writerEntries)" -Class Finding -FindingId 'RODC_MANAGEDBY_WRITE'
+                        $rodc | Add-Member -NotePropertyName 'rodcManagedByWriters' -NotePropertyValue @($writerEntries | Sort-Object) -Force
+                        $rowClass = 'Finding'
                     }
                 }
 
-                if ($issues -eq 0) {
-                    Show-Line "$rodcName - no privileged account may have its password cached, none has, and only Tier-0 controls who administers it" -Class Secure
-                }
+                if ($rowClass -eq 'Secure' -and $unread) { $rowClass = 'Note' }
+                $rodc | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'RODCPasswordReplication' -Force
+                $rows += [PSCustomObject]@{ Object = $rodc; Class = $rowClass }
             }
+
+            $headClass = 'Secure'
+            foreach ($candidateClass in 'Finding', 'Hint', 'Note') {
+                if (@($rows | Where-Object { $_.Class -eq $candidateClass }).Count -gt 0) { $headClass = $candidateClass; break }
+            }
+            Show-Line "Found $($rows.Count) read-only Domain Controller(s):" -Class $headClass
+            foreach ($row in $rows) { Show-Object $row.Object -Class $row.Class }
 
         } catch {
             Write-Log "[Get-RODCPasswordReplication] Error: $_" -Level Error
@@ -245,27 +256,6 @@ function Get-RODCPasswordReplication {
     end {
         Write-Log "[Get-RODCPasswordReplication] Check completed"
     }
-}
-
-<#
-.SYNOPSIS
-    Joins account names for a line, sorted, with at most twenty spelled out.
-
-.NOTES
-    Internal helper function
-#>
-function Format-RODCAccountList {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory=$true)]
-        [string[]]$Name
-    )
-
-    $sorted = @($Name | Sort-Object)
-    $shown = @($sorted | Select-Object -First 20) -join ', '
-    if ($sorted.Count -gt 20) { $shown = "$shown, ... and $($sorted.Count - 20) more" }
-    return $shown
 }
 
 <#

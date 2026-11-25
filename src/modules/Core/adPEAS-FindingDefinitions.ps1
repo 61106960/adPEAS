@@ -734,6 +734,9 @@ $Script:FindingDefinitions = @{
         )
         Tools = @("Rubeus", "Mimikatz")
         MITRE = "T1550.003"
+        Triggers = @(
+            @{ Attribute = 'delegationExposure'; Severity = 'Finding' }
+        )
     }
 
     'CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION' = @{
@@ -2886,6 +2889,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcCacheAllowed'; Severity = 'Finding' }
+        )
     }
 
     'RODC_PRIVILEGED_PASSWORD_REVEALED' = @{
@@ -2918,6 +2924,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcCachedPrivileged'; Severity = 'Finding' }
+        )
     }
 
     'RODC_DENIED_GROUP_MISSING' = @{
@@ -2946,6 +2955,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("PowerView")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcDeniedGroupMissing'; Severity = 'Hint' }
+        )
     }
 
     'RODC_DELEGATED_ADMIN' = @{
@@ -2988,6 +3000,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcDelegatedAdministrator'; Severity = 'Finding' }
+        )
     }
 
     'RODC_ADMIN_BROAD_GROUP' = @{
@@ -3031,6 +3046,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcBroadAdministrator'; Severity = 'Finding' }
+        )
     }
 
     'RODC_MANAGEDBY_WRITE' = @{
@@ -3067,6 +3085,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("PowerView", "Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1098"
+        Triggers = @(
+            @{ Attribute = 'rodcManagedByWriters'; Severity = 'Finding' }
+        )
     }
 
     'UNREGISTERED_DOMAIN_CONTROLLER' = @{

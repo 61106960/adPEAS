@@ -388,13 +388,14 @@ function Get-SIDHistoryInjection {
                            "neither trusts nor shares a forest with - leftovers of a migration to remove: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
             }
 
-            # Non-privileged findings (migration artifacts) - only if requested
+            # Non-privileged findings (migration artifacts) - only if requested. A type of
+            # their own: under SIDHistory the card would carry the injection help and verdict.
             if ($IncludeNonPrivileged -and @($nonPrivilegedFindings).Count -gt 0) {
-                Show-SubHeader "Migration artifacts (non-privileged sIDHistory)..." -ObjectType "SIDHistory"
+                Show-SubHeader "Migration artifacts (non-privileged sIDHistory)..." -ObjectType "SIDHistoryMigration"
                 Show-Line "Found $(@($nonPrivilegedFindings).Count) account(s) with non-privileged SIDs in sIDHistory (migration artifacts):" -Class Hint
 
                 foreach ($finding in $nonPrivilegedFindings) {
-                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
+                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistoryMigration' -Force
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Migration' -Force
                     Show-Object $finding -Class Hint
                 }

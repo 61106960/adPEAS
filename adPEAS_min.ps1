@@ -5349,6 +5349,9 @@ $Script:FindingDefinitions = @{
         )
         Tools = @("Rubeus", "Mimikatz")
         MITRE = "T1550.003"
+        Triggers = @(
+            @{ Attribute = 'delegationExposure'; Severity = 'Finding' }
+        )
     }
     'CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION' = @{
         Title = "Constrained Delegation with Protocol Transition"
@@ -7295,6 +7298,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcCacheAllowed'; Severity = 'Finding' }
+        )
     }
     'RODC_PRIVILEGED_PASSWORD_REVEALED' = @{
         Title = "Privileged Secrets Cached on a Read-Only Domain Controller"
@@ -7326,6 +7332,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcCachedPrivileged'; Severity = 'Finding' }
+        )
     }
     'RODC_DENIED_GROUP_MISSING' = @{
         Title = "Denied RODC Password Replication Group Not on the Deny List"
@@ -7353,6 +7362,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("PowerView")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcDeniedGroupMissing'; Severity = 'Hint' }
+        )
     }
     'RODC_DELEGATED_ADMIN' = @{
         Title = "Principal Outside Tier-0 Administers a Read-Only Domain Controller"
@@ -7394,6 +7406,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcDelegatedAdministrator'; Severity = 'Finding' }
+        )
     }
     'RODC_ADMIN_BROAD_GROUP' = @{
         Title = "Broad Group Administers a Read-Only Domain Controller"
@@ -7436,6 +7451,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1003.003"
+        Triggers = @(
+            @{ Attribute = 'rodcBroadAdministrator'; Severity = 'Finding' }
+        )
     }
     'RODC_MANAGEDBY_WRITE' = @{
         Title = "Principal Outside Tier-0 May Make Itself Administrator of a Read-Only Domain Controller"
@@ -7471,6 +7489,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
         Tools = @("PowerView", "Impacket", "Mimikatz", "Rubeus")
         MITRE = "T1098"
+        Triggers = @(
+            @{ Attribute = 'rodcManagedByWriters'; Severity = 'Finding' }
+        )
     }
     'UNREGISTERED_DOMAIN_CONTROLLER' = @{
         Title = "Computer Account With the Domain Controller Role That Is Not a Domain Controller"
@@ -23603,6 +23624,22 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         SecureMessage = "No account other than the Domain Controllers has unconstrained delegation, so no member server stores the TGT of everyone who authenticates to it. Constrained and resource-based delegation are separate sections."
         PrimaryFindingId = 'UNCONSTRAINED_DELEGATION'
     }
+    'DelegationExposedAccount' = @{
+        TitleFormat = "Delegation-Exposed Account: {Name}"
+        Module = "Delegation"
+        Category = "Delegation"
+        SectionTitle = "Privileged Accounts Exposed to Unconstrained Delegation"
+        Summary = "Lists the privileged accounts that hand their TGT to the hosts with unconstrained delegation."
+        WhyItMatters = "A Kerberos logon to a host trusted for unconstrained delegation leaves a copy of the client's TGT on the host. Two controls stop it: the flag 'Account is sensitive and cannot be delegated', and Protected Users at domain functional level Windows Server 2012 R2 or higher."
+        WhatWeCheck = @(
+            "Enabled privileged user and managed service accounts, operators included"
+            "The NOT_DELEGATED flag in userAccountControl"
+            "Membership in Protected Users, recursive and by primary group, where the functional level lets it count"
+            "Only while an account other than a Domain Controller has unconstrained delegation"
+        )
+        SecureMessage = "Every privileged account is marked as sensitive or is in Protected Users, so none of them hands its TGT to a host with unconstrained delegation. A coerced Domain Controller still hands over its own."
+        PrimaryFindingId = 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
+    }
     'ConstrainedDelegation' = @{
         TitleFormat = "Constrained Delegation: {Name}"
         Module = "Delegation"
@@ -23670,6 +23707,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     }
     'ComputerObjectACL' = @{
         TitleFormat = "Explicit Computer Permission: {Computer}"
+        SecureMessage = "No principal outside Tier-0 holds an explicit permission on a computer object that would let it take the computer over."
         Module = "Computer"
         Category = "Computers"
         SectionTitle = "Explicit Permissions on Computer Objects"
@@ -23944,6 +23982,19 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         )
         SecureMessage = "No account holds a privileged SID in sIDHistory that did not come from a source domain. Entries that did are reported separately, because a migration leaves them behind legitimately and only SID filtering on the trust decides whether they still grant anything."
         PrimaryFindingId = 'SID_HISTORY_INJECTION'
+    }
+    'SIDHistoryMigration' = @{
+        TitleFormat = "SID History Migration Artifact: {Name}"
+        Module = "Accounts"
+        Category = "Accounts"
+        SectionTitle = "SID History Migration Artifacts"
+        Summary = "Lists the accounts whose sIDHistory holds non-privileged SIDs of another domain - leftovers of a migration."
+        WhyItMatters = "A migration copies an account's old SID into sIDHistory so that it keeps its access in the source domain. Once the migration is over, the entries grant access that no group membership shows, for as long as SID filtering on the trust lets them through."
+        WhatWeCheck = @(
+            "sIDHistory entries that are not privileged in their source domain"
+            "The domain each entry comes from, and whether this domain still trusts it"
+            "Shown with -IncludeNonPrivileged only"
+        )
     }
     'AdminSDHolderACL' = @{
         TitleFormat = "AdminSDHolder ACL: {Name}"
@@ -79097,8 +79148,10 @@ function Get-RODCPasswordReplication {
                 }
             }
             $deniedGroupSID = "$($Script:LDAPContext.DomainSID)-572"
+            $rows = @()
             foreach ($rodc in $rodcs) {
-                $rodcName = ([string]$rodc.sAMAccountName).TrimEnd('$')
+                $rowClass = 'Secure'
+                $unread = $false
                 $allowed = @{}
                 $unresolvedAllowed = 0
                 foreach ($dn in @($rodc.'msDS-RevealOnDemandGroup')) {
@@ -79122,42 +79175,41 @@ function Get-RODCPasswordReplication {
                     if ("$value" -match '^B:\d+:[0-9A-Fa-f]*:(.+)$') { $revealedDNs[$Matches[1]] = $true }
                 }
                 $revealedNames = @($privileged | Where-Object { $revealedDNs.ContainsKey($_.DistinguishedName) } | ForEach-Object { $_.Name })
-                $issues = 0
                 if ($exposedNames.Count -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $($exposedNames.Count) privileged account(s) may have their password cached, allowed and not denied by its password replication policy: $(Format-RODCAccountList $exposedNames)" -Class Finding -FindingId 'RODC_PRIVILEGED_PASSWORD_ALLOWED'
+                    $rodc | Add-Member -NotePropertyName 'rodcCacheAllowed' -NotePropertyValue @($exposedNames | Sort-Object) -Force
+                    $rowClass = 'Finding'
                 }
                 if ($revealedNames.Count -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - the secrets of $($revealedNames.Count) privileged account(s) are cached on it already: $(Format-RODCAccountList $revealedNames)" -Class Finding -FindingId 'RODC_PRIVILEGED_PASSWORD_REVEALED'
+                    $rodc | Add-Member -NotePropertyName 'rodcCachedPrivileged' -NotePropertyValue @($revealedNames | Sort-Object) -Force
+                    $rowClass = 'Finding'
                 }
                 if (-not $denied.ContainsKey($deniedGroupSID)) {
-                    $issues++
-                    Show-Line "$rodcName - the Denied RODC Password Replication Group is not on its deny list" -Class Hint -FindingId 'RODC_DENIED_GROUP_MISSING'
+                    $rodc | Add-Member -NotePropertyName 'rodcDeniedGroupMissing' -NotePropertyValue 'The Denied RODC Password Replication Group is not on the deny list' -Force
+                    if ($rowClass -ne 'Finding') { $rowClass = 'Hint' }
                 }
                 if ($unresolvedAllowed -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $unresolvedAllowed member(s) of its allow list could not be resolved, so whether they admit a privileged account was not checked" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcAllowListUnresolved' -NotePropertyValue "$unresolvedAllowed member(s) could not be resolved - whether they admit a privileged account was not checked" -Force
+                    $unread = $true
                 }
                 if ($unresolvedDenied -gt 0) {
-                    $issues++
-                    Show-Line "$rodcName - $unresolvedDenied member(s) of its deny list could not be resolved and were not counted" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcDenyListUnresolved' -NotePropertyValue "$unresolvedDenied member(s) could not be resolved and were not counted" -Force
+                    $unread = $true
                 }
                 $managedByDN = [string]$rodc.managedBy
                 if ($managedByDN) {
                     $adminSID = $sidByDN[$managedByDN]
                     if (-not $adminSID) {
-                        $issues++
-                        Show-Line "$rodcName - its managedBy could not be resolved, so its administrator was not checked: $managedByDN" -Class Note
+                        $rodc | Add-Member -NotePropertyName 'rodcAdministratorUnresolved' -NotePropertyValue "$managedByDN could not be resolved - the administrator was not checked" -Force
+                        $unread = $true
                     } else {
                         $adminName = $nameByDN[$managedByDN]
                         if (-not $adminName) { $adminName = ConvertFrom-SID -SID $adminSID }
                         if (Test-IsBroadTrustee -SID $adminSID) {
-                            $issues++
-                            Show-Line "$rodcName - managedBy makes $adminName, a broad group, an administrator of it" -Class Finding -FindingId 'RODC_ADMIN_BROAD_GROUP'
+                            $rodc | Add-Member -NotePropertyName 'rodcBroadAdministrator' -NotePropertyValue $adminName -Force
+                            $rowClass = 'Finding'
                         } elseif ((Test-IsPrivileged -Identity $adminSID).Category -ne 'Privileged') {
-                            $issues++
-                            Show-Line "$rodcName - managedBy makes $adminName an administrator of it" -Class Finding -FindingId 'RODC_DELEGATED_ADMIN'
+                            $rodc | Add-Member -NotePropertyName 'rodcDelegatedAdministrator' -NotePropertyValue $adminName -Force
+                            $rowClass = 'Finding'
                         }
                     }
                 }
@@ -79168,8 +79220,8 @@ function Get-RODCPasswordReplication {
                     Write-Log "[Get-RODCPasswordReplication] The ACL of '$($rodc.distinguishedName)' could not be read: $_"
                 }
                 if (-not $aclResult) {
-                    $issues++
-                    Show-Line "$rodcName - its ACL could not be read, so who may write its managedBy was not checked" -Class Note
+                    $rodc | Add-Member -NotePropertyName 'rodcACLUnread' -NotePropertyValue 'The ACL could not be read - who may write managedBy was not checked' -Force
+                    $unread = $true
                 } else {
                     $writerEntries = @()
                     foreach ($writer in @(Get-RODCManagedByWriter -ACL $aclResult -ObjectSID ([string]$rodc.objectSid))) {
@@ -79177,14 +79229,20 @@ function Get-RODCPasswordReplication {
                         $writerEntries += "$($writer.Name) ($(@($writer.Rights) -join '/'))"
                     }
                     if ($writerEntries.Count -gt 0) {
-                        $issues++
-                        Show-Line "$rodcName - $($writerEntries.Count) principal(s) outside Tier-0 may write its managedBy and make themselves its administrator: $(Format-RODCAccountList $writerEntries)" -Class Finding -FindingId 'RODC_MANAGEDBY_WRITE'
+                        $rodc | Add-Member -NotePropertyName 'rodcManagedByWriters' -NotePropertyValue @($writerEntries | Sort-Object) -Force
+                        $rowClass = 'Finding'
                     }
                 }
-                if ($issues -eq 0) {
-                    Show-Line "$rodcName - no privileged account may have its password cached, none has, and only Tier-0 controls who administers it" -Class Secure
-                }
+                if ($rowClass -eq 'Secure' -and $unread) { $rowClass = 'Note' }
+                $rodc | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'RODCPasswordReplication' -Force
+                $rows += [PSCustomObject]@{ Object = $rodc; Class = $rowClass }
             }
+            $headClass = 'Secure'
+            foreach ($candidateClass in 'Finding', 'Hint', 'Note') {
+                if (@($rows | Where-Object { $_.Class -eq $candidateClass }).Count -gt 0) { $headClass = $candidateClass; break }
+            }
+            Show-Line "Found $($rows.Count) read-only Domain Controller(s):" -Class $headClass
+            foreach ($row in $rows) { Show-Object $row.Object -Class $row.Class }
         } catch {
             Write-Log "[Get-RODCPasswordReplication] Error: $_" -Level Error
             Show-Line "Error during check - the password replication policy of the read-only Domain Controllers could not be evaluated: $(Format-adPEASError $_)" -Class Finding
@@ -79193,18 +79251,6 @@ function Get-RODCPasswordReplication {
     end {
         Write-Log "[Get-RODCPasswordReplication] Check completed"
     }
-}
-function Format-RODCAccountList {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory=$true)]
-        [string[]]$Name
-    )
-    $sorted = @($Name | Sort-Object)
-    $shown = @($sorted | Select-Object -First 20) -join ', '
-    if ($sorted.Count -gt 20) { $shown = "$shown, ... and $($sorted.Count - 20) more" }
-    return $shown
 }
 function Get-RODCManagedByWriter {
     [CmdletBinding()]
@@ -80537,10 +80583,10 @@ function Get-SIDHistoryInjection {
                            "neither trusts nor shares a forest with - leftovers of a migration to remove: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
             }
             if ($IncludeNonPrivileged -and @($nonPrivilegedFindings).Count -gt 0) {
-                Show-SubHeader "Migration artifacts (non-privileged sIDHistory)..." -ObjectType "SIDHistory"
+                Show-SubHeader "Migration artifacts (non-privileged sIDHistory)..." -ObjectType "SIDHistoryMigration"
                 Show-Line "Found $(@($nonPrivilegedFindings).Count) account(s) with non-privileged SIDs in sIDHistory (migration artifacts):" -Class Hint
                 foreach ($finding in $nonPrivilegedFindings) {
-                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistory' -Force
+                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SIDHistoryMigration' -Force
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Migration' -Force
                     Show-Object $finding -Class Hint
                 }
@@ -80582,7 +80628,7 @@ function Get-NonDefaultUserOwners {
             }
             Show-SubHeader "Searching for users with non-default owners..." -ObjectType "NonDefaultOwner"
             if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping user owner enumeration (would check all enabled users)" -Class "Hint"
+                Show-Line "OPSEC mode: Skipping the owners of user accounts (reading them takes the security descriptor of every user)" -Class Note
                 return
             }
             $usersWithOwner = @(Get-DomainUser -ShowOwner -Properties 'distinguishedName' @connectionParams)
@@ -80663,6 +80709,9 @@ function Get-NonDefaultUserOwners {
                 Show-Progress -Activity "Loading user details" -Completed
             }
             if (@($nonDefaultOwnerUsers).Count -gt 0) {
+                if ($unreadableOwners -gt 0) {
+                    Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
+                }
                 Show-Line "Found $(@($nonDefaultOwnerUsers).Count) user(s) with non-default owners:" -Class Hint
                 foreach ($user in $nonDefaultOwnerUsers) {
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultOwner' -Force
@@ -80678,9 +80727,6 @@ function Get-NonDefaultUserOwners {
                 } else {
                     Show-Line "All users have default owners" -Class Secure
                 }
-            }
-            if ($unreadableOwners -gt 0 -and @($nonDefaultOwnerUsers).Count -gt 0) {
-                Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
             }
         } catch {
             Write-Log "[Get-NonDefaultUserOwners] Error: $_" -Level Error
@@ -80872,15 +80918,14 @@ function Get-LogonScriptPermissions {
                 } catch {
                     Write-Log "[Get-LogonScriptPermissions] Could not tell the privileged accounts apart: $_"
                 }
-                Show-Line "Found $($writable.Count) logon script(s) a principal beyond the administrators may change" -Class Finding -FindingId 'LOGON_SCRIPT_WRITABLE'
+                Show-LogonScriptCoverage -Unchecked $unchecked -LocalAccounts $localAccounts
+                Show-Line "Found $($writable.Count) logon script(s) a principal beyond the administrators may change:" -Class Finding -FindingId 'LOGON_SCRIPT_WRITABLE'
                 foreach ($item in $writable) {
                     $runBy = @($item.Entry.Accounts)
                     $privilegedNames = @($runBy |
                         Where-Object { $privilegedSIDs.ContainsKey([string]$_.objectSid) } |
                         ForEach-Object { [string]$_.sAMAccountName } | Sort-Object)
-                    $risk = "$(@($item.Access.Writers) -join ', ') can change it by NTFS permission (see logonScriptPermissions), and so run code as each of the $($runBy.Count) account(s) that run it at logon"
-                    if ($privilegedNames.Count -gt 0) { $risk += " - $($privilegedNames.Count) of them privileged" }
-                    $risk += '. The share permissions, which can narrow this over the network, were not read'
+                    $risk = "$(@($item.Access.Writers) -join ', ') can change it by NTFS permission, and so run code as the accounts that run it at logon"
                     $row = [PSCustomObject]@{
                         Name                   = $item.Entry.Path
                         logonScript            = $item.Entry.Path
@@ -80895,14 +80940,8 @@ function Get-LogonScriptPermissions {
                     Show-Object $row -Class Finding
                 }
             }
-            if ($unchecked.Count -gt 0) {
-                $distinctReasons = @($unchecked | Select-Object -Unique)
-                $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
-                if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
-                Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
-            }
-            if ($localAccounts -gt 0) {
-                Show-Line "$localAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note
+            if ($writable.Count -eq 0) {
+                Show-LogonScriptCoverage -Unchecked $unchecked -LocalAccounts $localAccounts
             }
             if ($writable.Count -eq 0 -and $readClean -gt 0) {
                 $cleanClass = 'Secure'
@@ -80920,6 +80959,18 @@ function Get-LogonScriptPermissions {
         Write-Log "[Get-LogonScriptPermissions] Check completed"
     }
 }
+function Show-LogonScriptCoverage {
+    param([string[]]$Unchecked, [int]$LocalAccounts)
+    if (@($Unchecked).Count -gt 0) {
+        $distinctReasons = @($Unchecked | Select-Object -Unique)
+        $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
+        if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
+        Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
+    }
+    if ($LocalAccounts -gt 0) {
+        Show-Line "$LocalAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note
+    }
+}
 function Get-UnconstrainedDelegationExposure {
     [CmdletBinding()]
     param(
@@ -80932,8 +80983,8 @@ function Get-UnconstrainedDelegationExposure {
     )
     $privilegedFilter = Get-PrivilegedAccountFilter -IncludeOperators @PSBoundParameters
     $candidateFilter = "(&$privilegedFilter(!(userAccountControl:1.2.840.113556.1.4.803:=1048576)))"
-    $candidates = @(Get-DomainUser -Enabled -LDAPFilter $candidateFilter -Properties 'sAMAccountName', 'objectSid' @PSBoundParameters)
-    $candidates += @(Get-DomainUser -GMSA -Enabled -LDAPFilter $candidateFilter -Properties 'sAMAccountName', 'objectSid' @PSBoundParameters)
+    $candidates = @(Get-DomainUser -Enabled -LDAPFilter $candidateFilter @PSBoundParameters)
+    $candidates += @(Get-DomainUser -GMSA -Enabled -LDAPFilter $candidateFilter @PSBoundParameters)
     $protectedUsersCounted = $null
     $protectedSIDs = @{}
     if ($candidates.Count -gt 0) {
@@ -80955,10 +81006,10 @@ function Get-UnconstrainedDelegationExposure {
     foreach ($candidate in $candidates) {
         if ($protectedSIDs.ContainsKey($candidate.objectSid)) { continue }
         if (-not (Test-IsPrivileged -Identity $candidate -IncludeOperators).IsPrivileged) { continue }
-        $exposed += $candidate.sAMAccountName
+        $exposed += $candidate
     }
     return [PSCustomObject]@{
-        Exposed               = @($exposed | Sort-Object)
+        Exposed               = @($exposed | Sort-Object { [string]$_.sAMAccountName })
         ProtectedUsersCounted = $protectedUsersCounted
     }
 }
@@ -81003,18 +81054,22 @@ function Get-UnconstrainedDelegation {
                 }
                 Show-Object $account -Class Finding
             }
+            Show-SubHeader "Checking which privileged accounts hand their TGT to these hosts..." -ObjectType "DelegationExposedAccount"
             try {
                 $exposure = Get-UnconstrainedDelegationExposure @PSBoundParameters
-                $exposedNames = @($exposure.Exposed)
-                if ($exposedNames.Count -gt 0) {
-                    $shownNames = @($exposedNames | Select-Object -First 20) -join ', '
-                    if ($exposedNames.Count -gt 20) { $shownNames = "$shownNames, ... and $($exposedNames.Count - 20) more" }
-                    Show-Line "$($exposedNames.Count) privileged account(s) hand their TGT to these hosts at every Kerberos logon - not sensitive, not in Protected Users: $shownNames" -Class Finding -FindingId 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
-                } else {
-                    Show-Line "Every privileged account is sensitive or in Protected Users - a coerced Domain Controller still hands over its own TGT" -Class Note
-                }
+                $exposedAccounts = @($exposure.Exposed)
                 if ($exposure.ProtectedUsersCounted -eq $false) {
                     Show-Line "Protected Users was not counted - it stops delegation only at domain functional level Windows Server 2012 R2 or higher" -Class Note
+                }
+                if ($exposedAccounts.Count -gt 0) {
+                    Show-Line "Found $($exposedAccounts.Count) privileged account(s) that hand their TGT to these hosts at every Kerberos logon:" -Class Finding -FindingId 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
+                    foreach ($exposedAccount in $exposedAccounts) {
+                        $exposedAccount | Add-Member -NotePropertyName 'delegationExposure' -NotePropertyValue 'Not marked sensitive and not in Protected Users' -Force
+                        $exposedAccount | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DelegationExposedAccount' -Force
+                        Show-Object $exposedAccount -Class Finding
+                    }
+                } else {
+                    Show-Line "Every privileged account is sensitive or in Protected Users - a coerced Domain Controller still hands over its own TGT" -Class Note
                 }
             } catch {
                 Write-Log "[Get-UnconstrainedDelegation] Privileged account exposure could not be evaluated: $_" -Level Warning
@@ -81116,36 +81171,24 @@ function Get-ConstrainedDelegation {
             }
             $totalComputers = 0
             $totalUsers = 0
+            $totalMSAs = 0
             $totalProtocolTransition = 0
-            $totalOnDC = 0
-            $totalNoTarget = 0
-            $totalAccounts = @($constrainedAccounts).Count
-            $currentIndex = 0
             foreach ($account in $constrainedAccounts) {
-                $currentIndex++
-                if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing constrained delegation" -Current $currentIndex -Total $totalAccounts -ObjectName $account.sAMAccountName }
-                $isComputer = $account.objectClass -icontains "computer"
-                if ($isComputer) {
+                if ([string]$account.accountKind -eq 'Managed service account') {
+                    $totalMSAs++
+                } elseif ($account.objectClass -icontains "computer") {
                     $totalComputers++
                 } else {
                     $totalUsers++
                 }
-                $uacFlags = $account.userAccountControl
-                if ($uacFlags -contains "TRUSTED_TO_AUTH_FOR_DELEGATION") {
+                if (@($account.userAccountControl) -contains "TRUSTED_TO_AUTH_FOR_DELEGATION") {
                     $totalProtocolTransition++
                 }
-                if ($account.PSObject.Properties['DelegationTargetsOnDC']) { $totalOnDC++ }
-                if ($account.PSObject.Properties['DelegationAnomaly']) { $totalNoTarget++ }
             }
-            if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing constrained delegation" -Completed }
             $total = @($constrainedAccounts).Count
-            Show-Line "Found $total account(s) with Constrained Delegation ($totalComputers computers, $totalUsers users, $totalProtocolTransition with Protocol Transition):" -Class "Finding"
-            if ($totalOnDC -gt 0) {
-                Show-Line "$totalOnDC of them delegate to a Domain Controller - treat these as a direct path to Domain Admin" -Class "Finding"
-            }
-            if ($totalNoTarget -gt 0) {
-                Show-Line "$totalNoTarget carry protocol transition without any delegation target" -Class "Hint"
-            }
+            $populations = "$totalComputers computers, $totalUsers users"
+            if ($totalMSAs -gt 0) { $populations = "$populations, $totalMSAs managed service accounts" }
+            Show-Line "Found $total account(s) with Constrained Delegation ($populations, $totalProtocolTransition with Protocol Transition):" -Class "Finding"
             $totalAccounts = @($constrainedAccounts).Count
             $currentIndex = 0
             foreach ($account in $constrainedAccounts) {
@@ -85070,9 +85113,9 @@ function Get-NonDefaultComputerOwners {
             if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
-            Show-SubHeader "Searching for computers with non-default owners or explicit permissions..." -ObjectType "NonDefaultComputerOwner"
+            Show-SubHeader "Searching for computers with non-default owners..." -ObjectType "NonDefaultComputerOwner"
             if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping computer owner enumeration (would check all computers)" -Class "Hint"
+                Show-Line "OPSEC mode: Skipping the owners of computer accounts (reading them takes the security descriptor of every computer)" -Class Note
                 return
             }
             $computersWithOwner = @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams |
@@ -85192,12 +85235,15 @@ function Get-NonDefaultComputerOwners {
             if (@($nonDefaultOwnerComputers).Count -gt 0) {
                 $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
                 $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
-                Show-Line "Found $(@($nonDefaultOwnerComputers).Count) computer(s) with non-default owners$($reassignedInfo):" -Class "Hint"
+                if ($unreadableOwners -gt 0) {
+                    Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Note"
+                }
                 $clusterOwned = @($nonDefaultOwnerComputers | Where-Object {
                     $_.PSObject.Properties['ownerKind'] -and "$($_.ownerKind)" -like 'Computer account*' }).Count
                 if ($clusterOwned -gt 0) {
-                    Show-Line "$clusterOwned of them are owned by a computer account, which is how a cluster owns the objects it creates" -Class "Note"
+                    Show-Line "$clusterOwned of the computers below are owned by a computer account, which is how a cluster owns the objects it creates" -Class "Note"
                 }
+                Show-Line "Found $(@($nonDefaultOwnerComputers).Count) computer(s) with non-default owners$($reassignedInfo):" -Class "Hint"
                 foreach ($computer in $nonDefaultOwnerComputers) {
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultComputerOwner' -Force
                     Show-Object $computer -Class Hint
@@ -85209,8 +85255,9 @@ function Get-NonDefaultComputerOwners {
             } else {
                 Show-Line "All computers have default owners" -Class "Secure"
             }
-            if ($unreadableOwners -gt 0 -and @($nonDefaultOwnerComputers).Count -gt 0) {
-                Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Finding"
+            Show-SubHeader "Searching for explicit permissions on computer objects..." -ObjectType "ComputerObjectACL"
+            if ($unreadableOwners -gt 0) {
+                Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no security descriptor to read and were not evaluated" -Class "Note"
             }
             $explicitFindings = @(Get-ComputerExplicitRight -Computers $computersWithOwner)
             if ($explicitFindings.Count -gt 0) {
@@ -85219,6 +85266,8 @@ function Get-NonDefaultComputerOwners {
                     $explicitFinding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ComputerObjectACL' -Force
                     Show-Object $explicitFinding -Class Finding
                 }
+            } elseif ($unreadableOwners -eq 0) {
+                Show-Line "No principal outside Tier-0 holds an explicit permission on a computer object" -Class "Secure"
             }
         } catch {
             Write-Log "[Get-NonDefaultComputerOwners] Error: $_" -Level Error
@@ -106692,7 +106741,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261125-1700"
+$Script:adPEASVersion = "2.12.0+20261125-1757"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -29,9 +29,9 @@
     PSCredential object for authentication (optional, uses current user if not specified)
 
 .OUTPUTS
-    PSCustomObject with Exposed - the sAMAccountNames, sorted - and ProtectedUsersCounted:
-    whether membership in Protected Users was taken as protection, $null when there was
-    no candidate to ask about.
+    PSCustomObject with Exposed - the accounts, sorted by sAMAccountName - and
+    ProtectedUsersCounted: whether membership in Protected Users was taken as protection,
+    $null when there was no candidate to ask about.
 
 .NOTES
     Internal helper function
@@ -54,9 +54,9 @@ function Get-UnconstrainedDelegationExposure {
     $candidateFilter = "(&$privilegedFilter(!(userAccountControl:1.2.840.113556.1.4.803:=1048576)))"
 
     # Users, and the managed service accounts, which are neither person nor computer and
-    # fall out of the user query's base filter.
-    $candidates = @(Get-DomainUser -Enabled -LDAPFilter $candidateFilter -Properties 'sAMAccountName', 'objectSid' @PSBoundParameters)
-    $candidates += @(Get-DomainUser -GMSA -Enabled -LDAPFilter $candidateFilter -Properties 'sAMAccountName', 'objectSid' @PSBoundParameters)
+    # fall out of the user query's base filter. Read in full: the exposed ones are shown.
+    $candidates = @(Get-DomainUser -Enabled -LDAPFilter $candidateFilter @PSBoundParameters)
+    $candidates += @(Get-DomainUser -GMSA -Enabled -LDAPFilter $candidateFilter @PSBoundParameters)
 
     $protectedUsersCounted = $null
     $protectedSIDs = @{}
@@ -88,11 +88,11 @@ function Get-UnconstrainedDelegationExposure {
     foreach ($candidate in $candidates) {
         if ($protectedSIDs.ContainsKey($candidate.objectSid)) { continue }
         if (-not (Test-IsPrivileged -Identity $candidate -IncludeOperators).IsPrivileged) { continue }
-        $exposed += $candidate.sAMAccountName
+        $exposed += $candidate
     }
 
     return [PSCustomObject]@{
-        Exposed               = @($exposed | Sort-Object)
+        Exposed               = @($exposed | Sort-Object { [string]$_.sAMAccountName })
         ProtectedUsersCounted = $protectedUsersCounted
     }
 }
@@ -158,8 +158,7 @@ function Get-UnconstrainedDelegation {
             # is CN=ms-DS-Group-Managed-Service-Account and an sMSA
             # CN=ms-DS-Managed-Service-Account: neither matches (objectCategory=person) nor
             # (objectCategory=computer), so both base filters drop them. A gMSA is exactly
-            # the kind of account an administrator configures delegation on, and the secure
-            # line below spoke for the whole domain while never having looked at one.
+            # the kind of account an administrator configures delegation on.
             $unconstrainedMSAs = @(Get-DomainUser -GMSA -Unconstrained -Enabled -ShowOwner @PSBoundParameters)
 
             $unconstrainedAccounts = $unconstrainedComputers + $unconstrainedUsers + $unconstrainedMSAs
@@ -192,19 +191,23 @@ function Get-UnconstrainedDelegation {
             # Whose TGT these hosts receive. The list above says where a TGT can be
             # collected; a privileged account that logs on to one of these hosts with
             # Kerberos hands it its own, unless the account is marked as sensitive or is in
-            # Protected Users.
+            # Protected Users. A section of its own, one object per account.
+            Show-SubHeader "Checking which privileged accounts hand their TGT to these hosts..." -ObjectType "DelegationExposedAccount"
             try {
                 $exposure = Get-UnconstrainedDelegationExposure @PSBoundParameters
-                $exposedNames = @($exposure.Exposed)
-                if ($exposedNames.Count -gt 0) {
-                    $shownNames = @($exposedNames | Select-Object -First 20) -join ', '
-                    if ($exposedNames.Count -gt 20) { $shownNames = "$shownNames, ... and $($exposedNames.Count - 20) more" }
-                    Show-Line "$($exposedNames.Count) privileged account(s) hand their TGT to these hosts at every Kerberos logon - not sensitive, not in Protected Users: $shownNames" -Class Finding -FindingId 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
-                } else {
-                    Show-Line "Every privileged account is sensitive or in Protected Users - a coerced Domain Controller still hands over its own TGT" -Class Note
-                }
+                $exposedAccounts = @($exposure.Exposed)
                 if ($exposure.ProtectedUsersCounted -eq $false) {
                     Show-Line "Protected Users was not counted - it stops delegation only at domain functional level Windows Server 2012 R2 or higher" -Class Note
+                }
+                if ($exposedAccounts.Count -gt 0) {
+                    Show-Line "Found $($exposedAccounts.Count) privileged account(s) that hand their TGT to these hosts at every Kerberos logon:" -Class Finding -FindingId 'UNCONSTRAINED_DELEGATION_EXPOSED_ACCOUNTS'
+                    foreach ($exposedAccount in $exposedAccounts) {
+                        $exposedAccount | Add-Member -NotePropertyName 'delegationExposure' -NotePropertyValue 'Not marked sensitive and not in Protected Users' -Force
+                        $exposedAccount | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DelegationExposedAccount' -Force
+                        Show-Object $exposedAccount -Class Finding
+                    }
+                } else {
+                    Show-Line "Every privileged account is sensitive or in Protected Users - a coerced Domain Controller still hands over its own TGT" -Class Note
                 }
             } catch {
                 Write-Log "[Get-UnconstrainedDelegation] Privileged account exposure could not be evaluated: $_" -Level Warning
