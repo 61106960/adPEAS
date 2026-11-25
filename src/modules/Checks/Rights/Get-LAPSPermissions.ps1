@@ -465,10 +465,10 @@ function Get-LAPSPermissions {
                         $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
 
                         # A read the confidential flag blocks is not a password read, so the
-                        # row is a hint. Severity for the dangerousRights family is decided
-                        # by this property - the per-definition Risk is display-only - so
-                        # without it the row would be red whatever the card behind it says.
-                        $readerSeverity = $null
+                        # row is a hint. The colour of the dangerousRights row comes from this
+                        # property alone; without it the row is grey (measured), so a password
+                        # read says Finding.
+                        $readerSeverity = 'Finding'
                         if ($readerInfo.AllBlockedByConfidentialFlag -eq $true) { $readerSeverity = 'Hint' }
 
                         if ($adObject) {

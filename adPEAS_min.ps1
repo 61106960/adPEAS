@@ -59593,6 +59593,9 @@ function Split-GPOFindingByReach {
         $reach = Get-GPOReach -StatusEntry $statusEntry -Scope $itemScope -Link $links
         if ($reach.Reaches -eq $false) {
             $inactive.Add($item)
+            if ($item -is [psobject] -and -not $item.PSObject.Properties['_adPEASContext']) {
+                $item | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+            }
             $category = if ($reach.Reason -like '*linked nowhere*') { 'unlinked' } else { 'disabled' }
             if ($category -eq 'unlinked') { $unlinked++ } else { $disabled++ }
             if (-not $dormantByGuid.Contains($guid)) {
@@ -81957,9 +81960,7 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        if ($isPriv) {
-                            $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     } else {
@@ -81973,9 +81974,7 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        if ($isPriv) {
-                            $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
@@ -82376,9 +82375,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        if ($isPriv) {
-                            $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     } else {
@@ -82392,9 +82389,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        if ($isPriv) {
-                            $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
@@ -83695,7 +83690,7 @@ function Get-LAPSPermissions {
                         $readerInfo = $allReaderSIDs[$sid]
                         $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                         $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
-                        $readerSeverity = $null
+                        $readerSeverity = 'Finding'
                         if ($readerInfo.AllBlockedByConfidentialFlag -eq $true) { $readerSeverity = 'Hint' }
                         if ($adObject) {
                             $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue (Get-LAPSRightLabel -ReaderInfo $readerInfo) -Force
@@ -95081,9 +95076,7 @@ function Show-BitLockerRecoveryDelegation {
             PrivilegedPrincipal = $(if ($entry.IsPrivileged) { 'Yes' } else { 'No' })
             affectedOUs         = @($containerTexts)
         }
-        if (-not $isFinding) {
-            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-        }
+        $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isFinding) { 'Finding' } else { 'Hint' }) -Force
         $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'BitLockerRecoveryPermission' -Force
         $row | Add-Member -NotePropertyName '_IsFinding' -NotePropertyValue $isFinding -Force
         $rows.Add($row)
@@ -95432,9 +95425,7 @@ function Show-CredentialRoamingDelegation {
             PrivilegedPrincipal     = $(if ($entry.IsPrivileged) { 'Yes' } else { 'No' })
             affectedOUs             = @($containerTexts)
         }
-        if (-not $isFinding) {
-            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-        }
+        $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isFinding) { 'Finding' } else { 'Hint' }) -Force
         $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CredentialRoamingPermission' -Force
         $row | Add-Member -NotePropertyName '_IsFinding' -NotePropertyValue $isFinding -Force
         $rows.Add($row)
@@ -106633,7 +106624,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261124-2110"
+$Script:adPEASVersion = "2.12.0+20261125-0014"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -490,9 +490,9 @@ function Show-BitLockerRecoveryDelegation {
             PrivilegedPrincipal = $(if ($entry.IsPrivileged) { 'Yes' } else { 'No' })
             affectedOUs         = @($containerTexts)
         }
-        if (-not $isFinding) {
-            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-        }
+        # The colour of the dangerousRights row comes from this property alone; without it
+        # the row is grey.
+        $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isFinding) { 'Finding' } else { 'Hint' }) -Force
         $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'BitLockerRecoveryPermission' -Force
         $row | Add-Member -NotePropertyName '_IsFinding' -NotePropertyValue $isFinding -Force
 

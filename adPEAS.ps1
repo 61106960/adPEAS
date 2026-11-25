@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-24 21:10:31
-    Version: 2.12.0+20261124-2110
+    Build: 2026-11-25 00:14:39
+    Version: 2.12.0+20261125-0014
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -92341,6 +92341,12 @@ function Split-GPOFindingByReach {
         # as inactive. See the OUTPUTS note above.
         if ($reach.Reaches -eq $false) {
             $inactive.Add($item)
+            # A setting no computer or user receives today carries no verdict: listed with
+            # -IncludeInactive, its rows stay uncoloured (Get-TriggerMatch skips NotAssessed),
+            # so a dormant policy does not turn the card red beside its grey object.
+            if ($item -is [psobject] -and -not $item.PSObject.Properties['_adPEASContext']) {
+                $item | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+            }
 
             # Which of the two reasons, for the summary line. "Linked nowhere" is checked
             # first because it is the one a reader acts on differently: an unlinked policy
@@ -129686,9 +129692,9 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        if ($isPriv) {
-                            $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        # The colour of the dangerousRights row comes from this property alone;
+                        # without it the row is grey.
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     } else {
@@ -129702,9 +129708,7 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        if ($isPriv) {
-                            $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
@@ -130431,9 +130435,9 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        if ($isPriv) {
-                            $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        # The colour of the dangerousRights row comes from this property alone;
+                        # without it the row is grey.
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     } else {
@@ -130448,9 +130452,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        if ($isPriv) {
-                            $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
                     }
@@ -132749,10 +132751,10 @@ function Get-LAPSPermissions {
                         $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
 
                         # A read the confidential flag blocks is not a password read, so the
-                        # row is a hint. Severity for the dangerousRights family is decided
-                        # by this property - the per-definition Risk is display-only - so
-                        # without it the row would be red whatever the card behind it says.
-                        $readerSeverity = $null
+                        # row is a hint. The colour of the dangerousRights row comes from this
+                        # property alone; without it the row is grey (measured), so a password
+                        # read says Finding.
+                        $readerSeverity = 'Finding'
                         if ($readerInfo.AllBlockedByConfidentialFlag -eq $true) { $readerSeverity = 'Hint' }
 
                         if ($adObject) {
@@ -152245,9 +152247,9 @@ function Show-BitLockerRecoveryDelegation {
             PrivilegedPrincipal = $(if ($entry.IsPrivileged) { 'Yes' } else { 'No' })
             affectedOUs         = @($containerTexts)
         }
-        if (-not $isFinding) {
-            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-        }
+        # The colour of the dangerousRights row comes from this property alone; without it
+        # the row is grey.
+        $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isFinding) { 'Finding' } else { 'Hint' }) -Force
         $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'BitLockerRecoveryPermission' -Force
         $row | Add-Member -NotePropertyName '_IsFinding' -NotePropertyValue $isFinding -Force
 
@@ -152931,9 +152933,9 @@ function Show-CredentialRoamingDelegation {
             PrivilegedPrincipal     = $(if ($entry.IsPrivileged) { 'Yes' } else { 'No' })
             affectedOUs             = @($containerTexts)
         }
-        if (-not $isFinding) {
-            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-        }
+        # The colour of the dangerousRights row comes from this property alone; without it
+        # the row is grey.
+        $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isFinding) { 'Finding' } else { 'Hint' }) -Force
         $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CredentialRoamingPermission' -Force
         $row | Add-Member -NotePropertyName '_IsFinding' -NotePropertyValue $isFinding -Force
 
@@ -166565,7 +166567,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261124-2110"
+$Script:adPEASVersion = "2.12.0+20261125-0014"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

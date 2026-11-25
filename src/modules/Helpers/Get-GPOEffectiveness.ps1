@@ -561,6 +561,12 @@ function Split-GPOFindingByReach {
         # as inactive. See the OUTPUTS note above.
         if ($reach.Reaches -eq $false) {
             $inactive.Add($item)
+            # A setting no computer or user receives today carries no verdict: listed with
+            # -IncludeInactive, its rows stay uncoloured (Get-TriggerMatch skips NotAssessed),
+            # so a dormant policy does not turn the card red beside its grey object.
+            if ($item -is [psobject] -and -not $item.PSObject.Properties['_adPEASContext']) {
+                $item | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+            }
 
             # Which of the two reasons, for the summary line. "Linked nowhere" is checked
             # first because it is the one a reader acts on differently: an unlinked policy
