@@ -215,7 +215,7 @@ function Get-DeletedObjectAccess {
 
         } catch {
             Write-Log "[Get-DeletedObjectAccess] Error: $_" -Level Error
-            Show-Line "Error during check - deleted object access could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - deleted object access could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

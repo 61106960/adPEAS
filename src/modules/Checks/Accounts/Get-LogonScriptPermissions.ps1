@@ -198,7 +198,7 @@ function Get-LogonScriptPermissions {
 
         } catch {
             Write-Log "[Get-LogonScriptPermissions] Error: $_" -Level Error
-            Show-Line "Error during check - the logon scripts of accounts could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the logon scripts of accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         } finally {
             $Script:_uncWriteAccess = $null
         }

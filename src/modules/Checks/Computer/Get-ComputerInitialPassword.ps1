@@ -115,7 +115,7 @@ function Get-ComputerInitialPassword {
 
         } catch {
             Write-Log "[Get-ComputerInitialPassword] Error: $_" -Level Error
-            Show-Line "Error during check - computer accounts with their creation password could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - computer accounts with their creation password could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

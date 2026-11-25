@@ -138,7 +138,7 @@ function Get-WeakCertificateMapping {
             # Not a return: who may write the attribute (section 2) does not depend on what
             # is mapped today.
             Write-Log "[Get-WeakCertificateMapping] Query for altSecurityIdentities failed: $_" -Level Warning
-            Show-Line "Could not read explicit certificate mappings: $($_.Exception.Message)" -Class Note
+            Show-Line "Could not read explicit certificate mappings: $(Format-adPEASError $_)" -Class Note
             $candidates = @()
             $mappingsUnread = $true
         }
@@ -466,7 +466,7 @@ function Get-WeakCertificateMapping {
             Write-Log "[Get-WeakCertificateMapping] Write-access analysis failed: $_" -Level Warning
             # A failed analysis found nothing, which is not the same as nothing to find.
             $writeAnalysisFailed = $true
-            Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
 
         if (@($writableFindings).Count -gt 0) {

@@ -481,7 +481,7 @@ function Get-DangerousACLs {
             # On the console too: a log entry alone makes an aborted check look like a
             # domain with nothing to report.
             Write-Log "[Get-DangerousACLs] Error: $_" -Level Error
-            Show-Line "Error during check - domain root ACLs could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - domain root ACLs could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

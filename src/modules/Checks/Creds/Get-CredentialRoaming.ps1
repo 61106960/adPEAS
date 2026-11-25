@@ -115,7 +115,7 @@ function Get-CredentialRoaming {
 
     process {
         try {
-            # Connection parameters only, per CF-006. Never @PSBoundParameters: a parameter
+            # Connection parameters only, never @PSBoundParameters: a parameter
             # this check owns would be splatted into callees that have none by that name,
             # and the binding failure is a terminating error before the first line of
             # output - a check that silently produces nothing.
@@ -279,7 +279,7 @@ function Get-CredentialRoaming {
         }
         catch {
             Write-Log "[Get-CredentialRoaming] Error: $_" -Level Error
-            Show-Line "Error during check: $_" -Class Finding
+            Show-Line "Error during check: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

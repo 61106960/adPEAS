@@ -238,7 +238,7 @@ function Get-RODCPasswordReplication {
 
         } catch {
             Write-Log "[Get-RODCPasswordReplication] Error: $_" -Level Error
-            Show-Line "Error during check - the password replication policy of the read-only Domain Controllers could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the password replication policy of the read-only Domain Controllers could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

@@ -295,7 +295,7 @@ function Get-AuthenticationPolicySilos {
 
         } catch {
             Write-Log "[Get-AuthenticationPolicySilos] Error: $_" -Level Error
-            Show-Line "Error during check - authentication policy silos could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - authentication policy silos could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

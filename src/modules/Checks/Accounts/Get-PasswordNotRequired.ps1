@@ -71,9 +71,8 @@ function Get-PasswordNotRequired {
             if ($accounts -and @($accounts).Count -gt 0) {
                 $totalAccounts = @($accounts).Count
 
-                # One flat list used to come out of here, a kiosk account and a Domain Admin
-                # next to each other with nothing to tell them apart. Three distinctions
-                # carry the verdict and the check made none of them.
+                # Three distinctions carry the verdict - empty password, privilege, trust
+                # account - so a kiosk account and a Domain Admin do not share one list.
                 #
                 # Annotated, not filtered: without -IsActive or -IsInactive, -IncludeDetails
                 # only adds ActivityDetails and passes every object through.
@@ -189,7 +188,7 @@ function Get-PasswordNotRequired {
 
         } catch {
             Write-Log "[Get-PasswordNotRequired] Error: $_" -Level Error
-            Show-Line "Error during check - accounts without a password requirement could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - accounts without a password requirement could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

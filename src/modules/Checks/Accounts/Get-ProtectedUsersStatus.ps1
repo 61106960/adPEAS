@@ -449,9 +449,8 @@ function Get-ProtectedUsersStatus {
                 $protectedCount = 0
 
                 foreach ($memberDN in @($operatorGroup.member)) {
-                    # Get-DomainObject, not Get-DomainUser: a nested group or a computer
-                    # account in an operator group returned nothing here, so it was never
-                    # counted as protected and the name fell back to the bare CN.
+                    # Get-DomainObject, not Get-DomainUser: Get-DomainUser returns nothing for a
+                    # nested group or a computer account in an operator group.
                     $memberObj = @(Get-DomainObject -Identity $memberDN -Properties 'objectSid' @PSBoundParameters)[0]
                     if ($memberObj -and $memberObj.objectSid) {
                         if ($protectedMemberSIDs.ContainsKey($memberObj.objectSid)) {
@@ -492,7 +491,7 @@ function Get-ProtectedUsersStatus {
 
         } catch {
             Write-Log "[Get-ProtectedUsersStatus] Error: $_" -Level Error
-            Show-Line "Error during check - the Protected Users coverage could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the Protected Users coverage could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

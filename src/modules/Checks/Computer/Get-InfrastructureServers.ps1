@@ -364,24 +364,21 @@ function Get-InfrastructureServers {
             }
         } catch {
             Write-Log "[Get-InfrastructureServers] Domain Controller enumeration failed: $_" -Level Error
-            Show-Line "Domain Controller enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "Domain Controller enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== Exchange Servers =====
         # ExchangeServerBasic, the type of the objects below - like the SCCM and SCOM
         # sections. ExchangeServer belongs to the analysis in Get-ExchangeInfrastructure,
-        # and the report titles a card by its header's object type: both came out as
-        # "Exchange Servers" with that analysis's help text.
+        # and the report titles a card by its header's object type.
         Show-SubHeader "Searching for Exchange Servers..." -ObjectType "ExchangeServerBasic"
 
         try {
             # Exchange records its own servers in the Configuration partition, one
             # msExchExchangeServer object each, and that list is authoritative.
             #
-            # Detection used to read the membership of a group found by the literal name
-            # "Exchange Servers": name-based, so it broke on a renamed or localized group,
-            # and it cost one LDAP query per member. It also contradicted this function's
-            # own documentation, which promised SPN-based detection that the code never did.
+            # Not the members of the "Exchange Servers" group: found by name, it breaks on a
+            # renamed or localized group and costs one LDAP query per member.
             $exchangeVersionByName = @{}
             $configNC = $Script:LDAPContext.ConfigurationNamingContext
             if ($configNC) {
@@ -432,7 +429,7 @@ function Get-InfrastructureServers {
             }
         } catch {
             Write-Log "[Get-InfrastructureServers] Exchange Server enumeration failed: $_" -Level Error
-            Show-Line "Exchange Server enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "Exchange Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== MSSQL Servers =====
@@ -463,7 +460,7 @@ function Get-InfrastructureServers {
                 -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
         } catch {
             Write-Log "[Get-InfrastructureServers] MSSQL Server enumeration failed: $_" -Level Error
-            Show-Line "MSSQL Server enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "MSSQL Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== SCCM/ConfigMgr Servers =====
@@ -491,7 +488,7 @@ function Get-InfrastructureServers {
                 -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
         } catch {
             Write-Log "[Get-InfrastructureServers] SCCM Server enumeration failed: $_" -Level Error
-            Show-Line "SCCM Server enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "SCCM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== SCOM Servers =====
@@ -519,7 +516,7 @@ function Get-InfrastructureServers {
                 -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
         } catch {
             Write-Log "[Get-InfrastructureServers] SCOM Server enumeration failed: $_" -Level Error
-            Show-Line "SCOM Server enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "SCOM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== AD FS (Active Directory Federation Services) =====
@@ -587,7 +584,7 @@ function Get-InfrastructureServers {
             }
         } catch {
             Write-Log "[Get-InfrastructureServers] AD FS enumeration failed: $_" -Level Error
-            Show-Line "AD FS enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "AD FS enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
 
         # ===== Entra ID Connect (Azure AD Connect) =====
@@ -645,7 +642,7 @@ function Get-InfrastructureServers {
             }
         } catch {
             Write-Log "[Get-InfrastructureServers] Entra ID Connect enumeration failed: $_" -Level Error
-            Show-Line "Entra ID Connect enumeration failed - result unknown, not empty" -Class "Note"
+            Show-Line "Entra ID Connect enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
         }
     }
 

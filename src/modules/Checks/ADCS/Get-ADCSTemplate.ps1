@@ -471,7 +471,7 @@ function Get-ADCSTemplate {
 
         } catch {
             Write-Log "[Get-ADCSTemplate] Error: $_" -Level Error
-            Show-Line "Error during check - certificate templates could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

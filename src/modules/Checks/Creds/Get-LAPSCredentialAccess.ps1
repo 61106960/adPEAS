@@ -674,7 +674,7 @@ function Get-LAPSCredentialAccess {
 
         } catch {
             Write-Log "[Get-LAPSCredentialAccess] Error: $_" -Level Error
-            Show-Line "Error during check - LAPS password access could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - LAPS password access could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
         Write-Log "[Get-LAPSCredentialAccess] Check completed"
     }

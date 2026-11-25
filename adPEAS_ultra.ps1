@@ -47155,6 +47155,31 @@ function Show-Progress {
 	}
 	Write-Progress -Activity $Activity -Status $status -PercentComplete $percentComplete -CurrentOperation "$percentComplete% complete"
 }
+function Format-adPEASError {
+	param(
+	    [Parameter(Mandatory = $false)]
+	    [AllowNull()]
+	    $ErrorRecord
+	)
+	$text = [string]$ErrorRecord
+	if ($ErrorRecord -isnot [System.Management.Automation.ErrorRecord]) { return $text }
+	$function = $null
+	foreach ($frame in ([string]$ErrorRecord.ScriptStackTrace -split "`r?`n")) {
+	    if ($frame -match '^\S+\s+([^<\s,][^\s,]*),') { $function = $Matches[1]; break }
+	}
+	$where = @()
+	if ($function) { $where += $function }
+	$invocation = $ErrorRecord.InvocationInfo
+	if ($invocation -and $invocation.ScriptLineNumber -gt 0) {
+	    if ($invocation.ScriptName) {
+	        $where += "$([System.IO.Path]::GetFileName($invocation.ScriptName)):$($invocation.ScriptLineNumber)"
+	    } else {
+	        $where += "line $($invocation.ScriptLineNumber)"
+	    }
+	}
+	if ($where.Count -eq 0) { return $text }
+	return "$text [at $($where -join ', ')]"
+}
 $Script:ASN1_BOOLEAN           = 0x01
 $Script:ASN1_INTEGER           = 0x02
 $Script:ASN1_BIT_STRING        = 0x03
@@ -72582,7 +72607,7 @@ function Get-DomainInformation {
 	            Show-Line "No AD sites found" -Class Hint
 	        }
 	    } catch {
-	        Show-Line "Error during check - the domain information could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the domain information could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -73188,7 +73213,7 @@ function Get-DomainPasswordPolicy {
 	            Show-Line "Fine-Grained Password Policies not available (requires Domain Functional Level 2008+)" -Raw
 	        }
 	    } catch {
-	        Show-Line "Error during check - the password policy could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the password policy could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -73378,7 +73403,7 @@ function Get-DomainTrusts {
 	            Show-Line "No external domain trusts found (isolated domain)" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - domain trusts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - domain trusts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -73846,7 +73871,7 @@ function Get-LDAPConfiguration {
 	        }
 	        Show-DCPolicySettingSection -Finding $nullSessionFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @nullSessionSection
 	    } catch {
-	        Show-Line "Error during check - the LDAP signing and channel binding configuration could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the LDAP signing and channel binding configuration could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -74184,7 +74209,7 @@ function Get-SMBSigningStatus {
 	            Show-Line "No SMB Signing configuration found in any GPO - computers rely on OS defaults (varies by Windows version)" -Class Finding
 	        }
 	    } catch {
-	        Show-Line "Error during check - the SMB signing configuration could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the SMB signing configuration could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -75233,7 +75258,7 @@ function Get-PrivilegedGroupMembers {
 	            Show-Line "Pre-Windows 2000 Compatible Access group could not be read - its membership was not assessed" -Class Finding
 	        }
 	    } catch {
-	        Show-Line "Error during check - privileged group memberships could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - privileged group memberships could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76012,7 +76037,7 @@ function Get-ProtectedUsersStatus {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - the Protected Users coverage could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the Protected Users coverage could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76312,7 +76337,7 @@ function Get-AuthenticationPolicySilos {
 	            Show-Line "Every silo is enforced with its members enrolled, and only Tier 0 can change silos and policies" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - authentication policy silos could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - authentication policy silos could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76692,7 +76717,7 @@ function Get-RODCPasswordReplication {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - the password replication policy of the read-only Domain Controllers could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the password replication policy of the read-only Domain Controllers could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76857,7 +76882,7 @@ function Get-InactiveAdminAccounts {
 	            Show-Line "No inactive privileged accounts found" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - inactive privileged accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - inactive privileged accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76954,7 +76979,7 @@ function Get-AdminPasswordNeverExpires {
 	            Show-Line "No privileged account has 'password never expires' set (filtered $(@($candidates).Count) candidate(s) with orphaned adminCount)" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - privileged accounts whose password never expires could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - privileged accounts whose password never expires could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -76999,7 +77024,7 @@ function Get-AdminReversibleEncryption {
 	            Show-Line "No accounts with reversible password encryption found" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - accounts with reversible encryption could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - accounts with reversible encryption could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -77542,7 +77567,7 @@ function Get-ManagedServiceAccountSecurity {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - managed service accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - managed service accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -77986,7 +78011,7 @@ function Get-SIDHistoryInjection {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - SID history could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - SID history could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -78111,7 +78136,7 @@ function Get-NonDefaultUserOwners {
 	            Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - the owners of user accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the owners of user accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -78210,7 +78235,7 @@ function Get-PasswordNotRequired {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - accounts without a password requirement could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - accounts without a password requirement could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -78328,7 +78353,7 @@ function Get-LogonScriptPermissions {
 	            Show-Line "Only administrators and privileged accounts may change the $readClean logon script(s) read" -Class $cleanClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - the logon scripts of accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the logon scripts of accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    } finally {
 	        $Script:_uncWriteAccess = $null
 	    }
@@ -78431,7 +78456,7 @@ function Get-UnconstrainedDelegation {
 	            Show-Line "Privileged accounts could not be checked against these hosts - the sensitive flag and Protected Users were not evaluated" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - unconstrained delegation could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - unconstrained delegation could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -78558,7 +78583,7 @@ function Get-ConstrainedDelegation {
 	        }
 	        if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing constrained delegation" -Completed }
 	    } catch {
-	        Show-Line "Error during check - constrained delegation could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - constrained delegation could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -78739,7 +78764,7 @@ function Get-ResourceBasedConstrainedDelegation {
 	            Show-Object $entry.Account -Class $entry.Class
 	        }
 	    } catch {
-	        Show-Line "Error during check - resource-based constrained delegation could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - resource-based constrained delegation could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -79056,7 +79081,7 @@ function Get-DangerousACLs {
 	            Show-Line "No dangerous ACLs detected on domain root" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - domain root ACLs could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - domain root ACLs could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -79172,7 +79197,7 @@ function Get-CriticalObjectACLs {
 	            Show-Line "No principal outside Tier-0 controls the schema, the configuration, the partitions, a role object or a site" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - the ACLs of the schema, partitions, role objects and sites could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the ACLs of the schema, partitions, role objects and sites could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -79438,7 +79463,7 @@ function Get-DangerousOUPermissions {
 	            Show-Line "No dangerous OU permissions detected in the $readScope analyzed" -Class $conclusionClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - OU permissions could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - OU permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -79841,7 +79866,7 @@ function Get-PasswordResetRights {
 	            Show-Line "No dangerous password reset rights detected in the $readScope analyzed" -Class $conclusionClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - password reset rights could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - password reset rights could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -80072,7 +80097,7 @@ function Get-AddComputerRights {
 	            Show-Line "Add Computer to Domain rights properly configured" -Class $quotaClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - the rights to add computers to the domain could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the rights to add computers to the domain could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -80531,7 +80556,7 @@ function Get-GPOUserRightsAssignment {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check: $_" -Class "Finding"
+	        Show-Line "Error during check: $(Format-adPEASError $_)" -Class "Finding"
 	    } finally {
 	        $Script:gpoUserRightsFindings = $null
 	        $Script:gpoUserRightsUnjudged = $null
@@ -80693,7 +80718,7 @@ function Get-GPOLogonRestrictions {
 	            Show-Object $restriction -Class $class
 	        }
 	    } catch {
-	        Show-Line "Error during check - the logon restrictions of the GPOs could not be evaluated: $_" -Class "Finding"
+	        Show-Line "Error during check - the logon restrictions of the GPOs could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
 	    } finally {
 	        $Script:gpoLogonRestrictions = $null
 	        $Script:gpoLogonRestrictionsScanned = $null
@@ -81157,7 +81182,7 @@ function Get-LAPSPermissions {
 	            Show-Line "Windows LAPS decryptor (from GPO): $($decryptorParts -join '; ')" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - LAPS read permissions could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - LAPS read permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -81759,7 +81784,7 @@ function Get-LAPSConfiguration {
 	            Show-LAPSUnprotectedByOU -Computer $computersWithoutLAPS -CoverageCaveat $coverageCaveat
 	        }
 	    } catch {
-	        Show-Line "Error during check - the LAPS configuration could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the LAPS configuration could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -81886,7 +81911,7 @@ function Get-OutdatedComputers {
 	            Show-Line "No computers with an outdated Microsoft operating system found" -Class "Secure"
 	        }
 	    } catch {
-	        Show-Line "Error during check - outdated operating systems could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - outdated operating systems could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -82054,7 +82079,7 @@ function Get-InfrastructureServers {
 	            Show-Line "No Domain Controllers found (unexpected)" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "Domain Controller enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "Domain Controller enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for Exchange Servers..." -ObjectType "ExchangeServerBasic"
 	    try {
@@ -82096,7 +82121,7 @@ function Get-InfrastructureServers {
 	            Show-Line "No Exchange Servers found" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "Exchange Server enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "Exchange Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for MSSQL Servers..." -ObjectType "MSSQLServer"
 	    try {
@@ -82115,7 +82140,7 @@ function Get-InfrastructureServers {
 	            -SPNPrefix @('MSSQLSvc/') -ConnectionParams $PSBoundParameters `
 	            -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
 	    } catch {
-	        Show-Line "MSSQL Server enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "MSSQL Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for SCCM/ConfigMgr Servers..." -ObjectType "SCCMServerBasic"
 	    try {
@@ -82133,7 +82158,7 @@ function Get-InfrastructureServers {
 	        Show-SPNServiceAccounts -ServiceName 'SCCM' -SPNFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" `
 	            -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
 	    } catch {
-	        Show-Line "SCCM Server enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "SCCM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for SCOM Servers..." -ObjectType "SCOMServerBasic"
 	    try {
@@ -82151,7 +82176,7 @@ function Get-InfrastructureServers {
 	        Show-SPNServiceAccounts -ServiceName 'SCOM' -SPNFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" `
 	            -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
 	    } catch {
-	        Show-Line "SCOM Server enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "SCOM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for AD FS..." -ObjectType "ADFSServer"
 	    try {
@@ -82192,7 +82217,7 @@ function Get-InfrastructureServers {
 	            Show-Line "No AD FS deployment found" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "AD FS enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "AD FS enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	    Show-SubHeader "Searching for Entra ID Connect..." -ObjectType "EntraConnect"
 	    try {
@@ -82226,7 +82251,7 @@ function Get-InfrastructureServers {
 	            Show-Line "No Entra ID Connect servers found" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "Entra ID Connect enumeration failed - result unknown, not empty" -Class "Note"
+	        Show-Line "Entra ID Connect enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
 	    }
 	}
 }
@@ -82469,7 +82494,7 @@ function Get-NonDefaultComputerOwners {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - computer ownership could not be evaluated: $_" -Class "Finding"
+	        Show-Line "Error during check - computer ownership could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
 	    }
 	}
 }
@@ -82528,7 +82553,7 @@ function Get-ComputerPasswordAge {
 	            foreach ($computer in $members) { Show-Object $computer -Class Hint }
 	        }
 	    } catch {
-	        Show-Line "Error during check - the machine account password age could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the machine account password age could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -82578,7 +82603,7 @@ function Get-ComputerInitialPassword {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - computer accounts with their creation password could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - computer accounts with their creation password could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -82941,7 +82966,7 @@ function Get-NetworkMap {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - the network map could not be built: $_" -Class Finding
+	        Show-Line "Error during check - the network map could not be built: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -83367,7 +83392,7 @@ function Invoke-ShareHunt {
 	        }
 	        Write-ShareHuntExport
 	    } catch {
-	        Show-Line "Error during check - the shares could not be searched: $_" -Class Finding
+	        Show-Line "Error during check - the shares could not be searched: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -83956,7 +83981,7 @@ function Get-GPOPermissions {
 	            Show-Line "No dangerous permissions, no non-default owner and no unexpected SYSVOL write access on $readCount of $(@($allGPOs).Count) GPO(s)" -Class $conclusionClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - GPO permissions could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - GPO permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -84191,7 +84216,7 @@ function Get-GPOLocalGroupMembership {
 	            Show-Line "No vulnerable GPO local group assignments found in $(@($gpos).Count) analyzed GPO(s)" -Class $groupClass
 	        }
 	    } catch {
-	        Show-Line "Error during check - GPO local group assignments could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - GPO local group assignments could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -84743,7 +84768,7 @@ function Get-GPOScheduledTasks {
 	            Show-Line "No scheduled tasks distributed via GPO in $($gpos.Count) analyzed GPO(s)" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - scheduled tasks deployed via GPO could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - scheduled tasks deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -85456,7 +85481,7 @@ function Get-GPOScriptPaths {
 	            Show-Line "No scripts distributed via GPO" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - scripts deployed via GPO could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - scripts deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    } finally {
 	        $Script:_uncWriteAccess = $null
 	    }
@@ -85861,7 +85886,7 @@ function Get-GPORegistrySettings {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - registry settings deployed via GPO could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - registry settings deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -86240,7 +86265,7 @@ function Get-GPOPointAndPrint {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check - Point and Print settings could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - Point and Print settings could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -86859,7 +86884,7 @@ function Get-ADCSTemplate {
 	    }
 	    if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing certificate templates" -Completed }
 	    } catch {
-	        Show-Line "Error during check - certificate templates could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -88133,7 +88158,7 @@ function Get-ADCSVulnerabilities {
 	        }
 	    }
 	    catch {
-	        Show-Line "Error during check - certificate services vulnerabilities could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - certificate services vulnerabilities could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -88212,7 +88237,7 @@ function Get-WeakCertificateMapping {
 	        }
 	    }
 	    catch {
-	        Show-Line "Could not read explicit certificate mappings: $($_.Exception.Message)" -Class Note
+	        Show-Line "Could not read explicit certificate mappings: $(Format-adPEASError $_)" -Class Note
 	        $candidates = @()
 	        $mappingsUnread = $true
 	    }
@@ -88401,7 +88426,7 @@ function Get-WeakCertificateMapping {
 	    }
 	    catch {
 	        $writeAnalysisFailed = $true
-	        Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - who may write altSecurityIdentities could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	    if (@($writableFindings).Count -gt 0) {
 	        Show-Line "Found $(@($writableFindings).Count) privileged principal(s) whose altSecurityIdentities a non-privileged principal may write" -Class $mappingClass -FindingId 'ESC14_WRITABLE_MAPPING'
@@ -89403,7 +89428,7 @@ function Get-ExchangeInfrastructure {
 	        }
 	    }
 	    catch {
-	        Show-Line "Error during check - the Exchange infrastructure could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the Exchange infrastructure could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -89636,7 +89661,7 @@ function Get-ExchangeRBACAssignments {
 	        }
 	    }
 	    catch {
-	        Show-Line "Error during Exchange role assignment check: $_" -Class Finding
+	        Show-Line "Error during Exchange role assignment check: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -90047,7 +90072,7 @@ function Get-SCCMInfrastructure {
 	            Show-Line "No SCCM-related groups found" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - the SCCM infrastructure could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the SCCM infrastructure could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -90184,7 +90209,7 @@ function Get-SCOMInfrastructure {
 	            Show-Line "No SCOM-related groups found" -Class Note
 	        }
 	    } catch {
-	        Show-Line "Error during check - the SCOM infrastructure could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - the SCOM infrastructure could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -90285,7 +90310,7 @@ function Get-KerberoastableAccounts {
 	            Show-Line "No kerberoastable accounts found" -Class "Secure"
 	        }
 	    } catch {
-	        Show-Line "Error during check - kerberoastable accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - kerberoastable accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -90405,7 +90430,7 @@ function Get-ASREPRoastableAccounts {
 	            Show-Line "No AS-REP Roastable accounts found" -Class "Secure"
 	        }
 	    } catch {
-	        Show-Line "Error during check - AS-REP roastable accounts could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - AS-REP roastable accounts could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -90458,7 +90483,7 @@ function Get-UnixPasswordAccounts {
 	            Show-Line "The value was not readable on: $($withheldNames -join ', ')" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "Error during check - Unix password attributes could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - Unix password attributes could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -91396,7 +91421,7 @@ function Get-CredentialExposure {
 	        Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
 	            -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
 	    } catch {
-	        Show-Line "Error during check - credentials in SYSVOL and NETLOGON could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - credentials in SYSVOL and NETLOGON could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -91762,7 +91787,7 @@ function Get-LAPSCredentialAccess {
 	            Show-Line "$untestedEncryptedCount computer(s) have an encrypted LAPS password that was not tested - this account's groups could not be read" -Class "Note"
 	        }
 	    } catch {
-	        Show-Line "Error during check - LAPS password access could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - LAPS password access could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -91870,7 +91895,7 @@ function Get-BitLockerRecoveryKeyAccess {
 	            Show-Line "Error during the delegation analysis - who may read the recovery passwords could not be evaluated: $_" -Class Finding
 	        }
 	    } catch {
-	        Show-Line "Error during check - BitLocker recovery key access could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - BitLocker recovery key access could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -92198,7 +92223,7 @@ function Get-CredentialRoaming {
 	            -ConnectionParams $CredParams
 	    }
 	    catch {
-	        Show-Line "Error during check: $_" -Class Finding
+	        Show-Line "Error during check: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -92536,7 +92561,7 @@ function Get-PasswordInDescription {
 	            Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
 	        }
 	    } catch {
-	        Show-Line "Error during check - credentials in free-text attributes could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - credentials in free-text attributes could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -92635,7 +92660,7 @@ function Get-DeletedObjectAccess {
 	            Show-Line "Error during the ACL analysis - who may list deleted objects could not be evaluated: $_" -Class Finding
 	        }
 	    } catch {
-	        Show-Line "Error during check - deleted object access could not be evaluated: $_" -Class Finding
+	        Show-Line "Error during check - deleted object access could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -103473,7 +103498,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-1331"
+$Script:adPEASVersion = "2.12.0+20261125-1503"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

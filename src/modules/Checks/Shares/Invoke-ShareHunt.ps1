@@ -778,7 +778,7 @@ function Invoke-ShareHunt {
 
         } catch {
             Write-Log "[Invoke-ShareHunt] Error: $_" -Level Error
-            Show-Line "Error during check - the shares could not be searched: $_" -Class Finding
+            Show-Line "Error during check - the shares could not be searched: $(Format-adPEASError $_)" -Class Finding
         }
 
         Write-Log "[Invoke-ShareHunt] Check completed"

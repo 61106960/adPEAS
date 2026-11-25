@@ -274,7 +274,7 @@ function Get-GPOLogonRestrictions {
 
         } catch {
             Write-Log "[Get-GPOLogonRestrictions] Error: $_" -Level Error
-            Show-Line "Error during check - the logon restrictions of the GPOs could not be evaluated: $_" -Class "Finding"
+            Show-Line "Error during check - the logon restrictions of the GPOs could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
         } finally {
             $Script:gpoLogonRestrictions = $null
             $Script:gpoLogonRestrictionsScanned = $null

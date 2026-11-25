@@ -94,9 +94,7 @@ function Get-AdminPasswordNeverExpires {
             # The candidate set is membership in a privileged group OR adminCount=1, not
             # adminCount alone. AdminSDHolder does not protect every group adPEAS counts as
             # privileged or operator - Group Policy Creator Owners has no adminCount at all - and it
-            # propagates hourly, so an account added this morning is not marked yet. Both
-            # gaps used to be invisible here, and the verification below only ever removed
-            # accounts, never found the missing ones.
+            # propagates hourly, so an account added this morning is not marked yet.
             $privilegedFilter = Get-PrivilegedAccountFilter -IncludeOperators @connectionParams
             $candidates = Get-DomainUser -PasswordNeverExpires -LDAPFilter "(&$privilegedFilter$passwordSetFilter)" -ShowOwner @connectionParams
 
@@ -114,8 +112,8 @@ function Get-AdminPasswordNeverExpires {
             # Verify each candidate is actually privileged (not just orphaned adminCount)
             $vulnerableAccounts = @()
             # The accounts that carry the flag but whose password is newer than the
-            # threshold, and those where a smart card makes the flag harmless. Both used to
-            # be absent from the report altogether.
+            # threshold, and those where a smart card makes the flag harmless - reported,
+            # not dropped.
             $recentAccounts = @()
             $smartcardAccounts = @()
             $totalCandidates = @($candidates).Count
@@ -207,7 +205,7 @@ function Get-AdminPasswordNeverExpires {
 
         } catch {
             Write-Log "[Get-AdminPasswordNeverExpires] Error: $_" -Level Error
-            Show-Line "Error during check - privileged accounts whose password never expires could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - privileged accounts whose password never expires could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

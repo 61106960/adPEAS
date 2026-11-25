@@ -616,7 +616,7 @@ function Get-NetworkMap {
 
         } catch {
             Write-Log "[Get-NetworkMap] Error: $_" -Level Error
-            Show-Line "Error during check - the network map could not be built: $_" -Class Finding
+            Show-Line "Error during check - the network map could not be built: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

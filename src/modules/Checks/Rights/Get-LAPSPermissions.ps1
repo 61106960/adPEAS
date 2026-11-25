@@ -620,7 +620,7 @@ function Get-LAPSPermissions {
             # Say so on the console, not only in the log - an aborted check is otherwise
             # indistinguishable from a domain with nothing to report.
             Write-Log "[Get-LAPSPermissions] Error: $_" -Level Error
-            Show-Line "Error during check - LAPS read permissions could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - LAPS read permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

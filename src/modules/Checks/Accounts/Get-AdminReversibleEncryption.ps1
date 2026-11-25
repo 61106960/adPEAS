@@ -54,9 +54,8 @@ function Get-AdminReversibleEncryption {
 
             # Every account, not only the privileged ones. Reversible encryption means the
             # cleartext password is recoverable from the domain controller, and that is the
-            # same leaked credential on a service account as on an administrator - it was
-            # the account's privilege, not its exposure, that used to decide whether anyone
-            # was told. The domain-wide switch behind this
+            # same leaked credential on a service account as on an administrator. The
+            # domain-wide switch behind this
             # (DOMAIN_PASSWORD_STORE_CLEARTEXT, and the per-PSO equivalent) is reported by
             # Get-DomainPasswordPolicy; this is the per-account setting.
             $vulnerableAccounts = @(Get-DomainUser -ReversibleEncryption -ShowOwner @PSBoundParameters)
@@ -103,9 +102,9 @@ function Get-AdminReversibleEncryption {
 
         } catch {
             Write-Log "[Get-AdminReversibleEncryption] Error: $_" -Level Error
-            # Said on the console, as the other checks do: a failed query used to end the
-            # section without a word, which read like a domain with nothing to report.
-            Show-Line "Error during check - accounts with reversible encryption could not be evaluated: $_" -Class Finding
+            # Said on the console, as the other checks do: a section that ends without a
+            # word reads like a domain with nothing to report.
+            Show-Line "Error during check - accounts with reversible encryption could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

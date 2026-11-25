@@ -445,7 +445,7 @@ function Get-DangerousOUPermissions {
             # like a domain with nothing to report, since an empty section reads as a
             # clean one. Same wording as the catch in Get-DangerousACLs.
             Write-Log "[Get-DangerousOUPermissions] Error: $_" -Level Error
-            Show-Line "Error during check - OU permissions could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - OU permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

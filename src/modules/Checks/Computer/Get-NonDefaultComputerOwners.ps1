@@ -400,8 +400,7 @@ function Get-NonDefaultComputerOwners {
             if (@($nonDefaultOwnerComputers).Count -gt 0) {
                 $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
                 $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
-                # Hint, as NON_DEFAULT_COMPUTER_OWNERS and the Owner row say: the row was
-                # aligned to its card, and this line and the objects stayed red.
+                # Hint, as NON_DEFAULT_COMPUTER_OWNERS and the Owner row say.
                 Show-Line "Found $(@($nonDefaultOwnerComputers).Count) computer(s) with non-default owners$($reassignedInfo):" -Class "Hint"
 
                 # Counted on a line of its own rather than subtracted from the number
@@ -449,7 +448,7 @@ function Get-NonDefaultComputerOwners {
             # Say so on the console, not only in the log - an aborted check is otherwise
             # indistinguishable from a domain with nothing to report.
             Write-Log "[Get-NonDefaultComputerOwners] Error: $_" -Level Error
-            Show-Line "Error during check - computer ownership could not be evaluated: $_" -Class "Finding"
+            Show-Line "Error during check - computer ownership could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
         }
     }
 

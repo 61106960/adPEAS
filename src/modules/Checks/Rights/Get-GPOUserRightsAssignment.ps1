@@ -555,8 +555,8 @@ function Get-GPOUserRightsAssignment {
                 Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
             } elseif (-not $sysvolScanned) {
                 # SYSVOL answers in general, but this scan never got to read the Policies
-                # path. Without this branch the check fell through to the Secure message
-                # below and reported a blind scan as a clean domain.
+                # path. Without this branch the check would fall through to the Secure
+                # message below and call a blind scan a clean domain.
                 Show-Line "SYSVOL access failed - GPO user rights could not be evaluated - SMB access failed (authentication/network issue)" -Class "Finding"
             } else {
                 # Same question as above, on the branch where no GPO carried a user right at
@@ -590,7 +590,7 @@ function Get-GPOUserRightsAssignment {
 
         } catch {
             Write-Log "[Get-GPOUserRightsAssignment] Error: $_" -Level Error
-            Show-Line "Error during check: $_" -Class "Finding"
+            Show-Line "Error during check: $(Format-adPEASError $_)" -Class "Finding"
         } finally {
             $Script:gpoUserRightsFindings = $null
             $Script:gpoUserRightsUnjudged = $null

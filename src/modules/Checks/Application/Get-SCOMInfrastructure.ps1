@@ -104,9 +104,8 @@ function Get-SCOMInfrastructure {
             Show-SubHeader "Searching for SCOM management servers..." -ObjectType "SCOMServer"
 
             # $srv, not $server: the check declares a [string]$Server parameter, and PowerShell
-            # keeps that type constraint on the loop variable, so every AD object was coerced
-            # to its ToString() form. dNSHostName came back $null, the dedup comparison ran
-            # $null -notin $null (which is False) and no management server was ever reported.
+            # keeps that type constraint on a loop variable of the same name - every AD object
+            # would become its ToString() form, with dNSHostName $null.
             $scomServers = @()
             # Keyed on the distinguished name, which every object has. Deduplicating on
             # dNSHostName dropped the second of two servers that had none - two objects
@@ -236,7 +235,7 @@ function Get-SCOMInfrastructure {
 
         } catch {
             Write-Log "[Get-SCOMInfrastructure] Error: $_" -Level Error
-            Show-Line "Error during check - the SCOM infrastructure could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the SCOM infrastructure could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

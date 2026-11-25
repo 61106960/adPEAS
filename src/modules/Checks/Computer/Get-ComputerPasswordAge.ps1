@@ -124,7 +124,7 @@ function Get-ComputerPasswordAge {
 
         } catch {
             Write-Log "[Get-ComputerPasswordAge] Error: $_" -Level Error
-            Show-Line "Error during check - the machine account password age could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the machine account password age could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

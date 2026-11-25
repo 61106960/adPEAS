@@ -205,7 +205,7 @@ function Get-CriticalObjectACLs {
 
         } catch {
             Write-Log "[Get-CriticalObjectACLs] Error: $_" -Level Error
-            Show-Line "Error during check - the ACLs of the schema, partitions, role objects and sites could not be evaluated: $_" -Class Finding
+            Show-Line "Error during check - the ACLs of the schema, partitions, role objects and sites could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 
