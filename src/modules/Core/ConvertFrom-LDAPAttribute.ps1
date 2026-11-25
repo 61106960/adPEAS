@@ -7,13 +7,12 @@
     below: Invoke-LDAPSearch calls it once per attribute per object, and every check module
     sees only what it returns.
 
-    This used to live inline in Invoke-LDAPSearch's result loop, together with the three
-    Convert-* helpers above it, which were declared inside its process block. Nothing could
-    test any of it: reaching the conversion meant calling Invoke-LDAPSearch itself, which
-    needs a real System.DirectoryServices.Protocols.SearchResponse - and SearchResultEntry
-    has no public constructor. The helpers were reachable from the conversion only through
-    PowerShell's dynamic scoping, which works when Invoke-LDAPSearch is the caller and
-    nowhere else.
+    The conversion and its three helpers sit at script level, outside Invoke-LDAPSearch, so
+    they can be tested without one: Invoke-LDAPSearch needs a real
+    System.DirectoryServices.Protocols.SearchResponse, and SearchResultEntry has no public
+    constructor. At script level a helper shares one namespace with every other function of
+    the build, and PowerShell function names ignore case - a helper name has to be unique in
+    the build, not only in this file.
 
     gPLink is deliberately NOT converted here, and must not be. It used to be rewritten
     into a readable list - "GPO {GUID} [Enabled]" per link - which threw away the GPO's
@@ -306,8 +305,12 @@ function Convert-KeyCredentialToInfo {
     }
 }
 
-# Helper: Convert SID byte array to string
-function Convert-SIDToString {
+# Helper: Convert SID byte array to string.
+# The name must stay distinct from the collector's Convert-SidToString (-SidInput). PowerShell
+# function names ignore case, and the collector, loaded after Core, would replace a function
+# of the same name - every sIDHistory value would then fail with "A parameter cannot be found
+# that matches parameter name 'SIDBytes'" and take the check that read it down.
+function ConvertFrom-SIDBytes {
     param([byte[]]$SIDBytes)
     try {
         return (New-Object System.Security.Principal.SecurityIdentifier($SIDBytes, 0)).Value
@@ -326,11 +329,8 @@ function Convert-SIDToString {
     raw one. That is the reason this is a function of its own: name and raw value in, the
     properties to set out, drivable from a table without an LDAP connection.
 
-    The body is the original block, moved unchanged apart from two mechanical rewrites: the
-    Add-Member calls became assignments into $ConvertedProperties, and the 'continue' that
-    ended each multi-value branch became 'return $ConvertedProperties'. The variables
-    $PropName / $PropNameLower / $PropValue are rebuilt under their original names rather
-    than renaming roughly two hundred references.
+    Each branch writes into $ConvertedProperties and returns it; the branches read the
+    attribute as $PropName / $PropNameLower / $PropValue.
 
     The accumulator is deliberately not called $result: the extensionData branch keeps a
     local $result of its own and would overwrite it mid-branch.
@@ -441,7 +441,7 @@ function ConvertFrom-LDAPAttribute {
             $sidStrings = @()
             foreach ($sidBytes in $PropValue) {
                 if ($sidBytes -is [byte[]]) {
-                    $sidString = Convert-SIDToString -SIDBytes $sidBytes
+                    $sidString = ConvertFrom-SIDBytes -SIDBytes $sidBytes
                     if ($sidString) {
                         $sidStrings += $sidString
                     }
@@ -583,9 +583,8 @@ function ConvertFrom-LDAPAttribute {
         # requirements (ESC3 condition 2). A version 4 template stores the template's key
         # settings in the same attribute, as name`type`value triplets with the policy OIDs
         # nested among them (MS-CRTD syntax option 2) - ConvertFrom-RAApplicationPolicy
-        # separates the two. The whole triplet string used to be passed through as the
-        # value of the row, which printed 180 characters of backticks under a name none of
-        # it belonged to.
+        # separates the two. Passed through whole, the triplet string would print 180
+        # characters of backticks under a name none of it belongs to.
         if ($PropName -iin @("msPKI-RA-Application-Policies", "msPKI-RA-Policies")) {
             $parsedRA = ConvertFrom-RAApplicationPolicy -Value $PropValue
             $raNames = @()
@@ -970,15 +969,15 @@ function ConvertFrom-LDAPAttribute {
                                 } else {
                                     $PrincipalName = $Principal
                                 }
-                                # Keep the SID when it cannot be resolved. Without this a
-                                # deleted or foreign trustee became a $null entry, and a
-                                # single one made the whole attribute $null - the resource
-                                # then looked unconfigured.
+                                # Keep the SID when it cannot be resolved. Otherwise a
+                                # deleted or foreign trustee becomes a $null entry, a single
+                                # one makes the whole attribute $null, and the resource looks
+                                # unconfigured.
                                 if (-not $PrincipalName) { $PrincipalName = $Principal }
 
                                 # An entry whose mask holds no specific or standard right -
                                 # generic bits only, such as GA (0x10000000), the form
-                                # Invoke-RBCDOperation wrote until 2026-11-12 - names the
+                                # earlier adPEAS releases of Invoke-RBCDOperation wrote - names the
                                 # principal and grants it nothing. AD stores this attribute as
                                 # plain bytes and maps no generic right, and the KDC refused
                                 # S4U2Proxy for such an entry with KDC_ERR_BADOPTION while
@@ -1191,8 +1190,8 @@ function ConvertFrom-LDAPAttribute {
                 }
             } else {
                 # Non-byte array single values - apply type conversions
-                # The two attribute-name sets live at script scope (top of this file) - they
-                # used to be rebuilt inside this branch, i.e. once per attribute per object.
+                # The two attribute-name sets live at script scope (top of this file), so they
+                # are built once and not once per attribute per object.
 
                 if ($Script:LDAPFileTimeAttributes.Contains($PropNameLower)) {
                     # Convert FileTime to DateTime
@@ -1211,9 +1210,9 @@ function ConvertFrom-LDAPAttribute {
                     }
                 } elseif ($Script:LDAPGeneralizedTimeAttributes.Contains($PropNameLower)) {
                     # Generalized Time (YYYYMMDDHHmmss.0Z), as local time like every other
-                    # directory time - see ConvertFrom-adPEASGeneralizedTime. It used to be
-                    # built as UTC, so whenCreated stood an hour away from pwdLastSet on the
-                    # same card for the same moment.
+                    # directory time - see ConvertFrom-adPEASGeneralizedTime. Built as UTC,
+                    # whenCreated would stand an hour away from pwdLastSet on the same card for
+                    # the same moment.
                     try {
                         $dateTime = ConvertFrom-adPEASGeneralizedTime $PropValue[0]
                         if ($null -ne $dateTime) {

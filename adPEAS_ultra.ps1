@@ -29347,7 +29347,7 @@ function Convert-KeyCredentialToInfo {
 	    return "[KeyCredential - parse error: $($_.Exception.Message)]"
 	}
 }
-function Convert-SIDToString {
+function ConvertFrom-SIDBytes {
 	param([byte[]]$SIDBytes)
 	try {
 	    return (New-Object System.Security.Principal.SecurityIdentifier($SIDBytes, 0)).Value
@@ -29403,7 +29403,7 @@ function ConvertFrom-LDAPAttribute {
 	        $sidStrings = @()
 	        foreach ($sidBytes in $PropValue) {
 	            if ($sidBytes -is [byte[]]) {
-	                $sidString = Convert-SIDToString -SIDBytes $sidBytes
+	                $sidString = ConvertFrom-SIDBytes -SIDBytes $sidBytes
 	                if ($sidString) {
 	                    $sidStrings += $sidString
 	                }
@@ -103437,7 +103437,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-0810"
+$Script:adPEASVersion = "2.12.0+20261125-1125"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
