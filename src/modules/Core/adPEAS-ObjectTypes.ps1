@@ -1207,6 +1207,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "AllowedToAuthenticateFrom and AllowedToAuthenticateTo conditions, as SDDL, and those that admit a broad group"
             "Write access for principals outside Tier 0"
         )
+        SecureMessage = "Every authentication policy is enforced, no condition admits a broad group, no account is exempt, and only Tier 0 can change the policies."
         PrimaryFindingId = 'AUTHN_POLICY_NOT_EFFECTIVE'
     }
 

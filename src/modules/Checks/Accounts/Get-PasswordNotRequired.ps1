@@ -68,6 +68,13 @@ function Get-PasswordNotRequired {
             # computer names.
             $computerAccounts = @(Get-DomainComputer -Enabled -LDAPFilter '(userAccountControl:1.2.840.113556.1.4.803:=32)' -ShowOwner @PSBoundParameters)
 
+            $emptyPassword = @()
+            $privilegedAccounts = @()
+            $trustAccounts = @()
+            $ordinaryAccounts = @()
+            $unusedComputers = @()
+            $usedComputers = @()
+
             if ($accounts -and @($accounts).Count -gt 0) {
                 $totalAccounts = @($accounts).Count
 
@@ -78,11 +85,6 @@ function Get-PasswordNotRequired {
                 # only adds ActivityDetails and passes every object through.
                 $annotated = @($accounts | Test-AccountActivity -IncludeDetails)
 
-                $emptyPassword = @()
-                $privilegedAccounts = @()
-                $trustAccounts = @()
-                $ordinaryAccounts = @()
-
                 $currentIndex = 0
                 foreach ($user in $annotated) {
                     $currentIndex++
@@ -90,8 +92,7 @@ function Get-PasswordNotRequired {
 
                     # A trust account carries this flag from the moment the trust is created
                     # - userAccountControl 2080 is INTERDOMAIN_TRUST_ACCOUNT plus
-                    # PASSWD_NOTREQD - so every trust in the domain arrived here as a finding
-                    # about a state nobody chose. Named, not assessed.
+                    # PASSWD_NOTREQD - a state nobody chose. Counted, not assessed.
                     if (@($user.userAccountControl) -contains 'INTERDOMAIN_TRUST_ACCOUNT') {
                         $trustAccounts += $user
                         continue
@@ -100,20 +101,19 @@ function Get-PasswordNotRequired {
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNotRequired' -Force
 
                     # pwdLastSet = 0 is where "may be empty" becomes "is empty": the flag
-                    # permits an empty password and none has ever been set on this account.
-                    # That distinction is what makes this a finding rather than a hygiene
-                    # note, and it was not made.
+                    # permits an empty password and none has ever been set on this account -
+                    # a finding rather than a hygiene note.
                     $neverSet = $false
                     if ($user.PSObject.Properties['ActivityDetails'] -and $user.ActivityDetails) {
                         $neverSet = [bool]$user.ActivityDetails.PasswordNeverSet
                     }
 
-                    # And privilege. A Domain Admin exempt from the password policy stood in
-                    # the same flat list as a kiosk account.
+                    # And privilege: a Domain Admin exempt from the password policy is not a
+                    # kiosk account.
                     $privCheck = Test-IsPrivileged -Identity $user -IncludeOperators
 
-                    # The verdict is the line each list is shown under, and the context: a
-                    # row of its own repeated that line on every account. The context colours
+                    # The verdict is the line each list is shown under, and the context - a
+                    # row of its own would repeat that line on every account. The context colours
                     # the PASSWD_NOTREQD flag in userAccountControl - red on an account without
                     # a password ever set and on a privileged one, yellow otherwise
                     # (passwd_notreqd_finding). Privilege shows in memberOf.
@@ -129,32 +129,9 @@ function Get-PasswordNotRequired {
                     }
                 }
                 if ($totalAccounts -gt $Script:ProgressThreshold) { Show-Progress -Activity "Processing accounts without password requirement" -Completed }
-
-                if (@($emptyPassword).Count -gt 0) {
-                    Show-Line "$(@($emptyPassword).Count) account(s) carry the flag and have never had a password set" -Class Finding
-                    foreach ($user in $emptyPassword) { Show-Object $user -Class Finding }
-                }
-
-                if (@($privilegedAccounts).Count -gt 0) {
-                    Show-Line "$(@($privilegedAccounts).Count) privileged account(s) are exempt from the password policy" -Class Finding
-                    foreach ($user in $privilegedAccounts) { Show-Object $user -Class Finding }
-                }
-
-                if (@($ordinaryAccounts).Count -gt 0) {
-                    Show-Line "$(@($ordinaryAccounts).Count) further enabled account(s) carry the 'Password Not Required' flag" -Class Hint
-                    foreach ($user in $ordinaryAccounts) { Show-Object $user -Class Hint }
-                }
-
-                if (@($trustAccounts).Count -gt 0) {
-                    Show-Line "Trust account(s) carrying the flag by design, not assessed: $(($trustAccounts | ForEach-Object { $_.sAMAccountName }) -join ', ')" -Class Note
-                }
-            } elseif ($computerAccounts.Count -eq 0) {
-                Show-Line "No enabled accounts with 'Password Not Required' flag found" -Class Secure
             }
 
             if ($computerAccounts.Count -gt 0) {
-                $unusedComputers = @()
-                $usedComputers = @()
                 foreach ($computer in @($computerAccounts | Test-AccountActivity -IncludeDetails)) {
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNotRequired' -Force
 
@@ -174,16 +151,28 @@ function Get-PasswordNotRequired {
                         $usedComputers += $computer
                     }
                 }
+            }
 
-                if ($unusedComputers.Count -gt 0) {
-                    Show-Line "$($unusedComputers.Count) computer account(s) carry the flag and have never logged on - the password may be empty or the computer name" -Class Finding
-                    foreach ($computer in $unusedComputers) { Show-Object $computer -Class Finding }
-                }
-
-                if ($usedComputers.Count -gt 0) {
-                    Show-Line "$($usedComputers.Count) further enabled computer account(s) carry the 'Password Not Required' flag" -Class Hint
-                    foreach ($computer in $usedComputers) { Show-Object $computer -Class Hint }
-                }
+            # Fine print first, then one line per kind directly above its accounts.
+            if (@($trustAccounts).Count -gt 0) {
+                Show-Line "Trust account(s) carrying the flag by design, not assessed: $(($trustAccounts | ForEach-Object { $_.sAMAccountName }) -join ', ')" -Class Note
+            }
+            $groups = @(
+                @{ Rows = $emptyPassword; Class = 'Finding'; Text = "$(@($emptyPassword).Count) account(s) carry the flag and have never had a password set:" }
+                @{ Rows = $privilegedAccounts; Class = 'Finding'; Text = "$(@($privilegedAccounts).Count) privileged account(s) are exempt from the password policy:" }
+                @{ Rows = $ordinaryAccounts; Class = 'Hint'; Text = "$(@($ordinaryAccounts).Count) further enabled account(s) carry the 'Password Not Required' flag:" }
+                @{ Rows = $unusedComputers; Class = 'Finding'; Text = "$(@($unusedComputers).Count) computer account(s) carry the flag and have never logged on - the password may be empty or the computer name:" }
+                @{ Rows = $usedComputers; Class = 'Hint'; Text = "$(@($usedComputers).Count) further enabled computer account(s) carry the 'Password Not Required' flag:" }
+            )
+            $shown = 0
+            foreach ($group in $groups) {
+                if (@($group.Rows).Count -eq 0) { continue }
+                Show-Line $group.Text -Class $group.Class
+                foreach ($account in $group.Rows) { Show-Object $account -Class $group.Class }
+                $shown += @($group.Rows).Count
+            }
+            if ($shown -eq 0) {
+                Show-Line "No enabled accounts with 'Password Not Required' flag found" -Class Secure
             }
 
         } catch {

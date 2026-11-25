@@ -76,7 +76,7 @@ function Get-AuthenticationPolicySilos {
                 if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
             }
 
-            Show-SubHeader "Analyzing authentication policy silos and authentication policies..." -ObjectType "AuthNPolicySilo"
+            Show-SubHeader "Analyzing authentication policy silos..." -ObjectType "AuthNPolicySilo"
 
             $configNC = [string]$Script:LDAPContext.ConfigurationNamingContext
             if (-not $configNC) {
@@ -253,33 +253,39 @@ function Get-AuthenticationPolicySilos {
                 $policyClasses += $policyClass
             }
 
-            # ----- Output -----
-            if ($silos.Count -gt 0) {
-                Show-Line "Found $($silos.Count) authentication policy silo(s):" -Class (Get-AuthNHeadlineClass -Class $siloClasses)
-                for ($i = 0; $i -lt $silos.Count; $i++) { Show-Object $silos[$i] -Class $siloClasses[$i] }
-            } else {
-                Show-Line "No authentication policy silo is configured" -Class Note
-            }
-
-            if ($policies.Count -gt 0) {
-                Show-Line "Found $($policies.Count) authentication policy(ies):" -Class (Get-AuthNHeadlineClass -Class $policyClasses)
-                for ($i = 0; $i -lt $policies.Count; $i++) { Show-Object $policies[$i] -Class $policyClasses[$i] }
-            }
-
             # Device and service conditions need the domain controllers to apply "KDC
             # support for claims, compound authentication and Kerberos armoring": the KDC
             # learns the device a request comes from, and its claims, only through armoring.
             # TGT lifetimes do not need it, so the policy is read only where a condition is
             # set. The client half of the setting is per machine and is not read.
+            $kdc = $null
             $kdcSupportMissing = $false
             if ($conditionsSet) {
                 $kdc = Get-KdcClaimsSupport -ConnectionParams $connectionParams
+                $kdcSupportMissing = ($kdc.State -eq 'NotSupported')
+            }
+
+            # ----- Silos -----
+            # A silo is no safer than the policies it applies, so its verdict reads both.
+            if ($silos.Count -gt 0) {
+                Show-Line "Found $($silos.Count) authentication policy silo(s):" -Class (Get-AuthNHeadlineClass -Class $siloClasses)
+                for ($i = 0; $i -lt $silos.Count; $i++) { Show-Object $silos[$i] -Class $siloClasses[$i] }
+                if (-not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
+                    Show-Line "Every silo is enforced with its members enrolled, and only Tier 0 can change silos and policies" -Class Secure
+                }
+            } else {
+                Show-Line "No authentication policy silo is configured" -Class Note
+            }
+
+            # ----- Policies -----
+            # A section of their own: under the silo header the AuthNPolicy type never titles a card.
+            Show-SubHeader "Analyzing authentication policies..." -ObjectType "AuthNPolicy"
+            if ($kdc) {
                 switch ($kdc.State) {
                     'Supported' {
                         Show-Line "The DCs support claims and Kerberos armoring ($($kdc.Detail)) - client support is not checked" -Class Note
                     }
                     'NotSupported' {
-                        $kdcSupportMissing = $true
                         Show-Line "The DCs do not support claims and Kerberos armoring ($($kdc.Detail)) - the KDC cannot evaluate the conditions" -Class Hint -FindingId 'AUTHN_KDC_ARMORING_NOT_SUPPORTED'
                     }
                     default {
@@ -287,10 +293,14 @@ function Get-AuthenticationPolicySilos {
                     }
                 }
             }
-
-            # Only over silos: with none configured there is nothing for "every silo" to say.
-            if ($silos.Count -gt 0 -and -not $kdcSupportMissing -and @(@($siloClasses) + @($policyClasses) | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
-                Show-Line "Every silo is enforced with its members enrolled, and only Tier 0 can change silos and policies" -Class Secure
+            if ($policies.Count -gt 0) {
+                Show-Line "Found $($policies.Count) authentication policy(ies):" -Class (Get-AuthNHeadlineClass -Class $policyClasses)
+                for ($i = 0; $i -lt $policies.Count; $i++) { Show-Object $policies[$i] -Class $policyClasses[$i] }
+                if (-not $kdcSupportMissing -and @($policyClasses | Where-Object { $_ -ne 'Standard' }).Count -eq 0) {
+                    Show-Line "Every authentication policy is enforced, with no broad condition or exempt account, and only Tier 0 can change it" -Class Secure
+                }
+            } else {
+                Show-Line "No authentication policy is configured" -Class Note
             }
 
         } catch {

@@ -938,63 +938,38 @@ function Get-PrivilegedGroupMembers {
                 }
             }
 
-            # Show Found message BEFORE user data
-            if ($TotalMembers -gt 0) {
-                # Build summary message with accurate counts by type
-                $summaryParts = @()
-                if ($UserCount -gt 0) {
-                    $summaryParts += "$UserCount user(s)"
+            # ===== Accounts that are not computers but hold a DC group as primary =====
+            # Its own query rather than part of the enumeration above, because the groups
+            # themselves stay out: -516 holds every domain controller and listing it would
+            # bury everything else. What is asked here is the inverse - who holds one of
+            # these as their PRIMARY group without being a computer. Read before the card is
+            # written, so that a failed read stands above its headline.
+            $dcPrimaryFindings = @()
+            $dcPrimaryRead = $true
+            try {
+                $dcPrimaryClauses = ($Script:DCPrimaryGroupRIDs.Keys | ForEach-Object { "(primaryGroupID=$_)" }) -join ''
+                $dcPrimaryFilter = "(|$dcPrimaryClauses)"
+
+                foreach ($dcAccount in @(Get-DomainObject -LDAPFilter $dcPrimaryFilter @CredParams)) {
+                    # A computer with primaryGroupID 516 is a domain controller doing what
+                    # domain controllers do. Only the accounts that are not computers are a
+                    # finding here - the class decides, not the name.
+                    if (@($dcAccount.objectClass) -icontains 'computer') { continue }
+
+                    $dcRID = "$($dcAccount.primaryGroupID)"
+                    if (-not $Script:DCPrimaryGroupRIDs.ContainsKey($dcRID)) { continue }
+
+                    $dcAccount | Add-Member -NotePropertyName 'primaryGroupIsDCGroup' -NotePropertyValue (
+                        "$($Script:DCPrimaryGroupRIDs[$dcRID]) (RID $dcRID)") -Force
+                    $dcAccount | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PrivilegedGroupMember' -Force
+                    $dcPrimaryFindings += $dcAccount
                 }
-                if ($gMSACount -gt 0) {
-                    $summaryParts += "$gMSACount gMSA(s)"
-                }
-                if ($dMSACount -gt 0) {
-                    $summaryParts += "$dMSACount dMSA(s)"
-                }
-                if ($ComputerCount -gt 0) {
-                    $summaryParts += "$ComputerCount computer(s)"
-                }
-                if ($ForeignCount -gt 0) {
-                    $summaryParts += "$ForeignCount foreign principal(s)"
-                }
-                $summaryText = $summaryParts -join ", "
-                Show-Line "Found $summaryText across $TotalGroups privileged group(s):" -Class Finding
+            } catch {
+                Write-Log "[Get-PrivilegedGroupMembers] Primary-group query for the DC groups failed: $($_.Exception.Message)" -Level Warning
+                $dcPrimaryRead = $false
             }
 
-            # What those foreign principals are, said once: a SID from across a trust can name
-            # a group as easily as a user, and then its members were not enumerated.
-            # Grouped by SID: the recursion appends to $Script:AllForeignMembers once per path,
-            # so a principal in two privileged groups, or in one through two routes, is in it
-            # twice. One line per principal, naming every group it reaches.
-            if (@($Script:AllForeignMembers).Count -gt 0) {
-                $foreignBySID = @{}
-                foreach ($foreign in $Script:AllForeignMembers) {
-                    $foreignSID = [string]$foreign.SID
-                    if (-not $foreignSID) { continue }
-                    if (-not $foreignBySID.ContainsKey($foreignSID)) {
-                        $foreignName = [string]$foreign.ResolvedName
-                        if (-not $foreignName) { $foreignName = $foreignSID }
-                        $foreignBySID[$foreignSID] = [PSCustomObject]@{
-                            Name   = $foreignName
-                            Groups = @()
-                        }
-                    }
-                    $foreignGroup = [string]$foreign.PrivilegedGroup
-                    if ($foreignGroup -and $foreignBySID[$foreignSID].Groups -notcontains $foreignGroup) {
-                        $foreignBySID[$foreignSID].Groups += $foreignGroup
-                    }
-                }
-
-                if ($foreignBySID.Count -gt 0) {
-                    Show-Line "$($foreignBySID.Count) of them come from a trusted domain - adPEAS cannot read the object behind the SID, so a group there is not expanded:" -Class Hint
-                    foreach ($foreignSID in ($foreignBySID.Keys | Sort-Object)) {
-                        $entry = $foreignBySID[$foreignSID]
-                        Show-Line "  $($entry.Name) in $(@($entry.Groups) -join ', ')" -Class Hint
-                    }
-                }
-            }
-
-            # Output each unique member with full user object
+            $memberRows = @()
             foreach ($dn in $MemberGroupMemberships.Keys) {
                 $MemberData = $MemberGroupMemberships[$dn]
                 $BasicInfo = $MemberData.MemberInfo
@@ -1073,63 +1048,46 @@ function Get-PrivilegedGroupMembers {
                 $FullUserObject | Add-Member -NotePropertyName 'privilegedGroups' -NotePropertyValue $GroupEntries -Force
                 $FullUserObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PrivilegedGroupMember' -Force
 
-                # Pass complete object to Show-Object (includes privilegedGroups)
-                # Use -Class Hint: Privileged accounts are informational, not a finding per se
-                # Individual problematic attributes (DONT_EXPIRE_PASSWORD, etc.) still show as Finding
-                Show-Object $FullUserObject -Class Hint
-
-                # Add blank line between accounts for readability
-                Show-EmptyLine
+                # Hint: membership is informational, not a finding per se. Problematic
+                # attributes (DONT_EXPIRE_PASSWORD, ...) still show as findings on the row.
+                $memberRows += [PSCustomObject]@{ Object = $FullUserObject; Class = 'Hint' }
             }
 
-            # Show group summary if no members found
-            if ($TotalMembers -eq 0) {
+            # Counted by SID: the recursion appends a foreign principal once per path. Such a
+            # SID can name a group as easily as a user, and its members are then not read.
+            $foreignSIDs = @(@($Script:AllForeignMembers) | ForEach-Object { [string]$_.SID } | Where-Object { $_ } | Sort-Object -Unique)
+            if ($foreignSIDs.Count -gt 0) {
+                Show-Line "$($foreignSIDs.Count) member(s) come from a trusted domain - adPEAS cannot read the object behind the SID, so a group there is not expanded" -Class Note
+            }
+            if (-not $dcPrimaryRead) {
+                Show-Line "Accounts with a domain controller group as primary group could not be read - not checked" -Class Note
+            }
+
+            if ($TotalMembers -gt 0) {
+                $summaryParts = @()
+                if ($UserCount -gt 0) { $summaryParts += "$UserCount user(s)" }
+                if ($gMSACount -gt 0) { $summaryParts += "$gMSACount gMSA(s)" }
+                if ($dMSACount -gt 0) { $summaryParts += "$dMSACount dMSA(s)" }
+                if ($ComputerCount -gt 0) { $summaryParts += "$ComputerCount computer(s)" }
+                if ($ForeignCount -gt 0) { $summaryParts += "$ForeignCount foreign principal(s)" }
+                Show-Line "Found $($summaryParts -join ', ') across $TotalGroups privileged group(s):" -Class (Get-ObjectListClass -Entry $memberRows -Default 'Hint')
+                foreach ($row in $memberRows) { Show-Object $row.Object -Class $row.Class }
+            } else {
                 Show-Line "No members found in privileged groups" -Class Note
             }
 
-            # ===== Accounts that are not computers but hold a DC group as primary =====
-            # Its own block rather than part of the enumeration above, because the groups
-            # themselves stay out: -516 holds every domain controller and listing it would
-            # bury everything else. What is asked here is the inverse - who holds one of
-            # these as their PRIMARY group without being a computer.
-            try {
-                $dcPrimaryClauses = ($Script:DCPrimaryGroupRIDs.Keys | ForEach-Object { "(primaryGroupID=$_)" }) -join ''
-                $dcPrimaryFilter = "(|$dcPrimaryClauses)"
-                $dcPrimaryFindings = @()
-
-                foreach ($dcAccount in @(Get-DomainObject -LDAPFilter $dcPrimaryFilter -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredParams)) {
-                    # A computer with primaryGroupID 516 is a domain controller doing what
-                    # domain controllers do. Only the accounts that are not computers are a
-                    # finding here - the class decides, not the name.
-                    if (@($dcAccount.objectClass) -icontains 'computer') { continue }
-
-                    $dcRID = "$($dcAccount.primaryGroupID)"
-                    if (-not $Script:DCPrimaryGroupRIDs.ContainsKey($dcRID)) { continue }
-
-                    $dcAccount | Add-Member -NotePropertyName 'primaryGroupIsDCGroup' -NotePropertyValue (
-                        "$($Script:DCPrimaryGroupRIDs[$dcRID]) (RID $dcRID)") -Force
-                    $dcAccount | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PrivilegedGroupMember' -Force
-                    $dcPrimaryFindings += $dcAccount
+            if (@($dcPrimaryFindings).Count -gt 0) {
+                Show-Line "$(@($dcPrimaryFindings).Count) account(s) that are not computers hold a domain controller group as their primary group:" -Class Finding
+                foreach ($dcFinding in $dcPrimaryFindings) {
+                    Show-Object $dcFinding -Class Finding
                 }
-
-                if (@($dcPrimaryFindings).Count -gt 0) {
-                    Show-Line "$(@($dcPrimaryFindings).Count) account(s) that are not computers hold a domain controller group as their primary group:" -Class Finding
-                    foreach ($dcFinding in $dcPrimaryFindings) {
-                        Show-Object $dcFinding -Class Finding
-                    }
-                }
-            } catch {
-                # Coverage, not a reason to lose the rest of the check.
-                Write-Log "[Get-PrivilegedGroupMembers] Primary-group query for the DC groups failed: $($_.Exception.Message)" -Level Warning
             }
 
             # ===== STEP 5: Check AdminSDHolder ACLs =====
             Show-SubHeader "Checking AdminSDHolder ACLs..." -ObjectType "AdminSDHolderACL"
 
-            $AdminSDHolderFindings = @()
-            # Set before the read, so the verdict below can count them on every path
-            $inheritedControllers = @()
-            $denyTrustees = @()
+            $adminSDHolderRows = @()
+            $adminSDHolderHidden = 0
             # The template's rules, for step 5c; $null while it could not be read.
             $AdminSDHolderRules = $null
             $DomainDN = $Script:LDAPContext.DomainDN
@@ -1336,13 +1294,9 @@ function Get-PrivilegedGroupMembers {
                             # Use scope-based check for Domain Root ACL (AdminSDHolder has same expectations)
                             $scopeResult = Test-IsExpectedInScope -Identity $TrusteeSID -Scope 'DomainRootACL' -ReturnDetails
 
-                            if ($scopeResult.Severity -eq 'Expected') {
-                                Write-Log "[Get-PrivilegedGroupMembers] AdminSDHolder expected: $TrusteeName - $($scopeResult.Reason)"
-                                continue
-                            }
-
-                            if ($scopeResult.Severity -eq 'Attention') {
-                                Write-Log "[Get-PrivilegedGroupMembers] AdminSDHolder attention: $TrusteeName - $($scopeResult.Reason) - skipped (use -IncludePrivileged to include)"
+                            if ($scopeResult.Severity -in @('Expected', 'Attention')) {
+                                Write-Log "[Get-PrivilegedGroupMembers] AdminSDHolder $($scopeResult.Severity): $TrusteeName - $($scopeResult.Reason)"
+                                $adminSDHolderHidden++
                                 continue
                             }
 
@@ -1360,13 +1314,11 @@ function Get-PrivilegedGroupMembers {
                             TrusteeSID = $TrusteeSID
                             dangerousRights = $Permissions
                         }
-                        if ($severity -in @('Expected', 'Attention')) {
-                            $finding | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
-                        }
+                        # The dangerousRights row takes its colour from this property alone.
+                        $rowClass = if ($severity -in @('Expected', 'Attention')) { 'Hint' } else { 'Finding' }
+                        $finding | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $rowClass -Force
                         $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AdminSDHolderACL' -Force
-                        $AdminSDHolderFindings += $finding
-
-                        Show-Object $finding -Class $(if ([string]$finding.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $adminSDHolderRows += [PSCustomObject]@{ Object = $finding; Class = $rowClass }
                     }
 
                     # Two questions, and the loop above answers only the first. "What does
@@ -1375,9 +1327,9 @@ function Get-PrivilegedGroupMembers {
                     # Deny. "Who can change AdminSDHolder itself" includes a GenericAll
                     # inherited from CN=System or the domain root, which is enough to rewrite
                     # the template; Get-DangerousACLs covers the domain root, nothing covers
-                    # CN=System. Its own line: the ACE has to be removed at the parent.
-                    $inheritedControllers = @()
-                    $denyTrustees = @()
+                    # CN=System. The row says so: the ACE has to be removed at the parent.
+                    $inheritedControllers = @{}
+                    $denyTrustees = @{}
                     foreach ($ACE in $AdminSDHolderRules) {
                         $identRef = $ACE.IdentityReference
                         $aceSID = if ($identRef -is [System.Security.Principal.SecurityIdentifier]) {
@@ -1410,9 +1362,7 @@ function Get-PrivilegedGroupMembers {
                                 Write-Log "[Get-PrivilegedGroupMembers] Deny on AdminSDHolder that hides nothing: $aceSID $($ACE.ActiveDirectoryRights) $denyType"
                                 continue
                             }
-                            $denyName = ConvertFrom-SID -SID $aceSID
-                            if (-not $denyName) { $denyName = $aceSID }
-                            if ($denyTrustees -notcontains $denyName) { $denyTrustees += $denyName }
+                            $denyTrustees[$aceSID] = $true
                             continue
                         }
 
@@ -1422,22 +1372,51 @@ function Get-PrivilegedGroupMembers {
                         if (([string]$ACE.PropagationFlags) -match 'InheritOnly') { continue }
 
                         $inheritedType = $ACE.ObjectType
-                        $inheritedEmpty = (-not $inheritedType -or $inheritedType -eq [Guid]::Empty)
-                        $controls = (
-                            (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::GenericAll)) -or
-                            (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteDacl)) -or
-                            (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::WriteOwner))
-                        ) -and $inheritedEmpty
-                        if (-not $controls) { continue }
+                        if ($inheritedType -and $inheritedType -ne [Guid]::Empty) { continue }
+                        $inheritedRights = @(
+                            foreach ($right in 'GenericAll', 'WriteDacl', 'WriteOwner') {
+                                if (Test-ADRightsMask -Rights $ACE.ActiveDirectoryRights -Has ([System.DirectoryServices.ActiveDirectoryRights]::$right)) { $right }
+                            }
+                        )
+                        if ($inheritedRights.Count -eq 0) { continue }
 
                         # The four default holders of full control on everything are not a
                         # finding here either - same gate as above.
                         $inheritedScope = Test-IsExpectedInScope -Identity $aceSID -Scope 'DomainRootACL' -ReturnDetails
                         if ($inheritedScope.Severity -in @('Expected', 'Attention')) { continue }
 
-                        $inheritedName = ConvertFrom-SID -SID $aceSID
-                        if (-not $inheritedName) { $inheritedName = $aceSID }
-                        if ($inheritedControllers -notcontains $inheritedName) { $inheritedControllers += $inheritedName }
+                        if (-not $inheritedControllers.ContainsKey($aceSID)) { $inheritedControllers[$aceSID] = @() }
+                        foreach ($right in $inheritedRights) {
+                            if ($inheritedControllers[$aceSID] -notcontains $right) { $inheritedControllers[$aceSID] += $right }
+                        }
+                    }
+
+                    foreach ($controllerSID in @($inheritedControllers.Keys)) {
+                        $controllerName = ConvertFrom-SID -SID $controllerSID
+                        if (-not $controllerName) { $controllerName = $controllerSID }
+                        $controller = [PSCustomObject]@{
+                            Name                    = $controllerName
+                            Trustee                 = $controllerName
+                            TrusteeSID              = $controllerSID
+                            dangerousRights         = @($inheritedControllers[$controllerSID] | ForEach-Object { "$_ (inherited - remove the ACE at the parent)" })
+                            dangerousRightsSeverity = 'Finding'
+                            _adPEASObjectType       = 'AdminSDHolderACL'
+                        }
+                        $adminSDHolderRows += [PSCustomObject]@{ Object = $controller; Class = 'Finding' }
+                    }
+
+                    foreach ($deniedSID in @($denyTrustees.Keys)) {
+                        $deniedName = ConvertFrom-SID -SID $deniedSID
+                        if (-not $deniedName) { $deniedName = $deniedSID }
+                        $denied = [PSCustomObject]@{
+                            Name                    = $deniedName
+                            Trustee                 = $deniedName
+                            TrusteeSID              = $deniedSID
+                            dangerousRights         = @('Deny ACE - can hide the template from the people who audit it')
+                            dangerousRightsSeverity = 'Hint'
+                            _adPEASObjectType       = 'AdminSDHolderACL'
+                        }
+                        $adminSDHolderRows += [PSCustomObject]@{ Object = $denied; Class = 'Hint' }
                     }
 
                     # The owner of AdminSDHolder may rewrite its DACL whatever the DACL says,
@@ -1458,24 +1437,10 @@ function Get-PrivilegedGroupMembers {
                                 Trustee = $ownerName
                                 TrusteeSID = $holderOwnerSID
                                 dangerousRights = @('Owner of AdminSDHolder - may rewrite the template SDProp copies onto every protected group and account')
+                                dangerousRightsSeverity = 'Finding'
                                 _adPEASObjectType = 'AdminSDHolderACL'
                             }
-                            $AdminSDHolderFindings += $ownerFinding
-                            Show-Object $ownerFinding -Class Finding
-                        }
-                    }
-
-                    if (@($inheritedControllers).Count -gt 0) {
-                        Show-Line "$(@($inheritedControllers).Count) principal(s) can rewrite AdminSDHolder through an inherited ACE - remove it at the parent:" -Class Finding
-                        foreach ($controller in $inheritedControllers) {
-                            Show-Line "  $controller" -Class Finding
-                        }
-                    }
-
-                    if (@($denyTrustees).Count -gt 0) {
-                        Show-Line "$(@($denyTrustees).Count) Deny ACE trustee(s) on AdminSDHolder - a Deny here can hide the template from the people who audit it:" -Class Hint
-                        foreach ($denied in $denyTrustees) {
-                            Show-Line "  $denied" -Class Hint
+                            $adminSDHolderRows += [PSCustomObject]@{ Object = $ownerFinding; Class = 'Finding' }
                         }
                     }
                 }
@@ -1485,13 +1450,18 @@ function Get-PrivilegedGroupMembers {
                 $adminSDHolderRead = $false
             }
 
+            if ($adminSDHolderHidden -gt 0) {
+                Show-Line "$adminSDHolderHidden expected or privileged holder(s) are not listed (-IncludePrivileged to list)" -Class Note
+            }
             if (-not $adminSDHolderRead) {
                 # Not the Secure message below: a blind check must not look like a clean one.
                 Show-Line "AdminSDHolder could not be read - its ACLs were not evaluated" -Class Finding
             }
-            elseif (@($AdminSDHolderFindings).Count -eq 0 -and @($inheritedControllers).Count -eq 0 -and @($denyTrustees).Count -eq 0) {
-                # An inherited controller or a Deny trustee is printed above as a line, not
-                # as a finding object, and still rules the verdict out.
+            elseif (@($adminSDHolderRows).Count -gt 0) {
+                Show-Line "Found $(@($adminSDHolderRows).Count) principal(s) with a non-default entry on AdminSDHolder:" -Class (Get-ObjectListClass -Entry $adminSDHolderRows -Default 'Hint')
+                foreach ($row in $adminSDHolderRows) { Show-Object $row.Object -Class $row.Class }
+            }
+            else {
                 Show-Line "AdminSDHolder ACLs are secure" -Class Secure
             }
 
@@ -1653,6 +1623,10 @@ function Get-PrivilegedGroupMembers {
                         $PreWin2000Rows += [PSCustomObject]@{ Finding = $finding; Class = $memberClass }
                     }
 
+                    if (@($PreWin2000Unresolved).Count -gt 0) {
+                        Show-Line "$(@($PreWin2000Unresolved).Count) member(s) of Pre-Windows 2000 Compatible Access could not be resolved to a SID and were not assessed" -Class Note
+                    }
+
                     # One line for the group, then its members: the object carries the
                     # member and its class, the line says how many there are.
                     if (@($PreWin2000Rows).Count -gt 0) {
@@ -1671,10 +1645,6 @@ function Get-PrivilegedGroupMembers {
                 }
                 elseif (@($PreWin2000Findings).Count -eq 0 -and @($PreWin2000Unresolved).Count -eq 0) {
                     Show-Line "No dangerous members in Pre-Windows 2000 Compatible Access group" -Class Secure
-                }
-
-                if (@($PreWin2000Unresolved).Count -gt 0) {
-                    Show-Line "$(@($PreWin2000Unresolved).Count) member(s) of Pre-Windows 2000 Compatible Access could not be resolved to a SID and were not assessed" -Class Hint
                 }
             } catch {
                 Write-Log "[Get-PrivilegedGroupMembers] Error checking Pre-Windows 2000 Compatible Access: $_" -Level Error
@@ -2016,22 +1986,8 @@ function Show-UnprotectedGroupACL {
         }
     }
 
-    # What was read, as an object rather than as lines of group names, which would run past
-    # the width of the console. Group names only where the group was found as itself, with
-    # where it came from for a nested or an Exchange group.
-    if ($examinedGroups.Count -gt 0 -or $unreadGroups.Count -gt 0) {
-        $scope = [PSCustomObject]@{ groupsRead = @($examinedGroups) }
-        if ($excludedRead.Count -gt 0) {
-            # adminCount=1 from an earlier SDProp run, but dsHeuristics takes the groups
-            # they were reached from out of the protection - the card says so.
-            $scope | Add-Member -NotePropertyName 'readDespiteAdminCount' -NotePropertyValue @($excludedRead) -Force
-        }
-        if ($unreadGroups.Count -gt 0) {
-            $scope | Add-Member -NotePropertyName 'groupsNotRead' -NotePropertyValue @($unreadGroups) -Force
-        }
-        $scope | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'UnprotectedPrivilegedGroups' -Force
-        Show-Line "Privileged groups outside AdminSDHolder's protection:" -Class Note
-        Show-Object $scope -Class Note
+    if ($suppressed.Count -gt 0) {
+        Show-Line "$($suppressed.Count) expected or privileged holder(s) are not listed (-IncludePrivileged to list)" -Class Note
     }
 
     # Account Operators: the default, said once - see the description. Short: what a member
@@ -2069,6 +2025,8 @@ function Show-UnprotectedGroupACL {
             $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
             $hintRows += $row
         } elseif ($entry.Weight -eq 'Finding') {
+            # The dangerousRights row takes its colour from this property alone.
+            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
             $findingRows += $row
         } else {
             # Only operator-level groups: a foothold, not the domain - see
@@ -2080,33 +2038,46 @@ function Show-UnprotectedGroupACL {
 
     if ($findingRows.Count -gt 0) {
         Show-Line ("Found $($findingRows.Count) principal(s) that can take over a privileged group AdminSDHolder " +
-                   "does not protect") -Class Finding -FindingId 'PRIVILEGED_GROUP_ACL'
+                   "does not protect:") -Class Finding -FindingId 'PRIVILEGED_GROUP_ACL'
         foreach ($row in $findingRows) { Show-Object $row -Class Finding }
     }
     if ($operatorRows.Count -gt 0) {
         Show-Line ("Found $($operatorRows.Count) principal(s) that can take over an operator-level group AdminSDHolder " +
-                   "does not protect") -Class Hint -FindingId 'PRIVILEGED_GROUP_ACL'
+                   "does not protect:") -Class Hint -FindingId 'PRIVILEGED_GROUP_ACL'
         foreach ($row in $operatorRows) { Show-Object $row -Class Hint }
     }
     if ($hintRows.Count -gt 0) {
-        Show-Line "Found $($hintRows.Count) expected or privileged holder(s) of the same rights" -Class Hint
+        Show-Line "Found $($hintRows.Count) expected or privileged holder(s) of the same rights:" -Class Hint
         foreach ($row in $hintRows) { Show-Object $row -Class Hint }
     }
 
     if ($findingRows.Count -eq 0 -and $operatorRows.Count -eq 0 -and $hintRows.Count -eq 0) {
-        if ($examinedGroups.Count -eq 0) {
-            if ($unreadGroups.Count -eq 0) {
-                Show-Line "Every privileged group found is protected by AdminSDHolder" -Class Note
-            }
-            return
+        if ($examinedGroups.Count -gt 0) {
+            $cleanClass = 'Secure'
+            if ($unreadGroups.Count -gt 0) { $cleanClass = 'Note' }
+            Show-Line "No principal beyond the expected ones can change the $($examinedGroups.Count) privileged group(s) AdminSDHolder does not protect" -Class $cleanClass
+        } elseif ($unreadGroups.Count -eq 0) {
+            Show-Line "Every privileged group found is protected by AdminSDHolder" -Class Note
         }
-        $cleanClass = 'Secure'
-        if ($unreadGroups.Count -gt 0) { $cleanClass = 'Note' }
-        $cleanText = "No principal beyond the expected ones can change the $($examinedGroups.Count) privileged group(s) AdminSDHolder does not protect"
-        if ($suppressed.Count -gt 0) {
-            $cleanText += " - $($suppressed.Count) expected or privileged holder(s) hidden, use -IncludePrivileged to see them"
+    }
+
+    # What was read, as an object rather than as lines of group names, which would run past
+    # the width of the console. Last on the card: an object above the headline would take
+    # its place. Group names only where the group was found as itself, with where it came
+    # from for a nested or an Exchange group.
+    if ($examinedGroups.Count -gt 0 -or $unreadGroups.Count -gt 0) {
+        $scope = [PSCustomObject]@{ groupsRead = @($examinedGroups) }
+        if ($excludedRead.Count -gt 0) {
+            # adminCount=1 from an earlier SDProp run, but dsHeuristics takes the groups
+            # they were reached from out of the protection - the card says so.
+            $scope | Add-Member -NotePropertyName 'readDespiteAdminCount' -NotePropertyValue @($excludedRead) -Force
         }
-        Show-Line $cleanText -Class $cleanClass
+        if ($unreadGroups.Count -gt 0) {
+            $scope | Add-Member -NotePropertyName 'groupsNotRead' -NotePropertyValue @($unreadGroups) -Force
+        }
+        $scope | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'UnprotectedPrivilegedGroups' -Force
+        Show-Line "Privileged groups outside AdminSDHolder's protection:" -Class Note
+        Show-Object $scope -Class Note
     }
 }
 
@@ -2431,20 +2402,8 @@ function Show-PrivilegedAccountACL {
         }
     }
 
-    # What was read, as an object rather than as a line of counts that would run past the
-    # width of the console. That the template's grants on a protected account are reported with
-    # AdminSDHolder is the card's.
-    if ($examinedAccounts -gt 0 -or $unreadAccounts.Count -gt 0) {
-        $scope = [PSCustomObject]@{ accountsRead = $examinedAccounts }
-        if ($protectedAccounts -gt 0) {
-            $scope | Add-Member -NotePropertyName 'protectedByAdminSDHolder' -NotePropertyValue $protectedAccounts -Force
-        }
-        if ($unreadAccounts.Count -gt 0) {
-            $scope | Add-Member -NotePropertyName 'accountsNotRead' -NotePropertyValue @($unreadAccounts) -Force
-        }
-        $scope | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PrivilegedAccountsRead' -Force
-        Show-Line "Privileged accounts read:" -Class Note
-        Show-Object $scope -Class Note
+    if ($suppressed.Count -gt 0) {
+        Show-Line "$($suppressed.Count) expected or privileged holder(s) are not listed (-IncludePrivileged to list)" -Class Note
     }
 
     # Account Operators: the default, said once - see the description. Short: what a member
@@ -2482,6 +2441,8 @@ function Show-PrivilegedAccountACL {
             $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
             $accountHintRows += $row
         } elseif ($entry.Weight -eq 'Finding') {
+            # The dangerousRights row takes its colour from this property alone.
+            $row | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
             $accountFindingRows += $row
         } else {
             # Members of operator-level groups only: a foothold, not the domain - see
@@ -2492,32 +2453,42 @@ function Show-PrivilegedAccountACL {
     }
 
     if ($accountFindingRows.Count -gt 0) {
-        Show-Line "Found $($accountFindingRows.Count) principal(s) that can take over a privileged account" -Class Finding -FindingId 'PRIVILEGED_ACCOUNT_ACL'
+        Show-Line "Found $($accountFindingRows.Count) principal(s) that can take over a privileged account:" -Class Finding -FindingId 'PRIVILEGED_ACCOUNT_ACL'
         foreach ($row in $accountFindingRows) { Show-Object $row -Class Finding }
     }
     if ($accountOperatorRows.Count -gt 0) {
-        Show-Line "Found $($accountOperatorRows.Count) principal(s) that can take over a member of an operator-level group" -Class Hint -FindingId 'PRIVILEGED_ACCOUNT_ACL'
+        Show-Line "Found $($accountOperatorRows.Count) principal(s) that can take over a member of an operator-level group:" -Class Hint -FindingId 'PRIVILEGED_ACCOUNT_ACL'
         foreach ($row in $accountOperatorRows) { Show-Object $row -Class Hint }
     }
     if ($accountHintRows.Count -gt 0) {
-        Show-Line "Found $($accountHintRows.Count) expected or privileged holder(s) of the same rights" -Class Hint
+        Show-Line "Found $($accountHintRows.Count) expected or privileged holder(s) of the same rights:" -Class Hint
         foreach ($row in $accountHintRows) { Show-Object $row -Class Hint }
     }
 
     if ($accountFindingRows.Count -eq 0 -and $accountOperatorRows.Count -eq 0 -and $accountHintRows.Count -eq 0) {
-        if ($examinedAccounts -eq 0) {
-            if ($unreadAccounts.Count -eq 0) {
-                Show-Line "No privileged user or service account of this domain was found to read" -Class Note
-            }
-            return
+        if ($examinedAccounts -gt 0) {
+            $accountCleanClass = 'Secure'
+            if ($unreadAccounts.Count -gt 0) { $accountCleanClass = 'Note' }
+            Show-Line "No principal beyond the expected ones can take over the $examinedAccounts privileged account(s) read" -Class $accountCleanClass
+        } elseif ($unreadAccounts.Count -eq 0) {
+            Show-Line "No privileged user or service account of this domain was found to read" -Class Note
         }
-        $accountCleanClass = 'Secure'
-        if ($unreadAccounts.Count -gt 0) { $accountCleanClass = 'Note' }
-        $accountCleanText = "No principal beyond the expected ones can take over the $examinedAccounts privileged account(s) read"
-        if ($suppressed.Count -gt 0) {
-            $accountCleanText += " - $($suppressed.Count) expected or privileged holder(s) hidden, use -IncludePrivileged to see them"
+    }
+
+    # What was read, as an object rather than as a line of counts that would run past the
+    # width of the console; last on the card, as on the group card. That the template's
+    # grants on a protected account are reported with AdminSDHolder is the card's.
+    if ($examinedAccounts -gt 0 -or $unreadAccounts.Count -gt 0) {
+        $scope = [PSCustomObject]@{ accountsRead = $examinedAccounts }
+        if ($protectedAccounts -gt 0) {
+            $scope | Add-Member -NotePropertyName 'protectedByAdminSDHolder' -NotePropertyValue $protectedAccounts -Force
         }
-        Show-Line $accountCleanText -Class $accountCleanClass
+        if ($unreadAccounts.Count -gt 0) {
+            $scope | Add-Member -NotePropertyName 'accountsNotRead' -NotePropertyValue @($unreadAccounts) -Force
+        }
+        $scope | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PrivilegedAccountsRead' -Force
+        Show-Line "Privileged accounts read:" -Class Note
+        Show-Object $scope -Class Note
     }
 }
 

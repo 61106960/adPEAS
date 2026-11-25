@@ -364,21 +364,10 @@ function Get-ProtectedUsersStatus {
                 [math]::Round(($totalProtected / $totalEligible) * 100, 1)
             } else { 0 }
 
-            # Determine severity based on coverage
-            $severity = if ($coveragePercent -gt 80) {
-                'Secure'
-            } elseif ($coveragePercent -ge 20) {
-                'Hint'
-            } else {
-                'Finding'
-            }
-
             # ===== Step 6: Display results =====
-            # Show unprotected accounts (the main concern)
+            # The headline takes the class of the accounts under it; the coverage is in its text.
             if (@($unprotectedTier0).Count -gt 0) {
-                # Combined summary with unprotected count - use "Found" wording for consistency
-                $summaryText = "Found $($unprotectedTier0.Count) unprotected Tier-0 account(s) ($totalProtected of $totalEligible in Protected Users, $coveragePercent%):"
-                Show-Line $summaryText -Class $severity
+                Show-Line "Found $($unprotectedTier0.Count) unprotected Tier-0 account(s) ($totalProtected of $totalEligible in Protected Users, $coveragePercent%):" -Class Finding
 
                 foreach ($item in $unprotectedTier0) {
                     $account = $item.Account
@@ -390,20 +379,18 @@ function Get-ProtectedUsersStatus {
                     Add-Tier0AuthNPolicyRow -Account $account -Rows $authNRows
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
                     $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Unprotected' -Force
-                    # Finding, whatever the coverage line above says. That line rates the
-                    # domain's posture and turns Secure above 80 percent; this object is one
-                    # account outside Protected Users, and its tier0Groups row is red.
                     Show-Object $account -Class Finding
                 }
-            } else {
-                # All accounts are protected (100% coverage)
-                $summaryText = "Found $totalEligible Tier-0 account(s) - all in Protected Users ($coveragePercent%)"
-                Show-Line $summaryText -Class $severity
+            } elseif ($totalEligible -eq 0) {
+                Show-Line "No Tier-0 account that Protected Users applies to was found" -Class Note
             }
 
-            # Show protected accounts (good)
             if (@($protectedTier0).Count -gt 0) {
-                Show-Line "Protected Tier-0 accounts:" -Class Secure
+                if (@($unprotectedTier0).Count -gt 0) {
+                    Show-Line "Protected Tier-0 accounts:" -Class Secure
+                } else {
+                    Show-Line "Found $totalEligible Tier-0 account(s) - all in Protected Users:" -Class Secure
+                }
 
                 foreach ($item in $protectedTier0) {
                     $account = $item.Account
@@ -431,14 +418,18 @@ function Get-ProtectedUsersStatus {
                 }
             }
 
-            # ===== Step 7: Operator groups (informational) =====
-            # Collect operator groups with members, display as PSCustomObjects
+            # ===== Step 7: Operator groups =====
+            # A section of its own: under the Tier-0 header the OperatorGroup type never
+            # titles a card. The four BUILTIN groups exist in every domain, so one that is
+            # not returned was not read.
+            Show-SubHeader "Checking operator groups for members..." -ObjectType "OperatorGroup"
             $operatorFindings = @()
+            $operatorGroupsUnread = 0
 
             foreach ($operatorSID in $Script:OperatorSIDs) {
                 $operatorGroup = @(Get-DomainGroup -Identity $operatorSID @PSBoundParameters)[0]
 
-                if (-not $operatorGroup) { continue }
+                if (-not $operatorGroup) { $operatorGroupsUnread++; continue }
                 if (-not $operatorGroup.member) { continue }
 
                 $memberCount = @($operatorGroup.member).Count
@@ -479,14 +470,18 @@ function Get-ProtectedUsersStatus {
                 }
             }
 
-            # Only show if there are operator groups with members
+            if ($operatorGroupsUnread -gt 0) {
+                Show-Line "$operatorGroupsUnread operator group(s) could not be read - not checked" -Class Note
+            }
             if (@($operatorFindings).Count -gt 0) {
-                Show-Line "Operator groups with members (consider for Protected Users):" -Class Hint
+                Show-Line "Found $(@($operatorFindings).Count) operator group(s) with members:" -Class Hint
 
                 foreach ($finding in $operatorFindings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OperatorGroup' -Force
                     Show-Object $finding -Class Hint
                 }
+            } elseif ($operatorGroupsUnread -eq 0) {
+                Show-Line "No operator group has members" -Class Secure
             }
 
         } catch {
