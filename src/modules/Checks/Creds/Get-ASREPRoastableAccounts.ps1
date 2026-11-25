@@ -73,12 +73,11 @@ function Get-ASREPRoastableAccounts {
 
             # And the managed service accounts. objectCategory is single-valued and carries
             # the most specific class, so an MSA is neither (objectCategory=person) nor
-            # (objectCategory=computer) and fell out of both base filters - while
+            # (objectCategory=computer) and is outside both base filters - while
             # DONT_REQUIRE_PREAUTH on an MSA is the same AS-REP roast as on any account.
-            # Its password is 240 random bytes, which makes the hash impractical to crack
-            # and the row a hint rather than a finding; that is a judgement for the row, not
-            # a reason to leave the account out of a section whose secure line speaks for
-            # the domain.
+            # Its password is 240 random bytes, which makes its own hash impractical to
+            # crack: the account is damped to a hint below, unless it opens Kerberoasting
+            # for everybody, which needs no crack at all.
             $asrepRoastableMSAs = @(Get-DomainUser -GMSA -PreauthNotRequired -Enabled -ShowOwner @connectionParams)
             foreach ($msa in $asrepRoastableMSAs) {
                 $msa | Add-Member -NotePropertyName 'accountKind' -NotePropertyValue 'Managed service account' -Force
@@ -86,7 +85,20 @@ function Get-ASREPRoastableAccounts {
             $asrepRoastableUsers = @($asrepRoastableUsers) + @($asrepRoastableMSAs)
 
             if (@($asrepRoastableUsers).Count -gt 0) {
-                Show-Line "Found $(@($asrepRoastableUsers).Count) AS-REP Roastable account(s):" -Class "Finding"
+                # Kerberoasting without pre-authentication: an account that needs none lets
+                # anybody send an AS-REQ for it whose service name is any account with an
+                # SPN, and the KDC answers with a service ticket encrypted with that
+                # account's key. Every account below therefore makes every kerberoastable
+                # account roastable without any credentials - said on each of them, since
+                # removing the last one is what closes the path. Counted with the kerberoast
+                # check's own filter; -Properties because only the number is used here.
+                $domainSIDForRoast = $Script:LDAPContext['DomainSID']
+                $krbtgtExclusion = if ($domainSIDForRoast) {
+                    "(&(!(objectSid=$domainSIDForRoast-502))(!(msDS-SecondaryKrbTgtNumber=*)))"
+                } else {
+                    "(&(!(samAccountName=krbtgt))(!(msDS-SecondaryKrbTgtNumber=*)))"
+                }
+                $spnAccounts = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -Properties 'sAMAccountName' @connectionParams)
 
                 # Which of them is in Protected Users. One query for the whole check, and
                 # only when there is something to annotate.
@@ -94,10 +106,7 @@ function Get-ASREPRoastableAccounts {
                 # Protected Users does not force pre-authentication - that is not among the
                 # documented effects of the group - so a member with DONT_REQ_PREAUTH still
                 # answers with an AS-REP. What the group does is forbid RC4, so that AS-REP
-                # comes back AES-encrypted: far slower to crack, not unobtainable. Both
-                # checks were wrong in opposite directions - Get-ProtectedUsersStatus
-                # promised immunity, and this one said "needs no credentials at all" about
-                # an account whose hash is practically out of reach.
+                # comes back AES-encrypted: far slower to crack, not unobtainable.
                 $protectedSIDs = @{}
                 try {
                     $domainSID = $Script:LDAPContext.DomainSID
@@ -126,10 +135,13 @@ function Get-ASREPRoastableAccounts {
                 # Determine if we should extract hashes (not in OPSEC mode)
                 $canTestASREPRoast = -not $OPSEC
 
+                # Above the headline, with the Protected Users line: in the HTML report the
+                # line directly over the first object is the headline.
                 if ($OPSEC) {
-                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Hint"
+                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
                 }
 
+                $rows = @()
                 $totalUsers = @($asrepRoastableUsers).Count
                 $currentIndex = 0
                 foreach ($user in $asrepRoastableUsers) {
@@ -140,10 +152,9 @@ function Get-ASREPRoastableAccounts {
                         $testDomain = if ($Domain) { $Domain } else { $Script:LDAPContext.Domain }
                         $testDC = if ($Server) { $Server } else { $Script:LDAPContext.Server }
 
-                        # Per-account try/catch, the same way Get-KerberoastableAccounts does
-                        # it. Without it a single exception unwound into the check's outer
-                        # catch: every account after the failing one was dropped and no
-                        # closing line was printed, so a partial result looked complete.
+                        # Per account: an exception that reached the outer catch would drop
+                        # every account after the failing one, and the partial result would
+                        # look complete.
                         $roastResult = $null
                         try {
                             $roastResult = Invoke-ASREPRoast -SAMAccountName $user.sAMAccountName -Domain $testDomain -DomainController $testDC
@@ -155,12 +166,10 @@ function Get-ASREPRoastableAccounts {
                         if ($null -eq $roastResult) { $roastResult = [PSCustomObject]@{ Success = $false; Hash = $null; Error = $null } }
 
                         if ($roastResult.Success -and $roastResult.Hash) {
-                            # From the central table rather than a second copy here. This
-                            # switch read 19600 for etype 17 and 19700 for etype 18, which
-                            # are the TGS-REP modes: they cannot parse an AS-REP hash, and
-                            # the reader got "Token length exception" from the mode the
-                            # report told them to use. The default branch labelled every
-                            # unknown etype, DES included, as 18200.
+                            # From the central table, by the AS-REP column: 19600 and 19700
+                            # are the TGS-REP modes for etypes 17 and 18 and cannot parse an
+                            # AS-REP hash ("Token length exception"). An etype without a mode
+                            # there, DES included, gets no mode rather than a wrong one.
                             $hashcatMode = $null
                             if ($null -ne $roastResult.EncryptionType -and
                                 $Script:KERBEROS_ENCRYPTION_TYPES.ContainsKey([int]$roastResult.EncryptionType)) {
@@ -195,35 +204,28 @@ function Get-ASREPRoastableAccounts {
                             'Yes - RC4 is refused for members, so the AS-REP is AES-encrypted and far slower to crack') -Force
                     }
 
-                    $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ASREPRoastable' -Force
-                    Show-Object $user -Class Finding
+                    if (@($spnAccounts).Count -gt 0) {
+                        $user | Add-Member -NotePropertyName 'kerberoastWithoutPreauth' -NotePropertyValue (
+                            "$(@($spnAccounts).Count) kerberoastable account(s) can be roasted through this account without any credentials") -Force
+                    }
 
-                    # Blank line between accounts for readability
-                    Show-EmptyLine
+                    # A managed service account's own hash is out of reach; it stays a
+                    # finding only for the Kerberoasting it opens, which needs no crack.
+                    $isMSA = ([string]$user.accountKind -eq 'Managed service account')
+                    $damped = $isMSA -and @($spnAccounts).Count -eq 0
+
+                    $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ASREPRoastable' -Force
+                    $rows += [PSCustomObject]@{ Object = $user; Class = $(if ($damped) { 'Hint' } else { 'Finding' }); Damped = $damped }
                 }
                 if ($totalUsers -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing AS-REP Roastable accounts" -Completed }
 
-                # No lines counting the privileged accounts and the Protected Users members.
-                # Each account carries what it is - PrivilegedRoastTarget with the reason,
-                # protectedUsersMember with what membership changes - and each of those rows
-                # has its own severity and card. A count below the list repeated them, and
-                # read "1 of them is/are privileged".
-
-                # Kerberoasting without pre-authentication: an account that needs none lets
-                # anybody send an AS-REQ for it whose service name is any account with an SPN,
-                # and the KDC answers with a service ticket encrypted with that account's key.
-                # One such account therefore makes every kerberoastable account roastable
-                # without any credentials. Counted with the kerberoast check's own filter;
-                # -Properties because only the number is used here.
-                $domainSIDForRoast = $Script:LDAPContext['DomainSID']
-                $krbtgtExclusion = if ($domainSIDForRoast) {
-                    "(&(!(objectSid=$domainSIDForRoast-502))(!(msDS-SecondaryKrbTgtNumber=*)))"
-                } else {
-                    "(&(!(samAccountName=krbtgt))(!(msDS-SecondaryKrbTgtNumber=*)))"
-                }
-                $spnAccounts = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -Properties 'sAMAccountName' @connectionParams)
-                if (@($spnAccounts).Count -gt 0) {
-                    Show-Line "Through these accounts, $(@($spnAccounts).Count) kerberoastable account(s) can be roasted without any credentials" -Class "Finding" -FindingId 'KERBEROAST_WITHOUT_PREAUTH'
+                # No lines counting the privileged accounts and the Protected Users members:
+                # each account carries what it is - PrivilegedRoastTarget with the reason,
+                # protectedUsersMember with what membership changes - with its own severity
+                # and card. Show-Object writes the blank line after each account itself.
+                Show-Line "Found $(@($rows).Count) AS-REP Roastable account(s):" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                foreach ($row in $rows) {
+                    Show-Object $row.Object -Class $row.Class -Damped:$row.Damped
                 }
             } else {
                 Show-Line "No AS-REP Roastable accounts found" -Class "Secure"

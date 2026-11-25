@@ -346,9 +346,8 @@ $Script:FindingDefinitions = @{
         )
     }
 
-    # Reached through the summary line of Get-ASREPRoastableAccounts (-FindingId), which
-    # is written only when an account without pre-authentication exists and at least one
-    # account carries an SPN.
+    # Reached through the kerberoastWithoutPreauth row Get-ASREPRoastableAccounts puts on
+    # each account without pre-authentication, when at least one account carries an SPN.
     'KERBEROAST_WITHOUT_PREAUTH' = @{
         Title = "Kerberoasting Without Credentials Through an Account Without Pre-Authentication"
         Risk = "Finding"
@@ -380,6 +379,11 @@ $Script:FindingDefinitions = @{
         )
         Tools = @("Rubeus", "Impacket")
         MITRE = "T1558.003"
+        Triggers = @(
+            # A finding on a managed service account too: its own hash is out of reach,
+            # the service tickets it hands out are not.
+            @{ Attribute = 'kerberoastWithoutPreauth'; Severity = 'Finding' }
+        )
     }
 
     'KERBEROS_HASH_CRACKABLE' = @{

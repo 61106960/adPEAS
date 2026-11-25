@@ -73,13 +73,15 @@ function Get-PasswordInDescription {
 
             # OPSEC mode: Skip heavy-load enumeration
             if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping password-in-description check (would check all users and computers)" -Class "Hint"
+                Show-Line "OPSEC mode: Skipping the search of the free-text attributes of every object" -Class "Note"
                 return
             }
 
-            $findingCount = 0
-            $hintCount = 0
-            $unreadableCount = 0
+            # Collected first and shown after the search: the lines about what could not be
+            # read go above the headline, which stays directly over the objects - in the
+            # HTML report the line above the first object is the headline.
+            $rows = @()
+            $unreadableDNs = @()
 
             # Every object class, not only users and computers. description and info sit on
             # practically everything in the directory, and a password typed into a group's
@@ -118,7 +120,7 @@ function Get-PasswordInDescription {
                 @{ Attributes = $cloudAttributes;    Optional = $true;  Label = 'msDS-cloudExtensionAttribute1-20' }
             )) {
                 $presenceFilter = '(|' + ((@($set.Attributes) | ForEach-Object { "($_=*)" }) -join '') + ')'
-                $wanted = @($set.Attributes) + @('objectCategory', 'sAMAccountName', 'name')
+                $wanted = @($set.Attributes) + @('objectCategory', 'objectClass', 'sAMAccountName', 'name')
 
                 $found = @()
                 try {
@@ -166,7 +168,8 @@ function Get-PasswordInDescription {
                     # most specific class, and names it the way the schema does: a user
                     # object's category is Person. The four that a reader would otherwise
                     # have to translate are translated; anything else keeps the schema's
-                    # own word, which is better than a wrong guess.
+                    # own word, which is better than a wrong guess. A contact's category is
+                    # Person as well, so its objectClass decides.
                     $objectType = 'object'
                     if ($candidate.objectCategory) {
                         $schemaClass = ((([string]$candidate.objectCategory) -split ',')[0] -replace '^CN=', '')
@@ -178,6 +181,7 @@ function Get-PasswordInDescription {
                             'ms-DS-Group-Managed-Service-Account' = 'gMSA'
                         }
                         if ($kindLabels.ContainsKey($schemaClass)) { $objectType = $kindLabels[$schemaClass] }
+                        if ($schemaClass -eq 'Person' -and @($candidate.objectClass) -contains 'contact') { $objectType = 'Contact' }
                     }
 
                     # The pattern logic is shared with Get-DeletedObjectAccess, which reads
@@ -193,33 +197,17 @@ function Get-PasswordInDescription {
                         $fullObj = @(Get-DomainObject -Identity $accountName -ShowOwner @connectionParams)[0]
 
                         if ($fullObj) {
-                            # Counted here, after the guard: the counter also suppresses the
-                            # clean line at the end, and a candidate that could not be read
-                            # again must not leave a section with nothing in it at all.
-                            # An organizational unit has no sAMAccountName, and a Group
-                            # Policy object's name is its GUID while displayName is the one
-                            # a reader recognises.
-                            $shownName = if ($fullObj.sAMAccountName) { $fullObj.sAMAccountName }
-                                         elseif ($fullObj.displayName) { $fullObj.displayName }
-                                         elseif ($fullObj.name) { $fullObj.name }
-                                         else { $accountName }
-
+                            # The kind and the attribute go on the object, which the card
+                            # title shows; the tier decides its class.
                             $fullObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordInDescription' -Force
                             $fullObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue "$objectType - $bestAttrName attribute" -Force
-                            if ($bestTier -eq 1) {
-                                Show-Line "Probable credential found in $bestAttrName of $objectType '$shownName'" -Class Finding
-                            } else {
-                                Show-Line "Possible credential mention in $bestAttrName of $objectType '$shownName'" -Class Hint
-                            }
-                            Show-Object $fullObj -Class $(if ($bestTier -eq 1) { 'Finding' } else { 'Hint' })
-                            if ($bestTier -eq 1) { $findingCount++ } else { $hintCount++ }
+                            $rows += [PSCustomObject]@{ Object = $fullObj; Class = $(if ($bestTier -eq 1) { 'Finding' } else { 'Hint' }) }
                         } else {
                             # Named, because the reader can go and look: the object matched
                             # on a value this check read a moment earlier and then could not
                             # be read back - deleted in between, or moved out of reach.
-                            $unreadableCount++
                             Write-Log "[Get-PasswordInDescription] Candidate could not be re-read: $accountName"
-                            Show-Line "Matched but could not be read again: $accountName" -Class Note
+                            $unreadableDNs += $accountName
                         }
                     }
             }
@@ -231,19 +219,25 @@ function Get-PasswordInDescription {
             if (@($unreadSets).Count -gt 0) {
                 Show-Line "$(@($unreadSets) -join ' and ') could not be queried - not checked" -Class Note
             }
+            foreach ($unreadableDN in $unreadableDNs) {
+                Show-Line "Matched but could not be read again: $unreadableDN" -Class Note
+            }
 
-            if ($findingCount -eq 0 -and $hintCount -eq 0) {
-                if (@($unreadSets).Count -gt 0) {
-                    Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
-                } elseif ($unreadableCount -gt 0) {
-                    # Not green: a candidate matched and could not be read back, so the
-                    # directory was not cleared - it was not fully looked at.
-                    Show-Line "Nothing could be reported - every match could not be read again" -Class Note
-                } else {
-                    Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
+            if (@($rows).Count -gt 0) {
+                # Probable credentials first, then the mentions to review.
+                $rows = @(@($rows | Where-Object { $_.Class -eq 'Finding' }) + @($rows | Where-Object { $_.Class -ne 'Finding' }))
+                Show-Line "Found $(@($rows).Count) object(s) with a credential in a free-text attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                foreach ($row in $rows) {
+                    Show-Object $row.Object -Class $row.Class
                 }
+            } elseif (@($unreadSets).Count -gt 0) {
+                Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
+            } elseif (@($unreadableDNs).Count -gt 0) {
+                # Not green: a candidate matched and could not be read back, so the
+                # directory was not cleared - it was not fully looked at.
+                Show-Line "Nothing could be reported - every match could not be read again" -Class Note
             } else {
-                Write-Log "[Get-PasswordInDescription] Total: $findingCount finding(s), $hintCount hint(s)"
+                Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
             }
 
         } catch {

@@ -92,13 +92,13 @@ function Get-KerberoastableAccounts {
             $kerberoastableUsers = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -ShowOwner @connectionParams)
 
             if (@($kerberoastableUsers).Count -gt 0) {
-                Show-Line "Found $(@($kerberoastableUsers).Count) kerberoastable user account(s):" -Class "Finding"
-
-                # Determine testing mode based on OPSEC flag
+                # What was left out goes above the headline, which stays directly over the
+                # accounts: in the HTML report the line above the first object is the
+                # headline, the ones before it the fine print.
                 $canTestKerberoasting = -not $OPSEC
 
                 if ($OPSEC) {
-                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Hint"
+                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
                 }
 
                 # Check if credentials are available for in-memory Kerberoasting (non-Kerberos auth)
@@ -120,10 +120,12 @@ function Get-KerberoastableAccounts {
                     }
 
                     if (-not $hasCredentials) {
-                        Show-Line "Kerberoasting skipped - no credentials available (use -Credential or Connect-adPEAS -Credential)" -Class Finding
+                        Show-Line "Kerberoasting skipped - no credentials available (use -Credential or Connect-adPEAS -Credential)" -Class Note
                         $canTestKerberoasting = $false
                     }
                 }
+
+                Show-Line "Found $(@($kerberoastableUsers).Count) kerberoastable user account(s):" -Class "Finding"
 
                 $totalUsers = @($kerberoastableUsers).Count
                 $currentIndex = 0
@@ -140,9 +142,8 @@ function Get-KerberoastableAccounts {
                             $kerberoastResult = $user | Invoke-Kerberoast @connectionParams
 
                             if ($kerberoastResult -and $kerberoastResult.Success -and $kerberoastResult.Hash) {
-                                # Add hash info as attributes to the user object. Without
-                                # the guard the label read "Hashcat (mode , DES-CBC-MD5)"
-                                # for an etype the central table has no mode for.
+                                # The central table has no hashcat mode for every etype
+                                # (DES-CBC-MD5), and an empty mode would read "mode ,".
                                 $hashLabel = "Hashcat mode not available for $($kerberoastResult.EncryptionTypeName)"
                                 if ($null -ne $kerberoastResult.HashcatMode) {
                                     $hashLabel = "Hashcat (mode $($kerberoastResult.HashcatMode), $($kerberoastResult.EncryptionTypeName))"
@@ -181,28 +182,23 @@ function Get-KerberoastableAccounts {
 
                     # No msDS-SupportedEncryptionTypes at all is what ENCRYPTION_NOT_CONFIGURED
                     # is about: the KDC falls back to the domain default, and RC4 stays on the
-                    # table for this account's tickets. But an absent attribute produces no
-                    # row, and the converter writes "Not configured" only for a stored 0 - so
-                    # the card never reached the case it describes. Said here, where every
-                    # account has a service principal name.
+                    # table for this account's tickets. An absent attribute produces no row,
+                    # and the converter writes "Not configured" only for a stored 0, so the
+                    # value is set here, where every account has a service principal name.
                     $encryptionTypes = $user.PSObject.Properties['msDS-SupportedEncryptionTypes']
                     if (-not $encryptionTypes -or $null -eq $encryptionTypes.Value) {
                         $user | Add-Member -NotePropertyName 'msDS-SupportedEncryptionTypes' -NotePropertyValue @('Not configured') -Force
                     }
 
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Kerberoastable' -Force
+                    # Show-Object writes the blank line after each account itself.
                     Show-Object $user -Class Finding
-
-                    # Blank line between accounts for readability
-                    Show-EmptyLine
                 }
                 if ($totalUsers -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing Kerberoastable accounts" -Completed }
 
-                # No line counting the privileged ones. The account that is one carries
-                # PrivilegedRoastTarget, which names it and says why, and opens the
-                # ROASTABLE_PRIVILEGED_ACCOUNT card - a count below the list repeated that
-                # and read "1 of them is/are privileged". The section severity does not
-                # need it either: Get-GroupSeverity takes Finding from that attribute.
+                # No line counting the privileged ones: the account that is one carries
+                # PrivilegedRoastTarget, which names it, says why, and opens the
+                # ROASTABLE_PRIVILEGED_ACCOUNT card.
             } else {
                 Show-Line "No kerberoastable accounts found" -Class "Secure"
             }

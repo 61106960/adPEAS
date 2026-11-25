@@ -148,7 +148,7 @@ function Get-DeletedObjectAccess {
                 # The attributes Get-UnixPasswordAccounts reads on live objects.
                 $passwordAttributes = @('unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword')
 
-                $reported = 0
+                $rows = @()
                 foreach ($deletedObject in $deletedObjects) {
                     $objectDN = [string]$deletedObject.distinguishedName
 
@@ -161,27 +161,44 @@ function Get-DeletedObjectAccess {
                         }
                     }
                     $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $objectDN
+
+                    # A password attribute is worth what its format is worth, as on a live
+                    # object: a cleartext value or an NT hash is a finding, a salted {SSHA}
+                    # a hint. The documented empty-LM placeholder holds no credential, and on
+                    # its own does not put an object into a section about credentials.
+                    $formatSet = Get-UnixPasswordFormatSet -Object $deletedObject -Attribute $passwordAttributes
                     $passwordAttribute = @($passwordAttributes | Where-Object { $null -ne $deletedObject.$_ -and [string]$deletedObject.$_ -ne '' })[0]
 
-                    if ($credentialMatch.Tier -eq 0 -and -not $passwordAttribute) { continue }
+                    if ($credentialMatch.Tier -eq 0 -and $formatSet.Class -notin @('Finding', 'Hint')) { continue }
+
+                    $textClass = $null
+                    if ($credentialMatch.Tier -eq 1) { $textClass = 'Finding' } elseif ($credentialMatch.Tier -gt 1) { $textClass = 'Hint' }
+                    $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
+                    $class = $textClass
+                    $attributeShown = $credentialMatch.Attribute
+                    if ($formatSet.Class -and ($null -eq $class -or $rank[[string]$formatSet.Class] -ge $rank[$class])) {
+                        $class = [string]$formatSet.Class
+                        $attributeShown = $passwordAttribute
+                    }
 
                     $display = ConvertTo-DeletedObjectDisplay -DeletedObject $deletedObject
-                    if ($passwordAttribute) {
-                        Show-Line "Password attribute $passwordAttribute set on deleted $($display.Kind) '$($display.Name)'" -Class Finding
-                        $class = 'Finding'
-                    } elseif ($credentialMatch.Tier -eq 1) {
-                        Show-Line "Probable credential found in $($credentialMatch.Attribute) of deleted $($display.Kind) '$($display.Name)'" -Class Finding
-                        $class = 'Finding'
-                    } else {
-                        Show-Line "Possible credential mention in $($credentialMatch.Attribute) of deleted $($display.Kind) '$($display.Name)'" -Class Hint
-                        $class = 'Hint'
+                    if (@($formatSet.Formats).Count -gt 0) {
+                        $display.Object | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue @($formatSet.Formats) -Force
                     }
+                    # The kind and the attribute go into the card title.
+                    $display.Object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue "deleted $($display.Kind) - $attributeShown attribute" -Force
                     $display.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObject' -Force
-                    Show-Object $display.Object -Class $class
-                    $reported++
+                    $rows += [PSCustomObject]@{ Object = $display.Object; Class = $class }
                 }
 
-                if ($reported -eq 0) {
+                if (@($rows).Count -gt 0) {
+                    # One headline directly over the objects: in the HTML report the line
+                    # above the first object is the headline.
+                    Show-Line "Found $(@($rows).Count) deleted object(s) with a credential in a free-text or password attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                    foreach ($row in $rows) {
+                        Show-Object $row.Object -Class $row.Class
+                    }
+                } else {
                     Show-Line "None of the $($deletedObjects.Count) deleted object(s) holds a credential in a free-text or password attribute" -Class Secure
                 }
             }
@@ -382,18 +399,28 @@ function Show-DeletedObjectsReaders {
         }
     }
 
+    # Each group of readers under its own headline, directly above them: the unexpected
+    # ones under the count of the unexpected ones, the expected ones - listed only with
+    # -IncludePrivileged - under a line that says what they are.
     $unexpected = @($readers | Where-Object { -not $_._Expected })
+    $expected   = @($readers | Where-Object { $_._Expected })
+    foreach ($reader in $readers) {
+        $reader.PSObject.Properties.Remove('_Expected')
+        $reader | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObjectsReader' -Force
+    }
+
     if ($unexpected.Count -gt 0) {
         $headlineClass = if (@($unexpected | Where-Object { $_.deletedObjectsRights -match 'broad group' }).Count -gt 0) { 'Finding' } else { 'Hint' }
-        Show-Line "Found $($unexpected.Count) principal(s) outside Tier 0 that may list deleted objects" -Class $headlineClass
+        Show-Line "Found $($unexpected.Count) principal(s) outside Tier 0 that may list deleted objects:" -Class $headlineClass
+        foreach ($reader in $unexpected) {
+            Show-Object $reader -Class $(if ($reader.deletedObjectsRights -match 'broad group') { 'Finding' } else { 'Hint' })
+        }
     } else {
         Show-Line "Only Tier 0$(if ($exchangeReads) { ' and the Exchange service groups' }) may list deleted objects" -Class Secure
     }
 
-    foreach ($reader in $readers) {
-        $rowClass = if ($reader._Expected) { 'Note' } elseif ($reader.deletedObjectsRights -match 'broad group') { 'Finding' } else { 'Hint' }
-        $reader.PSObject.Properties.Remove('_Expected')
-        $reader | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObjectsReader' -Force
-        Show-Object $reader -Class $rowClass
+    if ($expected.Count -gt 0) {
+        Show-Line "$($expected.Count) expected reader(s), Tier 0 or set by Exchange setup:" -Class Note
+        foreach ($reader in $expected) { Show-Object $reader -Class Note }
     }
 }

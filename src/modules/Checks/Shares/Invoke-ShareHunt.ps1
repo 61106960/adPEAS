@@ -759,12 +759,19 @@ function Invoke-ShareHunt {
                 return
             }
 
+            # One headline directly over the objects, as heavy as the heaviest of them: in the
+            # HTML report the line above the first object is the headline. What each one is
+            # stands on the object and in the card title ({Context}).
+            $rows = @()
             foreach ($result in $results) {
                 $credObj = $result.Credential
-                Show-Line $result.Headline -Class $result.Class
                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ShareCredential' -Force
                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                Show-Object $credObj -Class $result.Class
+                $rows += [PSCustomObject]@{ Object = $credObj; Class = $result.Class }
+            }
+            Show-Line "Found $(@($rows).Count) credential(s) or credential mention(s) in share files:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+            foreach ($row in $rows) {
+                Show-Object $row.Object -Class $row.Class
             }
 
             Write-ShareHuntExport

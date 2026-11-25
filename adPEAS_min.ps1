@@ -5013,6 +5013,9 @@ $Script:FindingDefinitions = @{
         )
         Tools = @("Rubeus", "Impacket")
         MITRE = "T1558.003"
+        Triggers = @(
+            @{ Attribute = 'kerberoastWithoutPreauth'; Severity = 'Finding' }
+        )
     }
     'KERBEROS_HASH_CRACKABLE' = @{
         Title = "Kerberos Hash - Offline Cracking"
@@ -24108,7 +24111,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether those attributes are marked confidential in the schema (searchFlags bit 7)"
             "Whether a roamed account is privileged"
         )
-        FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. Not covered yet: who holds an explicit read permission on these attributes. The confidential flag answers the blanket readability that comes from the default ACL, but a right delegated to one group by accident is invisible here. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
+        FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. The confidential flag answers the blanket readability that comes from the default ACL; who has been given an explicit read on top of it is reported in a section of its own. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
         SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory."
         PrimaryFindingId = 'CREDENTIAL_ROAMING_READABLE'
     }
@@ -24214,7 +24217,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         PrimaryFindingId = 'BITLOCKER_RECOVERY_DELEGATED'
     }
     'PasswordInDescription' = @{
-        TitleFormat = "Password in Description: {Name}"
+        TitleFormat = "Password in Description: {Name}{Context}"
         Module = "Creds"
         Category = "Credentials"
         SectionTitle = "Passwords in Free-Text Attributes"
@@ -24232,7 +24235,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         PrimaryFindingId = 'CREDENTIAL_IN_DESCRIPTION'
     }
     'DeletedObject' = @{
-        TitleFormat = "Deleted Object: {Name}"
+        TitleFormat = "Deleted Object: {Name}{Context}"
         Module = "Creds"
         Category = "Credentials"
         SectionTitle = "Readable Deleted Objects"
@@ -58727,6 +58730,32 @@ function Get-UnixPasswordFormat {
     }
     return @{ Format = 'Cleartext or an encoding of it - no hash format matches this value'; Severity = 'Finding' }
 }
+function Get-UnixPasswordFormatSet {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Object,
+        [Parameter(Mandatory = $true)]
+        [string[]]$Attribute
+    )
+    $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
+    $formats = @()
+    $worst = $null
+    foreach ($name in $Attribute) {
+        $values = @(@($Object.$name) | ForEach-Object { [string]$_ } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        for ($valueIndex = 0; $valueIndex -lt $values.Count; $valueIndex++) {
+            $verdict = Get-UnixPasswordFormat -Value $values[$valueIndex] -Attribute $name
+            $label = $name
+            if ($values.Count -gt 1) { $label = "$name ($($valueIndex + 1) of $($values.Count))" }
+            $formats += "${label}: $($verdict.Format)"
+            $severity = [string]$verdict.Severity
+            if (-not $rank.ContainsKey($severity)) { $severity = 'Hint' }
+            if ($null -eq $worst -or $rank[$severity] -gt $rank[$worst]) { $worst = $severity }
+        }
+    }
+    return [PSCustomObject]@{ Formats = $formats; Class = $worst }
+}
 function Test-UnixPasswordUsableAsIs {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -86104,12 +86133,16 @@ function Invoke-ShareHunt {
                 Write-ShareHuntExport
                 return
             }
+            $rows = @()
             foreach ($result in $results) {
                 $credObj = $result.Credential
-                Show-Line $result.Headline -Class $result.Class
                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ShareCredential' -Force
                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                Show-Object $credObj -Class $result.Class
+                $rows += [PSCustomObject]@{ Object = $credObj; Class = $result.Class }
+            }
+            Show-Line "Found $(@($rows).Count) credential(s) or credential mention(s) in share files:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+            foreach ($row in $rows) {
+                Show-Object $row.Object -Class $row.Class
             }
             Write-ShareHuntExport
         } catch {
@@ -93213,10 +93246,9 @@ function Get-KerberoastableAccounts {
             }
             $kerberoastableUsers = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -ShowOwner @connectionParams)
             if (@($kerberoastableUsers).Count -gt 0) {
-                Show-Line "Found $(@($kerberoastableUsers).Count) kerberoastable user account(s):" -Class "Finding"
                 $canTestKerberoasting = -not $OPSEC
                 if ($OPSEC) {
-                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Hint"
+                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
                 }
                 $authMethod = if ($Script:LDAPContext -and $Script:LDAPContext['AuthMethod']) {
                     $Script:LDAPContext['AuthMethod']
@@ -93231,10 +93263,11 @@ function Get-KerberoastableAccounts {
                         $hasCredentials = $true
                     }
                     if (-not $hasCredentials) {
-                        Show-Line "Kerberoasting skipped - no credentials available (use -Credential or Connect-adPEAS -Credential)" -Class Finding
+                        Show-Line "Kerberoasting skipped - no credentials available (use -Credential or Connect-adPEAS -Credential)" -Class Note
                         $canTestKerberoasting = $false
                     }
                 }
+                Show-Line "Found $(@($kerberoastableUsers).Count) kerberoastable user account(s):" -Class "Finding"
                 $totalUsers = @($kerberoastableUsers).Count
                 $currentIndex = 0
                 foreach ($user in $kerberoastableUsers) {
@@ -93275,7 +93308,6 @@ function Get-KerberoastableAccounts {
                     }
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Kerberoastable' -Force
                     Show-Object $user -Class Finding
-                    Show-EmptyLine
                 }
                 if ($totalUsers -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing Kerberoastable accounts" -Completed }
             } else {
@@ -93322,7 +93354,13 @@ function Get-ASREPRoastableAccounts {
             }
             $asrepRoastableUsers = @($asrepRoastableUsers) + @($asrepRoastableMSAs)
             if (@($asrepRoastableUsers).Count -gt 0) {
-                Show-Line "Found $(@($asrepRoastableUsers).Count) AS-REP Roastable account(s):" -Class "Finding"
+                $domainSIDForRoast = $Script:LDAPContext['DomainSID']
+                $krbtgtExclusion = if ($domainSIDForRoast) {
+                    "(&(!(objectSid=$domainSIDForRoast-502))(!(msDS-SecondaryKrbTgtNumber=*)))"
+                } else {
+                    "(&(!(samAccountName=krbtgt))(!(msDS-SecondaryKrbTgtNumber=*)))"
+                }
+                $spnAccounts = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -Properties 'sAMAccountName' @connectionParams)
                 $protectedSIDs = @{}
                 try {
                     $domainSID = $Script:LDAPContext.DomainSID
@@ -93341,8 +93379,9 @@ function Get-ASREPRoastableAccounts {
                 }
                 $canTestASREPRoast = -not $OPSEC
                 if ($OPSEC) {
-                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Hint"
+                    Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
                 }
+                $rows = @()
                 $totalUsers = @($asrepRoastableUsers).Count
                 $currentIndex = 0
                 foreach ($user in $asrepRoastableUsers) {
@@ -93386,20 +93425,19 @@ function Get-ASREPRoastableAccounts {
                         $user | Add-Member -NotePropertyName 'protectedUsersMember' -NotePropertyValue (
                             'Yes - RC4 is refused for members, so the AS-REP is AES-encrypted and far slower to crack') -Force
                     }
+                    if (@($spnAccounts).Count -gt 0) {
+                        $user | Add-Member -NotePropertyName 'kerberoastWithoutPreauth' -NotePropertyValue (
+                            "$(@($spnAccounts).Count) kerberoastable account(s) can be roasted through this account without any credentials") -Force
+                    }
+                    $isMSA = ([string]$user.accountKind -eq 'Managed service account')
+                    $damped = $isMSA -and @($spnAccounts).Count -eq 0
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ASREPRoastable' -Force
-                    Show-Object $user -Class Finding
-                    Show-EmptyLine
+                    $rows += [PSCustomObject]@{ Object = $user; Class = $(if ($damped) { 'Hint' } else { 'Finding' }); Damped = $damped }
                 }
                 if ($totalUsers -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing AS-REP Roastable accounts" -Completed }
-                $domainSIDForRoast = $Script:LDAPContext['DomainSID']
-                $krbtgtExclusion = if ($domainSIDForRoast) {
-                    "(&(!(objectSid=$domainSIDForRoast-502))(!(msDS-SecondaryKrbTgtNumber=*)))"
-                } else {
-                    "(&(!(samAccountName=krbtgt))(!(msDS-SecondaryKrbTgtNumber=*)))"
-                }
-                $spnAccounts = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -Properties 'sAMAccountName' @connectionParams)
-                if (@($spnAccounts).Count -gt 0) {
-                    Show-Line "Through these accounts, $(@($spnAccounts).Count) kerberoastable account(s) can be roasted without any credentials" -Class "Finding" -FindingId 'KERBEROAST_WITHOUT_PREAUTH'
+                Show-Line "Found $(@($rows).Count) AS-REP Roastable account(s):" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                foreach ($row in $rows) {
+                    Show-Object $row.Object -Class $row.Class -Damped:$row.Damped
                 }
             } else {
                 Show-Line "No AS-REP Roastable accounts found" -Class "Secure"
@@ -93438,33 +93476,16 @@ function Get-UnixPasswordAccounts {
                                     'sambaNTPassword', 'sambaLMPassword')
             $readable = @()
             $withheld = @()
-            $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
             foreach ($user in $usersWithPasswords) {
-                $formats = @()
-                $worstRank = 0
-                foreach ($attribute in $passwordAttributes) {
-                    $values = @(@($user.$attribute) | ForEach-Object { [string]$_ } |
-                        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                    for ($valueIndex = 0; $valueIndex -lt $values.Count; $valueIndex++) {
-                        $verdict = Get-UnixPasswordFormat -Value $values[$valueIndex] -Attribute $attribute
-                        $label = $attribute
-                        if ($values.Count -gt 1) { $label = "$attribute ($($valueIndex + 1) of $($values.Count))" }
-                        $formats += "${label}: $($verdict.Format)"
-                        $thisRank = 1
-                        if ($rank.ContainsKey([string]$verdict.Severity)) { $thisRank = $rank[[string]$verdict.Severity] }
-                        if ($thisRank -gt $worstRank) { $worstRank = $thisRank }
-                    }
-                }
-                if ($formats.Count -eq 0) {
+                $formatSet = Get-UnixPasswordFormatSet -Object $user -Attribute $passwordAttributes
+                if (@($formatSet.Formats).Count -eq 0) {
                     $withheld += $user
                     Write-Log "[Get-UnixPasswordAccounts] Attribute withheld for '$($user.distinguishedName)'"
                     continue
                 }
-                $user | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue $formats -Force
+                $user | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue @($formatSet.Formats) -Force
                 $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'UnixPassword' -Force
-                $worst = 'Hint'
-                foreach ($name in $rank.Keys) { if ($rank[$name] -eq $worstRank) { $worst = $name } }
-                $readable += [PSCustomObject]@{ Object = $user; Class = $worst }
+                $readable += [PSCustomObject]@{ Object = $user; Class = $formatSet.Class }
             }
             if (@($readable).Count -gt 0) {
                 Show-Line "Found $(@($readable).Count) account(s) with readable password attributes:" -Class (Get-ObjectListClass -Entry $readable -Default 'Note')
@@ -93709,28 +93730,49 @@ function Get-VNCFileCredential {
         }
     }
 }
+function Show-CredentialExposureResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Row = @(),
+        [Parameter(Mandatory = $true)]
+        [string]$Noun,
+        [Parameter(Mandatory = $true)]
+        [string]$CleanText,
+        [Parameter(Mandatory = $false)]
+        [string[]]$FileFilter,
+        [Parameter(Mandatory = $false)]
+        [string]$UnreadText
+    )
+    $incomplete = $false
+    if ($FileFilter) {
+        if (Show-SYSVOLCoverageNote -FileFilter $FileFilter) { $incomplete = $true }
+    }
+    if ($UnreadText) {
+        Show-Line $UnreadText -Class Note
+        $incomplete = $true
+    }
+    $rows = @($Row | Where-Object { $_ })
+    if ($rows.Count -gt 0) {
+        Show-Line "Found $($rows.Count) $($Noun):" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+        foreach ($entry in $rows) {
+            Show-Object $entry.Object -Class $entry.Class
+        }
+    } else {
+        Show-Line $CleanText -Class $(if ($incomplete) { 'Note' } else { 'Secure' })
+    }
+}
 function Get-RegistryCredentialDisplay {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         $Credential
     )
-    if ([string]$Credential.CredentialType -eq 'VNC Password') {
-        return [PSCustomObject]@{
-            Headline = 'Found a VNC password in a registry value deployed by Group Policy'
-            Class    = 'Finding'
-        }
-    }
     if ([string]$Credential.CredentialType -eq 'VNC Password Hash') {
-        return [PSCustomObject]@{
-            Headline = 'Found a VNC password a policy deploys, stored in a form that cannot be reversed'
-            Class    = 'Hint'
-        }
+        return [PSCustomObject]@{ Class = 'Hint' }
     }
-    return [PSCustomObject]@{
-        Headline = 'Found a password in a registry value deployed by Group Policy'
-        Class    = 'Finding'
-    }
+    return [PSCustomObject]@{ Class = 'Finding' }
 }
 function Get-RegistryPasswordCredential {
     [CmdletBinding()]
@@ -93946,7 +93988,7 @@ function Find-XmlFileCredential {
             }
             $accountInAD = Resolve-CredentialAccount -UserName $username -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found GPP credential'; Context = 'GPP Password' }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'GPP Password' }
         }
     }
     if ($FileName -match 'Registry\.xml') {
@@ -93959,11 +94001,11 @@ function Find-XmlFileCredential {
             }
             $accountInAD = Resolve-CredentialAccount -UserName $winlogonCredential.UserName -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found AutoAdminLogon credential'; Context = 'AutoAdminLogon' }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'AutoAdminLogon' }
         }
         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-RegistryXml -XmlFilePath $FilePath) -FilePath $FilePath)) {
             $display = Get-RegistryCredentialDisplay -Credential $credObj
-            [PSCustomObject]@{ Credential = $credObj; Class = $display.Class; Headline = $display.Headline; Context = [string]$credObj.CredentialType }
+            [PSCustomObject]@{ Credential = $credObj; Class = $display.Class; Context = [string]$credObj.CredentialType }
         }
     }
     foreach ($unattendCredential in @(Get-UnattendCredential -XmlContent $XmlContent)) {
@@ -93976,7 +94018,7 @@ function Find-XmlFileCredential {
         }
         $accountInAD = Resolve-CredentialAccount -UserName $unattendCredential.UserName -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found a password in a Windows answer file'; Context = 'Unattend' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'Unattend' }
     }
     foreach ($field in @(Get-PreferenceFreeText -XmlContent $XmlContent)) {
         foreach ($result in @(Find-ScriptFileCredential -Content $field.Text -FilePath $FilePath -FileName $FileName -FileTime $FileTime)) {
@@ -94012,7 +94054,7 @@ function Find-ScriptFileCredential {
             VNCSetting     = $vncCredential.Setting
             Password       = $vncCredential.Password
         }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found a VNC password'; Context = 'VNC Password' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'VNC Password' }
         $reportedLines[$vncCredential.Line] = $true
     }
     foreach ($match in [Regex]::Matches($Content, $Script:CredentialNetUsePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
@@ -94029,7 +94071,7 @@ function Find-ScriptFileCredential {
         }
         $accountInAD = Resolve-CredentialAccount -UserName $fullUser -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found net use credential'; Context = 'Net Use' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'Net Use' }
         $reportedLines[(Get-ReportedLineKey -Lines $lines -Match $match.Value)] = $true
     }
     foreach ($line in $lines) {
@@ -94051,7 +94093,7 @@ function Find-ScriptFileCredential {
                 FilePath       = $FilePath
                 MatchedLine    = $trimmedLine
             }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found credential pattern'; Context = $tier1.Description }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = $tier1.Description }
             $reportedLines[$trimmedLine] = $true
             continue
         }
@@ -94071,7 +94113,7 @@ function Find-ScriptFileCredential {
                     FilePath       = $FilePath
                     MatchedLine    = $trimmedLine
                 }
-                [PSCustomObject]@{ Credential = $credObj; Class = 'Hint'; Headline = 'Found possible sensitive information'; Context = $pattern.Description }
+                [PSCustomObject]@{ Credential = $credObj; Class = 'Hint'; Context = $pattern.Description }
                 $reportedLines[$trimmedLine] = $true
                 break
             }
@@ -94096,9 +94138,13 @@ function Get-CredentialExposure {
     process {
         try {
             if ($Path) {
-                Show-Line "Scanning Custom Path for Credentials" -Class "Note"
-                Show-Line "Target: $Path" -Class "Hint"
-                Show-EmptyLine
+                Show-SubHeader "Searching for credentials in policy files under $Path..." -ObjectType "GPPCredential"
+                $showPathUnreachable = {
+                    param([string]$Text)
+                    Show-Line $Text -Class Note
+                    Show-SubHeader "Searching for sensitive information in files under $Path..." -ObjectType "SYSVOLCredential"
+                    Show-Line $Text -Class Note
+                }
                 $useTempDrive = $false
                 $tempDriveLetter = $null
                 $scanPath = $Path
@@ -94114,25 +94160,29 @@ function Get-CredentialExposure {
                             Write-Log "[Get-CredentialExposure] Mapped $Path to ${tempDriveLetter}:"
                         }
                         catch {
-                            Show-Line "Failed to connect to $Path with provided credentials: $_" -Class "Finding"
+                            & $showPathUnreachable "Could not connect to $Path with the given credentials - not checked: $_"
                             return
                         }
                     }
                     else {
-                        Show-Line "No available drive letter for UNC mapping" -Class "Finding"
+                        & $showPathUnreachable "No drive letter is free to map $Path - not checked"
                         return
                     }
                 }
                 elseif ($Path -match '^\\\\') {
                     if (-not (Test-Path -LiteralPath $Path)) {
-                        Show-Line "Cannot access path: $Path (try using -Credential for authentication)" -Class "Finding"
+                        & $showPathUnreachable "$Path could not be accessed - not checked (-Credential to authenticate)"
                         return
                     }
                 }
                 elseif (-not (Test-Path -LiteralPath $Path)) {
-                    Show-Line "Cannot access path: $Path" -Class "Finding"
+                    & $showPathUnreachable "$Path could not be accessed - not checked"
                     return
                 }
+                $gppRows = New-Object System.Collections.Generic.List[object]
+                $scriptRows = New-Object System.Collections.Generic.List[object]
+                $unreadPolicyFiles = 0
+                $unreadScriptFiles = 0
                 try {
                 $xmlFiles = @(Get-CredentialScanFile -Path $scanPath -Include @('*.xml'))
                 if (@($xmlFiles).Count -gt 0) {
@@ -94143,14 +94193,14 @@ function Get-CredentialExposure {
                             $fileName = Split-Path $xmlFile.FullName -Leaf
                             foreach ($result in @(Find-XmlFileCredential -XmlContent $xmlContent -FilePath $xmlFile.FullName -FileName $fileName -FileTime $xmlFile.LastWriteTime)) {
                                 $credObj = $result.Credential
-                                Show-Line $result.Headline -Class $result.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                Show-Object $credObj -Class $result.Class
+                                $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                             }
                         }
                         catch {
                             Write-Log "[Get-CredentialExposure] Error parsing $($xmlFile.Fullname): $_"
+                            $unreadPolicyFiles++
                         }
                     }
                 }
@@ -94159,16 +94209,21 @@ function Get-CredentialExposure {
                         $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
                         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive) -FilePath $polFile.FullName)) {
                             $display = Get-RegistryCredentialDisplay -Credential $credObj
-                            Show-Line $display.Headline -Class $display.Class
                             $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                             $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue ([string]$credObj.CredentialType) -Force
-                            Show-Object $credObj -Class $display.Class
+                            $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $display.Class })
                         }
                     }
                     catch {
                         Write-Log "[Get-CredentialExposure] Error parsing $($polFile.FullName): $_"
+                        $unreadPolicyFiles++
                     }
                 }
+                $policyUnreadText = $null
+                if ($unreadPolicyFiles -gt 0) { $policyUnreadText = "$unreadPolicyFiles policy file(s) under $Path could not be read - not checked" }
+                Show-CredentialExposureResult -Row $gppRows.ToArray() -Noun "credential(s) in policy files under $Path" `
+                    -CleanText "No credentials found in policy files under $Path" -UnreadText $policyUnreadText
+                Show-SubHeader "Searching for sensitive information in files under $Path..." -ObjectType "SYSVOLCredential"
                 $searchExtensions = $Script:CredentialScanExtensions
                 $files = @(Get-CredentialScanFile -Path $scanPath -Include $searchExtensions |
                     Where-Object { $Script:CredentialScanSkippedFiles -notcontains $_.Name })
@@ -94185,6 +94240,7 @@ function Get-CredentialExposure {
                                 }
                                 catch {
                                     Write-Log "[Get-CredentialExposure] Failed to decode VBE file: $($file.Name)"
+                                    $unreadScriptFiles++
                                     continue
                                 }
                             }
@@ -94193,19 +94249,23 @@ function Get-CredentialExposure {
                             }
                             foreach ($result in @(Find-ScriptFileCredential -Content $fileContent -FilePath $file.FullName -FileName $file.Name -FileTime $file.LastWriteTime)) {
                                 $credObj = $result.Credential
-                                Show-Line $result.Headline -Class $result.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SYSVOLCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                Show-Object $credObj -Class $result.Class
+                                $scriptRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                             }
                         }
                         catch {
                             Write-Log "[Get-CredentialExposure] Error analyzing $($file.Name): $_"
+                            $unreadScriptFiles++
                         }
                     }
+                    $scriptUnreadText = $null
+                    if ($unreadScriptFiles -gt 0) { $scriptUnreadText = "$unreadScriptFiles file(s) under $Path could not be read - not checked" }
+                    Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun "credential(s) or credential mention(s) in files under $Path" `
+                        -CleanText "No sensitive information found in the files under $Path" -UnreadText $scriptUnreadText
                 }
                 else {
-                    Show-Line "No script/config files found in path" -Class "Note"
+                    Show-Line "No script or configuration file found under $Path" -Class "Note"
                 }
                 }
                 finally {
@@ -94238,17 +94298,17 @@ function Get-CredentialExposure {
                     $gpoNameMap[$gpo.Name.ToUpper()] = $gpo.DisplayName
                 }
             }
-            $Script:sysvolAccessible = $false
+            $gppRows = New-Object System.Collections.Generic.List[object]
+            $scriptRows = New-Object System.Collections.Generic.List[object]
+            $scanState = @{ Accessible = $false }
             $domainFQDN = $Script:LDAPContext.Domain
             Invoke-SMBAccess -Description "Scanning SYSVOL for credentials and sensitive information" -ScriptBlock {
                 $sysvolBase = "\\$dcServer\SYSVOL\$domainFQDN"
-                $gppFindingsCount = 0
-                $sysvolFindingsCount = 0
                 if (-not (Test-Path $sysvolBase)) {
                     Write-Log "[Get-CredentialExposure] SYSVOL path not accessible: $sysvolBase"
                 }
                 else {
-                    $Script:sysvolAccessible = $true
+                    $scanState.Accessible = $true
                     Write-Log "[Get-CredentialExposure] SYSVOL accessible: $sysvolBase"
                     $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + @('Registry.pol')
                     $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
@@ -94291,11 +94351,9 @@ function Get-CredentialExposure {
                                     $credObj = $result.Credential
                                     if ($fileGpoName) { $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $fileGpoName -Force }
                                     if ($fileGpoGUID) { $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $fileLinkedOUsDisplay -Force }
-                                    Show-Line $result.Headline -Class $result.Class
                                     $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                     $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                    Show-Object $credObj -Class $result.Class
-                                    $gppFindingsCount++
+                                    $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                                 }
                             }
                             catch {
@@ -94323,11 +94381,9 @@ function Get-CredentialExposure {
                                     $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $polLinkedOUs -Force
                                 }
                                 $display = Get-RegistryCredentialDisplay -Credential $credObj
-                                Show-Line $display.Headline -Class $display.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue ([string]$credObj.CredentialType) -Force
-                                Show-Object $credObj -Class $display.Class
-                                $gppFindingsCount++
+                                $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $display.Class })
                             }
                         }
                         catch {
@@ -94335,14 +94391,6 @@ function Get-CredentialExposure {
                             Register-SYSVOLFileGap -Path $polFile.FullName -ErrorRecord $_
                         }
                     }
-                    if ($gppFindingsCount -eq 0) {
-                        $gppClass = "Secure"
-                        if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
-                        Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
-                    } else {
-                        $null = Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')
-                    }
-                    Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
                     if ($scriptFiles.Count -gt 0) {
                         Write-Log "[Get-CredentialExposure] Analyzing $($scriptFiles.Count) script/config file(s)..."
                         $totalScriptFiles = @($scriptFiles).Count
@@ -94391,11 +94439,9 @@ function Get-CredentialExposure {
                                     $credObj = $result.Credential
                                     if ($fileGpoName) { $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $fileGpoName -Force }
                                     if ($fileGpoGUID) { $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $fileLinkedOUsDisplay -Force }
-                                    Show-Line $result.Headline -Class $result.Class
                                     $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SYSVOLCredential' -Force
                                     $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                    Show-Object $credObj -Class $result.Class
-                                    $sysvolFindingsCount++
+                                    $scriptRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                                 }
                             }
                             catch {
@@ -94406,30 +94452,26 @@ function Get-CredentialExposure {
                         if ($totalScriptFiles -gt $Script:ProgressThreshold) {
                             Show-Progress -Activity "Scanning SYSVOL for sensitive information" -Completed
                         }
-                        if ($sysvolFindingsCount -eq 0) {
-                            $scriptClass = "Secure"
-                            if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
-                            Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
-                        } else {
-                            $null = Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions
-                        }
-                    }
-                    else {
-                        $scriptClass = "Secure"
-                        if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
-                        Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
                     }
                 }
             }
-            $sysvolAccessible = $Script:sysvolAccessible
-            $Script:sysvolAccessible = $null
-            if (-not $sysvolAccessible) {
+            if (-not $scanState.Accessible) {
+                $skipText = 'SYSVOL access failed - credentials were not searched for'
+                $skipClass = 'Finding'
                 if ((Test-SysvolAccessible) -eq $false) {
-                    Show-Line "Skipped - SYSVOL not accessible" -Class "Hint"
-                } else {
-                    Show-Line "SYSVOL access failed - credentials were not searched for" -Class "Finding"
+                    $skipText = 'Skipped - SYSVOL not accessible'
+                    $skipClass = 'Hint'
                 }
+                Show-Line $skipText -Class $skipClass
+                Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
+                Show-Line $skipText -Class $skipClass
+                return
             }
+            Show-CredentialExposureResult -Row $gppRows.ToArray() -Noun 'credential(s) in Group Policy files' `
+                -CleanText 'No GPP credentials found in SYSVOL' -FileFilter @('*.xml', 'Registry.pol')
+            Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
+            Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
+                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
         } catch {
             Write-Log "[Get-CredentialExposure] Error: $_" -Level Error
             Show-Line "Error during check - credentials in SYSVOL and NETLOGON could not be evaluated: $_" -Class Finding
@@ -94899,6 +94941,7 @@ function Get-BitLockerRecoveryKeyAccess {
             })
             if ($withheldObjects.Count -gt 0) {
                 Write-Log "[Get-BitLockerRecoveryKeyAccess] $($withheldObjects.Count) recovery object(s) returned without a readable password"
+                Show-Line "$($withheldObjects.Count) escrowed recovery key(s) exist that this account may not read" -Class "Note"
             }
             if ($recoveryObjects.Count -gt 0) {
                 Show-Line "Found $($recoveryObjects.Count) readable BitLocker recovery key(s):" -Class "Hint"
@@ -94933,9 +94976,6 @@ function Get-BitLockerRecoveryKeyAccess {
                 if ($totalObjects -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking BitLocker recovery key access" -Completed }
             } else {
                 Show-Line "No readable BitLocker recovery keys found" -Class "Secure"
-            }
-            if ($withheldObjects.Count -gt 0) {
-                Show-Line "$($withheldObjects.Count) escrowed recovery key(s) exist that this account may not read" -Class "Note"
             }
             try {
                 Show-BitLockerRecoveryDelegation -IncludePrivileged:$IncludePrivileged -ConnectionParams $connectionParams
@@ -95030,6 +95070,9 @@ function Show-BitLockerRecoveryDelegation {
     }
     $readContainers = $totalContainers - @($unreadContainers).Count
     $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadContainers -TotalOUs $totalContainers
+    if ($suppressedPrivileged.Count -gt 0) {
+        Show-Line "$($suppressedPrivileged.Count) privileged principal(s) with a right on the recovery passwords are not listed (-IncludePrivileged to list)" -Class Note
+    }
     $needsSchema = $false
     foreach ($principalEntry in $byPrincipal.Values) {
         foreach ($state in $principalEntry.Containers.Values) {
@@ -95101,16 +95144,14 @@ function Show-BitLockerRecoveryDelegation {
         $rows.Add($row)
     }
     if ($rows.Count -eq 0) {
-        if ($suppressedPrivileged.Count -gt 0) {
-            Show-Line ("No non-privileged principal holds a delegated read of the BitLocker recovery passwords, but " +
-                       "$($suppressedPrivileged.Count) privileged one(s) hold a right on them - use -IncludePrivileged to see them") -Class Note
-        } elseif ($readContainers -le 0) {
+        if ($readContainers -le 0) {
             Show-Line ("The delegations on the $totalContainers container(s) holding computers were not evaluated - " +
                        "no security descriptor could be read") -Class Note
         } else {
             $delegationClass = 'Secure'
             if ($coverageIncomplete) { $delegationClass = 'Note' }
-            Show-Line ("No principal holds a delegated read of the BitLocker recovery passwords on the $readContainers " +
+            $holderText = if ($suppressedPrivileged.Count -gt 0) { 'No non-privileged principal' } else { 'No principal' }
+            Show-Line ("$holderText holds a delegated read of the recovery passwords on the $readContainers " +
                        "container(s) holding computers") -Class $delegationClass
         }
         return
@@ -95119,17 +95160,13 @@ function Show-BitLockerRecoveryDelegation {
     $hintRows    = @($rows | Where-Object { -not $_._IsFinding })
     if ($findingRows.Count -gt 0) {
         Show-Line ("Found $($findingRows.Count) non-privileged principal(s) who can read BitLocker recovery " +
-                   "passwords") -Class Finding -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
+                   "passwords:") -Class Finding -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
         foreach ($row in $findingRows) { Show-Object $row -Class Finding }
     }
     if ($hintRows.Count -gt 0) {
-        Show-Line ("Found $($hintRows.Count) further delegated read(s) of the BitLocker recovery passwords that " +
-                   "do not work today or belong to a privileged principal") -Class Hint -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
+        Show-Line ("Found $($hintRows.Count) further delegated read(s) of the recovery passwords, " +
+                   "blocked today or held by a privileged principal:") -Class Hint -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
         foreach ($row in $hintRows) { Show-Object $row -Class Hint }
-    }
-    if ($suppressedPrivileged.Count -gt 0) {
-        Show-Line ("$($suppressedPrivileged.Count) privileged principal(s) hold a right on the recovery passwords " +
-                   "and are not listed - they read them regardless. Use -IncludePrivileged to see them") -Class Note
     }
 }
 function Get-BitLockerRecoveryConfidentiality {
@@ -95273,20 +95310,13 @@ function Get-CredentialRoaming {
             } else {
                 "$($findings.Count) user(s) carry roamed credential material in Active Directory"
             }
+            if ($null -eq $confidential.Confidential) {
+                Show-Line "The schema could not be read - whether the attributes are confidential was not checked" -Class Note
+            }
             if ($confidential.Confidential -eq $false) {
                 Show-Line "Found $countText" -Class Finding -FindingId 'CREDENTIAL_ROAMING_READABLE'
-                Show-Line ("The attributes are not marked confidential in the schema, so reading them follows the " +
-                           "ordinary read permissions of the user object - in a default domain every authenticated " +
-                           "user can read them") -Class Finding -FindingId 'CREDENTIAL_ROAMING_READABLE'
             } else {
                 Show-Line "Found $countText" -Class Hint -FindingId 'CREDENTIAL_ROAMING_PRESENT'
-                if ($confidential.Confidential -eq $true) {
-                    Show-Line ("Both attributes are marked confidential in the schema, so reading them needs the " +
-                               "Control Access right and generic read does not grant it") -Class Secure
-                } else {
-                    Show-Line ("Whether the attributes are readable could not be established - the schema could not " +
-                               "be read, so treat them as readable until checked by hand") -Class Note
-                }
             }
             foreach ($finding in @($findings | Sort-Object -Property @{Expression = { $_.PrivilegedAccount -ne 'Yes' }}, sAMAccountName)) {
                 Show-Object $finding -Class $(if ($confidential.Confidential -eq $false) { 'Finding' } else { 'Hint' })
@@ -95294,8 +95324,6 @@ function Get-CredentialRoaming {
             Show-CredentialRoamingDelegation -AffectedUserDNs @($byDN.Keys) `
                 -Confidentiality $confidential -IncludePrivileged:$IncludePrivileged `
                 -ConnectionParams $CredParams
-            Show-Line ("Reading these attributes is not constrained for anybody with DCSync, a copy of ntds.dit or " +
-                       "an AD backup - the confidential flag protects against ordinary users, not against Tier 0") -Class Note
         }
         catch {
             Write-Log "[Get-CredentialRoaming] Error: $_" -Level Error
@@ -95319,6 +95347,7 @@ function Show-CredentialRoamingDelegation {
         [Parameter(Mandatory=$false)]
         [hashtable]$ConnectionParams = @{}
     )
+    Show-SubHeader "Checking delegated reads of the roaming attributes..." -ObjectType "CredentialRoamingPermission"
     $usersByContainer = @{}
     foreach ($userDN in $AffectedUserDNs) {
         if ([string]::IsNullOrWhiteSpace($userDN)) { continue }
@@ -95330,6 +95359,7 @@ function Show-CredentialRoamingDelegation {
     }
     if ($usersByContainer.Count -eq 0) {
         Write-Log "[Get-CredentialRoaming] No container could be derived from the affected users"
+        Show-Line "No container could be derived from the users with roamed material - delegations not checked" -Class Note
         return
     }
     $allowedSeverities = if ($IncludePrivileged) { @('Critical', 'High', 'Medium', 'Info') } else { @('Critical', 'High', 'Medium') }
@@ -95384,18 +95414,19 @@ function Show-CredentialRoamingDelegation {
     }
     $readContainers = $totalContainers - @($unreadContainers).Count
     $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadContainers -TotalOUs $totalContainers
+    if ($suppressedPrivileged.Count -gt 0) {
+        Show-Line "$($suppressedPrivileged.Count) privileged principal(s) with a delegated read are not listed (-IncludePrivileged to list)" -Class Note
+    }
     if ($byPrincipal.Count -eq 0) {
-        if ($suppressedPrivileged.Count -gt 0) {
-            Show-Line ("No non-privileged principal holds a delegated read of the roaming attributes, but " +
-                       "$($suppressedPrivileged.Count) privileged one(s) do - use -IncludePrivileged to see them") -Class Note
-        } elseif ($totalContainers -gt 0 -and $readContainers -le 0) {
+        if ($totalContainers -gt 0 -and $readContainers -le 0) {
             Show-Line ("The delegations on the $totalContainers container(s) holding this material were not " +
                        "evaluated - no security descriptor could be read") -Class Note
         } else {
             $roamingClass = 'Secure'
             if ($coverageIncomplete) { $roamingClass = 'Note' }
-            Show-Line ("No principal holds a delegated read of the roaming attributes on the $readContainers " +
-                       "container(s) holding this material") -Class $roamingClass
+            $holderText = if ($suppressedPrivileged.Count -gt 0) { 'No non-privileged principal' } else { 'No principal' }
+            Show-Line ("$holderText holds a delegated read of the roamed material on the $readContainers " +
+                       "container(s) holding it") -Class $roamingClass
         }
         return
     }
@@ -95453,17 +95484,13 @@ function Show-CredentialRoamingDelegation {
     $hintRows    = @($rows | Where-Object { -not $_._IsFinding })
     if (@($findingRows).Count -gt 0) {
         Show-Line ("Found $(@($findingRows).Count) non-privileged principal(s) with a delegated read of the " +
-                   "roaming attributes") -Class Finding -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
+                   "roaming attributes:") -Class Finding -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
         foreach ($row in $findingRows) { Show-Object $row -Class Finding }
     }
     if (@($hintRows).Count -gt 0) {
-        Show-Line ("Found $(@($hintRows).Count) further delegated read(s) of the roaming attributes that do not " +
-                   "grant access today or belong to a privileged principal") -Class Hint -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
+        Show-Line ("Found $(@($hintRows).Count) further delegated read(s) of the roaming attributes, " +
+                   "blocked today or held by a privileged principal:") -Class Hint -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
         foreach ($row in $hintRows) { Show-Object $row -Class Hint }
-    }
-    if ($suppressedPrivileged.Count -gt 0) {
-        Show-Line ("$($suppressedPrivileged.Count) privileged principal(s) hold the same right and are not " +
-                   "listed - they can read the material regardless. Use -IncludePrivileged to see them") -Class Note
     }
 }
 function Get-CredentialRoamingConfidentiality {
@@ -95549,12 +95576,11 @@ function Get-PasswordInDescription {
             }
             Show-SubHeader "Searching for credentials in description/info attributes..." -ObjectType "PasswordInDescription"
             if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping password-in-description check (would check all users and computers)" -Class "Hint"
+                Show-Line "OPSEC mode: Skipping the search of the free-text attributes of every object" -Class "Note"
                 return
             }
-            $findingCount = 0
-            $hintCount = 0
-            $unreadableCount = 0
+            $rows = @()
+            $unreadableDNs = @()
             $baseAttributes     = $Script:CredentialTextBaseAttributes
             $exchangeAttributes = $Script:CredentialTextExchangeAttributes
             $cloudAttributes    = $Script:CredentialTextCloudAttributes
@@ -95566,7 +95592,7 @@ function Get-PasswordInDescription {
                 @{ Attributes = $cloudAttributes;    Optional = $true;  Label = 'msDS-cloudExtensionAttribute1-20' }
             )) {
                 $presenceFilter = '(|' + ((@($set.Attributes) | ForEach-Object { "($_=*)" }) -join '') + ')'
-                $wanted = @($set.Attributes) + @('objectCategory', 'sAMAccountName', 'name')
+                $wanted = @($set.Attributes) + @('objectCategory', 'objectClass', 'sAMAccountName', 'name')
                 $found = @()
                 try {
                     $found = @(Get-DomainObject -LDAPFilter $presenceFilter -Properties $wanted @connectionParams)
@@ -95612,6 +95638,7 @@ function Get-PasswordInDescription {
                             'ms-DS-Group-Managed-Service-Account' = 'gMSA'
                         }
                         if ($kindLabels.ContainsKey($schemaClass)) { $objectType = $kindLabels[$schemaClass] }
+                        if ($schemaClass -eq 'Person' -and @($candidate.objectClass) -contains 'contact') { $objectType = 'Contact' }
                     }
                     $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $accountName
                     $bestTier = $credentialMatch.Tier
@@ -95619,23 +95646,12 @@ function Get-PasswordInDescription {
                     if ($bestTier -gt 0) {
                         $fullObj = @(Get-DomainObject -Identity $accountName -ShowOwner @connectionParams)[0]
                         if ($fullObj) {
-                            $shownName = if ($fullObj.sAMAccountName) { $fullObj.sAMAccountName }
-                                         elseif ($fullObj.displayName) { $fullObj.displayName }
-                                         elseif ($fullObj.name) { $fullObj.name }
-                                         else { $accountName }
                             $fullObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordInDescription' -Force
                             $fullObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue "$objectType - $bestAttrName attribute" -Force
-                            if ($bestTier -eq 1) {
-                                Show-Line "Probable credential found in $bestAttrName of $objectType '$shownName'" -Class Finding
-                            } else {
-                                Show-Line "Possible credential mention in $bestAttrName of $objectType '$shownName'" -Class Hint
-                            }
-                            Show-Object $fullObj -Class $(if ($bestTier -eq 1) { 'Finding' } else { 'Hint' })
-                            if ($bestTier -eq 1) { $findingCount++ } else { $hintCount++ }
+                            $rows += [PSCustomObject]@{ Object = $fullObj; Class = $(if ($bestTier -eq 1) { 'Finding' } else { 'Hint' }) }
                         } else {
-                            $unreadableCount++
                             Write-Log "[Get-PasswordInDescription] Candidate could not be re-read: $accountName"
-                            Show-Line "Matched but could not be read again: $accountName" -Class Note
+                            $unreadableDNs += $accountName
                         }
                     }
             }
@@ -95645,16 +95661,21 @@ function Get-PasswordInDescription {
             if (@($unreadSets).Count -gt 0) {
                 Show-Line "$(@($unreadSets) -join ' and ') could not be queried - not checked" -Class Note
             }
-            if ($findingCount -eq 0 -and $hintCount -eq 0) {
-                if (@($unreadSets).Count -gt 0) {
-                    Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
-                } elseif ($unreadableCount -gt 0) {
-                    Show-Line "Nothing could be reported - every match could not be read again" -Class Note
-                } else {
-                    Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
+            foreach ($unreadableDN in $unreadableDNs) {
+                Show-Line "Matched but could not be read again: $unreadableDN" -Class Note
+            }
+            if (@($rows).Count -gt 0) {
+                $rows = @(@($rows | Where-Object { $_.Class -eq 'Finding' }) + @($rows | Where-Object { $_.Class -ne 'Finding' }))
+                Show-Line "Found $(@($rows).Count) object(s) with a credential in a free-text attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                foreach ($row in $rows) {
+                    Show-Object $row.Object -Class $row.Class
                 }
+            } elseif (@($unreadSets).Count -gt 0) {
+                Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
+            } elseif (@($unreadableDNs).Count -gt 0) {
+                Show-Line "Nothing could be reported - every match could not be read again" -Class Note
             } else {
-                Write-Log "[Get-PasswordInDescription] Total: $findingCount finding(s), $hintCount hint(s)"
+                Show-Line "No credentials found in the free-text attributes of any object" -Class Secure
             }
         } catch {
             Write-Log "[Get-PasswordInDescription] Error: $_" -Level Error
@@ -95719,7 +95740,7 @@ function Get-DeletedObjectAccess {
                 }
                 $freeTextAttributes = @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)
                 $passwordAttributes = @('unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword')
-                $reported = 0
+                $rows = @()
                 foreach ($deletedObject in $deletedObjects) {
                     $objectDN = [string]$deletedObject.distinguishedName
                     $attributesToCheck = @()
@@ -95730,24 +95751,32 @@ function Get-DeletedObjectAccess {
                         }
                     }
                     $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $objectDN
+                    $formatSet = Get-UnixPasswordFormatSet -Object $deletedObject -Attribute $passwordAttributes
                     $passwordAttribute = @($passwordAttributes | Where-Object { $null -ne $deletedObject.$_ -and [string]$deletedObject.$_ -ne '' })[0]
-                    if ($credentialMatch.Tier -eq 0 -and -not $passwordAttribute) { continue }
-                    $display = ConvertTo-DeletedObjectDisplay -DeletedObject $deletedObject
-                    if ($passwordAttribute) {
-                        Show-Line "Password attribute $passwordAttribute set on deleted $($display.Kind) '$($display.Name)'" -Class Finding
-                        $class = 'Finding'
-                    } elseif ($credentialMatch.Tier -eq 1) {
-                        Show-Line "Probable credential found in $($credentialMatch.Attribute) of deleted $($display.Kind) '$($display.Name)'" -Class Finding
-                        $class = 'Finding'
-                    } else {
-                        Show-Line "Possible credential mention in $($credentialMatch.Attribute) of deleted $($display.Kind) '$($display.Name)'" -Class Hint
-                        $class = 'Hint'
+                    if ($credentialMatch.Tier -eq 0 -and $formatSet.Class -notin @('Finding', 'Hint')) { continue }
+                    $textClass = $null
+                    if ($credentialMatch.Tier -eq 1) { $textClass = 'Finding' } elseif ($credentialMatch.Tier -gt 1) { $textClass = 'Hint' }
+                    $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
+                    $class = $textClass
+                    $attributeShown = $credentialMatch.Attribute
+                    if ($formatSet.Class -and ($null -eq $class -or $rank[[string]$formatSet.Class] -ge $rank[$class])) {
+                        $class = [string]$formatSet.Class
+                        $attributeShown = $passwordAttribute
                     }
+                    $display = ConvertTo-DeletedObjectDisplay -DeletedObject $deletedObject
+                    if (@($formatSet.Formats).Count -gt 0) {
+                        $display.Object | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue @($formatSet.Formats) -Force
+                    }
+                    $display.Object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue "deleted $($display.Kind) - $attributeShown attribute" -Force
                     $display.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObject' -Force
-                    Show-Object $display.Object -Class $class
-                    $reported++
+                    $rows += [PSCustomObject]@{ Object = $display.Object; Class = $class }
                 }
-                if ($reported -eq 0) {
+                if (@($rows).Count -gt 0) {
+                    Show-Line "Found $(@($rows).Count) deleted object(s) with a credential in a free-text or password attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+                    foreach ($row in $rows) {
+                        Show-Object $row.Object -Class $row.Class
+                    }
+                } else {
                     Show-Line "None of the $($deletedObjects.Count) deleted object(s) holds a credential in a free-text or password attribute" -Class Secure
                 }
             }
@@ -95875,17 +95904,23 @@ function Show-DeletedObjectsReaders {
         }
     }
     $unexpected = @($readers | Where-Object { -not $_._Expected })
+    $expected   = @($readers | Where-Object { $_._Expected })
+    foreach ($reader in $readers) {
+        $reader.PSObject.Properties.Remove('_Expected')
+        $reader | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObjectsReader' -Force
+    }
     if ($unexpected.Count -gt 0) {
         $headlineClass = if (@($unexpected | Where-Object { $_.deletedObjectsRights -match 'broad group' }).Count -gt 0) { 'Finding' } else { 'Hint' }
-        Show-Line "Found $($unexpected.Count) principal(s) outside Tier 0 that may list deleted objects" -Class $headlineClass
+        Show-Line "Found $($unexpected.Count) principal(s) outside Tier 0 that may list deleted objects:" -Class $headlineClass
+        foreach ($reader in $unexpected) {
+            Show-Object $reader -Class $(if ($reader.deletedObjectsRights -match 'broad group') { 'Finding' } else { 'Hint' })
+        }
     } else {
         Show-Line "Only Tier 0$(if ($exchangeReads) { ' and the Exchange service groups' }) may list deleted objects" -Class Secure
     }
-    foreach ($reader in $readers) {
-        $rowClass = if ($reader._Expected) { 'Note' } elseif ($reader.deletedObjectsRights -match 'broad group') { 'Finding' } else { 'Hint' }
-        $reader.PSObject.Properties.Remove('_Expected')
-        $reader | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObjectsReader' -Force
-        Show-Object $reader -Class $rowClass
+    if ($expected.Count -gt 0) {
+        Show-Line "$($expected.Count) expected reader(s), Tier 0 or set by Exchange setup:" -Class Note
+        foreach ($reader in $expected) { Show-Object $reader -Class Note }
     }
 }
 function ConvertTo-HtmlEncode {
@@ -106643,7 +106678,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261125-1125"
+$Script:adPEASVersion = "2.12.0+20261125-1223"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

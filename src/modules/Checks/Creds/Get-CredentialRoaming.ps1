@@ -251,21 +251,18 @@ function Get-CredentialRoaming {
                 "$($findings.Count) user(s) carry roamed credential material in Active Directory"
             }
 
+            # Who can read the material is on every object (ReadableBy) and on the card; a
+            # line under the headline would repeat it and, in the HTML report, take the
+            # headline's place. Only a schema that could not be read gets a line, above the
+            # headline, as what was not checked.
+            if ($null -eq $confidential.Confidential) {
+                Show-Line "The schema could not be read - whether the attributes are confidential was not checked" -Class Note
+            }
+
             if ($confidential.Confidential -eq $false) {
                 Show-Line "Found $countText" -Class Finding -FindingId 'CREDENTIAL_ROAMING_READABLE'
-                Show-Line ("The attributes are not marked confidential in the schema, so reading them follows the " +
-                           "ordinary read permissions of the user object - in a default domain every authenticated " +
-                           "user can read them") -Class Finding -FindingId 'CREDENTIAL_ROAMING_READABLE'
             } else {
                 Show-Line "Found $countText" -Class Hint -FindingId 'CREDENTIAL_ROAMING_PRESENT'
-
-                if ($confidential.Confidential -eq $true) {
-                    Show-Line ("Both attributes are marked confidential in the schema, so reading them needs the " +
-                               "Control Access right and generic read does not grant it") -Class Secure
-                } else {
-                    Show-Line ("Whether the attributes are readable could not be established - the schema could not " +
-                               "be read, so treat them as readable until checked by hand") -Class Note
-                }
             }
 
             # Privileged first: a roamed administrator certificate is the row that matters.
@@ -274,12 +271,11 @@ function Get-CredentialRoaming {
             }
 
             # ----- Step 3: who has been given an explicit read of the material? -----
+            # Its own section. That DCSync, ntds.dit and a backup read the material
+            # regardless of the flag is on the card, not on every run's console.
             Show-CredentialRoamingDelegation -AffectedUserDNs @($byDN.Keys) `
                 -Confidentiality $confidential -IncludePrivileged:$IncludePrivileged `
                 -ConnectionParams $CredParams
-
-            Show-Line ("Reading these attributes is not constrained for anybody with DCSync, a copy of ntds.dit or " +
-                       "an AD backup - the confidential flag protects against ordinary users, not against Tier 0") -Class Note
         }
         catch {
             Write-Log "[Get-CredentialRoaming] Error: $_" -Level Error
@@ -364,6 +360,10 @@ function Show-CredentialRoamingDelegation {
         [hashtable]$ConnectionParams = @{}
     )
 
+    # A section of its own: its ObjectType carries the card, the help and the secure message
+    # for the delegations, which the material above does not.
+    Show-SubHeader "Checking delegated reads of the roaming attributes..." -ObjectType "CredentialRoamingPermission"
+
     # Parent container per affected user, with a count, so the row can say how much material
     # a delegation actually reaches. The DN pattern strips exactly one RDN; a user DN whose
     # RDN contains an escaped comma (CN=Doe\, Jane) still has its comma escaped at this
@@ -380,6 +380,7 @@ function Show-CredentialRoamingDelegation {
 
     if ($usersByContainer.Count -eq 0) {
         Write-Log "[Get-CredentialRoaming] No container could be derived from the affected users"
+        Show-Line "No container could be derived from the users with roamed material - delegations not checked" -Class Note
         return
     }
 
@@ -390,20 +391,19 @@ function Show-CredentialRoamingDelegation {
     # Aggregated per principal, and within it per container. The two halves of the
     # confidential-attribute requirement can sit in two separate ACEs, so GrantsControlAccess
     # is ORed over a container's findings - but not across containers: control access
-    # delegated on one container does nothing for the users below another, and ORing it over
-    # the principal listed a container whose read the flag blocks as readable today.
+    # delegated on one container does nothing for the users below another, and ORed over the
+    # principal it would call a container whose read the flag blocks readable today.
     $byPrincipal = @{}
 
-    # Counted rather than assumed. The closing note used to be printed whenever anything was
-    # found, which reads as a claim that privileged holders exist and sends somebody looking
-    # for rows that are not there.
+    # Counted rather than assumed: the line about hidden privileged holders is a claim that
+    # they exist.
     $suppressedPrivileged = @{}
 
     $totalContainers = $usersByContainer.Keys.Count
     $currentIndex = 0
 
     # A container whose security descriptor could not be read produces no finding either,
-    # and the closing Secure line named every container as examined.
+    # so it is not among the containers the verdict speaks for.
     $unreadContainers = @()
 
     foreach ($containerDN in @($usersByContainer.Keys)) {
@@ -460,23 +460,27 @@ function Show-CredentialRoamingDelegation {
     }
 
     $readContainers = $totalContainers - @($unreadContainers).Count
+
+    # What was not read and what is not listed go above the headline, which stays directly
+    # over the rows: in the HTML report the line above the first object is the headline.
     $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadContainers -TotalOUs $totalContainers
+    if ($suppressedPrivileged.Count -gt 0) {
+        Show-Line "$($suppressedPrivileged.Count) privileged principal(s) with a delegated read are not listed (-IncludePrivileged to list)" -Class Note
+    }
 
     if ($byPrincipal.Count -eq 0) {
-        # "Nobody" and "nobody except the principals we filtered out" are different
-        # statements. Printing the first when the second is true would call a forest clean on
-        # the strength of a filter this function applied itself.
-        if ($suppressedPrivileged.Count -gt 0) {
-            Show-Line ("No non-privileged principal holds a delegated read of the roaming attributes, but " +
-                       "$($suppressedPrivileged.Count) privileged one(s) do - use -IncludePrivileged to see them") -Class Note
-        } elseif ($totalContainers -gt 0 -and $readContainers -le 0) {
+        # A privileged holder reads the material regardless, through the domain backup key
+        # if not through the attribute, so its right is no finding and does not stand in the
+        # way of the secure verdict - the line above says it is there.
+        if ($totalContainers -gt 0 -and $readContainers -le 0) {
             Show-Line ("The delegations on the $totalContainers container(s) holding this material were not " +
                        "evaluated - no security descriptor could be read") -Class Note
         } else {
             $roamingClass = 'Secure'
             if ($coverageIncomplete) { $roamingClass = 'Note' }
-            Show-Line ("No principal holds a delegated read of the roaming attributes on the $readContainers " +
-                       "container(s) holding this material") -Class $roamingClass
+            $holderText = if ($suppressedPrivileged.Count -gt 0) { 'No non-privileged principal' } else { 'No principal' }
+            Show-Line ("$holderText holds a delegated read of the roamed material on the $readContainers " +
+                       "container(s) holding it") -Class $roamingClass
         }
         return
     }
@@ -567,19 +571,14 @@ function Show-CredentialRoamingDelegation {
 
     if (@($findingRows).Count -gt 0) {
         Show-Line ("Found $(@($findingRows).Count) non-privileged principal(s) with a delegated read of the " +
-                   "roaming attributes") -Class Finding -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
+                   "roaming attributes:") -Class Finding -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
         foreach ($row in $findingRows) { Show-Object $row -Class Finding }
     }
 
     if (@($hintRows).Count -gt 0) {
-        Show-Line ("Found $(@($hintRows).Count) further delegated read(s) of the roaming attributes that do not " +
-                   "grant access today or belong to a privileged principal") -Class Hint -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
+        Show-Line ("Found $(@($hintRows).Count) further delegated read(s) of the roaming attributes, " +
+                   "blocked today or held by a privileged principal:") -Class Hint -FindingId 'CREDENTIAL_ROAMING_DELEGATED'
         foreach ($row in $hintRows) { Show-Object $row -Class Hint }
-    }
-
-    if ($suppressedPrivileged.Count -gt 0) {
-        Show-Line ("$($suppressedPrivileged.Count) privileged principal(s) hold the same right and are not " +
-                   "listed - they can read the material regardless. Use -IncludePrivileged to see them") -Class Note
     }
 }
 

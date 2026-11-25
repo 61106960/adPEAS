@@ -1516,7 +1516,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether those attributes are marked confidential in the schema (searchFlags bit 7)"
             "Whether a roamed account is privileged"
         )
-        FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. Not covered yet: who holds an explicit read permission on these attributes. The confidential flag answers the blanket readability that comes from the default ACL, but a right delegated to one group by accident is invisible here. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
+        FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. The confidential flag answers the blanket readability that comes from the default ACL; who has been given an explicit read on top of it is reported in a section of its own. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
         SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory."
         PrimaryFindingId = 'CREDENTIAL_ROAMING_READABLE'
     }
@@ -1629,7 +1629,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     }
 
     'PasswordInDescription' = @{
-        TitleFormat = "Password in Description: {Name}"
+        # {Context} is the kind of object and the attribute the credential was found in.
+        TitleFormat = "Password in Description: {Name}{Context}"
         Module = "Creds"
         Category = "Credentials"
         SectionTitle = "Passwords in Free-Text Attributes"
@@ -1648,7 +1649,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     }
 
     'DeletedObject' = @{
-        TitleFormat = "Deleted Object: {Name}"
+        # {Context} is the kind of object and the attribute the credential was found in.
+        TitleFormat = "Deleted Object: {Name}{Context}"
         Module = "Creds"
         Category = "Credentials"
         SectionTitle = "Readable Deleted Objects"

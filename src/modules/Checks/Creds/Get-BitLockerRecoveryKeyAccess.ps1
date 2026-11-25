@@ -170,8 +170,13 @@ function Get-BitLockerRecoveryKeyAccess {
                 -not [string]::IsNullOrWhiteSpace([string]$_.'msFVE-RecoveryPassword')
             })
 
+            # These volumes do have a recovery key escrowed, the directory just did not hand
+            # it over - a different fact from "no BitLocker escrow here". Above the headline,
+            # which stays directly over the keys: in the HTML report the line above the
+            # first object is the headline.
             if ($withheldObjects.Count -gt 0) {
                 Write-Log "[Get-BitLockerRecoveryKeyAccess] $($withheldObjects.Count) recovery object(s) returned without a readable password"
+                Show-Line "$($withheldObjects.Count) escrowed recovery key(s) exist that this account may not read" -Class "Note"
             }
 
             if ($recoveryObjects.Count -gt 0) {
@@ -207,9 +212,8 @@ function Get-BitLockerRecoveryKeyAccess {
                     }
 
                     # whenCreated arrives raw (generalized time, e.g. 20240115103045.0Z) and
-                    # becomes local time like every other directory time. It used to be
-                    # parsed with AssumeUniversal alone - which already returns local time -
-                    # and then printed with " UTC" behind it: a local time labelled UTC.
+                    # becomes local time like every other directory time, through the one
+                    # parser for it.
                     $escrowTime = ConvertFrom-adPEASGeneralizedTime $recoveryObject.whenCreated
                     if ($null -ne $escrowTime) {
                         $recoveryObject | Add-Member -NotePropertyName 'whenCreated' -NotePropertyValue $escrowTime -Force
@@ -221,12 +225,6 @@ function Get-BitLockerRecoveryKeyAccess {
                 if ($totalObjects -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking BitLocker recovery key access" -Completed }
             } else {
                 Show-Line "No readable BitLocker recovery keys found" -Class "Secure"
-            }
-
-            # These volumes do have a recovery key escrowed, the directory just did not hand
-            # it over. That is a different fact from "no BitLocker escrow here".
-            if ($withheldObjects.Count -gt 0) {
-                Show-Line "$($withheldObjects.Count) escrowed recovery key(s) exist that this account may not read" -Class "Note"
             }
 
             # ===== Step 4: who else may read the recovery passwords =====
@@ -331,8 +329,8 @@ function Show-BitLockerRecoveryDelegation {
     # are not combined across containers.
     $byPrincipal = @{}
 
-    # Counted rather than assumed, so the closing note only claims privileged holders when
-    # there are some.
+    # Counted rather than assumed, so the line about hidden privileged holders only claims
+    # them when there are some.
     $suppressedPrivileged = @{}
 
     # A container whose descriptor could not be read produces no finding either, and must
@@ -400,7 +398,13 @@ function Show-BitLockerRecoveryDelegation {
     }
 
     $readContainers = $totalContainers - @($unreadContainers).Count
+
+    # What was not read and what is not listed go above the headline, which stays directly
+    # over the rows: in the HTML report the line above the first object is the headline.
     $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadContainers -TotalOUs $totalContainers
+    if ($suppressedPrivileged.Count -gt 0) {
+        Show-Line "$($suppressedPrivileged.Count) privileged principal(s) with a right on the recovery passwords are not listed (-IncludePrivileged to list)" -Class Note
+    }
 
     # The schema is asked only when a read without control access needs judging.
     $needsSchema = $false
@@ -500,17 +504,19 @@ function Show-BitLockerRecoveryDelegation {
     }
 
     if ($rows.Count -eq 0) {
-        # "Nobody" and "nobody except the principals filtered out" are different statements.
-        if ($suppressedPrivileged.Count -gt 0) {
-            Show-Line ("No non-privileged principal holds a delegated read of the BitLocker recovery passwords, but " +
-                       "$($suppressedPrivileged.Count) privileged one(s) hold a right on them - use -IncludePrivileged to see them") -Class Note
-        } elseif ($readContainers -le 0) {
+        # "Nobody" and "nobody except the principals filtered out" are different statements,
+        # so the verdict names the second. A privileged holder can read the passwords anyway;
+        # its right is no finding and does not stand in the way of the secure verdict -
+        # Enterprise Admins inherit full control on every container, which would otherwise
+        # make that verdict unreachable.
+        if ($readContainers -le 0) {
             Show-Line ("The delegations on the $totalContainers container(s) holding computers were not evaluated - " +
                        "no security descriptor could be read") -Class Note
         } else {
             $delegationClass = 'Secure'
             if ($coverageIncomplete) { $delegationClass = 'Note' }
-            Show-Line ("No principal holds a delegated read of the BitLocker recovery passwords on the $readContainers " +
+            $holderText = if ($suppressedPrivileged.Count -gt 0) { 'No non-privileged principal' } else { 'No principal' }
+            Show-Line ("$holderText holds a delegated read of the recovery passwords on the $readContainers " +
                        "container(s) holding computers") -Class $delegationClass
         }
         return
@@ -521,19 +527,14 @@ function Show-BitLockerRecoveryDelegation {
 
     if ($findingRows.Count -gt 0) {
         Show-Line ("Found $($findingRows.Count) non-privileged principal(s) who can read BitLocker recovery " +
-                   "passwords") -Class Finding -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
+                   "passwords:") -Class Finding -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
         foreach ($row in $findingRows) { Show-Object $row -Class Finding }
     }
 
     if ($hintRows.Count -gt 0) {
-        Show-Line ("Found $($hintRows.Count) further delegated read(s) of the BitLocker recovery passwords that " +
-                   "do not work today or belong to a privileged principal") -Class Hint -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
+        Show-Line ("Found $($hintRows.Count) further delegated read(s) of the recovery passwords, " +
+                   "blocked today or held by a privileged principal:") -Class Hint -FindingId 'BITLOCKER_RECOVERY_DELEGATED'
         foreach ($row in $hintRows) { Show-Object $row -Class Hint }
-    }
-
-    if ($suppressedPrivileged.Count -gt 0) {
-        Show-Line ("$($suppressedPrivileged.Count) privileged principal(s) hold a right on the recovery passwords " +
-                   "and are not listed - they read them regardless. Use -IncludePrivileged to see them") -Class Note
     }
 }
 

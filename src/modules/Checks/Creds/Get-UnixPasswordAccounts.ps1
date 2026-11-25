@@ -78,52 +78,27 @@ function Get-UnixPasswordAccounts {
             $readable = @()
             $withheld = @()
 
-            # Ranked rather than compared: an account whose only value is the documented
-            # empty-LM placeholder stays a note, and one carrying both a $6$ hash and a
-            # cleartext password is rendered as the louder of the two.
-            $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
-
             foreach ($user in $usersWithPasswords) {
                 # Did the value actually arrive? The presence filter is ACL-gated, so an
                 # object that comes back normally carries the attribute - but it can come
                 # back with the attribute stripped, by an ACL or by the confidential flag,
                 # and then "readable password attribute" is a claim about access the
-                # operator does not have. The two neighbouring checks grew this guard for
-                # the same reason; this one reported every object the filter returned.
-                $formats = @()
-                $worstRank = 0
-                foreach ($attribute in $passwordAttributes) {
-                    # Each value on its own. userPassword and unixUserPassword are
-                    # multi-valued, and the values of one attribute need not share a format;
-                    # cast to one string, two values join with a space and match no hash shape.
-                    $values = @(@($user.$attribute) | ForEach-Object { [string]$_ } |
-                        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                # operator does not have.
+                #
+                # What the value is decides what it is worth: a cleartext password or an NT
+                # hash is usable as it stands, an LM or DES hash falls in hours, and a salted
+                # $6$ has to be cracked first.
+                $formatSet = Get-UnixPasswordFormatSet -Object $user -Attribute $passwordAttributes
 
-                    for ($valueIndex = 0; $valueIndex -lt $values.Count; $valueIndex++) {
-                        # What the value is decides what it is worth: a cleartext password or
-                        # an NT hash is usable as it stands, an LM or DES hash falls in hours,
-                        # and a salted $6$ has to be cracked first.
-                        $verdict = Get-UnixPasswordFormat -Value $values[$valueIndex] -Attribute $attribute
-                        $label = $attribute
-                        if ($values.Count -gt 1) { $label = "$attribute ($($valueIndex + 1) of $($values.Count))" }
-                        $formats += "${label}: $($verdict.Format)"
-                        $thisRank = 1
-                        if ($rank.ContainsKey([string]$verdict.Severity)) { $thisRank = $rank[[string]$verdict.Severity] }
-                        if ($thisRank -gt $worstRank) { $worstRank = $thisRank }
-                    }
-                }
-
-                if ($formats.Count -eq 0) {
+                if (@($formatSet.Formats).Count -eq 0) {
                     $withheld += $user
                     Write-Log "[Get-UnixPasswordAccounts] Attribute withheld for '$($user.distinguishedName)'"
                     continue
                 }
 
-                $user | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue $formats -Force
+                $user | Add-Member -NotePropertyName 'passwordFormat' -NotePropertyValue @($formatSet.Formats) -Force
                 $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'UnixPassword' -Force
-                $worst = 'Hint'
-                foreach ($name in $rank.Keys) { if ($rank[$name] -eq $worstRank) { $worst = $name } }
-                $readable += [PSCustomObject]@{ Object = $user; Class = $worst }
+                $readable += [PSCustomObject]@{ Object = $user; Class = $formatSet.Class }
             }
 
             if (@($readable).Count -gt 0) {

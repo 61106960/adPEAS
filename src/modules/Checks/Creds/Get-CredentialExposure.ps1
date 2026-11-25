@@ -441,24 +441,97 @@ function Get-VNCFileCredential {
     }
 }
 
+function Show-CredentialExposureResult {
+    <#
+    .SYNOPSIS
+    Writes one card of collected credential findings: what was not read, the headline, the
+    objects - or the verdict when there are none.
+
+    .DESCRIPTION
+    The findings are collected while the files are read and written here afterwards, so the
+    card has one headline directly over its objects rather than a line before each of them:
+    in the HTML report the line above the first object is the headline, and the lines before
+    it are the section's fine print. What each object is - a GPP password, an AutoAdminLogon
+    value, a credential mention - is on the object, in CredentialType and the card title.
+
+    The headline is as heavy as the heaviest object. A card with nothing to show says so,
+    and not as Secure when part of the scan went unread.
+
+    .PARAMETER Row
+    The findings: objects with Object and Class.
+
+    .PARAMETER Noun
+    What the headline counts, after "Found N".
+
+    .PARAMETER CleanText
+    The verdict when there is nothing to show.
+
+    .PARAMETER FileFilter
+    The file patterns this card covers, for Show-SYSVOLCoverageNote. Without it the coverage
+    note is skipped - the custom-path scan counts its own read failures.
+
+    .PARAMETER UnreadText
+    A not-read line of the caller's own, written above the headline; it also keeps the
+    verdict from being Secure.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [object[]]$Row = @(),
+
+        [Parameter(Mandatory = $true)]
+        [string]$Noun,
+
+        [Parameter(Mandatory = $true)]
+        [string]$CleanText,
+
+        [Parameter(Mandatory = $false)]
+        [string[]]$FileFilter,
+
+        [Parameter(Mandatory = $false)]
+        [string]$UnreadText
+    )
+
+    $incomplete = $false
+    if ($FileFilter) {
+        if (Show-SYSVOLCoverageNote -FileFilter $FileFilter) { $incomplete = $true }
+    }
+    if ($UnreadText) {
+        Show-Line $UnreadText -Class Note
+        $incomplete = $true
+    }
+
+    $rows = @($Row | Where-Object { $_ })
+    if ($rows.Count -gt 0) {
+        Show-Line "Found $($rows.Count) $($Noun):" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
+        foreach ($entry in $rows) {
+            Show-Object $entry.Object -Class $entry.Class
+        }
+    } else {
+        Show-Line $CleanText -Class $(if ($incomplete) { 'Note' } else { 'Secure' })
+    }
+}
+
 function Get-RegistryCredentialDisplay {
     <#
     .SYNOPSIS
-    The line that announces a registry credential, and the class it is reported at.
+    The class a registry credential is reported at.
 
     .DESCRIPTION
-    Get-RegistryPasswordCredential returns three kinds of value, and each is announced
-    where it is shown - from the preference files, from Registry.pol, and from the
-    custom-path pass. A password in clear and a decrypted VNC password are findings. A VNC
-    value that is not the reversible form is a hint: nothing was recovered from it, and
-    the stored hash authenticates nobody - what it does say is that the machines in the
-    policy's scope run a VNC server with password authentication, all with the same one.
+    Get-RegistryPasswordCredential returns three kinds of value - from the preference
+    files, from Registry.pol, and from the custom-path pass. A password in clear and a
+    decrypted VNC password are findings. A VNC value that is not the reversible form is a
+    hint: nothing was recovered from it, and the stored hash authenticates nobody - what it
+    does say is that the machines in the policy's scope run a VNC server with password
+    authentication, all with the same one. Which of the three it is, the object says in
+    CredentialType.
 
     .PARAMETER Credential
     A credential object from Get-RegistryPasswordCredential.
 
     .OUTPUTS
-    PSCustomObject with Headline and Class.
+    PSCustomObject with Class.
     #>
     [CmdletBinding()]
     param(
@@ -466,22 +539,10 @@ function Get-RegistryCredentialDisplay {
         $Credential
     )
 
-    if ([string]$Credential.CredentialType -eq 'VNC Password') {
-        return [PSCustomObject]@{
-            Headline = 'Found a VNC password in a registry value deployed by Group Policy'
-            Class    = 'Finding'
-        }
-    }
     if ([string]$Credential.CredentialType -eq 'VNC Password Hash') {
-        return [PSCustomObject]@{
-            Headline = 'Found a VNC password a policy deploys, stored in a form that cannot be reversed'
-            Class    = 'Hint'
-        }
+        return [PSCustomObject]@{ Class = 'Hint' }
     }
-    return [PSCustomObject]@{
-        Headline = 'Found a password in a registry value deployed by Group Policy'
-        Class    = 'Finding'
-    }
+    return [PSCustomObject]@{ Class = 'Finding' }
 }
 
 function Get-RegistryPasswordCredential {
@@ -832,8 +893,8 @@ function Find-XmlFileCredential {
     When the file was last written, for the account lookup.
 
     .OUTPUTS
-    PSCustomObject per finding: Credential (the row object), Class (Finding), Headline (the
-    line shown above it) and Context (its _adPEASContext).
+    PSCustomObject per finding: Credential (the row object), Class (Finding) and Context
+    (its _adPEASContext).
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -883,7 +944,7 @@ function Find-XmlFileCredential {
             # finding alone cannot tell it from one that still works.
             $accountInAD = Resolve-CredentialAccount -UserName $username -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found GPP credential'; Context = 'GPP Password' }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'GPP Password' }
         }
     }
 
@@ -904,12 +965,12 @@ function Find-XmlFileCredential {
             }
             $accountInAD = Resolve-CredentialAccount -UserName $winlogonCredential.UserName -FileName $FileName -FileTime $FileTime
             if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found AutoAdminLogon credential'; Context = 'AutoAdminLogon' }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'AutoAdminLogon' }
         }
 
         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-RegistryXml -XmlFilePath $FilePath) -FilePath $FilePath)) {
             $display = Get-RegistryCredentialDisplay -Credential $credObj
-            [PSCustomObject]@{ Credential = $credObj; Class = $display.Class; Headline = $display.Headline; Context = [string]$credObj.CredentialType }
+            [PSCustomObject]@{ Credential = $credObj; Class = $display.Class; Context = [string]$credObj.CredentialType }
         }
     }
 
@@ -925,7 +986,7 @@ function Find-XmlFileCredential {
         }
         $accountInAD = Resolve-CredentialAccount -UserName $unattendCredential.UserName -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found a password in a Windows answer file'; Context = 'Unattend' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'Unattend' }
     }
 
     # The free text of the preference items - see Get-PreferenceFreeText - with the
@@ -985,8 +1046,8 @@ function Find-ScriptFileCredential {
     When the file was last written, for the account lookup.
 
     .OUTPUTS
-    PSCustomObject per finding: Credential (the row object), Class (Finding or Hint),
-    Headline (the line shown above it) and Context (its _adPEASContext).
+    PSCustomObject per finding: Credential (the row object), Class (Finding or Hint) and
+    Context (its _adPEASContext).
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -1022,7 +1083,7 @@ function Find-ScriptFileCredential {
             VNCSetting     = $vncCredential.Setting
             Password       = $vncCredential.Password
         }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found a VNC password'; Context = 'VNC Password' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'VNC Password' }
         $reportedLines[$vncCredential.Line] = $true
     }
 
@@ -1043,7 +1104,7 @@ function Find-ScriptFileCredential {
         }
         $accountInAD = Resolve-CredentialAccount -UserName $fullUser -FileName $FileName -FileTime $FileTime
         if ($accountInAD) { $credObj | Add-Member -NotePropertyName 'accountInAD' -NotePropertyValue $accountInAD -Force }
-        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found net use credential'; Context = 'Net Use' }
+        [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = 'Net Use' }
         # The whole line, not the match: the guard below compares whole lines, and a net
         # use match covers only the command.
         $reportedLines[(Get-ReportedLineKey -Lines $lines -Match $match.Value)] = $true
@@ -1080,7 +1141,7 @@ function Find-ScriptFileCredential {
                 FilePath       = $FilePath
                 MatchedLine    = $trimmedLine
             }
-            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Headline = 'Found credential pattern'; Context = $tier1.Description }
+            [PSCustomObject]@{ Credential = $credObj; Class = 'Finding'; Context = $tier1.Description }
             $reportedLines[$trimmedLine] = $true
             continue
         }
@@ -1104,7 +1165,7 @@ function Find-ScriptFileCredential {
                     FilePath       = $FilePath
                     MatchedLine    = $trimmedLine
                 }
-                [PSCustomObject]@{ Credential = $credObj; Class = 'Hint'; Headline = 'Found possible sensitive information'; Context = $pattern.Description }
+                [PSCustomObject]@{ Credential = $credObj; Class = 'Hint'; Context = $pattern.Description }
                 $reportedLines[$trimmedLine] = $true
                 break
             }
@@ -1203,9 +1264,16 @@ function Get-CredentialExposure {
         try {
             # Mode 1: Custom Path scanning (standalone mode)
             if ($Path) {
-                Show-Line "Scanning Custom Path for Credentials" -Class "Note"
-                Show-Line "Target: $Path" -Class "Hint"
-                Show-EmptyLine
+                # The same two cards as the SYSVOL scan, each naming the path it covers. A
+                # path that cannot be reached is said on both, so neither card is missing
+                # or reads as clean.
+                Show-SubHeader "Searching for credentials in policy files under $Path..." -ObjectType "GPPCredential"
+                $showPathUnreachable = {
+                    param([string]$Text)
+                    Show-Line $Text -Class Note
+                    Show-SubHeader "Searching for sensitive information in files under $Path..." -ObjectType "SYSVOLCredential"
+                    Show-Line $Text -Class Note
+                }
 
                 # Check if UNC path and credentials provided - use temporary drive mapping
                 $useTempDrive = $false
@@ -1227,26 +1295,33 @@ function Get-CredentialExposure {
                             Write-Log "[Get-CredentialExposure] Mapped $Path to ${tempDriveLetter}:"
                         }
                         catch {
-                            Show-Line "Failed to connect to $Path with provided credentials: $_" -Class "Finding"
+                            & $showPathUnreachable "Could not connect to $Path with the given credentials - not checked: $_"
                             return
                         }
                     }
                     else {
-                        Show-Line "No available drive letter for UNC mapping" -Class "Finding"
+                        & $showPathUnreachable "No drive letter is free to map $Path - not checked"
                         return
                     }
                 }
                 elseif ($Path -match '^\\\\') {
                     # UNC path without credentials - test access with current user
                     if (-not (Test-Path -LiteralPath $Path)) {
-                        Show-Line "Cannot access path: $Path (try using -Credential for authentication)" -Class "Finding"
+                        & $showPathUnreachable "$Path could not be accessed - not checked (-Credential to authenticate)"
                         return
                     }
                 }
                 elseif (-not (Test-Path -LiteralPath $Path)) {
-                    Show-Line "Cannot access path: $Path" -Class "Finding"
+                    & $showPathUnreachable "$Path could not be accessed - not checked"
                     return
                 }
+
+                # Collected while the files are read and written per card afterwards, with
+                # one headline over the objects (Show-CredentialExposureResult).
+                $gppRows = New-Object System.Collections.Generic.List[object]
+                $scriptRows = New-Object System.Collections.Generic.List[object]
+                $unreadPolicyFiles = 0
+                $unreadScriptFiles = 0
 
                 try {
                 # Scan XML files for GPP passwords and AutoAdminLogon
@@ -1263,14 +1338,14 @@ function Get-CredentialExposure {
                             # The analysis itself - see Find-XmlFileCredential.
                             foreach ($result in @(Find-XmlFileCredential -XmlContent $xmlContent -FilePath $xmlFile.FullName -FileName $fileName -FileTime $xmlFile.LastWriteTime)) {
                                 $credObj = $result.Credential
-                                Show-Line $result.Headline -Class $result.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                Show-Object $credObj -Class $result.Class
+                                $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                             }
                         }
                         catch {
                             Write-Log "[Get-CredentialExposure] Error parsing $($xmlFile.Fullname): $_"
+                            $unreadPolicyFiles++
                         }
                     }
                 }
@@ -1282,16 +1357,23 @@ function Get-CredentialExposure {
                         $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
                         foreach ($credObj in @(Get-RegistryPasswordCredential -Records @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive) -FilePath $polFile.FullName)) {
                             $display = Get-RegistryCredentialDisplay -Credential $credObj
-                            Show-Line $display.Headline -Class $display.Class
                             $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                             $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue ([string]$credObj.CredentialType) -Force
-                            Show-Object $credObj -Class $display.Class
+                            $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $display.Class })
                         }
                     }
                     catch {
                         Write-Log "[Get-CredentialExposure] Error parsing $($polFile.FullName): $_"
+                        $unreadPolicyFiles++
                     }
                 }
+
+                $policyUnreadText = $null
+                if ($unreadPolicyFiles -gt 0) { $policyUnreadText = "$unreadPolicyFiles policy file(s) under $Path could not be read - not checked" }
+                Show-CredentialExposureResult -Row $gppRows.ToArray() -Noun "credential(s) in policy files under $Path" `
+                    -CleanText "No credentials found in policy files under $Path" -UnreadText $policyUnreadText
+
+                Show-SubHeader "Searching for sensitive information in files under $Path..." -ObjectType "SYSVOLCredential"
 
                 # Scan script/config files
                 $searchExtensions = $Script:CredentialScanExtensions
@@ -1311,6 +1393,7 @@ function Get-CredentialExposure {
                                 }
                                 catch {
                                     Write-Log "[Get-CredentialExposure] Failed to decode VBE file: $($file.Name)"
+                                    $unreadScriptFiles++
                                     continue
                                 }
                             }
@@ -1321,19 +1404,24 @@ function Get-CredentialExposure {
                             # The analysis itself - see Find-ScriptFileCredential.
                             foreach ($result in @(Find-ScriptFileCredential -Content $fileContent -FilePath $file.FullName -FileName $file.Name -FileTime $file.LastWriteTime)) {
                                 $credObj = $result.Credential
-                                Show-Line $result.Headline -Class $result.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SYSVOLCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                Show-Object $credObj -Class $result.Class
+                                $scriptRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                             }
                         }
                         catch {
                             Write-Log "[Get-CredentialExposure] Error analyzing $($file.Name): $_"
+                            $unreadScriptFiles++
                         }
                     }
+
+                    $scriptUnreadText = $null
+                    if ($unreadScriptFiles -gt 0) { $scriptUnreadText = "$unreadScriptFiles file(s) under $Path could not be read - not checked" }
+                    Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun "credential(s) or credential mention(s) in files under $Path" `
+                        -CleanText "No sensitive information found in the files under $Path" -UnreadText $scriptUnreadText
                 }
                 else {
-                    Show-Line "No script/config files found in path" -Class "Note"
+                    Show-Line "No script or configuration file found under $Path" -Class "Note"
                 }
 
                 }
@@ -1381,14 +1469,16 @@ function Get-CredentialExposure {
                 }
             }
 
-            # Track SYSVOL access status
-            $Script:sysvolAccessible = $false
+            # Collected inside the SMB block and written after it, both cards at once: the
+            # block runs in a child scope, so it fills these objects rather than assigning
+            # variables of its own, and no script-scope variable outlives the check.
+            $gppRows = New-Object System.Collections.Generic.List[object]
+            $scriptRows = New-Object System.Collections.Generic.List[object]
+            $scanState = @{ Accessible = $false }
 
             $domainFQDN = $Script:LDAPContext.Domain
             Invoke-SMBAccess -Description "Scanning SYSVOL for credentials and sensitive information" -ScriptBlock {
                 $sysvolBase = "\\$dcServer\SYSVOL\$domainFQDN"
-                $gppFindingsCount = 0
-                $sysvolFindingsCount = 0
 
                 if (-not (Test-Path $sysvolBase)) {
                     # Reported once, after the SMB block, where Test-SysvolAccessible can tell
@@ -1396,7 +1486,7 @@ function Get-CredentialExposure {
                     Write-Log "[Get-CredentialExposure] SYSVOL path not accessible: $sysvolBase"
                 }
                 else {
-                    $Script:sysvolAccessible = $true
+                    $scanState.Accessible = $true
                     Write-Log "[Get-CredentialExposure] SYSVOL accessible: $sysvolBase"
 
                     # Use cached SYSVOL file listing (builds cache on first call, reuses on subsequent calls)
@@ -1461,11 +1551,9 @@ function Get-CredentialExposure {
                                     $credObj = $result.Credential
                                     if ($fileGpoName) { $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $fileGpoName -Force }
                                     if ($fileGpoGUID) { $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $fileLinkedOUsDisplay -Force }
-                                    Show-Line $result.Headline -Class $result.Class
                                     $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                     $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                    Show-Object $credObj -Class $result.Class
-                                    $gppFindingsCount++
+                                    $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                                 }
                             }
                             catch {
@@ -1498,11 +1586,9 @@ function Get-CredentialExposure {
                                     $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $polLinkedOUs -Force
                                 }
                                 $display = Get-RegistryCredentialDisplay -Credential $credObj
-                                Show-Line $display.Headline -Class $display.Class
                                 $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPPCredential' -Force
                                 $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue ([string]$credObj.CredentialType) -Force
-                                Show-Object $credObj -Class $display.Class
-                                $gppFindingsCount++
+                                $gppRows.Add([PSCustomObject]@{ Object = $credObj; Class = $display.Class })
                             }
                         }
                         catch {
@@ -1511,23 +1597,7 @@ function Get-CredentialExposure {
                         }
                     }
 
-                    if ($gppFindingsCount -eq 0) {
-                        # A folder the scan account may not read contributes no findings,
-                        # exactly like a folder with nothing in it. Say so, and do not paint
-                        # the conclusion green over it. The same for a preference file or a
-                        # Registry.pol that was listed and not read.
-                        $gppClass = "Secure"
-                        if (Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')) { $gppClass = "Note" }
-                        Show-Line "No GPP credentials found in SYSVOL" -Class $gppClass
-                    } else {
-                        # After the findings, which are printed as the files are read: what was
-                        # not read may hold more.
-                        $null = Show-SYSVOLCoverageNote -FileFilter @('*.xml', 'Registry.pol')
-                    }
-
                     # ===== Part 2: Sensitive Information Search (script/config files) =====
-                    Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
-
                     if ($scriptFiles.Count -gt 0) {
                         Write-Log "[Get-CredentialExposure] Analyzing $($scriptFiles.Count) script/config file(s)..."
 
@@ -1584,11 +1654,9 @@ function Get-CredentialExposure {
                                     $credObj = $result.Credential
                                     if ($fileGpoName) { $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $fileGpoName -Force }
                                     if ($fileGpoGUID) { $credObj | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $fileLinkedOUsDisplay -Force }
-                                    Show-Line $result.Headline -Class $result.Class
                                     $credObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SYSVOLCredential' -Force
                                     $credObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $result.Context -Force
-                                    Show-Object $credObj -Class $result.Class
-                                    $sysvolFindingsCount++
+                                    $scriptRows.Add([PSCustomObject]@{ Object = $credObj; Class = $result.Class })
                                 }
                             }
                             catch {
@@ -1599,36 +1667,34 @@ function Get-CredentialExposure {
                         if ($totalScriptFiles -gt $Script:ProgressThreshold) {
                             Show-Progress -Activity "Scanning SYSVOL for sensitive information" -Completed
                         }
-
-                        if ($sysvolFindingsCount -eq 0) {
-                            $scriptClass = "Secure"
-                            if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
-                            Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
-                        } else {
-                            $null = Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions
-                        }
-                    }
-                    else {
-                        # No script files at all. That is only a clean result if the scan was
-                        # allowed to look everywhere.
-                        $scriptClass = "Secure"
-                        if (Show-SYSVOLCoverageNote -FileFilter $Script:CredentialScanExtensions) { $scriptClass = "Note" }
-                        Show-Line "No sensitive information found in SYSVOL/NETLOGON scripts" -Class $scriptClass
                     }
                 }
             }
 
-            # Check if SYSVOL was accessible
-            $sysvolAccessible = $Script:sysvolAccessible
-            $Script:sysvolAccessible = $null
-
-            if (-not $sysvolAccessible) {
+            if (-not $scanState.Accessible) {
+                # On both cards: without SYSVOL neither part was searched, and a card that is
+                # missing reads like one that had nothing to say.
+                $skipText = 'SYSVOL access failed - credentials were not searched for'
+                $skipClass = 'Finding'
                 if ((Test-SysvolAccessible) -eq $false) {
-                    Show-Line "Skipped - SYSVOL not accessible" -Class "Hint"
-                } else {
-                    Show-Line "SYSVOL access failed - credentials were not searched for" -Class "Finding"
+                    $skipText = 'Skipped - SYSVOL not accessible'
+                    $skipClass = 'Hint'
                 }
+                Show-Line $skipText -Class $skipClass
+                Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
+                Show-Line $skipText -Class $skipClass
+                return
             }
+
+            # What a folder or file the scan account may not read could have held is said
+            # above the headline, and keeps the verdict from being Secure: an unread folder
+            # contributes no findings, exactly like a folder with nothing in it.
+            Show-CredentialExposureResult -Row $gppRows.ToArray() -Noun 'credential(s) in Group Policy files' `
+                -CleanText 'No GPP credentials found in SYSVOL' -FileFilter @('*.xml', 'Registry.pol')
+
+            Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
+            Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
+                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
 
         } catch {
             Write-Log "[Get-CredentialExposure] Error: $_" -Level Error

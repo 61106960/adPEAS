@@ -139,6 +139,62 @@ function Get-UnixPasswordFormat {
     return @{ Format = 'Cleartext or an encoding of it - no hash format matches this value'; Severity = 'Finding' }
 }
 
+function Get-UnixPasswordFormatSet {
+    <#
+    .SYNOPSIS
+    The format of every password attribute value on one object, and the class they add up to.
+
+    .DESCRIPTION
+    Each value on its own: userPassword and unixUserPassword are multi-valued, and the values
+    of one attribute need not share a format - cast to one string, two values join with a
+    space and match no hash shape. The class is the loudest of the values: an object whose
+    only value is the documented empty-LM placeholder stays a note, one carrying a $6$ hash
+    and a cleartext password is rendered as the cleartext.
+
+    Shared by Get-UnixPasswordAccounts, on live objects, and Get-DeletedObjectAccess, on
+    deleted ones, so that a value is worth the same in both.
+
+    .PARAMETER Object
+    The directory object.
+
+    .PARAMETER Attribute
+    The password attributes to read, in the order they are listed.
+
+    .OUTPUTS
+    PSCustomObject with Formats - one "attribute: format" entry per value, empty when no
+    value arrived - and Class: Finding, Hint or Note, $null when no value arrived.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Object,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Attribute
+    )
+
+    $rank = @{ 'Note' = 0; 'Hint' = 1; 'Finding' = 2 }
+    $formats = @()
+    $worst = $null
+    foreach ($name in $Attribute) {
+        $values = @(@($Object.$name) | ForEach-Object { [string]$_ } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+
+        for ($valueIndex = 0; $valueIndex -lt $values.Count; $valueIndex++) {
+            $verdict = Get-UnixPasswordFormat -Value $values[$valueIndex] -Attribute $name
+            $label = $name
+            if ($values.Count -gt 1) { $label = "$name ($($valueIndex + 1) of $($values.Count))" }
+            $formats += "${label}: $($verdict.Format)"
+
+            $severity = [string]$verdict.Severity
+            if (-not $rank.ContainsKey($severity)) { $severity = 'Hint' }
+            if ($null -eq $worst -or $rank[$severity] -gt $rank[$worst]) { $worst = $severity }
+        }
+    }
+
+    return [PSCustomObject]@{ Formats = $formats; Class = $worst }
+}
+
 function Test-UnixPasswordUsableAsIs {
     <#
     .SYNOPSIS
