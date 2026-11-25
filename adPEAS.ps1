@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-25 00:14:39
-    Version: 2.12.0+20261125-0014
+    Build: 2026-11-25 08:10:26
+    Version: 2.12.0+20261125-0810
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -15410,6 +15410,19 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Triggers = @(
             @{ Attribute = 'UserRight'; Pattern = '^SeDebugPrivilege$'; Severity = 'Finding' }
             @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_is_SeDebugPrivilege'; Severity = 'Finding' }
+
+            # The colour of every user right assignment, parked here as the ESC damping is
+            # on ESC3: the rows follow the check's verdict (_severity), not the tier of the
+            # right alone - a broad group on a hint-tier right is a finding, an Exchange
+            # holder a hint, an assignment that matches the default or only removes holders
+            # a note. SeverityOnly, so the card stays the right's own; the three predicates
+            # exclude one another, so which comes first does not matter.
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
         )
     }
 
@@ -27232,6 +27245,14 @@ function Test-CustomTrigger {
             if (-not $SourceObject) { return $false }
             $wantRight = $CustomType.Substring('user_right_is_'.Length)
             return ([string]$SourceObject.userRight -eq $wantRight)
+        }
+
+        { $_ -like 'user_right_verdict_*' } {
+            # The verdict Get-GPOUserRightsAssignment put on the assignment, as its _severity:
+            # one predicate per class, so each row takes exactly one of them.
+            if (-not $SourceObject -or [string]$SourceObject._adPEASObjectType -ne 'GPOUserRights') { return $false }
+            $wantVerdict = $CustomType.Substring('user_right_verdict_'.Length)
+            return ([string]$SourceObject._severity -eq $wantVerdict)
         }
 
         'is_unexplained_admincount' {
@@ -138040,7 +138061,9 @@ function Get-GPOPermissions {
                         -not $gpo.PSObject.Properties['SysvolPermissions']) {
                         $gpoClass = 'Hint'
                     }
-                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+                    # A hint is damped: the affectedComputerCount trigger (GPO_WIDE_IMPACT)
+                    # would colour a widely linked policy red whatever its permissions are.
+                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass; Damped = ($gpoClass -eq 'Hint') }
                 })
 
                 # As heavy as the heaviest policy below it.
@@ -138048,7 +138071,7 @@ function Get-GPOPermissions {
 
                 foreach ($gpoEntry in $gpoEntries) {
                     $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
-                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class
+                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class -Damped:$gpoEntry.Damped
                 }
             }
             else {
@@ -141832,8 +141855,9 @@ function Get-GPOPointAndPrint {
          suppressing the elevation prompt is inert on patched machines and must not be
          reported as an exploitable finding on its own.
       2. RestrictDriverInstallationToAdministrators = 0 re-opens the install, and then
-         NoWarningNoElevationOnInstall = 1 or UpdatePromptSettings = 2 removes the elevation
-         prompt. That combination is PrintNightmare-style privilege escalation.
+         NoWarningNoElevationOnInstall = 1 or UpdatePromptSettings = 1 or 2 removes the
+         elevation prompt (KB5005010: any non-zero value). That combination is
+         PrintNightmare-style privilege escalation.
       3. Approved-server restrictions (TrustedServers/ServerList, InForest, Package Point and
          Print) never compensate for a suppressed prompt. They are reported as the driver
          source, never as a mitigation of an exploitable configuration.
@@ -142139,11 +142163,22 @@ function Get-GPOPointAndPrint {
                 Show-Line "$($exploitable.Count) GPO configuration(s) let non-administrators install printer drivers without an elevation prompt" -Class Finding
             }
 
+            # The verdict is Exploitability; the prompt and restriction rows are coloured by
+            # their value. A configuration that is not exploitable is damped to its class, and
+            # one Windows ignores (User Configuration) is not assessed at all.
             foreach ($object in $listed) {
                 if (@($split.Inactive) -contains $object) {
                     Show-Object $object -Class Note
+                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
+                    if (-not $object.PSObject.Properties['_adPEASContext']) {
+                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+                    }
+                    Show-Object $object -Class Note
+                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
+                    Show-Object $object -Class Finding
                 } else {
-                    Show-Object $object -Class $(if ($object.Exploitability -like 'Exploitable*') { 'Finding' } elseif ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    Show-Object $object -Class $objectClass -Damped:($objectClass -eq 'Hint')
                 }
             }
 
@@ -142361,8 +142396,10 @@ function Get-PointAndPrintAssessment {
     $restricted       = Get-PointAndPrintValue -Values $Values -Name 'Restricted'
 
     $driverInstallOpen = ($null -ne $restrictToAdmins -and [int64]$restrictToAdmins -eq 0)
+    # UpdatePromptSettings 1 is "Show warning only": a warning the user clicks through, no
+    # elevation prompt. KB5005010 counts every non-zero value as vulnerable.
     $promptSuppressed  = (($null -ne $noWarnOnInstall -and [int64]$noWarnOnInstall -eq 1) -or
-                          ($null -ne $updatePrompt -and [int64]$updatePrompt -eq 2))
+                          ($null -ne $updatePrompt -and [int64]$updatePrompt -in @(1, 2)))
     $policyDisabled    = ($null -ne $restricted -and [int64]$restricted -eq 0)
 
     if ($driverInstallOpen -and $promptSuppressed) {
@@ -142638,12 +142675,12 @@ function New-PointAndPrintObject {
     }
 
     # UpdatePromptSettings - prompt shown when the driver of an EXISTING connection is
-    # updated. 1 shows a warning but still requires elevation, only 2 is silent.
+    # updated. 1 shows a warning and no elevation prompt, 2 neither (KB5005010).
     $updatePrompt = Get-PointAndPrintValue -Values $values -Name 'UpdatePromptSettings'
     if ($null -ne $updatePrompt) {
         $text = switch ([int64]$updatePrompt) {
             0       { 'Warning and elevation prompt' }
-            1       { 'Warning only, elevation still required' }
+            1       { 'Warning only, no elevation prompt' }
             2       { 'No warning and no elevation prompt' }
             default { "Unknown ($updatePrompt)" }
         }
@@ -166567,7 +166604,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261125-0014"
+$Script:adPEASVersion = "2.12.0+20261125-0810"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

@@ -10444,6 +10444,12 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
 	    Triggers = @(
 	        @{ Attribute = 'UserRight'; Pattern = '^SeDebugPrivilege$'; Severity = 'Finding' }
 	        @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_is_SeDebugPrivilege'; Severity = 'Finding' }
+	        @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+	        @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+	        @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
+	        @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+	        @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+	        @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
 	    )
 	}
 	'GPO_USERRIGHT_SETCB' = @{
@@ -20807,6 +20813,11 @@ function Test-CustomTrigger {
 	        if (-not $SourceObject) { return $false }
 	        $wantRight = $CustomType.Substring('user_right_is_'.Length)
 	        return ([string]$SourceObject.userRight -eq $wantRight)
+	    }
+	    { $_ -like 'user_right_verdict_*' } {
+	        if (-not $SourceObject -or [string]$SourceObject._adPEASObjectType -ne 'GPOUserRights') { return $false }
+	        $wantVerdict = $CustomType.Substring('user_right_verdict_'.Length)
+	        return ([string]$SourceObject._severity -eq $wantVerdict)
 	    }
 	    'is_unexplained_admincount' {
 	        if (-not $SourceObject) { return $true }
@@ -83897,12 +83908,12 @@ function Get-GPOPermissions {
 	                    -not $gpo.PSObject.Properties['SysvolPermissions']) {
 	                    $gpoClass = 'Hint'
 	                }
-	                [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+	                [PSCustomObject]@{ Object = $gpo; Class = $gpoClass; Damped = ($gpoClass -eq 'Hint') }
 	            })
 	            Show-Line $summary -Class (Get-ObjectListClass -Entry $gpoEntries)
 	            foreach ($gpoEntry in $gpoEntries) {
 	                $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
-	                Show-Object $gpoEntry.Object -Class $gpoEntry.Class
+	                Show-Object $gpoEntry.Object -Class $gpoEntry.Class -Damped:$gpoEntry.Damped
 	            }
 	        }
 	        else {
@@ -86183,8 +86194,16 @@ function Get-GPOPointAndPrint {
 	        foreach ($object in $listed) {
 	            if (@($split.Inactive) -contains $object) {
 	                Show-Object $object -Class Note
+	            } elseif ([string]$object.Exploitability -like 'Not assessed*') {
+	                if (-not $object.PSObject.Properties['_adPEASContext']) {
+	                    $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+	                }
+	                Show-Object $object -Class Note
+	            } elseif ([string]$object.Exploitability -like 'Exploitable*') {
+	                Show-Object $object -Class Finding
 	            } else {
-	                Show-Object $object -Class $(if ($object.Exploitability -like 'Exploitable*') { 'Finding' } elseif ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+	                $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+	                Show-Object $object -Class $objectClass -Damped:($objectClass -eq 'Hint')
 	            }
 	        }
 	    } catch {
@@ -86310,7 +86329,7 @@ function Get-PointAndPrintAssessment {
 	$restricted       = Get-PointAndPrintValue -Values $Values -Name 'Restricted'
 	$driverInstallOpen = ($null -ne $restrictToAdmins -and [int64]$restrictToAdmins -eq 0)
 	$promptSuppressed  = (($null -ne $noWarnOnInstall -and [int64]$noWarnOnInstall -eq 1) -or
-	                      ($null -ne $updatePrompt -and [int64]$updatePrompt -eq 2))
+	                      ($null -ne $updatePrompt -and [int64]$updatePrompt -in @(1, 2)))
 	$policyDisabled    = ($null -ne $restricted -and [int64]$restricted -eq 0)
 	if ($driverInstallOpen -and $promptSuppressed) {
 	    return @{
@@ -86481,7 +86500,7 @@ function New-PointAndPrintObject {
 	if ($null -ne $updatePrompt) {
 	    $text = switch ([int64]$updatePrompt) {
 	        0       { 'Warning and elevation prompt' }
-	        1       { 'Warning only, elevation still required' }
+	        1       { 'Warning only, no elevation prompt' }
 	        2       { 'No warning and no elevation prompt' }
 	        default { "Unknown ($updatePrompt)" }
 	    }
@@ -103418,7 +103437,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-0014"
+$Script:adPEASVersion = "2.12.0+20261125-0810"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -906,7 +906,9 @@ function Get-GPOPermissions {
                         -not $gpo.PSObject.Properties['SysvolPermissions']) {
                         $gpoClass = 'Hint'
                     }
-                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass }
+                    # A hint is damped: the affectedComputerCount trigger (GPO_WIDE_IMPACT)
+                    # would colour a widely linked policy red whatever its permissions are.
+                    [PSCustomObject]@{ Object = $gpo; Class = $gpoClass; Damped = ($gpoClass -eq 'Hint') }
                 })
 
                 # As heavy as the heaviest policy below it.
@@ -914,7 +916,7 @@ function Get-GPOPermissions {
 
                 foreach ($gpoEntry in $gpoEntries) {
                     $gpoEntry.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOPermission' -Force
-                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class
+                    Show-Object $gpoEntry.Object -Class $gpoEntry.Class -Damped:$gpoEntry.Damped
                 }
             }
             else {

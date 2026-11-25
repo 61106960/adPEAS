@@ -46,8 +46,9 @@ function Get-GPOPointAndPrint {
          suppressing the elevation prompt is inert on patched machines and must not be
          reported as an exploitable finding on its own.
       2. RestrictDriverInstallationToAdministrators = 0 re-opens the install, and then
-         NoWarningNoElevationOnInstall = 1 or UpdatePromptSettings = 2 removes the elevation
-         prompt. That combination is PrintNightmare-style privilege escalation.
+         NoWarningNoElevationOnInstall = 1 or UpdatePromptSettings = 1 or 2 removes the
+         elevation prompt (KB5005010: any non-zero value). That combination is
+         PrintNightmare-style privilege escalation.
       3. Approved-server restrictions (TrustedServers/ServerList, InForest, Package Point and
          Print) never compensate for a suppressed prompt. They are reported as the driver
          source, never as a mitigation of an exploitable configuration.
@@ -353,11 +354,22 @@ function Get-GPOPointAndPrint {
                 Show-Line "$($exploitable.Count) GPO configuration(s) let non-administrators install printer drivers without an elevation prompt" -Class Finding
             }
 
+            # The verdict is Exploitability; the prompt and restriction rows are coloured by
+            # their value. A configuration that is not exploitable is damped to its class, and
+            # one Windows ignores (User Configuration) is not assessed at all.
             foreach ($object in $listed) {
                 if (@($split.Inactive) -contains $object) {
                     Show-Object $object -Class Note
+                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
+                    if (-not $object.PSObject.Properties['_adPEASContext']) {
+                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+                    }
+                    Show-Object $object -Class Note
+                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
+                    Show-Object $object -Class Finding
                 } else {
-                    Show-Object $object -Class $(if ($object.Exploitability -like 'Exploitable*') { 'Finding' } elseif ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    Show-Object $object -Class $objectClass -Damped:($objectClass -eq 'Hint')
                 }
             }
 
@@ -575,8 +587,10 @@ function Get-PointAndPrintAssessment {
     $restricted       = Get-PointAndPrintValue -Values $Values -Name 'Restricted'
 
     $driverInstallOpen = ($null -ne $restrictToAdmins -and [int64]$restrictToAdmins -eq 0)
+    # UpdatePromptSettings 1 is "Show warning only": a warning the user clicks through, no
+    # elevation prompt. KB5005010 counts every non-zero value as vulnerable.
     $promptSuppressed  = (($null -ne $noWarnOnInstall -and [int64]$noWarnOnInstall -eq 1) -or
-                          ($null -ne $updatePrompt -and [int64]$updatePrompt -eq 2))
+                          ($null -ne $updatePrompt -and [int64]$updatePrompt -in @(1, 2)))
     $policyDisabled    = ($null -ne $restricted -and [int64]$restricted -eq 0)
 
     if ($driverInstallOpen -and $promptSuppressed) {
@@ -852,12 +866,12 @@ function New-PointAndPrintObject {
     }
 
     # UpdatePromptSettings - prompt shown when the driver of an EXISTING connection is
-    # updated. 1 shows a warning but still requires elevation, only 2 is silent.
+    # updated. 1 shows a warning and no elevation prompt, 2 neither (KB5005010).
     $updatePrompt = Get-PointAndPrintValue -Values $values -Name 'UpdatePromptSettings'
     if ($null -ne $updatePrompt) {
         $text = switch ([int64]$updatePrompt) {
             0       { 'Warning and elevation prompt' }
-            1       { 'Warning only, elevation still required' }
+            1       { 'Warning only, no elevation prompt' }
             2       { 'No warning and no elevation prompt' }
             default { "Unknown ($updatePrompt)" }
         }

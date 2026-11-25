@@ -6289,6 +6289,19 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Triggers = @(
             @{ Attribute = 'UserRight'; Pattern = '^SeDebugPrivilege$'; Severity = 'Finding' }
             @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_is_SeDebugPrivilege'; Severity = 'Finding' }
+
+            # The colour of every user right assignment, parked here as the ESC damping is
+            # on ESC3: the rows follow the check's verdict (_severity), not the tier of the
+            # right alone - a broad group on a hint-tier right is a finding, an Exchange
+            # holder a hint, an assignment that matches the default or only removes holders
+            # a note. SeverityOnly, so the card stays the right's own; the three predicates
+            # exclude one another, so which comes first does not matter.
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+            @{ Attribute = 'UserRight'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_finding'; Severity = 'Finding'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_hint'; Severity = 'Hint'; SeverityOnly = $true }
+            @{ Attribute = 'GrantedBeyondDefault'; Custom = 'user_right_verdict_note'; Severity = 'Note'; SeverityOnly = $true }
         )
     }
 
@@ -18111,6 +18124,14 @@ function Test-CustomTrigger {
             if (-not $SourceObject) { return $false }
             $wantRight = $CustomType.Substring('user_right_is_'.Length)
             return ([string]$SourceObject.userRight -eq $wantRight)
+        }
+
+        { $_ -like 'user_right_verdict_*' } {
+            # The verdict Get-GPOUserRightsAssignment put on the assignment, as its _severity:
+            # one predicate per class, so each row takes exactly one of them.
+            if (-not $SourceObject -or [string]$SourceObject._adPEASObjectType -ne 'GPOUserRights') { return $false }
+            $wantVerdict = $CustomType.Substring('user_right_verdict_'.Length)
+            return ([string]$SourceObject._severity -eq $wantVerdict)
         }
 
         'is_unexplained_admincount' {
