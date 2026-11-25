@@ -14488,6 +14488,9 @@ $acl.Access | Where-Object {
             @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
         )
         Tools = @("PowerShell", "Rubeus")
+        Triggers = @(
+            @{ Attribute = 'dmsaMembershipOwner'; Severity = 'Finding' }
+        )
     }
 
     'GMSA_MEMBERSHIP_INFO' = @{

@@ -17974,6 +17974,9 @@ $acl.Access | Where-Object {
             @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
         )
         Tools = @("PowerShell", "Rubeus")
+        Triggers = @(
+            @{ Attribute = 'dmsaMembershipOwner'; Severity = 'Finding' }
+        )
     }
     'GMSA_MEMBERSHIP_INFO' = @{
         Title = "gMSA Membership Information"
@@ -79686,20 +79689,22 @@ function Get-ManagedServiceAccountSecurity {
                     $ownedObject | Add-Member -NotePropertyName 'gmsaMembershipOwner' -NotePropertyValue "$ownerName ($ownerSID) - may rewrite who retrieves the password" -Force
                     $descriptorOwnerFindings += [PSCustomObject]@{ gMSA = $ownedGMSA; Owner = $ownerName; Object = $ownedObject }
                 }
+                $shownGMSANames = @()
                 if (@($nonPrivilegedAccessFindings).Count -gt 0) {
                     $broadGroupCount = @($nonPrivilegedAccessFindings | Where-Object { $_.HasBroadGroupAccess }).Count
-                    $broadGroupInfo = if ($broadGroupCount -gt 0) { " ($broadGroupCount with broad group access - CRITICAL)" } else { "" }
+                    $broadGroupInfo = if ($broadGroupCount -gt 0) { " ($broadGroupCount with broad group access)" } else { "" }
                     Show-Line "Found $(@($nonPrivilegedAccessFindings).Count) gMSA(s) with non-privileged password access$broadGroupInfo`:" -Class Finding
                     foreach ($finding in $nonPrivilegedAccessFindings) {
                         $gmsaObj = $gmsaAccounts | Where-Object { $_.sAMAccountName -eq $finding.gMSA }
                         $gmsaObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
-                        $contextText = if ($finding.HasBroadGroupAccess) { 'CRITICAL: Broad group access' } else { 'Non-privileged access' }
+                        $contextText = if ($finding.HasBroadGroupAccess) { 'Broad group access' } else { 'Non-privileged access' }
                         $gmsaObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $contextText -Force
                         if ($readerVerdictsByGMSA.ContainsKey($finding.gMSA)) {
                             $gmsaObj | Add-Member -NotePropertyName '_gmsaReaderVerdicts' -NotePropertyValue $readerVerdictsByGMSA[$finding.gMSA] -Force
                             $gmsaObj | Add-Member -NotePropertyName '_gmsaReaderLabels' -NotePropertyValue $readerLabelsByGMSA[$finding.gMSA] -Force
                         }
                         Show-Object $gmsaObj -Class Finding
+                        $shownGMSANames += [string]$finding.gMSA
                     }
                 }
                 if (@($orphanedReaderGMSAs).Count -gt 0) {
@@ -79716,76 +79721,50 @@ function Get-ManagedServiceAccountSecurity {
                         $gmsaObj | Add-Member -NotePropertyName '_gmsaReaderVerdicts' -NotePropertyValue $readerVerdictsByGMSA[$orphaned.gMSA] -Force
                         $gmsaObj | Add-Member -NotePropertyName '_gmsaReaderLabels' -NotePropertyValue $readerLabelsByGMSA[$orphaned.gMSA] -Force
                         Show-Object $gmsaObj -Class Hint
-                    }
-                }
-                if (@($nonPrivilegedAccessFindings).Count -eq 0 -and @($orphanedReaderGMSAs).Count -eq 0) {
-                    if ($analyzedGMSAs -eq 0) {
-                        Show-Line "gMSA password access could not be analyzed - no membership descriptor could be read" -Class Note
-                    } else {
-                        $unanalyzedCount = $totalGMSAs - $analyzedGMSAs
-                        if ($unanalyzedCount -gt 0) {
-                            Show-Line "gMSA password access is restricted to privileged accounts and service hosts ($unanalyzedCount of $totalGMSAs not analyzed)" -Class Note
-                        } elseif (@($descriptorOwnerFindings).Count -eq 0) {
-                            Show-Line "All gMSA password access is properly restricted to privileged accounts and service hosts" -Class Secure
-                        }
-                    }
-                }
-                if (@($undelegatedGMSAs).Count -gt 0) {
-                    Show-Line "No password access is delegated on $(@($undelegatedGMSAs).Count) gMSA(s), or msDS-GroupMSAMembership was not readable: $(@($undelegatedGMSAs) -join ', ')" -Class Note
-                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($undelegatedGMSAs) -contains $_.sAMAccountName })) {
-                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
-                        Show-Object $unreadGMSA -Class Note
-                    }
-                }
-                if (@($unparsedGMSAs).Count -gt 0) {
-                    Show-Line "msDS-GroupMSAMembership could not be parsed on $(@($unparsedGMSAs).Count) gMSA(s) - their password access is unknown: $(@($unparsedGMSAs) -join ', ')" -Class Note
-                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($unparsedGMSAs) -contains $_.sAMAccountName })) {
-                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
-                        Show-Object $unreadGMSA -Class Note
+                        $shownGMSANames += [string]$orphaned.gMSA
                     }
                 }
                 if (@($descriptorOwnerFindings).Count -gt 0) {
-                    $ownerList = @($descriptorOwnerFindings | ForEach-Object { "$($_.gMSA) ($($_.Owner))" }) -join ', '
-                    Show-Line "msDS-GroupMSAMembership is owned by a principal that is not privileged: $ownerList" -Class Finding -FindingId 'GMSA_MEMBERSHIP_OWNER'
+                    Show-Line "Found $(@($descriptorOwnerFindings).Count) gMSA(s) whose msDS-GroupMSAMembership is owned by a principal that is not privileged:" -Class Finding -FindingId 'GMSA_MEMBERSHIP_OWNER'
                     foreach ($ownerFinding in $descriptorOwnerFindings) {
-                        if ($reportedGMSANames -contains $ownerFinding.gMSA) { continue }
+                        if ($shownGMSANames -contains [string]$ownerFinding.gMSA) { continue }
                         Show-Object $ownerFinding.Object -Class Finding
+                        $shownGMSANames += [string]$ownerFinding.gMSA
                     }
                 }
-                $longIntervals = @()
-                $expiringGMSAs = @()
-                foreach ($gmsa in $gmsaAccounts) {
-                    $intervalDays = 0
-                    if ([int]::TryParse([string]$gmsa.'msDS-ManagedPasswordInterval', [ref]$intervalDays) -and $intervalDays -gt 90) {
-                        $longIntervals += "$($gmsa.sAMAccountName) ($intervalDays days)"
+                if (@($undelegatedGMSAs).Count -gt 0) {
+                    Show-Line "$(@($undelegatedGMSAs).Count) gMSA(s) delegate no password access, or msDS-GroupMSAMembership was not readable:" -Class Note
+                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($undelegatedGMSAs) -contains $_.sAMAccountName })) {
+                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+                        Show-Object $unreadGMSA -Class Note
+                        $shownGMSANames += [string]$unreadGMSA.sAMAccountName
                     }
-                    $expiresRaw = @($gmsa.accountExpires)[0]
-                    $expiryText = $null
-                    if ($expiresRaw -is [DateTime]) {
-                        $expiryText = Format-adPEASTime $expiresRaw -Precision Minutes
-                    } else {
-                        $expiresValue = [long]0
-                        if ([long]::TryParse([string]$expiresRaw, [ref]$expiresValue) -and
-                            $expiresValue -gt 0 -and $expiresValue -ne 9223372036854775807) {
-                            $expiryText = 'unreadable'
-                            try { $expiryText = Format-adPEASTime ([DateTime]::FromFileTime($expiresValue)) -Precision Minutes } catch {
-                                Write-Log "[Get-ManagedServiceAccountSecurity] Could not read accountExpires of $($gmsa.sAMAccountName): $_"
-                            }
+                }
+                if (@($unparsedGMSAs).Count -gt 0) {
+                    Show-Line "msDS-GroupMSAMembership could not be parsed on $(@($unparsedGMSAs).Count) gMSA(s) - their password access is unknown:" -Class Note
+                    foreach ($unreadGMSA in @($gmsaAccounts | Where-Object { @($unparsedGMSAs) -contains $_.sAMAccountName })) {
+                        $unreadGMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+                        Show-Object $unreadGMSA -Class Note
+                        $shownGMSANames += [string]$unreadGMSA.sAMAccountName
+                    }
+                }
+                $restrictedGMSAs = @($gmsaAccounts | Where-Object { $shownGMSANames -notcontains [string]$_.sAMAccountName })
+                if ($restrictedGMSAs.Count -gt 0) {
+                    $restrictedText = if ($shownGMSANames.Count -eq 0) { "All $($restrictedGMSAs.Count) gMSA(s)" } else { "$($restrictedGMSAs.Count) further gMSA(s)" }
+                    Show-Line "$restrictedText restrict password access to privileged accounts and service hosts:" -Class Secure
+                    foreach ($gmsa in $restrictedGMSAs) {
+                        $gmsa | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
+                        if ($readerVerdictsByGMSA.ContainsKey([string]$gmsa.sAMAccountName)) {
+                            $gmsa | Add-Member -NotePropertyName '_gmsaReaderVerdicts' -NotePropertyValue $readerVerdictsByGMSA[[string]$gmsa.sAMAccountName] -Force
+                            $gmsa | Add-Member -NotePropertyName '_gmsaReaderLabels' -NotePropertyValue $readerLabelsByGMSA[[string]$gmsa.sAMAccountName] -Force
                         }
+                        Show-Object $gmsa -Class Secure
                     }
-                    if ($expiryText) {
-                        $expiringGMSAs += "$($gmsa.sAMAccountName) ($expiryText)"
-                    }
-                }
-                if (@($longIntervals).Count -gt 0) {
-                    Show-Line "gMSA(s) rotating their password less often than every 90 days: $(@($longIntervals) -join ', ')" -Class Hint -FindingId 'GMSA_ROTATION_INTERVAL_LONG'
-                }
-                if (@($expiringGMSAs).Count -gt 0) {
-                    Show-Line "gMSA(s) with an expiry date - the account stops authenticating when it passes: $(@($expiringGMSAs) -join ', ')" -Class Note
                 }
                 Write-Log "[Get-ManagedServiceAccountSecurity] Attempting to read gMSA passwords"
                 Show-SubHeader "Checking gMSA password access for current user..." -ObjectType "gMSAPassword"
                 $passwordsRetrieved = 0
+                $retrievedPasswords = @()
                 $readFailures = 0
                 $totalGMSAs = @($gmsaAccounts).Count
                 $currentIndex = 0
@@ -79811,7 +79790,6 @@ function Get-ManagedServiceAccountSecurity {
                                 $parsedPassword = ConvertFrom-ManagedPassword -Blob $passwordBytes
                                 if ($parsedPassword -and $parsedPassword.CurrentNTHash) {
                                     $passwordsRetrieved++
-                                    Show-Line "Successfully retrieved password for gMSA: $gmsaName" -Class Finding
                                     $queryHours = [Math]::Round($parsedPassword.QueryPasswordInterval.TotalHours, 1)
                                     $unchangedHours = [Math]::Round($parsedPassword.UnchangedPasswordInterval.TotalHours, 1)
                                     $gmsaPasswordObj = [PSCustomObject]@{
@@ -79825,9 +79803,7 @@ function Get-ManagedServiceAccountSecurity {
                                     $gmsaPasswordObj | Add-Member -NotePropertyName 'queryInterval' -NotePropertyValue "$queryHours hours"
                                     $gmsaPasswordObj | Add-Member -NotePropertyName 'unchangedInterval' -NotePropertyValue "$unchangedHours hours"
                                     $gmsaPasswordObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSAPassword' -Force
-                                    Show-Object $gmsaPasswordObj -Class Finding
-                                    Show-Line "Use NT hash with: Pass-the-Hash, Overpass-the-Hash, or DCSync impersonation" -Class Hint
-                                    Show-EmptyLine
+                                    $retrievedPasswords += $gmsaPasswordObj
                                 } else {
                                     Write-Log "[Get-ManagedServiceAccountSecurity] Failed to parse password blob for $gmsaName"
                                 }
@@ -79865,27 +79841,11 @@ function Get-ManagedServiceAccountSecurity {
                         Show-Line "Current user cannot retrieve any gMSA passwords" -Class Secure
                     }
                 } else {
-                    Show-Line "Retrieved $passwordsRetrieved of $($gmsaAccounts.Count) gMSA password(s)" -Class Finding
-                }
-                $ownerFindingNames = @($descriptorOwnerFindings | ForEach-Object { $_.gMSA })
-                $orphanedReaderNames = @($orphanedReaderGMSAs | ForEach-Object { $_.gMSA })
-                $gmsasWithoutFindings = @($gmsaAccounts | Where-Object {
-                    $_.sAMAccountName -notin ($nonPrivilegedAccessFindings | ForEach-Object { $_.gMSA }) -and
-                    $_.sAMAccountName -notin $ownerFindingNames -and
-                    $_.sAMAccountName -notin $orphanedReaderNames -and
-                    $_.sAMAccountName -notin @($undelegatedGMSAs) -and
-                    $_.sAMAccountName -notin @($unparsedGMSAs)
-                })
-                if ($gmsasWithoutFindings.Count -gt 0) {
-                    Show-SubHeader "gMSA accounts with proper password access configuration:" -ObjectType "gMSAPassword"
-                    foreach ($gmsa in $gmsasWithoutFindings) {
-                        $gmsa | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
-                        if ($readerVerdictsByGMSA.ContainsKey([string]$gmsa.sAMAccountName)) {
-                            $gmsa | Add-Member -NotePropertyName '_gmsaReaderVerdicts' -NotePropertyValue $readerVerdictsByGMSA[[string]$gmsa.sAMAccountName] -Force
-                            $gmsa | Add-Member -NotePropertyName '_gmsaReaderLabels' -NotePropertyValue $readerLabelsByGMSA[[string]$gmsa.sAMAccountName] -Force
-                        }
-                        Show-Object $gmsa -Class Secure
+                    if ($readFailures -gt 0) {
+                        Show-Line "$readFailures of $totalGMSAs gMSA password read(s) failed and were not tested" -Class Note
                     }
+                    Show-Line "Retrieved the password of $passwordsRetrieved of $totalGMSAs gMSA(s):" -Class Finding
+                    foreach ($retrieved in $retrievedPasswords) { Show-Object $retrieved -Class Finding }
                 }
             } else {
                 Show-Line "No gMSA accounts found in domain" -Class Note
@@ -79903,7 +79863,6 @@ function Get-ManagedServiceAccountSecurity {
                     $msa | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'MSA' -Force
                     Show-Object $msa -Class Hint
                 }
-                Show-Line "Recommendation: Migrate standalone MSAs to gMSAs for improved security" -Class Hint
             } else {
                 Show-Line "No standalone MSAs found" -Class Note
             }
@@ -79975,6 +79934,26 @@ function Get-ManagedServiceAccountSecurity {
                 foreach ($reported in @($irregularLinks) + @($oneSidedLinks) + @($privilegedPredecessors)) {
                     $reported | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSALink' -Force
                 }
+                if (@($linkedDMSAs).Count -gt 0) {
+                    $readableDMSA = $null
+                    try {
+                        $readableDMSA = @(Get-DomainObject -Identity ([string]@($linkedDMSAs)[0]) -Properties 'objectClass' @PSBoundParameters)[0]
+                    } catch {
+                        Write-Log "[Get-ManagedServiceAccountSecurity] Could not read the dMSA $(@($linkedDMSAs)[0]): $_"
+                    }
+                    if (-not $readableDMSA) {
+                        Show-Line "The dMSA objects are not readable by this account - who may use each dMSA was not evaluated" -Class Note
+                    }
+                }
+                if (@($startedPairs).Count -gt 0) {
+                    Show-Line "dMSA migration started: $(@($startedPairs) -join ', ')" -Class Note
+                }
+                if (@($completedPairs).Count -gt 0) {
+                    Show-Line "dMSA migration completed: $(@($completedPairs) -join ', ')" -Class Note
+                }
+                if (@($stalePairs).Count -gt 0) {
+                    Show-Line "Account(s) naming a dMSA that does not name them back: $(@($stalePairs) -join ', ')" -Class Note
+                }
                 if (@($irregularLinks).Count -gt 0) {
                     Show-Line "Found $(@($irregularLinks).Count) account(s) linked to a dMSA outside a regular migration:" -Class Finding
                     foreach ($reported in $irregularLinks) { Show-Object $reported -Class Finding }
@@ -79989,27 +79968,8 @@ function Get-ManagedServiceAccountSecurity {
                     Show-Line "Found $(@($privilegedPredecessors).Count) privileged account(s) replaced by a dMSA:" -Class Hint
                     foreach ($reported in $privilegedPredecessors) { Show-Object $reported -Class Hint }
                 }
-                if (@($startedPairs).Count -gt 0) {
-                    Show-Line "dMSA migration started: $(@($startedPairs) -join ', ')" -Class Note
-                }
-                if (@($completedPairs).Count -gt 0) {
-                    Show-Line "dMSA migration completed: $(@($completedPairs) -join ', ')" -Class Note
-                }
-                if (@($stalePairs).Count -gt 0) {
-                    Show-Line "Account(s) naming a dMSA that does not name them back: $(@($stalePairs) -join ', ')" -Class Note
-                }
                 if (@($linkedDMSAs).Count -eq 0) {
                     Show-Line "No account names or is named by a delegated Managed Service Account" -Class Note
-                } else {
-                    $readableDMSA = $null
-                    try {
-                        $readableDMSA = @(Get-DomainObject -Identity ([string]@($linkedDMSAs)[0]) -Properties 'objectClass' @PSBoundParameters)[0]
-                    } catch {
-                        Write-Log "[Get-ManagedServiceAccountSecurity] Could not read the dMSA $(@($linkedDMSAs)[0]): $_"
-                    }
-                    if (-not $readableDMSA) {
-                        Show-Line "The dMSA objects are not readable by this account - who may use each dMSA was not evaluated" -Class Note
-                    }
                 }
                 $dmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails @PSBoundParameters |
                     Where-Object { $_.objectClass -icontains 'msDS-DelegatedManagedServiceAccount' })
@@ -80075,17 +80035,32 @@ function Get-ManagedServiceAccountSecurity {
                             }
                         }
                     }
+                    $ownedDMSAs = @()
+                    foreach ($ownedName in @($dmsaOwners.Keys | Sort-Object)) {
+                        $ownerSID = $dmsaOwners[$ownedName]
+                        if (Test-IsDefaultOwner -SID $ownerSID) { continue }
+                        if ((Test-IsPrivileged -Identity $ownerSID -IncludeOperators).IsPrivileged) { continue }
+                        $ownerName = ConvertFrom-SID -SID $ownerSID
+                        if (-not $ownerName) { $ownerName = $ownerSID }
+                        $ownedObject = @($dmsaAccounts | Where-Object { [string]$_.sAMAccountName -eq $ownedName })[0]
+                        if ($ownedObject) {
+                            $ownedObject | Add-Member -NotePropertyName 'dmsaMembershipOwner' -NotePropertyValue "$ownerName ($ownerSID) - may rewrite who may use the dMSA" -Force
+                            $ownedDMSAs += $ownedObject
+                        }
+                    }
+                    $shownDMSANames = @()
                     if (@($usableByOthers).Count -gt 0) {
                         $broadCount = @($usableByOthers | Where-Object { $_.HasBroad }).Count
                         $broadInfo = ''
-                        if ($broadCount -gt 0) { $broadInfo = " ($broadCount with broad group access - CRITICAL)" }
+                        if ($broadCount -gt 0) { $broadInfo = " ($broadCount with broad group access)" }
                         Show-Line "Found $(@($usableByOthers).Count) dMSA(s) that principals beyond administrators and service hosts may use$broadInfo`:" -Class Finding
                         foreach ($entry in $usableByOthers) {
                             $contextText = 'Non-privileged access'
-                            if ($entry.HasBroad) { $contextText = 'CRITICAL: Broad group access' }
+                            if ($entry.HasBroad) { $contextText = 'Broad group access' }
                             $entry.Account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSA' -Force
                             $entry.Account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $contextText -Force
                             Show-Object $entry.Account -Class Finding
+                            $shownDMSANames += [string]$entry.Account.sAMAccountName
                         }
                     }
                     if (@($orphanedUserDMSAs).Count -gt 0) {
@@ -80099,25 +80074,28 @@ function Get-ManagedServiceAccountSecurity {
                             $entry.Account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSA' -Force
                             $entry.Account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Stale principals' -Force
                             Show-Object $entry.Account -Class Hint
+                            $shownDMSANames += [string]$entry.Account.sAMAccountName
                         }
                     }
-                    $ownedDMSAs = @()
-                    foreach ($ownedName in @($dmsaOwners.Keys | Sort-Object)) {
-                        $ownerSID = $dmsaOwners[$ownedName]
-                        if (Test-IsDefaultOwner -SID $ownerSID) { continue }
-                        if ((Test-IsPrivileged -Identity $ownerSID -IncludeOperators).IsPrivileged) { continue }
-                        $ownerName = ConvertFrom-SID -SID $ownerSID
-                        if (-not $ownerName) { $ownerName = $ownerSID }
-                        $ownedDMSAs += "$ownedName ($ownerName)"
-                    }
                     if (@($ownedDMSAs).Count -gt 0) {
-                        Show-Line "msDS-GroupMSAMembership of a dMSA is owned by a principal that is not privileged: $(@($ownedDMSAs) -join ', ')" -Class Finding -FindingId 'DMSA_MEMBERSHIP_OWNER'
+                        Show-Line "Found $(@($ownedDMSAs).Count) dMSA(s) whose msDS-GroupMSAMembership is owned by a principal that is not privileged:" -Class Finding -FindingId 'DMSA_MEMBERSHIP_OWNER'
+                        foreach ($ownedObject in $ownedDMSAs) {
+                            if ($shownDMSANames -contains [string]$ownedObject.sAMAccountName) { continue }
+                            $ownedObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSA' -Force
+                            Show-Object $ownedObject -Class Finding
+                            $shownDMSANames += [string]$ownedObject.sAMAccountName
+                        }
                     }
-                    if (@($unusedDMSAs).Count -gt 0) {
-                        Show-Line "No principal may use $(@($unusedDMSAs).Count) dMSA(s), or msDS-GroupMSAMembership was not readable: $(@($unusedDMSAs) -join ', ')" -Class Note
-                    }
-                    if (@($unparsedDMSAs).Count -gt 0) {
-                        Show-Line "msDS-GroupMSAMembership could not be parsed on $(@($unparsedDMSAs).Count) dMSA(s) - who may use them is unknown: $(@($unparsedDMSAs) -join ', ')" -Class Note
+                    foreach ($unread in @(
+                        @{ Names = $unusedDMSAs; Text = "$(@($unusedDMSAs).Count) dMSA(s) name no principal that may use them, or msDS-GroupMSAMembership was not readable:" }
+                        @{ Names = $unparsedDMSAs; Text = "msDS-GroupMSAMembership could not be parsed on $(@($unparsedDMSAs).Count) dMSA(s) - who may use them is unknown:" }
+                    )) {
+                        if (@($unread.Names).Count -eq 0) { continue }
+                        Show-Line $unread.Text -Class Note
+                        foreach ($unreadDMSA in @($dmsaAccounts | Where-Object { @($unread.Names) -contains [string]$_.sAMAccountName })) {
+                            $unreadDMSA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSA' -Force
+                            Show-Object $unreadDMSA -Class Note
+                        }
                     }
                     if (@($usableByOthers).Count -eq 0 -and @($ownedDMSAs).Count -eq 0 -and @($orphanedUserDMSAs).Count -eq 0 -and $dmsaUserSIDs.Count -gt 0) {
                         $unanalyzedDMSAs = $dmsaAccounts.Count - $dmsaUserSIDs.Count
@@ -106741,7 +106719,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261125-1757"
+$Script:adPEASVersion = "2.12.0+20261125-1843"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
