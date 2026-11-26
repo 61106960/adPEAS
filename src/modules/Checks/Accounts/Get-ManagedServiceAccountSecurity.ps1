@@ -1035,9 +1035,12 @@ function Get-ManagedAccountDescriptorReader {
     not directory objects at all, such as S-1-5-11 or an NT SERVICE SID. Test-IsPrivileged
     caches its answer, so asking it here costs Get-ManagedAccountReader nothing.
 
-    A group is judged by its direct members. A nested group is reported rather than walked:
-    an unexpanded branch must not pass as a host. A group with no members grants nobody
-    anything and stays a host group.
+    A group is judged by every member, as Get-DomainGroup -Recurse resolves it: direct,
+    through nested groups, and by primary group - of the group or of a group nested in it,
+    which no memberOf shows. It is a host group when each of them is a host. A group of
+    another domain is not walked here, so its branch counts as a principal: an unexpanded
+    branch must not pass as a host. A group with no members grants nobody anything and
+    stays a host group.
 
 .PARAMETER SID
     The SIDs to classify.
@@ -1101,9 +1104,13 @@ function Get-ManagedAccountReaderKind {
                 $readerKind = 'Host'
             } elseif (@($readerObject.objectClass) -icontains 'group') {
                 $readerKind = 'Host'
-                $memberFilter = "(memberOf=$(Escape-LDAPFilterDN -DistinguishedName ([string]$readerObject.distinguishedName)))"
-                foreach ($groupMember in @(Get-DomainObject -LDAPFilter $memberFilter -Properties 'objectClass' @ConnectionParams)) {
-                    if (@(@($groupMember.objectClass) | Where-Object { $hostClasses -icontains $_ }).Count -eq 0) {
+                foreach ($groupMember in @(Get-DomainGroup -Identity $readerSID -Recurse @ConnectionParams)) {
+                    if (-not $groupMember) { continue }
+                    $memberClass = [string]$groupMember.ObjectClass
+                    # A nested group of this domain is walked, and its members are in this
+                    # list too.
+                    if ($memberClass -eq 'group' -and -not $groupMember.Domain) { continue }
+                    if ($groupMember.Domain -or $hostClasses -inotcontains $memberClass) {
                         $readerKind = 'Principal'
                         break
                     }

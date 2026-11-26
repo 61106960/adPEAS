@@ -676,17 +676,17 @@ $Script:PrimaryAttributes = @{
     # answer, and behind a long description it reads as an afterthought.
     ExchangeTrustedSubsystem = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ExchangeWindowsPermissions = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ExchangeOrganizationManagement = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ComputerObjectACL = @(
@@ -709,7 +709,7 @@ $Script:PrimaryAttributes = @{
 
     ExchangeServersGroup = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     # LAPS Finding (OU without LAPS protection)

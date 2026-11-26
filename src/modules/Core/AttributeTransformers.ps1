@@ -1603,6 +1603,8 @@ $Script:AttributeTransformers['memberOf']                    = ${function:Conver
 $Script:AttributeTransformers['memberOfNested']              = ${function:Convert-MemberOfNestedToRenderValues}
 $Script:AttributeTransformers['privilegedGroups']            = ${function:Convert-PrivilegedGroupsToRenderValues}
 $Script:AttributeTransformers['member']                      = ${function:Convert-MemberToRenderValues}
+# The accounts whose primary group a group is - members no member attribute lists.
+$Script:AttributeTransformers['primaryGroupMember']          = ${function:Convert-MemberToRenderValues}
 $Script:AttributeTransformers['userAccountControl']          = ${function:Convert-UACToRenderValues}
 $Script:AttributeTransformers['servicePrincipalName']        = ${function:Convert-SPNToRenderValues}
 $Script:AttributeTransformers['sIDHistory']                  = ${function:Convert-SIDHistoryToRenderValues}

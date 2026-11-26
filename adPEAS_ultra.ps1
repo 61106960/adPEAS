@@ -3992,15 +3992,15 @@ $Script:PrimaryAttributes = @{
 	)
 	ExchangeTrustedSubsystem = @(
 	    'sAMAccountName', 'distinguishedName', 'objectSid',
-	    'member', 'memberOf', 'description'
+	    'member', 'primaryGroupMember', 'memberOf', 'description'
 	)
 	ExchangeWindowsPermissions = @(
 	    'sAMAccountName', 'distinguishedName', 'objectSid',
-	    'member', 'memberOf', 'description'
+	    'member', 'primaryGroupMember', 'memberOf', 'description'
 	)
 	ExchangeOrganizationManagement = @(
 	    'sAMAccountName', 'distinguishedName', 'objectSid',
-	    'member', 'memberOf', 'description'
+	    'member', 'primaryGroupMember', 'memberOf', 'description'
 	)
 	ComputerObjectACL = @(
 	    'Computer', 'Trustee', 'TrusteeSID', 'explicitRights', 'distinguishedName'
@@ -4017,7 +4017,7 @@ $Script:PrimaryAttributes = @{
 	)
 	ExchangeServersGroup = @(
 	    'sAMAccountName', 'distinguishedName', 'objectSid',
-	    'member', 'memberOf', 'description'
+	    'member', 'primaryGroupMember', 'memberOf', 'description'
 	)
 	LAPSFinding = @(
 	    'ouName', 'computerCount', 'lapsUnprotectedComputers', 'lapsBackupOutsideAD'
@@ -22301,6 +22301,7 @@ $Script:AttributeTransformers['memberOf']                    = ${function:Conver
 $Script:AttributeTransformers['memberOfNested']              = ${function:Convert-MemberOfNestedToRenderValues}
 $Script:AttributeTransformers['privilegedGroups']            = ${function:Convert-PrivilegedGroupsToRenderValues}
 $Script:AttributeTransformers['member']                      = ${function:Convert-MemberToRenderValues}
+$Script:AttributeTransformers['primaryGroupMember']          = ${function:Convert-MemberToRenderValues}
 $Script:AttributeTransformers['userAccountControl']          = ${function:Convert-UACToRenderValues}
 $Script:AttributeTransformers['servicePrincipalName']        = ${function:Convert-SPNToRenderValues}
 $Script:AttributeTransformers['sIDHistory']                  = ${function:Convert-SIDHistoryToRenderValues}
@@ -57310,6 +57311,15 @@ function Get-PrivilegedAccountFilter {
 	            }
 	            $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
 	            $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+	            try {
+	                foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
+	                    if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
+	                        $nestedClause = "(primaryGroupID=$($Matches[2]))"
+	                        if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
+	                    }
+	                }
+	            } catch {
+	            }
 	        }
 	    } else {
 	    }
@@ -74603,6 +74613,18 @@ function Get-PrivilegedGroupMembers {
 	                        }
 	                    }
 	                }
+	                if ($NestingLevel -gt 0 -and [string]$Group.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$DomainSID) {
+	                    $nestedRID = $Matches[2]
+	                    $nestedHolder = @{ DirectMembers = $DirectMembers }
+	                    $nestedPrimary = if (@($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "$_" }) -contains $nestedRID) {
+	                        @($PrimaryGroupMembers[$nestedRID])
+	                    } else {
+	                        @(Get-DomainObject -LDAPFilter "(primaryGroupID=$nestedRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredentialParams)
+	                    }
+	                    Add-PrimaryGroupMember -Result $nestedHolder -Account $nestedPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf `
+	                        -NestingLevel $NestingLevel -MembershipPath "$MembershipPath (primary group)"
+	                    $DirectMembers = $nestedHolder.DirectMembers
+	                }
 	            } catch {
 	            } finally {
 	                [void]$Visited.Remove($GroupDN)
@@ -74676,7 +74698,9 @@ function Get-PrivilegedGroupMembers {
 	                $Result,
 	                [object[]]$Account,
 	                [string]$GroupName,
-	                [hashtable]$PrimaryGroupOf
+	                [hashtable]$PrimaryGroupOf,
+	                [int]$NestingLevel = 0,
+	                [string]$MembershipPath = 'Primary group'
 	            )
 	            foreach ($primaryMember in @($Account)) {
 	                if (-not $primaryMember) { continue }
@@ -74705,11 +74729,11 @@ function Get-PrivilegedGroupMembers {
 	                    ObjectClass       = $primaryClass
 	                    DistinguishedName = $primaryDN
 	                    SID               = $primaryMember.objectSid
-	                    NestingLevel      = 0
+	                    NestingLevel      = $NestingLevel
 	                    IsForeign         = $false
 	                    IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
 	                    GCObject          = $null
-	                    MembershipPath    = 'Primary group'
+	                    MembershipPath    = $MembershipPath
 	                }
 	                $PrimaryGroupOf[$primaryDN] = $GroupName
 	            }
@@ -77784,9 +77808,11 @@ function Get-ManagedAccountReaderKind {
 	            $readerKind = 'Host'
 	        } elseif (@($readerObject.objectClass) -icontains 'group') {
 	            $readerKind = 'Host'
-	            $memberFilter = "(memberOf=$(Escape-LDAPFilterDN -DistinguishedName ([string]$readerObject.distinguishedName)))"
-	            foreach ($groupMember in @(Get-DomainObject -LDAPFilter $memberFilter -Properties 'objectClass' @ConnectionParams)) {
-	                if (@(@($groupMember.objectClass) | Where-Object { $hostClasses -icontains $_ }).Count -eq 0) {
+	            foreach ($groupMember in @(Get-DomainGroup -Identity $readerSID -Recurse @ConnectionParams)) {
+	                if (-not $groupMember) { continue }
+	                $memberClass = [string]$groupMember.ObjectClass
+	                if ($memberClass -eq 'group' -and -not $groupMember.Domain) { continue }
+	                if ($groupMember.Domain -or $hostClasses -inotcontains $memberClass) {
 	                    $readerKind = 'Principal'
 	                    break
 	                }
@@ -79726,8 +79752,21 @@ function Get-PasswordResetRights {
 	                $escapedGroupDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
 	                $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
 	                                "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-	                $members = Get-DomainUser -LDAPFilter $memberFilter `
-	                    -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams
+	                $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+	                    -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+	                $knownMemberDNs = @{}
+	                foreach ($knownMember in $members) {
+	                    if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
+	                }
+	                $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
+	                    $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
+	                        -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
+	                } | ForEach-Object { [string]$_.DistinguishedName })
+	                if ($primaryDNs.Count -gt 0) {
+	                    $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
+	                    $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
+	                        -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+	                }
 	                if ($members) {
 	                    foreach ($member in $members) {
 	                        $memberDN = $member.distinguishedName
@@ -89598,11 +89637,19 @@ function Get-ExchangeInfrastructure {
 	                    continue
 	                }
 	                $groupMembers = @($groupObject.member | Where-Object { $_ })
-	                if (@($groupMembers).Count -eq 0) {
+	                $primaryMembers = @()
+	                if ([string]$groupObject.objectSid -match '^S-1-5-21-\d+-\d+-\d+-(\d+)$') {
+	                    $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @PSBoundParameters |
+	                        Where-Object { $_ -and $_.distinguishedName } | ForEach-Object { [string]$_.distinguishedName })
+	                }
+	                if ($primaryMembers.Count -gt 0) {
+	                    $groupObject | Add-Member -NotePropertyName 'primaryGroupMember' -NotePropertyValue $primaryMembers -Force
+	                }
+	                if (@($groupMembers).Count + $primaryMembers.Count -eq 0) {
 	                    Show-Line "$($serviceGroup.Name) group exists but has no members (unusual)" -Class Note
 	                    continue
 	                }
-	                Show-Line "Found $(@($groupMembers).Count) member(s) in $($serviceGroup.Name):" -Class Hint
+	                Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class Hint
 	                $groupObject | Add-Member -NotePropertyName '_isExchangeGroup' -NotePropertyValue $true -Force
 	                $groupObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue $serviceGroup.ObjectType -Force
 	                Show-Object $groupObject -Class Hint
@@ -103684,7 +103731,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261126-1227"
+$Script:adPEASVersion = "2.12.0+20261126-1307"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

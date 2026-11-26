@@ -204,8 +204,26 @@ function Get-PasswordResetRights {
                     # Get-WeakCertificateMapping uses for the same reason.
                     $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
                                     "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-                    $members = Get-DomainUser -LDAPFilter $memberFilter `
-                        -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams
+                    $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+                        -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+
+                    # And the accounts whose primary group is the group or a group nested in
+                    # it: primaryGroupID leaves no trace in memberOf, so the in-chain filter
+                    # cannot see them. Get-DomainGroup -Recurse names them, and their
+                    # attributes come in one query of the same shape.
+                    $knownMemberDNs = @{}
+                    foreach ($knownMember in $members) {
+                        if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
+                    }
+                    $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
+                        $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
+                            -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
+                    } | ForEach-Object { [string]$_.DistinguishedName })
+                    if ($primaryDNs.Count -gt 0) {
+                        $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
+                        $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
+                            -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+                    }
 
                     if ($members) {
                         foreach ($member in $members) {

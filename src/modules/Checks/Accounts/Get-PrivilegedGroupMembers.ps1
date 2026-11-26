@@ -358,6 +358,25 @@ function Get-PrivilegedGroupMembers {
                             }
                         }
                     }
+
+                    # And the accounts whose primary group this nested group is: primaryGroupID
+                    # puts it in their token without a trace in member. The top-level groups'
+                    # own come from one query for all of them, below. Only a group of this
+                    # domain: a primaryGroupID is a RID of the account's own domain.
+                    if ($NestingLevel -gt 0 -and [string]$Group.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$DomainSID) {
+                        $nestedRID = $Matches[2]
+                        $nestedHolder = @{ DirectMembers = $DirectMembers }
+                        # A privileged group nested in another - Domain Admins in Administrators -
+                        # was asked for with all of them already.
+                        $nestedPrimary = if (@($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "$_" }) -contains $nestedRID) {
+                            @($PrimaryGroupMembers[$nestedRID])
+                        } else {
+                            @(Get-DomainObject -LDAPFilter "(primaryGroupID=$nestedRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredentialParams)
+                        }
+                        Add-PrimaryGroupMember -Result $nestedHolder -Account $nestedPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf `
+                            -NestingLevel $NestingLevel -MembershipPath "$MembershipPath (primary group)"
+                        $DirectMembers = $nestedHolder.DirectMembers
+                    }
                 } catch {
                     Write-Log "[Get-PrivilegedGroupMembers] Error resolving members for $GroupDN : $_"
                 } finally {
@@ -495,7 +514,10 @@ function Get-PrivilegedGroupMembers {
                     $Result,
                     [object[]]$Account,
                     [string]$GroupName,
-                    [hashtable]$PrimaryGroupOf
+                    [hashtable]$PrimaryGroupOf,
+                    # For a nested group: its level and the path to it.
+                    [int]$NestingLevel = 0,
+                    [string]$MembershipPath = 'Primary group'
                 )
 
                 foreach ($primaryMember in @($Account)) {
@@ -533,11 +555,11 @@ function Get-PrivilegedGroupMembers {
                         ObjectClass       = $primaryClass
                         DistinguishedName = $primaryDN
                         SID               = $primaryMember.objectSid
-                        NestingLevel      = 0
+                        NestingLevel      = $NestingLevel
                         IsForeign         = $false
                         IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
                         GCObject          = $null
-                        MembershipPath    = 'Primary group'
+                        MembershipPath    = $MembershipPath
                     }
 
                     $PrimaryGroupOf[$primaryDN] = $GroupName

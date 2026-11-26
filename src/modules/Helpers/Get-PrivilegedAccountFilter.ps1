@@ -133,6 +133,20 @@ function Get-PrivilegedAccountFilter {
                 # server rejects, and the whole clause with it.
                 $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
                 $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+
+                # And the accounts whose primary group is a group nested in it: the
+                # in-chain rule does not see primaryGroupID, and the RID clauses above name
+                # the privileged groups only. One query for its nested groups of this domain.
+                try {
+                    foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
+                        if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
+                            $nestedClause = "(primaryGroupID=$($Matches[2]))"
+                            if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
+                        }
+                    }
+                } catch {
+                    Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $domainSID$rid : $($_.Exception.Message)"
+                }
             }
         } else {
             Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - falling back to adminCount alone"

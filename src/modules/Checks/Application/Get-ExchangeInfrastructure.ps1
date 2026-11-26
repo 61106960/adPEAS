@@ -1403,12 +1403,25 @@ function Get-ExchangeInfrastructure {
                     # $null, and @($null) is a one-element array - "1 member(s)".
                     $groupMembers = @($groupObject.member | Where-Object { $_ })
 
-                    if (@($groupMembers).Count -eq 0) {
+                    # And the accounts whose primary group it is: primaryGroupID puts the
+                    # group in their token without a trace in member. Read by the same row
+                    # renderer as member. A nested group is in member itself, and judged
+                    # there. Internal: only the DNs are needed.
+                    $primaryMembers = @()
+                    if ([string]$groupObject.objectSid -match '^S-1-5-21-\d+-\d+-\d+-(\d+)$') {
+                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @PSBoundParameters |
+                            Where-Object { $_ -and $_.distinguishedName } | ForEach-Object { [string]$_.distinguishedName })
+                    }
+                    if ($primaryMembers.Count -gt 0) {
+                        $groupObject | Add-Member -NotePropertyName 'primaryGroupMember' -NotePropertyValue $primaryMembers -Force
+                    }
+
+                    if (@($groupMembers).Count + $primaryMembers.Count -eq 0) {
                         Show-Line "$($serviceGroup.Name) group exists but has no members (unusual)" -Class Note
                         continue
                     }
 
-                    Show-Line "Found $(@($groupMembers).Count) member(s) in $($serviceGroup.Name):" -Class Hint
+                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class Hint
 
                     $groupObject | Add-Member -NotePropertyName '_isExchangeGroup' -NotePropertyValue $true -Force
                     $groupObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue $serviceGroup.ObjectType -Force

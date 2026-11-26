@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 12:27:21
-    Version: 2.12.0+20261126-1227
+    Build: 2026-11-26 13:07:51
+    Version: 2.12.0+20261126-1307
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7718,17 +7718,17 @@ $Script:PrimaryAttributes = @{
     # answer, and behind a long description it reads as an afterthought.
     ExchangeTrustedSubsystem = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ExchangeWindowsPermissions = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ExchangeOrganizationManagement = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     ComputerObjectACL = @(
@@ -7751,7 +7751,7 @@ $Script:PrimaryAttributes = @{
 
     ExchangeServersGroup = @(
         'sAMAccountName', 'distinguishedName', 'objectSid',
-        'member', 'memberOf', 'description'
+        'member', 'primaryGroupMember', 'memberOf', 'description'
     )
 
     # LAPS Finding (OU without LAPS protection)
@@ -29493,6 +29493,8 @@ $Script:AttributeTransformers['memberOf']                    = ${function:Conver
 $Script:AttributeTransformers['memberOfNested']              = ${function:Convert-MemberOfNestedToRenderValues}
 $Script:AttributeTransformers['privilegedGroups']            = ${function:Convert-PrivilegedGroupsToRenderValues}
 $Script:AttributeTransformers['member']                      = ${function:Convert-MemberToRenderValues}
+# The accounts whose primary group a group is - members no member attribute lists.
+$Script:AttributeTransformers['primaryGroupMember']          = ${function:Convert-MemberToRenderValues}
 $Script:AttributeTransformers['userAccountControl']          = ${function:Convert-UACToRenderValues}
 $Script:AttributeTransformers['servicePrincipalName']        = ${function:Convert-SPNToRenderValues}
 $Script:AttributeTransformers['sIDHistory']                  = ${function:Convert-SIDHistoryToRenderValues}
@@ -91149,6 +91151,20 @@ function Get-PrivilegedAccountFilter {
                 # server rejects, and the whole clause with it.
                 $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
                 $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+
+                # And the accounts whose primary group is a group nested in it: the
+                # in-chain rule does not see primaryGroupID, and the RID clauses above name
+                # the privileged groups only. One query for its nested groups of this domain.
+                try {
+                    foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
+                        if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
+                            $nestedClause = "(primaryGroupID=$($Matches[2]))"
+                            if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
+                        }
+                    }
+                } catch {
+                    Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $domainSID$rid : $($_.Exception.Message)"
+                }
             }
         } else {
             Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - falling back to adminCount alone"
@@ -121203,6 +121219,25 @@ function Get-PrivilegedGroupMembers {
                             }
                         }
                     }
+
+                    # And the accounts whose primary group this nested group is: primaryGroupID
+                    # puts it in their token without a trace in member. The top-level groups'
+                    # own come from one query for all of them, below. Only a group of this
+                    # domain: a primaryGroupID is a RID of the account's own domain.
+                    if ($NestingLevel -gt 0 -and [string]$Group.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$DomainSID) {
+                        $nestedRID = $Matches[2]
+                        $nestedHolder = @{ DirectMembers = $DirectMembers }
+                        # A privileged group nested in another - Domain Admins in Administrators -
+                        # was asked for with all of them already.
+                        $nestedPrimary = if (@($Script:PrivilegedGroupRIDs.Keys | ForEach-Object { "$_" }) -contains $nestedRID) {
+                            @($PrimaryGroupMembers[$nestedRID])
+                        } else {
+                            @(Get-DomainObject -LDAPFilter "(primaryGroupID=$nestedRID)" -Properties 'distinguishedName', 'sAMAccountName', 'name', 'objectSid', 'objectClass', 'primaryGroupID' @CredentialParams)
+                        }
+                        Add-PrimaryGroupMember -Result $nestedHolder -Account $nestedPrimary -GroupName $GroupName -PrimaryGroupOf $PrimaryGroupOf `
+                            -NestingLevel $NestingLevel -MembershipPath "$MembershipPath (primary group)"
+                        $DirectMembers = $nestedHolder.DirectMembers
+                    }
                 } catch {
                     Write-Log "[Get-PrivilegedGroupMembers] Error resolving members for $GroupDN : $_"
                 } finally {
@@ -121340,7 +121375,10 @@ function Get-PrivilegedGroupMembers {
                     $Result,
                     [object[]]$Account,
                     [string]$GroupName,
-                    [hashtable]$PrimaryGroupOf
+                    [hashtable]$PrimaryGroupOf,
+                    # For a nested group: its level and the path to it.
+                    [int]$NestingLevel = 0,
+                    [string]$MembershipPath = 'Primary group'
                 )
 
                 foreach ($primaryMember in @($Account)) {
@@ -121378,11 +121416,11 @@ function Get-PrivilegedGroupMembers {
                         ObjectClass       = $primaryClass
                         DistinguishedName = $primaryDN
                         SID               = $primaryMember.objectSid
-                        NestingLevel      = 0
+                        NestingLevel      = $NestingLevel
                         IsForeign         = $false
                         IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
                         GCObject          = $null
-                        MembershipPath    = 'Primary group'
+                        MembershipPath    = $MembershipPath
                     }
 
                     $PrimaryGroupOf[$primaryDN] = $GroupName
@@ -126579,9 +126617,12 @@ function Get-ManagedAccountDescriptorReader {
     not directory objects at all, such as S-1-5-11 or an NT SERVICE SID. Test-IsPrivileged
     caches its answer, so asking it here costs Get-ManagedAccountReader nothing.
 
-    A group is judged by its direct members. A nested group is reported rather than walked:
-    an unexpanded branch must not pass as a host. A group with no members grants nobody
-    anything and stays a host group.
+    A group is judged by every member, as Get-DomainGroup -Recurse resolves it: direct,
+    through nested groups, and by primary group - of the group or of a group nested in it,
+    which no memberOf shows. It is a host group when each of them is a host. A group of
+    another domain is not walked here, so its branch counts as a principal: an unexpanded
+    branch must not pass as a host. A group with no members grants nobody anything and
+    stays a host group.
 
 .PARAMETER SID
     The SIDs to classify.
@@ -126645,9 +126686,13 @@ function Get-ManagedAccountReaderKind {
                 $readerKind = 'Host'
             } elseif (@($readerObject.objectClass) -icontains 'group') {
                 $readerKind = 'Host'
-                $memberFilter = "(memberOf=$(Escape-LDAPFilterDN -DistinguishedName ([string]$readerObject.distinguishedName)))"
-                foreach ($groupMember in @(Get-DomainObject -LDAPFilter $memberFilter -Properties 'objectClass' @ConnectionParams)) {
-                    if (@(@($groupMember.objectClass) | Where-Object { $hostClasses -icontains $_ }).Count -eq 0) {
+                foreach ($groupMember in @(Get-DomainGroup -Identity $readerSID -Recurse @ConnectionParams)) {
+                    if (-not $groupMember) { continue }
+                    $memberClass = [string]$groupMember.ObjectClass
+                    # A nested group of this domain is walked, and its members are in this
+                    # list too.
+                    if ($memberClass -eq 'group' -and -not $groupMember.Domain) { continue }
+                    if ($groupMember.Domain -or $hostClasses -inotcontains $memberClass) {
                         $readerKind = 'Principal'
                         break
                     }
@@ -130267,8 +130312,26 @@ function Get-PasswordResetRights {
                     # Get-WeakCertificateMapping uses for the same reason.
                     $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
                                     "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-                    $members = Get-DomainUser -LDAPFilter $memberFilter `
-                        -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams
+                    $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+                        -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+
+                    # And the accounts whose primary group is the group or a group nested in
+                    # it: primaryGroupID leaves no trace in memberOf, so the in-chain filter
+                    # cannot see them. Get-DomainGroup -Recurse names them, and their
+                    # attributes come in one query of the same shape.
+                    $knownMemberDNs = @{}
+                    foreach ($knownMember in $members) {
+                        if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
+                    }
+                    $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
+                        $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
+                            -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
+                    } | ForEach-Object { [string]$_.DistinguishedName })
+                    if ($primaryDNs.Count -gt 0) {
+                        $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
+                        $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
+                            -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+                    }
 
                     if ($members) {
                         foreach ($member in $members) {
@@ -147608,12 +147671,25 @@ function Get-ExchangeInfrastructure {
                     # $null, and @($null) is a one-element array - "1 member(s)".
                     $groupMembers = @($groupObject.member | Where-Object { $_ })
 
-                    if (@($groupMembers).Count -eq 0) {
+                    # And the accounts whose primary group it is: primaryGroupID puts the
+                    # group in their token without a trace in member. Read by the same row
+                    # renderer as member. A nested group is in member itself, and judged
+                    # there. Internal: only the DNs are needed.
+                    $primaryMembers = @()
+                    if ([string]$groupObject.objectSid -match '^S-1-5-21-\d+-\d+-\d+-(\d+)$') {
+                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @PSBoundParameters |
+                            Where-Object { $_ -and $_.distinguishedName } | ForEach-Object { [string]$_.distinguishedName })
+                    }
+                    if ($primaryMembers.Count -gt 0) {
+                        $groupObject | Add-Member -NotePropertyName 'primaryGroupMember' -NotePropertyValue $primaryMembers -Force
+                    }
+
+                    if (@($groupMembers).Count + $primaryMembers.Count -eq 0) {
                         Show-Line "$($serviceGroup.Name) group exists but has no members (unusual)" -Class Note
                         continue
                     }
 
-                    Show-Line "Found $(@($groupMembers).Count) member(s) in $($serviceGroup.Name):" -Class Hint
+                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class Hint
 
                     $groupObject | Add-Member -NotePropertyName '_isExchangeGroup' -NotePropertyValue $true -Force
                     $groupObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue $serviceGroup.ObjectType -Force
@@ -166818,7 +166894,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1227"
+$Script:adPEASVersion = "2.12.0+20261126-1307"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
