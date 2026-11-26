@@ -173,24 +173,16 @@ function Get-OutdatedComputers {
             # Step 2: Only fetch full objects for the machines that have a finding
             $inactiveInfo = if ($inactiveFilteredCount -gt 0) { " ($inactiveFilteredCount inactive accounts filtered)" } else { "" }
 
-            if (@($outdatedComputerDNs).Count -gt 0) {
-                Show-Line "Found $(@($outdatedComputerDNs).Count) computer(s) with an outdated Microsoft operating system:$inactiveInfo" -Class "Finding"
-            }
-
-            if (@($esuOnlyComputerDNs).Count -gt 0) {
-                # The reader gets the conclusion; the card says what ESU means and that
-                # the extension may never have been bought.
-                Show-Line "$(@($esuOnlyComputerDNs).Count) computer(s) are past general support and inside the paid ESU window:" -Class "Hint"
-            }
-
+            # Fine print first, in one line: an indented line per operating system would be
+            # the headline of the card in the HTML report, the last line above an object.
             if ($notAssessableCount -gt 0) {
-                Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place:" -Class "Note"
-                foreach ($osLabel in ($notAssessableOS.Keys | Sort-Object)) {
-                    Show-Line "  $osLabel - $($notAssessableOS[$osLabel]) computer(s)" -Class "Hint"
-                }
+                $osList = @($notAssessableOS.Keys | Sort-Object | ForEach-Object { "$_ ($($notAssessableOS[$_]))" }) -join ', '
+                Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place: $osList" -Class "Note"
             }
 
             $findingDNs = @($outdatedComputerDNs) + @($esuOnlyComputerDNs)
+            $outdatedObjects = @()
+            $esuObjects = @()
             if (@($findingDNs).Count -gt 0) {
                 # Read the full objects in batches. One query per finding meant a domain
                 # with three hundred end-of-life machines paid three hundred round-trips
@@ -223,13 +215,21 @@ function Get-OutdatedComputers {
                             }
                         }
                         $fullComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OutdatedComputer' -Force
-                        # The class of the line that announced it: past general support is
-                        # the finding, inside the paid ESU window the hint.
-                        # Damped inside the ESU window: the triggers on the OS rows do not know
-                        # whether the extension was bought.
-                        $isESU = ($eolCheck.SupportState -eq 'ESUOnly')
-                        Show-Object $fullComputer -Class $(if ($isESU) { 'Hint' } else { 'Finding' }) -Damped:$isESU
+                        if ($eolCheck.SupportState -eq 'ESUOnly') { $esuObjects += $fullComputer } else { $outdatedObjects += $fullComputer }
                     }
+                }
+
+                # Each group under the line that counts it: past general support is the
+                # finding, inside the paid ESU window the hint - damped, because the triggers
+                # on the OS rows do not know whether the extension was bought. The card says
+                # what ESU means.
+                if ($outdatedObjects.Count -gt 0) {
+                    Show-Line "Found $($outdatedObjects.Count) computer(s) with an outdated Microsoft operating system$($inactiveInfo):" -Class "Finding"
+                    foreach ($outdatedObject in $outdatedObjects) { Show-Object $outdatedObject -Class Finding }
+                }
+                if ($esuObjects.Count -gt 0) {
+                    Show-Line "$($esuObjects.Count) computer(s) are past general support and inside the paid ESU window:" -Class "Hint"
+                    foreach ($esuObject in $esuObjects) { Show-Object $esuObject -Class Hint -Damped }
                 }
             } elseif ($notAssessableCount -eq 0 -and $inactiveFilteredCount -gt 0) {
                 Show-Line "No active computers with an outdated Microsoft operating system ($inactiveFilteredCount inactive accounts filtered)" -Class "Secure"

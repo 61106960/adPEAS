@@ -577,6 +577,20 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         SecureMessage = "No principal outside the site servers and management points can write to the System Management container. Credentials are not part of this statement: network access accounts live in the Configuration Manager database and in client policies, not in Active Directory, so nothing here can say whether any are exposed."
     }
 
+    'SPNServiceAccount' = @{
+        TitleFormat = "Service Account: {Name}"
+        Module = "Application"
+        Category = "Infrastructure"
+        SectionTitle = "Service Accounts"
+        Summary = "Enabled domain accounts, not computers, that carry a service's SPN - the identity the service runs as."
+        WhyItMatters = "A service runs its code as the account and its host stores the account's password, so whoever controls the service or its host holds the account's rights. A user account with an SPN is open to Kerberoasting as well."
+        WhatWeCheck = @(
+            "Enabled accounts other than computers that carry the service's SPN"
+            "The hosts those SPNs name"
+            "For SQL Server: whether the account is privileged in the domain"
+        )
+    }
+
     'SCCMServerBasic' = @{
         TitleFormat = "SCCM Server: {Name}"
         Module = "Application"
@@ -586,6 +600,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "SCCM servers are Tier-0 assets. Basic detection via SMS/CCM Service Principal Names."
         WhatWeCheck = @(
             "Computers with SMS* or CCM* SPNs"
+            "Enabled domain accounts carrying those SPNs, listed - Get-SCCMInfrastructure judges them"
         )
     }
 
@@ -698,6 +713,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "SCOM agents run with elevated privileges on monitored systems. Basic detection via SCOM SPNs."
         WhatWeCheck = @(
             "Computers with MSOMHSvc or MSOMSdkSvc SPNs"
+            "Enabled domain accounts carrying those SPNs, listed - Get-SCOMInfrastructure judges them"
         )
     }
 
@@ -2013,6 +2029,20 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "OUs with low LAPS adoption"
         )
         SecureMessage = "LAPS is properly deployed with high coverage across the domain. Local administrator passwords are unique per computer, preventing lateral movement through password reuse."
+    }
+
+    'LAPSUnprotectedOU' = @{
+        TitleFormat = "Computers Without LAPS: {Name}"
+        Module = "Computer"
+        Category = "Computers"
+        SectionTitle = "Computers Without LAPS, by OU"
+        Summary = "The active computers that carry no LAPS attribute, one object per OU."
+        WhyItMatters = "A computer without LAPS likely shares its local administrator password with others. Compromising one such system enables lateral movement to every system with the same password."
+        WhatWeCheck = @(
+            "Active computers, domain controllers left out, that carry neither a Legacy nor a Windows LAPS attribute"
+            "Grouped by the OU they are in, the OU with the most first"
+        )
+        FilteringNote = "Where a Windows LAPS policy backs the password up to Microsoft Entra ID, a computer in its scope keeps no LAPS attribute in Active Directory by design. Which computers that policy reaches cannot be read from here, so the OUs are then reported as a hint, not as unmanaged."
     }
 
     'LAPSCoverage' = @{

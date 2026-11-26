@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 00:50:35
-    Version: 2.12.0+20261126-0050
+    Build: 2026-11-26 07:59:55
+    Version: 2.12.0+20261126-0759
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -20117,6 +20117,9 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         )
         Tools = @("PowerUpSQL", "Mimikatz", "BloodHound")
         MITRE = "T1078.002"
+        Triggers = @(
+            @{ Attribute = 'serviceAccountPrivilege'; Pattern = '^Privileged'; Severity = 'Finding' }
+        )
     }
 
     'LAPS_PASSWORD_NOT_ROTATED' = @{
@@ -30892,6 +30895,20 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         SecureMessage = "No principal outside the site servers and management points can write to the System Management container. Credentials are not part of this statement: network access accounts live in the Configuration Manager database and in client policies, not in Active Directory, so nothing here can say whether any are exposed."
     }
 
+    'SPNServiceAccount' = @{
+        TitleFormat = "Service Account: {Name}"
+        Module = "Application"
+        Category = "Infrastructure"
+        SectionTitle = "Service Accounts"
+        Summary = "Enabled domain accounts, not computers, that carry a service's SPN - the identity the service runs as."
+        WhyItMatters = "A service runs its code as the account and its host stores the account's password, so whoever controls the service or its host holds the account's rights. A user account with an SPN is open to Kerberoasting as well."
+        WhatWeCheck = @(
+            "Enabled accounts other than computers that carry the service's SPN"
+            "The hosts those SPNs name"
+            "For SQL Server: whether the account is privileged in the domain"
+        )
+    }
+
     'SCCMServerBasic' = @{
         TitleFormat = "SCCM Server: {Name}"
         Module = "Application"
@@ -30901,6 +30918,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "SCCM servers are Tier-0 assets. Basic detection via SMS/CCM Service Principal Names."
         WhatWeCheck = @(
             "Computers with SMS* or CCM* SPNs"
+            "Enabled domain accounts carrying those SPNs, listed - Get-SCCMInfrastructure judges them"
         )
     }
 
@@ -31013,6 +31031,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "SCOM agents run with elevated privileges on monitored systems. Basic detection via SCOM SPNs."
         WhatWeCheck = @(
             "Computers with MSOMHSvc or MSOMSdkSvc SPNs"
+            "Enabled domain accounts carrying those SPNs, listed - Get-SCOMInfrastructure judges them"
         )
     }
 
@@ -32328,6 +32347,20 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "OUs with low LAPS adoption"
         )
         SecureMessage = "LAPS is properly deployed with high coverage across the domain. Local administrator passwords are unique per computer, preventing lateral movement through password reuse."
+    }
+
+    'LAPSUnprotectedOU' = @{
+        TitleFormat = "Computers Without LAPS: {Name}"
+        Module = "Computer"
+        Category = "Computers"
+        SectionTitle = "Computers Without LAPS, by OU"
+        Summary = "The active computers that carry no LAPS attribute, one object per OU."
+        WhyItMatters = "A computer without LAPS likely shares its local administrator password with others. Compromising one such system enables lateral movement to every system with the same password."
+        WhatWeCheck = @(
+            "Active computers, domain controllers left out, that carry neither a Legacy nor a Windows LAPS attribute"
+            "Grouped by the OU they are in, the OU with the most first"
+        )
+        FilteringNote = "Where a Windows LAPS policy backs the password up to Microsoft Entra ID, a computer in its scope keeps no LAPS attribute in Active Directory by design. Which computers that policy reaches cannot be read from here, so the OUs are then reported as a hint, not as unmanaged."
     }
 
     'LAPSCoverage' = @{
@@ -105190,18 +105223,20 @@ function Invoke-PortScan {
                 }
             }
 
+            # On the console only (-NoCollect): about this run's file on this machine, not
+            # about the domain, and a report carries no local path.
             if ($ExportOpenPorts) {
                 if ($exportRows.Count -eq 0) {
-                    Show-Line "No open port to write to $ExportOpenPorts" -Class Note
+                    Show-Line "No open port to write to $ExportOpenPorts" -Class Note -NoCollect
                 } else {
                     # Comma, not the list separator of this machine's culture: a German
                     # Windows would write semicolons, which Import-Csv elsewhere does not read.
                     $csv = @($exportRows | ConvertTo-Csv -NoTypeInformation)
                     $export = Export-adPEASFile -Path $ExportOpenPorts -Content (($csv -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
                     if ($export.Success) {
-                        Show-Line "Wrote $($exportRows.Count) open port(s) to $($export.Path)" -Class Note
+                        Show-Line "Wrote $($exportRows.Count) open port(s) to $($export.Path)" -Class Note -NoCollect
                     } else {
-                        Show-Line "The open ports could not be written to ${ExportOpenPorts}: $($export.Message)" -Class Hint
+                        Show-Line "The open ports could not be written to ${ExportOpenPorts}: $($export.Message)" -Class Hint -NoCollect
                     }
                 }
             }
@@ -132710,6 +132745,54 @@ function Get-LAPSPermissions {
                 return ('LAPS Password Read (' + (($generations | Sort-Object) -join ', ') + ')')
             }
 
+            # ===== Who can open an encrypted Windows LAPS password =====
+            #
+            # A right on msLAPS-EncryptedPassword returns a blob, which only the principal it
+            # was encrypted for can open: ADPasswordEncryptionPrincipal of the Windows LAPS
+            # policy, or Domain Admins of the computer's domain where no policy names one.
+            # Listed as each GPO sets it - which GPO wins for which OU is not computed here,
+            # and a policy delivered by Intune or set locally is not visible in the directory.
+            # Fine print above the readers: it says what an encrypted-only read is worth.
+            if ($windowsLAPSSchemaPresent) {
+                $decryptorParts = @()
+                $lapsGPOConfig = $null
+                try { $lapsGPOConfig = Get-LAPSGPOConfig } catch {
+                    Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
+                }
+                $sysvolCoverage = Get-SYSVOLCacheCoverage
+                $policiesComplete = ($null -ne $lapsGPOConfig) -and
+                    -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                    @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
+                if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
+                    foreach ($nativePolicy in @($lapsGPOConfig.Native.Values | Sort-Object { [string]$_['GPOName'] })) {
+                        $policyName = [string]$nativePolicy['GPOName']
+                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionEnabled') -and [string]$nativePolicy['ADPasswordEncryptionEnabled'] -eq '0') {
+                            $decryptorParts += "none - stored unencrypted (GPO '$policyName')"
+                            continue
+                        }
+                        $principalValue = ''
+                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionPrincipal')) { $principalValue = ([string]$nativePolicy['ADPasswordEncryptionPrincipal']).Trim() }
+                        if (-not $principalValue) { continue }
+
+                        # A SID is resolved for the reader. ConvertFrom-SID answers an
+                        # unresolvable one with a text that already carries the SID, which
+                        # must not be followed by the SID a second time.
+                        $principalText = $principalValue
+                        if ($principalValue -match '^S-1-\d+(-\d+)+$') {
+                            $resolvedName = ConvertFrom-SID -SID $principalValue
+                            if ($resolvedName -and -not ([string]$resolvedName).Contains($principalValue)) {
+                                $principalText = "$resolvedName ($principalValue)"
+                            } elseif ($resolvedName) {
+                                $principalText = [string]$resolvedName
+                            }
+                        }
+                        $decryptorParts += "$principalText (GPO '$policyName')"
+                    }
+                }
+                $decryptorParts += 'Domain Admins (default where no policy names one)'
+                $decryptorLabel = if ($policiesComplete) { 'Windows LAPS decryptor (from GPO)' } else { 'Windows LAPS decryptor (policies not read completely - one not read may name another)' }
+                Show-Line "$($decryptorLabel): $($decryptorParts -join '; ')" -Class Note
+            }
             # ===== Output findings =====
             if (@($filteredFindings).Count -gt 0) {
                 # Group findings by principal and deduplicate OUs - a principal may have multiple LAPS property rights on the same OU
@@ -132807,12 +132890,15 @@ function Get-LAPSPermissions {
                         $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                         $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
 
-                        # A read the confidential flag blocks is not a password read, so the
-                        # row is a hint. The colour of the dangerousRights row comes from this
+                        # A read the confidential flag blocks is not a password read, and an
+                        # encrypted-only read returns a blob only the decryptor opens: both rows
+                        # are hints. The colour of the dangerousRights row comes from this
                         # property alone; without it the row is grey (measured), so a password
                         # read says Finding.
                         $readerSeverity = 'Finding'
-                        if ($readerInfo.AllBlockedByConfidentialFlag -eq $true) { $readerSeverity = 'Hint' }
+                        $readerGenerations = @($readerInfo.Generations)
+                        $encryptedOnlyReader = ($readerGenerations.Count -eq 1) -and ($readerGenerations -contains 'Windows LAPS (encrypted)')
+                        if ($readerInfo.AllBlockedByConfidentialFlag -eq $true -or $encryptedOnlyReader) { $readerSeverity = 'Hint' }
 
                         if ($adObject) {
                             $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue (Get-LAPSRightLabel -ReaderInfo $readerInfo) -Force
@@ -132838,13 +132924,13 @@ function Get-LAPSPermissions {
                         }
                     }
 
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access:" -Class (Get-ObjectListClass -Entry $readerEntries)
                     foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 
                 # Display privileged findings as Hint (yellow) when -IncludePrivileged
                 if ($IncludePrivileged -and $privilegedReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($privilegedReaderSIDs.Keys.Count) privileged account(s) with LAPS read access (expected)" -Class Hint
+                    Show-Line "Found $($privilegedReaderSIDs.Keys.Count) privileged account(s) with LAPS read access (expected):" -Class Hint
 
                     foreach ($sid in $privilegedReaderSIDs.Keys) {
                         $readerInfo = $privilegedReaderSIDs[$sid]
@@ -132875,7 +132961,7 @@ function Get-LAPSPermissions {
                 # Display Exchange service group findings as Hint (yellow) - by-design permissions
                 # Only shown with -IncludePrivileged (Exchange groups are privileged by design)
                 if ($IncludePrivileged -and $exchangeReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($exchangeReaderSIDs.Keys.Count) Exchange service group(s) with LAPS read access (by-design, cannot be removed)" -Class Hint
+                    Show-Line "Found $($exchangeReaderSIDs.Keys.Count) Exchange service group(s) with LAPS read access (by design, cannot be removed):" -Class Hint
 
                     foreach ($sid in $exchangeReaderSIDs.Keys) {
                         $readerInfo = $exchangeReaderSIDs[$sid]
@@ -132916,48 +133002,6 @@ function Get-LAPSPermissions {
                 Show-Line "No non-privileged accounts with LAPS read access found in the $readScope analyzed" -Class $conclusionClass
             }
 
-            # ===== Who can open an encrypted Windows LAPS password =====
-            #
-            # A right on msLAPS-EncryptedPassword returns a blob, which only the principal it
-            # was encrypted for can open: ADPasswordEncryptionPrincipal of the Windows LAPS
-            # policy, or Domain Admins of the computer's domain where no policy names one.
-            # Listed as each GPO sets it - which GPO wins for which OU is not computed here,
-            # and a policy delivered by Intune or set locally is not visible in the directory.
-            if ($windowsLAPSSchemaPresent) {
-                $decryptorParts = @()
-                $lapsGPOConfig = $null
-                try { $lapsGPOConfig = Get-LAPSGPOConfig } catch {
-                    Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
-                }
-                if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
-                    foreach ($nativePolicy in @($lapsGPOConfig.Native.Values | Sort-Object { [string]$_['GPOName'] })) {
-                        $policyName = [string]$nativePolicy['GPOName']
-                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionEnabled') -and [string]$nativePolicy['ADPasswordEncryptionEnabled'] -eq '0') {
-                            $decryptorParts += "none - stored unencrypted (GPO '$policyName')"
-                            continue
-                        }
-                        $principalValue = ''
-                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionPrincipal')) { $principalValue = ([string]$nativePolicy['ADPasswordEncryptionPrincipal']).Trim() }
-                        if (-not $principalValue) { continue }
-
-                        # A SID is resolved for the reader. ConvertFrom-SID answers an
-                        # unresolvable one with a text that already carries the SID, which
-                        # must not be followed by the SID a second time.
-                        $principalText = $principalValue
-                        if ($principalValue -match '^S-1-\d+(-\d+)+$') {
-                            $resolvedName = ConvertFrom-SID -SID $principalValue
-                            if ($resolvedName -and -not ([string]$resolvedName).Contains($principalValue)) {
-                                $principalText = "$resolvedName ($principalValue)"
-                            } elseif ($resolvedName) {
-                                $principalText = [string]$resolvedName
-                            }
-                        }
-                        $decryptorParts += "$principalText (GPO '$policyName')"
-                    }
-                }
-                $decryptorParts += 'Domain Admins (default where no policy names one)'
-                Show-Line "Windows LAPS decryptor (from GPO): $($decryptorParts -join '; ')" -Class Note
-            }
 
         } catch {
             # Say so on the console, not only in the log - an aborted check is otherwise
@@ -133586,10 +133630,11 @@ function New-LAPSCoverageSummary {
     Shows the computers without LAPS, one object per OU.
 
 .DESCRIPTION
-    The per-OU objects of the coverage section, after its summary: which OU, how many,
-    and which machines. Where a Windows LAPS policy escrows outside Active Directory each
-    object carries lapsBackupOutsideAD, which hands it to LAPS_COVERAGE_NOT_IN_AD instead
-    of the finding that says the passwords are not managed.
+    A card of its own after the coverage summary: which OU, how many, and which machines.
+    Where a Windows LAPS policy escrows outside Active Directory each object carries
+    lapsBackupOutsideAD, which hands it to LAPS_COVERAGE_NOT_IN_AD instead of the finding
+    that says the passwords are not managed. The full caveat is on the summary; the OU
+    objects carry the short form.
 
 .PARAMETER Computer
     The computers without a LAPS attribute.
@@ -133628,6 +133673,7 @@ function Show-LAPSUnprotectedByOU {
 
     $class = if ($CoverageCaveat) { 'Hint' } else { 'Finding' }
     $what = if ($CoverageCaveat) { 'without a LAPS attribute in Active Directory' } else { 'without LAPS protection' }
+    Show-SubHeader "Listing the computers without LAPS, by OU..." -ObjectType "LAPSUnprotectedOU"
     Show-Line "Found $total computer(s) $what, by OU:" -Class $class
 
     foreach ($ouEntry in ($byOU.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending)) {
@@ -133638,9 +133684,9 @@ function Show-LAPSUnprotectedByOU {
         }
         # Read by the Custom trigger on lapsUnprotectedComputers.
         if ($CoverageCaveat) {
-            $lapsFinding | Add-Member -NotePropertyName 'lapsBackupOutsideAD' -NotePropertyValue $CoverageCaveat -Force
+            $lapsFinding | Add-Member -NotePropertyName 'lapsBackupOutsideAD' -NotePropertyValue 'A Windows LAPS policy backs the password up outside Active Directory - see the coverage summary' -Force
         }
-        $lapsFinding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSConfiguration' -Force
+        $lapsFinding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSUnprotectedOU' -Force
         Show-Object $lapsFinding -Class $class
     }
 }
@@ -133752,16 +133798,16 @@ function Get-LAPSConfiguration {
                 return
             }
 
+            # ===== Step 1: Schema Detection =====
+            Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
+
             # The loudest check in the module: every enabled computer, a second query for
             # the ones carrying LAPS, the domain controllers, and a SYSVOL walk over every
-            # Registry.pol.
+            # Registry.pol. Said under its own header, not on the card of the check before.
             if ($OPSEC) {
                 Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
                 return
             }
-
-            # ===== Step 1: Schema Detection =====
-            Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
 
             # One definition of "does this domain run LAPS", shared with
             # Get-LAPSCredentialAccess and Get-LAPSPermissions and cached for the session.
@@ -133876,6 +133922,7 @@ function Get-LAPSConfiguration {
                     -UnprotectedCount $allComputers.Count -CoverageCaveat $coverageCaveat `
                     -DomainControllerLookupFailed:$domainControllerLookupFailed
                 $noSchemaClass = if ($allComputers.Count -eq 0) { 'Note' } elseif ($coverageCaveat) { 'Hint' } else { 'Finding' }
+                Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
                 Show-Line "Found LAPS deployment coverage:" -Class $noSchemaClass
                 Show-Object $noSchemaSummary -Class $noSchemaClass
 
@@ -133897,28 +133944,28 @@ function Get-LAPSConfiguration {
             # the coverage numbers because it explains WHY coverage looks the way it does (account
             # name, encryption, backup target) rather than as an afterthought once the reader
             # already has a coverage percentage in mind.
-            if ($lapsGPOSettings -is [hashtable]) {
-                if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
-                    Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
-
-                    $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
-
-                    Show-Line "Found $($gpoConfigObjects.Count) GPO(s) deploying LAPS settings" -Class "Hint"
-
-                    foreach ($gpoConfigObject in $gpoConfigObjects) {
-                        Show-Object $gpoConfigObject -Class Hint
-                    }
-                } else {
-                    if ((Test-SysvolAccessible) -eq $false) {
-                        Show-Line "Skipped - SYSVOL not accessible" -Class Hint
-                    } else {
-                        Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
-                    }
+            # A header of its own whatever it finds: without one, its line would stand on the
+            # schema card.
+            Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
+            if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
+                $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
+                # One object per generation: a GPO that sets both is two objects and one GPO.
+                $gpoCount = @($gpoConfigObjects | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique).Count
+                $gpoEntries = @(foreach ($gpoConfigObject in $gpoConfigObjects) { [PSCustomObject]@{ Object = $gpoConfigObject; Class = 'Hint' } })
+                Show-Line "Found $gpoCount GPO(s) deploying LAPS settings:" -Class (Get-ObjectListClass -Entry $gpoEntries)
+                foreach ($gpoConfigObject in $gpoConfigObjects) {
+                    Show-Object $gpoConfigObject -Class Hint
                 }
+            } elseif ($lapsGPOSettings -isnot [hashtable]) {
+                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
+            } elseif ((Test-SysvolAccessible) -eq $false) {
+                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+            } else {
+                Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
             }
 
             # ===== Step 3: Enumerate Computers and Calculate Coverage =====
-            Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSConfiguration"
+            Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
 
             # Query 1: All enabled computers (for statistics), domain controllers removed
             $allEnabledComputers = @(Get-DomainComputer -Enabled -Properties $ComputerProperties @connectionParams |
@@ -134095,6 +134142,7 @@ function Get-LAPSConfiguration {
             Show-Object $coverageSummary -Class $coverageClass
 
             if ($staleLAPSComputers.Count -gt 0) {
+                Show-SubHeader "Checking whether the LAPS passwords rotate..." -ObjectType "LAPSStalePassword"
                 Show-Line "Found $($staleLAPSComputers.Count) computer(s) whose LAPS password stopped rotating:" -Class "Finding"
                 foreach ($staleObject in ($staleLAPSComputers | Sort-Object daysOverdue -Descending)) {
                     Show-Object $staleObject -Class Finding
@@ -134298,24 +134346,16 @@ function Get-OutdatedComputers {
             # Step 2: Only fetch full objects for the machines that have a finding
             $inactiveInfo = if ($inactiveFilteredCount -gt 0) { " ($inactiveFilteredCount inactive accounts filtered)" } else { "" }
 
-            if (@($outdatedComputerDNs).Count -gt 0) {
-                Show-Line "Found $(@($outdatedComputerDNs).Count) computer(s) with an outdated Microsoft operating system:$inactiveInfo" -Class "Finding"
-            }
-
-            if (@($esuOnlyComputerDNs).Count -gt 0) {
-                # The reader gets the conclusion; the card says what ESU means and that
-                # the extension may never have been bought.
-                Show-Line "$(@($esuOnlyComputerDNs).Count) computer(s) are past general support and inside the paid ESU window:" -Class "Hint"
-            }
-
+            # Fine print first, in one line: an indented line per operating system would be
+            # the headline of the card in the HTML report, the last line above an object.
             if ($notAssessableCount -gt 0) {
-                Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place:" -Class "Note"
-                foreach ($osLabel in ($notAssessableOS.Keys | Sort-Object)) {
-                    Show-Line "  $osLabel - $($notAssessableOS[$osLabel]) computer(s)" -Class "Hint"
-                }
+                $osList = @($notAssessableOS.Keys | Sort-Object | ForEach-Object { "$_ ($($notAssessableOS[$_]))" }) -join ', '
+                Show-Line "$notAssessableCount active computer(s) run a Microsoft operating system this lifecycle table cannot place: $osList" -Class "Note"
             }
 
             $findingDNs = @($outdatedComputerDNs) + @($esuOnlyComputerDNs)
+            $outdatedObjects = @()
+            $esuObjects = @()
             if (@($findingDNs).Count -gt 0) {
                 # Read the full objects in batches. One query per finding meant a domain
                 # with three hundred end-of-life machines paid three hundred round-trips
@@ -134348,13 +134388,21 @@ function Get-OutdatedComputers {
                             }
                         }
                         $fullComputer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OutdatedComputer' -Force
-                        # The class of the line that announced it: past general support is
-                        # the finding, inside the paid ESU window the hint.
-                        # Damped inside the ESU window: the triggers on the OS rows do not know
-                        # whether the extension was bought.
-                        $isESU = ($eolCheck.SupportState -eq 'ESUOnly')
-                        Show-Object $fullComputer -Class $(if ($isESU) { 'Hint' } else { 'Finding' }) -Damped:$isESU
+                        if ($eolCheck.SupportState -eq 'ESUOnly') { $esuObjects += $fullComputer } else { $outdatedObjects += $fullComputer }
                     }
+                }
+
+                # Each group under the line that counts it: past general support is the
+                # finding, inside the paid ESU window the hint - damped, because the triggers
+                # on the OS rows do not know whether the extension was bought. The card says
+                # what ESU means.
+                if ($outdatedObjects.Count -gt 0) {
+                    Show-Line "Found $($outdatedObjects.Count) computer(s) with an outdated Microsoft operating system$($inactiveInfo):" -Class "Finding"
+                    foreach ($outdatedObject in $outdatedObjects) { Show-Object $outdatedObject -Class Finding }
+                }
+                if ($esuObjects.Count -gt 0) {
+                    Show-Line "$($esuObjects.Count) computer(s) are past general support and inside the paid ESU window:" -Class "Hint"
+                    foreach ($esuObject in $esuObjects) { Show-Object $esuObject -Class Hint -Damped }
                 }
             } elseif ($notAssessableCount -eq 0 -and $inactiveFilteredCount -gt 0) {
                 Show-Line "No active computers with an outdated Microsoft operating system ($inactiveFilteredCount inactive accounts filtered)" -Class "Secure"
@@ -134383,45 +134431,47 @@ function Get-OutdatedComputers {
 
 <#
 .SYNOPSIS
-    Reports the non-computer accounts that carry one of a service's SPNs.
+    Reads the enabled non-computer accounts that carry one of a service's SPNs.
 
 .DESCRIPTION
     An SPN sits on the identity the service authenticates as. Where SQL Server, SCCM or
     SCOM runs under a domain service account - routine in a managed environment, and the
     precondition for Kerberos against the service rather than an exception - the SPN is on
-    a user or gMSA object, and a query over computer objects sees none of it. The inventory
-    a reader bases their attack surface on then understates it, without saying so.
+    a user or gMSA object, and a query over computer objects sees none of it.
 
-    The host part of the SPN is what names the target system, so it is reported with the
-    account: the account is the credential, the host is what runs there.
+    The host part of the SPN is what names the target system, so it goes on the account as
+    serviceHosts: the account is the credential, the host is what runs there. Disabled
+    accounts are left out - no service runs as one.
 
     objectCategory, not objectClass: a gMSA carries 'computer' among its object classes, so
     (!(objectClass=computer)) would exclude the very accounts this is looking for.
     objectCategory names the most specific class, which is what tells the two apart.
 
 .PARAMETER ServiceName
-    How the service is called in the report, e.g. 'MSSQL'.
+    How the service is called in the log, e.g. 'MSSQL'.
 
 .PARAMETER SPNFilter
     The same LDAP filter clause the computer query uses, e.g. "(servicePrincipalName=MSSQLSvc/*)".
 
 .PARAMETER SPNPrefix
-    The SPN prefixes whose host part is worth printing, e.g. @('MSSQLSvc/').
+    The SPN prefixes whose host part is worth naming, e.g. @('MSSQLSvc/').
 
 .PARAMETER ConnectionParams
     Domain/Server/Credential, as the caller received them.
 
-.PARAMETER PrivilegedFindingId
-    When given, each account is also checked for privileged rights in the domain, and the
-    privileged ones are reported under this finding. A service runs its code as the account
-    and the host stores the account's password, so whoever controls the service or its host
-    holds the account's rights - for SQL Server, a sysadmin reaches them through xp_cmdshell.
-    Without it the accounts are listed and nothing more.
+.PARAMETER CheckPrivilege
+    Also asks whether each account is privileged in the domain, into
+    serviceAccountPrivilege. A service runs its code as the account and the host stores the
+    account's password, so whoever controls the service or its host holds the account's
+    rights - for SQL Server, a sysadmin reaches them through xp_cmdshell.
+
+.OUTPUTS
+    PSCustomObject: Read ($false when the query failed) and Account, the account objects.
 
 .NOTES
     Internal helper function
 #>
-function Show-SPNServiceAccounts {
+function Get-SPNServiceAccount {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
@@ -134437,24 +134487,17 @@ function Show-SPNServiceAccounts {
         [hashtable]$ConnectionParams = @{},
 
         [Parameter(Mandatory=$false)]
-        [string]$PrivilegedFindingId
+        [switch]$CheckPrivilege
     )
 
     $accounts = @()
     try {
-        $accounts = @(Get-DomainObject -LDAPFilter "(&$SPNFilter(!(objectCategory=computer)))" `
-            -Properties 'sAMAccountName', 'servicePrincipalName', 'objectClass', 'objectSid' @ConnectionParams)
+        $accounts = @(Get-DomainObject -LDAPFilter "(&$SPNFilter(!(objectCategory=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" @ConnectionParams)
     } catch {
         Write-Log "[Get-InfrastructureServers] $ServiceName service account lookup failed: $_" -Level Error
-        Show-Line "$ServiceName service accounts could not be read - result unknown, not empty" -Class "Note"
-        return
+        return [PSCustomObject]@{ Read = $false; Account = @() }
     }
 
-    if (@($accounts).Count -eq 0) { return }
-
-    $described = @()
-    $privileged = @()
-    $unevaluated = @()
     foreach ($account in $accounts) {
         $hostNames = @()
         foreach ($spn in @($account.servicePrincipalName)) {
@@ -134467,86 +134510,90 @@ function Show-SPNServiceAccounts {
                 }
             }
         }
+        if (@($hostNames).Count -gt 0) {
+            $account | Add-Member -NotePropertyName 'serviceHosts' -NotePropertyValue (@($hostNames) -join ', ') -Force
+        }
 
-        $label = "$($account.sAMAccountName)"
-        if (@($hostNames).Count -gt 0) { $label = $label + ' (' + (@($hostNames) -join ', ') + ')' }
-        $described += $label
-
-        if (-not $PrivilegedFindingId) { continue }
-
-        # Operators included: Backup and Server Operators reach a domain controller as
-        # surely as Domain Admins do, and the service hands either to whoever controls it.
-        # An account whose privileges cannot be told is named as unknown rather than
-        # counted with the unprivileged ones.
-        $privilegeCheck = $null
-        $accountSID = "$($account.objectSid)"
-        if (-not [string]::IsNullOrWhiteSpace($accountSID)) {
-            try {
-                $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
-            } catch {
-                Write-Log "[Get-InfrastructureServers] Could not evaluate privileges of $($account.sAMAccountName): $_"
+        if ($CheckPrivilege) {
+            # Operators included: Backup and Server Operators reach a domain controller as
+            # surely as Domain Admins do, and the service hands either to whoever controls
+            # it. An account whose privileges cannot be told says so rather than passing
+            # for unprivileged.
+            $privilegeCheck = $null
+            $accountSID = "$($account.objectSid)"
+            if (-not [string]::IsNullOrWhiteSpace($accountSID)) {
+                try {
+                    $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
+                } catch {
+                    Write-Log "[Get-InfrastructureServers] Could not evaluate privileges of $($account.sAMAccountName): $_"
+                }
+            }
+            if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
+                $account | Add-Member -NotePropertyName 'serviceAccountPrivilege' -NotePropertyValue 'Unknown - the privileges could not be evaluated' -Force
+            } elseif ($privilegeCheck.IsPrivileged -eq $true) {
+                $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
+                $account | Add-Member -NotePropertyName 'serviceAccountPrivilege' -NotePropertyValue "Privileged in the domain ($via)" -Force
             }
         }
-
-        if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
-            $unevaluated += "$($account.sAMAccountName)"
-        } elseif ($privilegeCheck.IsPrivileged -eq $true) {
-            $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
-            $privileged += "$($account.sAMAccountName) ($via)"
-        }
+        $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SPNServiceAccount' -Force
     }
 
-    Show-Line "$ServiceName also runs under $(@($described).Count) domain account(s), host from the SPN: $(@($described) -join '; ')" -Class "Hint"
-
-    if (@($privileged).Count -gt 0) {
-        Show-Line "$(@($privileged).Count) of them hold privileged rights in the domain, and whoever controls the service or its host holds them too: $(@($privileged) -join '; ')" -Class "Finding" -FindingId $PrivilegedFindingId
-    }
-    if (@($unevaluated).Count -gt 0) {
-        Show-Line "The privileges of $(@($unevaluated).Count) of them could not be evaluated - result unknown, not unprivileged: $(@($unevaluated) -join '; ')" -Class "Note"
-    }
+    return [PSCustomObject]@{ Read = $true; Account = $accounts }
 }
 
 <#
 .SYNOPSIS
-    Names the computer accounts of a service that show no recent activity.
+    Shows the domain accounts a service runs under, under a line that counts them.
 
 .DESCRIPTION
-    Test-AccountActivity -IsEnabled filters disabled accounts, not idle ones. A machine
-    that was decommissioned without being disabled keeps its SPN, so it was reported as a
-    live server of that kind - the other error direction of the same inventory, and a
-    reader cannot tell which rows are real.
-
-    A Note rather than a finding: an idle account is not a weakness, and the count stays
-    separate from the inventory line above it so neither number is diluted.
+    After the computers of the same service, on the same card. A user account with an SPN
+    is Kerberoastable and its row says so, so the headline takes the class of the heaviest
+    account below it.
 
 .PARAMETER ServiceName
     How the service is called in the report, e.g. 'MSSQL'.
 
-.PARAMETER Server
-    The objects the inventory reported, annotated by Test-AccountActivity -IncludeDetails.
+.PARAMETER Result
+    What Get-SPNServiceAccount returned.
+
+.PARAMETER PrivilegedFindingId
+    The finding the headline carries when an account is privileged in the domain.
 
 .NOTES
     Internal helper function
 #>
-function Show-SPNIdleServers {
+function Show-SPNServiceAccounts {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
         [string]$ServiceName,
 
+        [Parameter(Mandatory=$true)]
+        $Result,
+
         [Parameter(Mandatory=$false)]
-        [AllowNull()]
-        [AllowEmptyCollection()]
-        $Server
+        [string]$PrivilegedFindingId
     )
 
-    $idle = @(@($Server) | Where-Object {
-        $_ -and $_.PSObject.Properties['ActivityDetails'] -and $_.ActivityDetails -and (-not $_.ActivityDetails.IsActive)
-    })
-    if (@($idle).Count -eq 0) { return }
+    $accounts = @($Result.Account)
+    if ($accounts.Count -eq 0) { return }
 
-    $names = @($idle | ForEach-Object { "$($_.sAMAccountName)" -replace '\$$', '' })
-    Show-Line "$(@($idle).Count) of the $ServiceName computer account(s) show no recent logon - possibly decommissioned: $(@($names) -join ', ')" -Class "Note"
+    $entries = @(foreach ($account in $accounts) {
+        $isPrivileged = "$($account.serviceAccountPrivilege)" -like 'Privileged*'
+        [PSCustomObject]@{ Object = $account; Class = $(if ($isPrivileged) { 'Finding' } else { 'Hint' }); Privileged = $isPrivileged }
+    })
+    $privilegedCount = @($entries | Where-Object { $_.Privileged }).Count
+
+    $headline = "Found $($accounts.Count) domain account(s) running $ServiceName, by their SPN"
+    $lineParams = @{ Class = (Get-ObjectListClass -Entry $entries) }
+    if ($privilegedCount -gt 0) {
+        $headline = "$headline, $privilegedCount of them privileged in the domain"
+        if ($PrivilegedFindingId) { $lineParams['FindingId'] = $PrivilegedFindingId }
+    }
+    Show-Line "$($headline):" @lineParams
+    foreach ($entry in $entries) {
+        Show-Object $entry.Object -Class $entry.Class
+    }
 }
 <#
 .SYNOPSIS
@@ -134731,6 +134778,10 @@ function Get-InfrastructureServers {
                     }
                 }
 
+                # What was not read first, above the headlines.
+                if ($null -eq $registered) {
+                    Show-Line "The configuration partition could not be read - Domain Controllers were not checked against their NTDS Settings" -Class "Note"
+                }
                 if ($listedDCs.Count -gt 0) {
                     Show-Line "Found $($listedDCs.Count) Domain Controller(s):" -Class "Hint"
                     foreach ($dc in $listedDCs) { $dc | Show-Object -Class Hint }
@@ -134738,9 +134789,6 @@ function Get-InfrastructureServers {
                 if ($unregisteredDCs.Count -gt 0) {
                     Show-Line "$($unregisteredDCs.Count) computer account(s) carry the Domain Controller role without being registered as Domain Controllers:" -Class "Finding"
                     foreach ($dc in $unregisteredDCs) { $dc | Show-Object -Class Finding }
-                }
-                if ($null -eq $registered) {
-                    Show-Line "The configuration partition could not be read - Domain Controllers were not checked against their NTDS Settings" -Class "Note"
                 }
             } else {
                 Show-Line "No Domain Controllers found (unexpected)" -Class "Note"
@@ -134821,26 +134869,28 @@ function Get-InfrastructureServers {
         try {
             $mssqlServers = @(Get-DomainComputer -LDAPFilter "(servicePrincipalName=MSSQLSvc/*)" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all. Only
+            # this call asks for the accounts' privileges: a sysadmin on the instance runs
+            # operating system commands as the account. SCOM service accounts are judged
+            # by Get-SCOMInfrastructure.
+            $mssqlAccounts = Get-SPNServiceAccount -ServiceName 'MSSQL' -SPNFilter "(servicePrincipalName=MSSQLSvc/*)" `
+                -SPNPrefix @('MSSQLSvc/') -ConnectionParams $PSBoundParameters -CheckPrivilege
+            if (-not $mssqlAccounts.Read) {
+                Show-Line "MSSQL service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
+            # An idle computer says so on its own row (activityStatus).
             if ($mssqlServers.Count -gt 0) {
                 Show-Line "Found $($mssqlServers.Count) MSSQL Server(s):" -Class "Hint"
                 foreach ($sql in $mssqlServers) {
                     $sql | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'MSSQLServer' -Force
                     $sql | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'MSSQL' -Server $mssqlServers
             } else {
-                Show-Line "No MSSQL Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an MSSQLSvc SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all. Only
-            # this call asks for the accounts' privileges: a sysadmin on the instance runs
-            # operating system commands as the account. SCOM service accounts are judged
-            # by Get-SCOMInfrastructure.
-            Show-SPNServiceAccounts -ServiceName 'MSSQL' -SPNFilter "(servicePrincipalName=MSSQLSvc/*)" `
-                -SPNPrefix @('MSSQLSvc/') -ConnectionParams $PSBoundParameters `
-                -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
+            Show-SPNServiceAccounts -ServiceName 'MSSQL' -Result $mssqlAccounts -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
         } catch {
             Write-Log "[Get-InfrastructureServers] MSSQL Server enumeration failed: $_" -Level Error
             Show-Line "MSSQL Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
@@ -134853,22 +134903,24 @@ function Get-InfrastructureServers {
             # SCCM SPNs: SMS_Site_*, SMS_MP, SMS_DP, CCMSetup, etc.
             $sccmServers = @(Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all.
+            $sccmAccounts = Get-SPNServiceAccount -ServiceName 'SCCM' -SPNFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" `
+                -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
+            if (-not $sccmAccounts.Read) {
+                Show-Line "SCCM service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
             if ($sccmServers.Count -gt 0) {
                 Show-Line "Found $($sccmServers.Count) SCCM/ConfigMgr Server(s):" -Class "Hint"
                 foreach ($sccm in $sccmServers) {
                     $sccm | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServerBasic' -Force
                     $sccm | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'SCCM' -Server $sccmServers
             } else {
-                Show-Line "No SCCM Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an SMS or CCM SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all.
-            Show-SPNServiceAccounts -ServiceName 'SCCM' -SPNFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" `
-                -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
+            Show-SPNServiceAccounts -ServiceName 'SCCM' -Result $sccmAccounts
         } catch {
             Write-Log "[Get-InfrastructureServers] SCCM Server enumeration failed: $_" -Level Error
             Show-Line "SCCM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
@@ -134881,22 +134933,24 @@ function Get-InfrastructureServers {
             # SCOM SPNs: MSOMHSvc (Health Service), MSOMSdkSvc (SDK Service)
             $scomServers = @(Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all.
+            $scomAccounts = Get-SPNServiceAccount -ServiceName 'SCOM' -SPNFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" `
+                -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
+            if (-not $scomAccounts.Read) {
+                Show-Line "SCOM service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
             if ($scomServers.Count -gt 0) {
                 Show-Line "Found $($scomServers.Count) SCOM Server(s):" -Class "Hint"
                 foreach ($scom in $scomServers) {
                     $scom | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServerBasic' -Force
                     $scom | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'SCOM' -Server $scomServers
             } else {
-                Show-Line "No SCOM Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an MSOMHSvc or MSOMSdkSvc SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all.
-            Show-SPNServiceAccounts -ServiceName 'SCOM' -SPNFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" `
-                -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
+            Show-SPNServiceAccounts -ServiceName 'SCOM' -Result $scomAccounts
         } catch {
             Write-Log "[Get-InfrastructureServers] SCOM Server enumeration failed: $_" -Level Error
             Show-Line "SCOM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
@@ -136303,12 +136357,8 @@ function Get-NetworkMap {
             # The subnets of the list -ExportTargets writes, in the order shown.
             $targets = New-Object System.Collections.Generic.List[string]
 
-            if ($subnets.Count -eq 0) {
-                Show-Line "No active computer could be mapped to an IPv4 subnet" -Class Note
-            } else {
-                Show-Line "Found $($subnets.Count) /24 subnet(s) with $($mapped.Count) computer(s) active in the last $ActiveDays days:" -Class Note
-            }
-
+            # Built first, so the headline takes the class of the heaviest subnet below it.
+            $subnetEntries = @()
             foreach ($entry in @($subnets.Values | Sort-Object -Property Network)) {
                 $n = [long]$entry.Network
                 $subnetName = '{0}.{1}.{2}.0/24' -f [Math]::Floor($n / 16777216), ([Math]::Floor($n / 65536) % 256), ([Math]::Floor($n / 256) % 256)
@@ -136344,7 +136394,14 @@ function Get-NetworkMap {
                 # The subnet of the domain controllers is the one to know first; the row
                 # carries the card, NETWORK_SUBNET_DOMAIN_CONTROLLERS.
                 $objectClass = if ($entry.DCs.Count -gt 0) { 'Hint' } else { 'Note' }
-                Show-Object $subnetObject -Class $objectClass
+                $subnetEntries += [PSCustomObject]@{ Object = $subnetObject; Class = $objectClass }
+            }
+
+            if ($subnets.Count -eq 0) {
+                Show-Line "No active computer could be mapped to an IPv4 subnet" -Class Note
+            } else {
+                Show-Line "Found $($subnets.Count) /24 subnet(s) with $($mapped.Count) computer(s) active in the last $ActiveDays days:" -Class (Get-ObjectListClass -Entry $subnetEntries -Default 'Note')
+                foreach ($subnetEntry in $subnetEntries) { Show-Object $subnetEntry.Object -Class $subnetEntry.Class }
             }
 
             # The subnets Sites and Services defines that hold no active computer: networks
@@ -136374,15 +136431,17 @@ function Get-NetworkMap {
                 foreach ($adEntry in $emptySubnets) { $targets.Add($adEntry.Name) }
             }
 
+            # On the console only (-NoCollect): about this run's file on this machine, not
+            # about the domain, and a report carries no local path.
             if ($ExportTargets) {
                 if ($targets.Count -eq 0) {
-                    Show-Line "No subnet to write to $ExportTargets" -Class Note
+                    Show-Line "No subnet to write to $ExportTargets" -Class Note -NoCollect
                 } else {
                     $export = Export-adPEASFile -Path $ExportTargets -Content (($targets -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
                     if ($export.Success) {
-                        Show-Line "Wrote $($targets.Count) subnet(s) to $($export.Path)" -Class Note
+                        Show-Line "Wrote $($targets.Count) subnet(s) to $($export.Path)" -Class Note -NoCollect
                     } else {
-                        Show-Line "The subnet list could not be written to ${ExportTargets}: $($export.Message)" -Class Hint
+                        Show-Line "The subnet list could not be written to ${ExportTargets}: $($export.Message)" -Class Hint -NoCollect
                     }
                 }
             }
@@ -151492,7 +151551,6 @@ function Get-LAPSCredentialAccess {
             # right needed. Collected per line below, so each line can say whom a path to its
             # passwords has to reach.
             $withheldDecryptors = @()
-            $offDomainDecryptors = @()
             # Both kinds above as computers, for the list under their line: the object, what
             # its blob parsed to, and why it was not decrypted here.
             $authorizedUnreadComputers = @()
@@ -151651,7 +151709,6 @@ function Get-LAPSCredentialAccess {
                                         if ($hostIsDomainMember -eq $false) {
                                             $authorizedUnread = $true
                                             $offDomainCount++
-                                            $offDomainDecryptors += $decryptorName
                                             $authorizedUnreadComputers += [PSCustomObject]@{
                                                 Object     = $comp
                                                 Info       = $lapsInfo
@@ -151766,6 +151823,22 @@ function Get-LAPSCredentialAccess {
                 Show-Line "No computer found for '$missing'" -Class "Note"
             }
 
+            # Fine print first: computers whose LAPS password exists and did not arrive - a
+            # different fact from "no LAPS in this domain", and it changes what the reader does
+            # next. For the encrypted ones the blob names its decryptor without any right: the
+            # principal a path to those passwords has to reach. Most frequent first; a legacy
+            # or plaintext password names no one.
+            if ($withheldCount -gt 0) {
+                $withheldText = "$withheldCount computer(s) have a LAPS password stored that this account may not read"
+                $decryptorCounts = @(@($withheldDecryptors) | Where-Object { $_ } | Group-Object | Sort-Object -Property Count -Descending |
+                    ForEach-Object { "$($_.Name) ($($_.Count))" })
+                if ($decryptorCounts.Count -gt 0) { $withheldText = "$withheldText - encrypted for $($decryptorCounts -join ', ')" }
+                Show-Line $withheldText -Class "Note"
+            }
+            if ($untestedEncryptedCount -gt 0) {
+                Show-Line "$untestedEncryptedCount computer(s) have an encrypted LAPS password that was not tested - this account's groups could not be read" -Class "Note"
+            }
+
             # Output results
             if (@($readableComputers).Count -gt 0) {
                 if ($readerIsPrivileged) {
@@ -151810,19 +151883,8 @@ function Get-LAPSCredentialAccess {
                 Show-Line "No readable LAPS passwords found" -Class "Secure"
             }
 
-            # One row per decryptor, under the line whose blobs it opens: the principal a path
-            # to those passwords has to reach. The blob names it without any right, so this
-            # is what the check can say about a password it did not read. The most frequent
-            # first.
-            $showDecryptors = {
-                param([string[]]$Names)
-                foreach ($decryptorGroup in @($Names | Where-Object { $_ } | Group-Object | Sort-Object -Property Count -Descending)) {
-                    Show-KeyValue "Decryptor" "$($decryptorGroup.Name) - $($decryptorGroup.Count) computer(s)"
-                }
-            }
-
             # The passwords this account may decrypt that were not decrypted here - right
-            # after the ones it read, so the findings stand together and the notes follow. Its token
+            # after the ones it read, so the findings stand together. Its token
             # groups hold the group the blob is encrypted for - the very thing the domain
             # controller checks before it hands out the key - so only the last step is
             # missing. Rated by the principal, as a password that was read is: a privileged
@@ -151837,20 +151899,10 @@ function Get-LAPSCredentialAccess {
                     Show-Line "$unreadCount computer(s) whose LAPS password this account may decrypt - not decrypted here:" -Class "Finding"
                 }
 
-                # Why. Windows' own code where it refused - no cause is guessed, and the
-                # bound account is none: its groups already say it may open the blob. And the
-                # one cause that is measured, so it is named: run from a domain member, of any
-                # domain, and with a Kerberos session Windows requests the key with its ticket.
-                foreach ($reasonGroup in @($decryptFailures | Group-Object -Property Reason)) {
-                    $reasonText = if ($reasonGroup.Name) { $reasonGroup.Name } else { 'no reason given' }
-                    Show-KeyValue "Decryption error" "$reasonText - $($reasonGroup.Count) computer(s)"
-                }
-                if ($offDomainCount -gt 0) {
-                    Show-KeyValue "Not tried" "This host is not domain-joined - Windows requests the key only on a domain member"
-                }
-                & $showDecryptors @(@($decryptFailures | ForEach-Object { $_.Decryptor }) + @($offDomainDecryptors))
-
-                # Each computer, with what its blob says and why it was not opened here
+                # Each computer, with the decryptor its blob names and why it was not opened
+                # here: Windows' own code where it refused - no cause is guessed, and the bound
+                # account is none, its groups already say it may open the blob - or, measured,
+                # that the host is no domain member, where Windows does not request the key.
                 foreach ($unread in $authorizedUnreadComputers) {
                     $computer = $unread.Object
                     Convert-LAPSRawComputer -Computer $computer -Except @($unread.Attribute)
@@ -151868,18 +151920,6 @@ function Get-LAPSCredentialAccess {
                 }
             }
 
-            # Say so rather than staying silent: these computers do have a LAPS password
-            # stored, the directory just did not hand it over. That is a different fact
-            # from "no LAPS in this domain" and it changes what the reader does next.
-            # Rows for the encrypted ones only: a legacy or plaintext password names no one.
-            if ($withheldCount -gt 0) {
-                Show-Line "$withheldCount computer(s) have a LAPS password stored that this account may not read" -Class "Note"
-                & $showDecryptors $withheldDecryptors
-            }
-
-            if ($untestedEncryptedCount -gt 0) {
-                Show-Line "$untestedEncryptedCount computer(s) have an encrypted LAPS password that was not tested - this account's groups could not be read" -Class "Note"
-            }
 
         } catch {
             Write-Log "[Get-LAPSCredentialAccess] Error: $_" -Level Error
@@ -155258,6 +155298,11 @@ function Get-ObjectCardTitle {
         'LAPSConfiguration' {
             $ouName = if ($Object.ouName) { $Object.ouName } else { $objName }
             return "LAPS Config: $ouName"
+        }
+        'ADFSServer' {
+            # The DKM container is a place in the directory, named by adfsContainer.
+            if ($Object.adfsContainer) { return "AD FS: $($Object.adfsContainer)" }
+            return Get-ObjectTypeTitle -Object $Object
         }
         'DomainBasicInfo' {
             $domainName = if ($Object.domainNameDNS) { $Object.domainNameDNS } else { "Domain" }
@@ -166727,7 +166772,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-0050"
+$Script:adPEASVersion = "2.12.0+20261126-0759"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

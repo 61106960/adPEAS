@@ -608,10 +608,11 @@ function New-LAPSCoverageSummary {
     Shows the computers without LAPS, one object per OU.
 
 .DESCRIPTION
-    The per-OU objects of the coverage section, after its summary: which OU, how many,
-    and which machines. Where a Windows LAPS policy escrows outside Active Directory each
-    object carries lapsBackupOutsideAD, which hands it to LAPS_COVERAGE_NOT_IN_AD instead
-    of the finding that says the passwords are not managed.
+    A card of its own after the coverage summary: which OU, how many, and which machines.
+    Where a Windows LAPS policy escrows outside Active Directory each object carries
+    lapsBackupOutsideAD, which hands it to LAPS_COVERAGE_NOT_IN_AD instead of the finding
+    that says the passwords are not managed. The full caveat is on the summary; the OU
+    objects carry the short form.
 
 .PARAMETER Computer
     The computers without a LAPS attribute.
@@ -650,6 +651,7 @@ function Show-LAPSUnprotectedByOU {
 
     $class = if ($CoverageCaveat) { 'Hint' } else { 'Finding' }
     $what = if ($CoverageCaveat) { 'without a LAPS attribute in Active Directory' } else { 'without LAPS protection' }
+    Show-SubHeader "Listing the computers without LAPS, by OU..." -ObjectType "LAPSUnprotectedOU"
     Show-Line "Found $total computer(s) $what, by OU:" -Class $class
 
     foreach ($ouEntry in ($byOU.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending)) {
@@ -660,9 +662,9 @@ function Show-LAPSUnprotectedByOU {
         }
         # Read by the Custom trigger on lapsUnprotectedComputers.
         if ($CoverageCaveat) {
-            $lapsFinding | Add-Member -NotePropertyName 'lapsBackupOutsideAD' -NotePropertyValue $CoverageCaveat -Force
+            $lapsFinding | Add-Member -NotePropertyName 'lapsBackupOutsideAD' -NotePropertyValue 'A Windows LAPS policy backs the password up outside Active Directory - see the coverage summary' -Force
         }
-        $lapsFinding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSConfiguration' -Force
+        $lapsFinding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'LAPSUnprotectedOU' -Force
         Show-Object $lapsFinding -Class $class
     }
 }
@@ -774,16 +776,16 @@ function Get-LAPSConfiguration {
                 return
             }
 
+            # ===== Step 1: Schema Detection =====
+            Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
+
             # The loudest check in the module: every enabled computer, a second query for
             # the ones carrying LAPS, the domain controllers, and a SYSVOL walk over every
-            # Registry.pol.
+            # Registry.pol. Said under its own header, not on the card of the check before.
             if ($OPSEC) {
                 Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
                 return
             }
-
-            # ===== Step 1: Schema Detection =====
-            Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
 
             # One definition of "does this domain run LAPS", shared with
             # Get-LAPSCredentialAccess and Get-LAPSPermissions and cached for the session.
@@ -898,6 +900,7 @@ function Get-LAPSConfiguration {
                     -UnprotectedCount $allComputers.Count -CoverageCaveat $coverageCaveat `
                     -DomainControllerLookupFailed:$domainControllerLookupFailed
                 $noSchemaClass = if ($allComputers.Count -eq 0) { 'Note' } elseif ($coverageCaveat) { 'Hint' } else { 'Finding' }
+                Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
                 Show-Line "Found LAPS deployment coverage:" -Class $noSchemaClass
                 Show-Object $noSchemaSummary -Class $noSchemaClass
 
@@ -919,28 +922,28 @@ function Get-LAPSConfiguration {
             # the coverage numbers because it explains WHY coverage looks the way it does (account
             # name, encryption, backup target) rather than as an afterthought once the reader
             # already has a coverage percentage in mind.
-            if ($lapsGPOSettings -is [hashtable]) {
-                if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
-                    Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
-
-                    $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
-
-                    Show-Line "Found $($gpoConfigObjects.Count) GPO(s) deploying LAPS settings" -Class "Hint"
-
-                    foreach ($gpoConfigObject in $gpoConfigObjects) {
-                        Show-Object $gpoConfigObject -Class Hint
-                    }
-                } else {
-                    if ((Test-SysvolAccessible) -eq $false) {
-                        Show-Line "Skipped - SYSVOL not accessible" -Class Hint
-                    } else {
-                        Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
-                    }
+            # A header of its own whatever it finds: without one, its line would stand on the
+            # schema card.
+            Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
+            if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
+                $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
+                # One object per generation: a GPO that sets both is two objects and one GPO.
+                $gpoCount = @($gpoConfigObjects | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique).Count
+                $gpoEntries = @(foreach ($gpoConfigObject in $gpoConfigObjects) { [PSCustomObject]@{ Object = $gpoConfigObject; Class = 'Hint' } })
+                Show-Line "Found $gpoCount GPO(s) deploying LAPS settings:" -Class (Get-ObjectListClass -Entry $gpoEntries)
+                foreach ($gpoConfigObject in $gpoConfigObjects) {
+                    Show-Object $gpoConfigObject -Class Hint
                 }
+            } elseif ($lapsGPOSettings -isnot [hashtable]) {
+                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
+            } elseif ((Test-SysvolAccessible) -eq $false) {
+                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+            } else {
+                Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
             }
 
             # ===== Step 3: Enumerate Computers and Calculate Coverage =====
-            Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSConfiguration"
+            Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
 
             # Query 1: All enabled computers (for statistics), domain controllers removed
             $allEnabledComputers = @(Get-DomainComputer -Enabled -Properties $ComputerProperties @connectionParams |
@@ -1117,6 +1120,7 @@ function Get-LAPSConfiguration {
             Show-Object $coverageSummary -Class $coverageClass
 
             if ($staleLAPSComputers.Count -gt 0) {
+                Show-SubHeader "Checking whether the LAPS passwords rotate..." -ObjectType "LAPSStalePassword"
                 Show-Line "Found $($staleLAPSComputers.Count) computer(s) whose LAPS password stopped rotating:" -Class "Finding"
                 foreach ($staleObject in ($staleLAPSComputers | Sort-Object daysOverdue -Descending)) {
                     Show-Object $staleObject -Class Finding

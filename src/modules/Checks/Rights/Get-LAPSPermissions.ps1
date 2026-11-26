@@ -367,6 +367,54 @@ function Get-LAPSPermissions {
                 return ('LAPS Password Read (' + (($generations | Sort-Object) -join ', ') + ')')
             }
 
+            # ===== Who can open an encrypted Windows LAPS password =====
+            #
+            # A right on msLAPS-EncryptedPassword returns a blob, which only the principal it
+            # was encrypted for can open: ADPasswordEncryptionPrincipal of the Windows LAPS
+            # policy, or Domain Admins of the computer's domain where no policy names one.
+            # Listed as each GPO sets it - which GPO wins for which OU is not computed here,
+            # and a policy delivered by Intune or set locally is not visible in the directory.
+            # Fine print above the readers: it says what an encrypted-only read is worth.
+            if ($windowsLAPSSchemaPresent) {
+                $decryptorParts = @()
+                $lapsGPOConfig = $null
+                try { $lapsGPOConfig = Get-LAPSGPOConfig } catch {
+                    Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
+                }
+                $sysvolCoverage = Get-SYSVOLCacheCoverage
+                $policiesComplete = ($null -ne $lapsGPOConfig) -and
+                    -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                    @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
+                if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
+                    foreach ($nativePolicy in @($lapsGPOConfig.Native.Values | Sort-Object { [string]$_['GPOName'] })) {
+                        $policyName = [string]$nativePolicy['GPOName']
+                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionEnabled') -and [string]$nativePolicy['ADPasswordEncryptionEnabled'] -eq '0') {
+                            $decryptorParts += "none - stored unencrypted (GPO '$policyName')"
+                            continue
+                        }
+                        $principalValue = ''
+                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionPrincipal')) { $principalValue = ([string]$nativePolicy['ADPasswordEncryptionPrincipal']).Trim() }
+                        if (-not $principalValue) { continue }
+
+                        # A SID is resolved for the reader. ConvertFrom-SID answers an
+                        # unresolvable one with a text that already carries the SID, which
+                        # must not be followed by the SID a second time.
+                        $principalText = $principalValue
+                        if ($principalValue -match '^S-1-\d+(-\d+)+$') {
+                            $resolvedName = ConvertFrom-SID -SID $principalValue
+                            if ($resolvedName -and -not ([string]$resolvedName).Contains($principalValue)) {
+                                $principalText = "$resolvedName ($principalValue)"
+                            } elseif ($resolvedName) {
+                                $principalText = [string]$resolvedName
+                            }
+                        }
+                        $decryptorParts += "$principalText (GPO '$policyName')"
+                    }
+                }
+                $decryptorParts += 'Domain Admins (default where no policy names one)'
+                $decryptorLabel = if ($policiesComplete) { 'Windows LAPS decryptor (from GPO)' } else { 'Windows LAPS decryptor (policies not read completely - one not read may name another)' }
+                Show-Line "$($decryptorLabel): $($decryptorParts -join '; ')" -Class Note
+            }
             # ===== Output findings =====
             if (@($filteredFindings).Count -gt 0) {
                 # Group findings by principal and deduplicate OUs - a principal may have multiple LAPS property rights on the same OU
@@ -464,12 +512,15 @@ function Get-LAPSPermissions {
                         $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                         $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
 
-                        # A read the confidential flag blocks is not a password read, so the
-                        # row is a hint. The colour of the dangerousRights row comes from this
+                        # A read the confidential flag blocks is not a password read, and an
+                        # encrypted-only read returns a blob only the decryptor opens: both rows
+                        # are hints. The colour of the dangerousRights row comes from this
                         # property alone; without it the row is grey (measured), so a password
                         # read says Finding.
                         $readerSeverity = 'Finding'
-                        if ($readerInfo.AllBlockedByConfidentialFlag -eq $true) { $readerSeverity = 'Hint' }
+                        $readerGenerations = @($readerInfo.Generations)
+                        $encryptedOnlyReader = ($readerGenerations.Count -eq 1) -and ($readerGenerations -contains 'Windows LAPS (encrypted)')
+                        if ($readerInfo.AllBlockedByConfidentialFlag -eq $true -or $encryptedOnlyReader) { $readerSeverity = 'Hint' }
 
                         if ($adObject) {
                             $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue (Get-LAPSRightLabel -ReaderInfo $readerInfo) -Force
@@ -495,13 +546,13 @@ function Get-LAPSPermissions {
                         }
                     }
 
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access:" -Class (Get-ObjectListClass -Entry $readerEntries)
                     foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 
                 # Display privileged findings as Hint (yellow) when -IncludePrivileged
                 if ($IncludePrivileged -and $privilegedReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($privilegedReaderSIDs.Keys.Count) privileged account(s) with LAPS read access (expected)" -Class Hint
+                    Show-Line "Found $($privilegedReaderSIDs.Keys.Count) privileged account(s) with LAPS read access (expected):" -Class Hint
 
                     foreach ($sid in $privilegedReaderSIDs.Keys) {
                         $readerInfo = $privilegedReaderSIDs[$sid]
@@ -532,7 +583,7 @@ function Get-LAPSPermissions {
                 # Display Exchange service group findings as Hint (yellow) - by-design permissions
                 # Only shown with -IncludePrivileged (Exchange groups are privileged by design)
                 if ($IncludePrivileged -and $exchangeReaderSIDs.Keys.Count -gt 0) {
-                    Show-Line "Found $($exchangeReaderSIDs.Keys.Count) Exchange service group(s) with LAPS read access (by-design, cannot be removed)" -Class Hint
+                    Show-Line "Found $($exchangeReaderSIDs.Keys.Count) Exchange service group(s) with LAPS read access (by design, cannot be removed):" -Class Hint
 
                     foreach ($sid in $exchangeReaderSIDs.Keys) {
                         $readerInfo = $exchangeReaderSIDs[$sid]
@@ -573,48 +624,6 @@ function Get-LAPSPermissions {
                 Show-Line "No non-privileged accounts with LAPS read access found in the $readScope analyzed" -Class $conclusionClass
             }
 
-            # ===== Who can open an encrypted Windows LAPS password =====
-            #
-            # A right on msLAPS-EncryptedPassword returns a blob, which only the principal it
-            # was encrypted for can open: ADPasswordEncryptionPrincipal of the Windows LAPS
-            # policy, or Domain Admins of the computer's domain where no policy names one.
-            # Listed as each GPO sets it - which GPO wins for which OU is not computed here,
-            # and a policy delivered by Intune or set locally is not visible in the directory.
-            if ($windowsLAPSSchemaPresent) {
-                $decryptorParts = @()
-                $lapsGPOConfig = $null
-                try { $lapsGPOConfig = Get-LAPSGPOConfig } catch {
-                    Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
-                }
-                if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
-                    foreach ($nativePolicy in @($lapsGPOConfig.Native.Values | Sort-Object { [string]$_['GPOName'] })) {
-                        $policyName = [string]$nativePolicy['GPOName']
-                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionEnabled') -and [string]$nativePolicy['ADPasswordEncryptionEnabled'] -eq '0') {
-                            $decryptorParts += "none - stored unencrypted (GPO '$policyName')"
-                            continue
-                        }
-                        $principalValue = ''
-                        if ($nativePolicy.ContainsKey('ADPasswordEncryptionPrincipal')) { $principalValue = ([string]$nativePolicy['ADPasswordEncryptionPrincipal']).Trim() }
-                        if (-not $principalValue) { continue }
-
-                        # A SID is resolved for the reader. ConvertFrom-SID answers an
-                        # unresolvable one with a text that already carries the SID, which
-                        # must not be followed by the SID a second time.
-                        $principalText = $principalValue
-                        if ($principalValue -match '^S-1-\d+(-\d+)+$') {
-                            $resolvedName = ConvertFrom-SID -SID $principalValue
-                            if ($resolvedName -and -not ([string]$resolvedName).Contains($principalValue)) {
-                                $principalText = "$resolvedName ($principalValue)"
-                            } elseif ($resolvedName) {
-                                $principalText = [string]$resolvedName
-                            }
-                        }
-                        $decryptorParts += "$principalText (GPO '$policyName')"
-                    }
-                }
-                $decryptorParts += 'Domain Admins (default where no policy names one)'
-                Show-Line "Windows LAPS decryptor (from GPO): $($decryptorParts -join '; ')" -Class Note
-            }
 
         } catch {
             # Say so on the console, not only in the log - an aborted check is otherwise

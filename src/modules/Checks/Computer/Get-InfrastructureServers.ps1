@@ -1,44 +1,46 @@
 <#
 .SYNOPSIS
-    Reports the non-computer accounts that carry one of a service's SPNs.
+    Reads the enabled non-computer accounts that carry one of a service's SPNs.
 
 .DESCRIPTION
     An SPN sits on the identity the service authenticates as. Where SQL Server, SCCM or
     SCOM runs under a domain service account - routine in a managed environment, and the
     precondition for Kerberos against the service rather than an exception - the SPN is on
-    a user or gMSA object, and a query over computer objects sees none of it. The inventory
-    a reader bases their attack surface on then understates it, without saying so.
+    a user or gMSA object, and a query over computer objects sees none of it.
 
-    The host part of the SPN is what names the target system, so it is reported with the
-    account: the account is the credential, the host is what runs there.
+    The host part of the SPN is what names the target system, so it goes on the account as
+    serviceHosts: the account is the credential, the host is what runs there. Disabled
+    accounts are left out - no service runs as one.
 
     objectCategory, not objectClass: a gMSA carries 'computer' among its object classes, so
     (!(objectClass=computer)) would exclude the very accounts this is looking for.
     objectCategory names the most specific class, which is what tells the two apart.
 
 .PARAMETER ServiceName
-    How the service is called in the report, e.g. 'MSSQL'.
+    How the service is called in the log, e.g. 'MSSQL'.
 
 .PARAMETER SPNFilter
     The same LDAP filter clause the computer query uses, e.g. "(servicePrincipalName=MSSQLSvc/*)".
 
 .PARAMETER SPNPrefix
-    The SPN prefixes whose host part is worth printing, e.g. @('MSSQLSvc/').
+    The SPN prefixes whose host part is worth naming, e.g. @('MSSQLSvc/').
 
 .PARAMETER ConnectionParams
     Domain/Server/Credential, as the caller received them.
 
-.PARAMETER PrivilegedFindingId
-    When given, each account is also checked for privileged rights in the domain, and the
-    privileged ones are reported under this finding. A service runs its code as the account
-    and the host stores the account's password, so whoever controls the service or its host
-    holds the account's rights - for SQL Server, a sysadmin reaches them through xp_cmdshell.
-    Without it the accounts are listed and nothing more.
+.PARAMETER CheckPrivilege
+    Also asks whether each account is privileged in the domain, into
+    serviceAccountPrivilege. A service runs its code as the account and the host stores the
+    account's password, so whoever controls the service or its host holds the account's
+    rights - for SQL Server, a sysadmin reaches them through xp_cmdshell.
+
+.OUTPUTS
+    PSCustomObject: Read ($false when the query failed) and Account, the account objects.
 
 .NOTES
     Internal helper function
 #>
-function Show-SPNServiceAccounts {
+function Get-SPNServiceAccount {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
@@ -54,24 +56,17 @@ function Show-SPNServiceAccounts {
         [hashtable]$ConnectionParams = @{},
 
         [Parameter(Mandatory=$false)]
-        [string]$PrivilegedFindingId
+        [switch]$CheckPrivilege
     )
 
     $accounts = @()
     try {
-        $accounts = @(Get-DomainObject -LDAPFilter "(&$SPNFilter(!(objectCategory=computer)))" `
-            -Properties 'sAMAccountName', 'servicePrincipalName', 'objectClass', 'objectSid' @ConnectionParams)
+        $accounts = @(Get-DomainObject -LDAPFilter "(&$SPNFilter(!(objectCategory=computer))(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" @ConnectionParams)
     } catch {
         Write-Log "[Get-InfrastructureServers] $ServiceName service account lookup failed: $_" -Level Error
-        Show-Line "$ServiceName service accounts could not be read - result unknown, not empty" -Class "Note"
-        return
+        return [PSCustomObject]@{ Read = $false; Account = @() }
     }
 
-    if (@($accounts).Count -eq 0) { return }
-
-    $described = @()
-    $privileged = @()
-    $unevaluated = @()
     foreach ($account in $accounts) {
         $hostNames = @()
         foreach ($spn in @($account.servicePrincipalName)) {
@@ -84,86 +79,90 @@ function Show-SPNServiceAccounts {
                 }
             }
         }
+        if (@($hostNames).Count -gt 0) {
+            $account | Add-Member -NotePropertyName 'serviceHosts' -NotePropertyValue (@($hostNames) -join ', ') -Force
+        }
 
-        $label = "$($account.sAMAccountName)"
-        if (@($hostNames).Count -gt 0) { $label = $label + ' (' + (@($hostNames) -join ', ') + ')' }
-        $described += $label
-
-        if (-not $PrivilegedFindingId) { continue }
-
-        # Operators included: Backup and Server Operators reach a domain controller as
-        # surely as Domain Admins do, and the service hands either to whoever controls it.
-        # An account whose privileges cannot be told is named as unknown rather than
-        # counted with the unprivileged ones.
-        $privilegeCheck = $null
-        $accountSID = "$($account.objectSid)"
-        if (-not [string]::IsNullOrWhiteSpace($accountSID)) {
-            try {
-                $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
-            } catch {
-                Write-Log "[Get-InfrastructureServers] Could not evaluate privileges of $($account.sAMAccountName): $_"
+        if ($CheckPrivilege) {
+            # Operators included: Backup and Server Operators reach a domain controller as
+            # surely as Domain Admins do, and the service hands either to whoever controls
+            # it. An account whose privileges cannot be told says so rather than passing
+            # for unprivileged.
+            $privilegeCheck = $null
+            $accountSID = "$($account.objectSid)"
+            if (-not [string]::IsNullOrWhiteSpace($accountSID)) {
+                try {
+                    $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
+                } catch {
+                    Write-Log "[Get-InfrastructureServers] Could not evaluate privileges of $($account.sAMAccountName): $_"
+                }
+            }
+            if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
+                $account | Add-Member -NotePropertyName 'serviceAccountPrivilege' -NotePropertyValue 'Unknown - the privileges could not be evaluated' -Force
+            } elseif ($privilegeCheck.IsPrivileged -eq $true) {
+                $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
+                $account | Add-Member -NotePropertyName 'serviceAccountPrivilege' -NotePropertyValue "Privileged in the domain ($via)" -Force
             }
         }
-
-        if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
-            $unevaluated += "$($account.sAMAccountName)"
-        } elseif ($privilegeCheck.IsPrivileged -eq $true) {
-            $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
-            $privileged += "$($account.sAMAccountName) ($via)"
-        }
+        $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SPNServiceAccount' -Force
     }
 
-    Show-Line "$ServiceName also runs under $(@($described).Count) domain account(s), host from the SPN: $(@($described) -join '; ')" -Class "Hint"
-
-    if (@($privileged).Count -gt 0) {
-        Show-Line "$(@($privileged).Count) of them hold privileged rights in the domain, and whoever controls the service or its host holds them too: $(@($privileged) -join '; ')" -Class "Finding" -FindingId $PrivilegedFindingId
-    }
-    if (@($unevaluated).Count -gt 0) {
-        Show-Line "The privileges of $(@($unevaluated).Count) of them could not be evaluated - result unknown, not unprivileged: $(@($unevaluated) -join '; ')" -Class "Note"
-    }
+    return [PSCustomObject]@{ Read = $true; Account = $accounts }
 }
 
 <#
 .SYNOPSIS
-    Names the computer accounts of a service that show no recent activity.
+    Shows the domain accounts a service runs under, under a line that counts them.
 
 .DESCRIPTION
-    Test-AccountActivity -IsEnabled filters disabled accounts, not idle ones. A machine
-    that was decommissioned without being disabled keeps its SPN, so it was reported as a
-    live server of that kind - the other error direction of the same inventory, and a
-    reader cannot tell which rows are real.
-
-    A Note rather than a finding: an idle account is not a weakness, and the count stays
-    separate from the inventory line above it so neither number is diluted.
+    After the computers of the same service, on the same card. A user account with an SPN
+    is Kerberoastable and its row says so, so the headline takes the class of the heaviest
+    account below it.
 
 .PARAMETER ServiceName
     How the service is called in the report, e.g. 'MSSQL'.
 
-.PARAMETER Server
-    The objects the inventory reported, annotated by Test-AccountActivity -IncludeDetails.
+.PARAMETER Result
+    What Get-SPNServiceAccount returned.
+
+.PARAMETER PrivilegedFindingId
+    The finding the headline carries when an account is privileged in the domain.
 
 .NOTES
     Internal helper function
 #>
-function Show-SPNIdleServers {
+function Show-SPNServiceAccounts {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
         [string]$ServiceName,
 
+        [Parameter(Mandatory=$true)]
+        $Result,
+
         [Parameter(Mandatory=$false)]
-        [AllowNull()]
-        [AllowEmptyCollection()]
-        $Server
+        [string]$PrivilegedFindingId
     )
 
-    $idle = @(@($Server) | Where-Object {
-        $_ -and $_.PSObject.Properties['ActivityDetails'] -and $_.ActivityDetails -and (-not $_.ActivityDetails.IsActive)
-    })
-    if (@($idle).Count -eq 0) { return }
+    $accounts = @($Result.Account)
+    if ($accounts.Count -eq 0) { return }
 
-    $names = @($idle | ForEach-Object { "$($_.sAMAccountName)" -replace '\$$', '' })
-    Show-Line "$(@($idle).Count) of the $ServiceName computer account(s) show no recent logon - possibly decommissioned: $(@($names) -join ', ')" -Class "Note"
+    $entries = @(foreach ($account in $accounts) {
+        $isPrivileged = "$($account.serviceAccountPrivilege)" -like 'Privileged*'
+        [PSCustomObject]@{ Object = $account; Class = $(if ($isPrivileged) { 'Finding' } else { 'Hint' }); Privileged = $isPrivileged }
+    })
+    $privilegedCount = @($entries | Where-Object { $_.Privileged }).Count
+
+    $headline = "Found $($accounts.Count) domain account(s) running $ServiceName, by their SPN"
+    $lineParams = @{ Class = (Get-ObjectListClass -Entry $entries) }
+    if ($privilegedCount -gt 0) {
+        $headline = "$headline, $privilegedCount of them privileged in the domain"
+        if ($PrivilegedFindingId) { $lineParams['FindingId'] = $PrivilegedFindingId }
+    }
+    Show-Line "$($headline):" @lineParams
+    foreach ($entry in $entries) {
+        Show-Object $entry.Object -Class $entry.Class
+    }
 }
 <#
 .SYNOPSIS
@@ -348,6 +347,10 @@ function Get-InfrastructureServers {
                     }
                 }
 
+                # What was not read first, above the headlines.
+                if ($null -eq $registered) {
+                    Show-Line "The configuration partition could not be read - Domain Controllers were not checked against their NTDS Settings" -Class "Note"
+                }
                 if ($listedDCs.Count -gt 0) {
                     Show-Line "Found $($listedDCs.Count) Domain Controller(s):" -Class "Hint"
                     foreach ($dc in $listedDCs) { $dc | Show-Object -Class Hint }
@@ -355,9 +358,6 @@ function Get-InfrastructureServers {
                 if ($unregisteredDCs.Count -gt 0) {
                     Show-Line "$($unregisteredDCs.Count) computer account(s) carry the Domain Controller role without being registered as Domain Controllers:" -Class "Finding"
                     foreach ($dc in $unregisteredDCs) { $dc | Show-Object -Class Finding }
-                }
-                if ($null -eq $registered) {
-                    Show-Line "The configuration partition could not be read - Domain Controllers were not checked against their NTDS Settings" -Class "Note"
                 }
             } else {
                 Show-Line "No Domain Controllers found (unexpected)" -Class "Note"
@@ -438,26 +438,28 @@ function Get-InfrastructureServers {
         try {
             $mssqlServers = @(Get-DomainComputer -LDAPFilter "(servicePrincipalName=MSSQLSvc/*)" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all. Only
+            # this call asks for the accounts' privileges: a sysadmin on the instance runs
+            # operating system commands as the account. SCOM service accounts are judged
+            # by Get-SCOMInfrastructure.
+            $mssqlAccounts = Get-SPNServiceAccount -ServiceName 'MSSQL' -SPNFilter "(servicePrincipalName=MSSQLSvc/*)" `
+                -SPNPrefix @('MSSQLSvc/') -ConnectionParams $PSBoundParameters -CheckPrivilege
+            if (-not $mssqlAccounts.Read) {
+                Show-Line "MSSQL service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
+            # An idle computer says so on its own row (activityStatus).
             if ($mssqlServers.Count -gt 0) {
                 Show-Line "Found $($mssqlServers.Count) MSSQL Server(s):" -Class "Hint"
                 foreach ($sql in $mssqlServers) {
                     $sql | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'MSSQLServer' -Force
                     $sql | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'MSSQL' -Server $mssqlServers
             } else {
-                Show-Line "No MSSQL Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an MSSQLSvc SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all. Only
-            # this call asks for the accounts' privileges: a sysadmin on the instance runs
-            # operating system commands as the account. SCOM service accounts are judged
-            # by Get-SCOMInfrastructure.
-            Show-SPNServiceAccounts -ServiceName 'MSSQL' -SPNFilter "(servicePrincipalName=MSSQLSvc/*)" `
-                -SPNPrefix @('MSSQLSvc/') -ConnectionParams $PSBoundParameters `
-                -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
+            Show-SPNServiceAccounts -ServiceName 'MSSQL' -Result $mssqlAccounts -PrivilegedFindingId 'MSSQL_SERVICE_ACCOUNT_PRIVILEGED'
         } catch {
             Write-Log "[Get-InfrastructureServers] MSSQL Server enumeration failed: $_" -Level Error
             Show-Line "MSSQL Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
@@ -470,22 +472,24 @@ function Get-InfrastructureServers {
             # SCCM SPNs: SMS_Site_*, SMS_MP, SMS_DP, CCMSetup, etc.
             $sccmServers = @(Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all.
+            $sccmAccounts = Get-SPNServiceAccount -ServiceName 'SCCM' -SPNFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" `
+                -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
+            if (-not $sccmAccounts.Read) {
+                Show-Line "SCCM service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
             if ($sccmServers.Count -gt 0) {
                 Show-Line "Found $($sccmServers.Count) SCCM/ConfigMgr Server(s):" -Class "Hint"
                 foreach ($sccm in $sccmServers) {
                     $sccm | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServerBasic' -Force
                     $sccm | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'SCCM' -Server $sccmServers
             } else {
-                Show-Line "No SCCM Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an SMS or CCM SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all.
-            Show-SPNServiceAccounts -ServiceName 'SCCM' -SPNFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=CCM*))" `
-                -SPNPrefix @('SMS_', 'CCM') -ConnectionParams $PSBoundParameters
+            Show-SPNServiceAccounts -ServiceName 'SCCM' -Result $sccmAccounts
         } catch {
             Write-Log "[Get-InfrastructureServers] SCCM Server enumeration failed: $_" -Level Error
             Show-Line "SCCM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"
@@ -498,22 +502,24 @@ function Get-InfrastructureServers {
             # SCOM SPNs: MSOMHSvc (Health Service), MSOMSdkSvc (SDK Service)
             $scomServers = @(Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" @PSBoundParameters | Test-AccountActivity -IsEnabled -IncludeDetails)
 
+            # The identity the service authenticates as may be a domain account rather
+            # than the machine, and then the SPN is not on a computer object at all.
+            $scomAccounts = Get-SPNServiceAccount -ServiceName 'SCOM' -SPNFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" `
+                -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
+            if (-not $scomAccounts.Read) {
+                Show-Line "SCOM service accounts could not be read - result unknown, not empty" -Class "Note"
+            }
+
             if ($scomServers.Count -gt 0) {
                 Show-Line "Found $($scomServers.Count) SCOM Server(s):" -Class "Hint"
                 foreach ($scom in $scomServers) {
                     $scom | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServerBasic' -Force
                     $scom | Show-Object -Class Hint
                 }
-
-                Show-SPNIdleServers -ServiceName 'SCOM' -Server $scomServers
             } else {
-                Show-Line "No SCOM Servers found via SPN" -Class "Note"
+                Show-Line "No computer account carries an MSOMHSvc or MSOMSdkSvc SPN" -Class "Note"
             }
-
-            # The identity the service authenticates as may be a domain account rather
-            # than the machine, and then the SPN is not on a computer object at all.
-            Show-SPNServiceAccounts -ServiceName 'SCOM' -SPNFilter "(|(servicePrincipalName=MSOMHSvc/*)(servicePrincipalName=MSOMSdkSvc/*))" `
-                -SPNPrefix @('MSOMHSvc/', 'MSOMSdkSvc/') -ConnectionParams $PSBoundParameters
+            Show-SPNServiceAccounts -ServiceName 'SCOM' -Result $scomAccounts
         } catch {
             Write-Log "[Get-InfrastructureServers] SCOM Server enumeration failed: $_" -Level Error
             Show-Line "SCOM Server enumeration failed - result unknown, not empty: $(Format-adPEASError $_)" -Class "Note"

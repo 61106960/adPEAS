@@ -10990,6 +10990,9 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         )
         Tools = @("PowerUpSQL", "Mimikatz", "BloodHound")
         MITRE = "T1078.002"
+        Triggers = @(
+            @{ Attribute = 'serviceAccountPrivilege'; Pattern = '^Privileged'; Severity = 'Finding' }
+        )
     }
 
     'LAPS_PASSWORD_NOT_ROTATED' = @{

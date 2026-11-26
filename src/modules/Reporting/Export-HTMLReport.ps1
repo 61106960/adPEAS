@@ -1345,6 +1345,11 @@ function Get-ObjectCardTitle {
             $ouName = if ($Object.ouName) { $Object.ouName } else { $objName }
             return "LAPS Config: $ouName"
         }
+        'ADFSServer' {
+            # The DKM container is a place in the directory, named by adfsContainer.
+            if ($Object.adfsContainer) { return "AD FS: $($Object.adfsContainer)" }
+            return Get-ObjectTypeTitle -Object $Object
+        }
         'DomainBasicInfo' {
             $domainName = if ($Object.domainNameDNS) { $Object.domainNameDNS } else { "Domain" }
             return "Domain: $domainName"

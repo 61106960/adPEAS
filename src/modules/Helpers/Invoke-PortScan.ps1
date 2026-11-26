@@ -792,18 +792,20 @@ function Invoke-PortScan {
                 }
             }
 
+            # On the console only (-NoCollect): about this run's file on this machine, not
+            # about the domain, and a report carries no local path.
             if ($ExportOpenPorts) {
                 if ($exportRows.Count -eq 0) {
-                    Show-Line "No open port to write to $ExportOpenPorts" -Class Note
+                    Show-Line "No open port to write to $ExportOpenPorts" -Class Note -NoCollect
                 } else {
                     # Comma, not the list separator of this machine's culture: a German
                     # Windows would write semicolons, which Import-Csv elsewhere does not read.
                     $csv = @($exportRows | ConvertTo-Csv -NoTypeInformation)
                     $export = Export-adPEASFile -Path $ExportOpenPorts -Content (($csv -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
                     if ($export.Success) {
-                        Show-Line "Wrote $($exportRows.Count) open port(s) to $($export.Path)" -Class Note
+                        Show-Line "Wrote $($exportRows.Count) open port(s) to $($export.Path)" -Class Note -NoCollect
                     } else {
-                        Show-Line "The open ports could not be written to ${ExportOpenPorts}: $($export.Message)" -Class Hint
+                        Show-Line "The open ports could not be written to ${ExportOpenPorts}: $($export.Message)" -Class Hint -NoCollect
                     }
                 }
             }

@@ -283,7 +283,6 @@ function Get-LAPSCredentialAccess {
             # right needed. Collected per line below, so each line can say whom a path to its
             # passwords has to reach.
             $withheldDecryptors = @()
-            $offDomainDecryptors = @()
             # Both kinds above as computers, for the list under their line: the object, what
             # its blob parsed to, and why it was not decrypted here.
             $authorizedUnreadComputers = @()
@@ -442,7 +441,6 @@ function Get-LAPSCredentialAccess {
                                         if ($hostIsDomainMember -eq $false) {
                                             $authorizedUnread = $true
                                             $offDomainCount++
-                                            $offDomainDecryptors += $decryptorName
                                             $authorizedUnreadComputers += [PSCustomObject]@{
                                                 Object     = $comp
                                                 Info       = $lapsInfo
@@ -557,6 +555,22 @@ function Get-LAPSCredentialAccess {
                 Show-Line "No computer found for '$missing'" -Class "Note"
             }
 
+            # Fine print first: computers whose LAPS password exists and did not arrive - a
+            # different fact from "no LAPS in this domain", and it changes what the reader does
+            # next. For the encrypted ones the blob names its decryptor without any right: the
+            # principal a path to those passwords has to reach. Most frequent first; a legacy
+            # or plaintext password names no one.
+            if ($withheldCount -gt 0) {
+                $withheldText = "$withheldCount computer(s) have a LAPS password stored that this account may not read"
+                $decryptorCounts = @(@($withheldDecryptors) | Where-Object { $_ } | Group-Object | Sort-Object -Property Count -Descending |
+                    ForEach-Object { "$($_.Name) ($($_.Count))" })
+                if ($decryptorCounts.Count -gt 0) { $withheldText = "$withheldText - encrypted for $($decryptorCounts -join ', ')" }
+                Show-Line $withheldText -Class "Note"
+            }
+            if ($untestedEncryptedCount -gt 0) {
+                Show-Line "$untestedEncryptedCount computer(s) have an encrypted LAPS password that was not tested - this account's groups could not be read" -Class "Note"
+            }
+
             # Output results
             if (@($readableComputers).Count -gt 0) {
                 if ($readerIsPrivileged) {
@@ -601,19 +615,8 @@ function Get-LAPSCredentialAccess {
                 Show-Line "No readable LAPS passwords found" -Class "Secure"
             }
 
-            # One row per decryptor, under the line whose blobs it opens: the principal a path
-            # to those passwords has to reach. The blob names it without any right, so this
-            # is what the check can say about a password it did not read. The most frequent
-            # first.
-            $showDecryptors = {
-                param([string[]]$Names)
-                foreach ($decryptorGroup in @($Names | Where-Object { $_ } | Group-Object | Sort-Object -Property Count -Descending)) {
-                    Show-KeyValue "Decryptor" "$($decryptorGroup.Name) - $($decryptorGroup.Count) computer(s)"
-                }
-            }
-
             # The passwords this account may decrypt that were not decrypted here - right
-            # after the ones it read, so the findings stand together and the notes follow. Its token
+            # after the ones it read, so the findings stand together. Its token
             # groups hold the group the blob is encrypted for - the very thing the domain
             # controller checks before it hands out the key - so only the last step is
             # missing. Rated by the principal, as a password that was read is: a privileged
@@ -628,20 +631,10 @@ function Get-LAPSCredentialAccess {
                     Show-Line "$unreadCount computer(s) whose LAPS password this account may decrypt - not decrypted here:" -Class "Finding"
                 }
 
-                # Why. Windows' own code where it refused - no cause is guessed, and the
-                # bound account is none: its groups already say it may open the blob. And the
-                # one cause that is measured, so it is named: run from a domain member, of any
-                # domain, and with a Kerberos session Windows requests the key with its ticket.
-                foreach ($reasonGroup in @($decryptFailures | Group-Object -Property Reason)) {
-                    $reasonText = if ($reasonGroup.Name) { $reasonGroup.Name } else { 'no reason given' }
-                    Show-KeyValue "Decryption error" "$reasonText - $($reasonGroup.Count) computer(s)"
-                }
-                if ($offDomainCount -gt 0) {
-                    Show-KeyValue "Not tried" "This host is not domain-joined - Windows requests the key only on a domain member"
-                }
-                & $showDecryptors @(@($decryptFailures | ForEach-Object { $_.Decryptor }) + @($offDomainDecryptors))
-
-                # Each computer, with what its blob says and why it was not opened here
+                # Each computer, with the decryptor its blob names and why it was not opened
+                # here: Windows' own code where it refused - no cause is guessed, and the bound
+                # account is none, its groups already say it may open the blob - or, measured,
+                # that the host is no domain member, where Windows does not request the key.
                 foreach ($unread in $authorizedUnreadComputers) {
                     $computer = $unread.Object
                     Convert-LAPSRawComputer -Computer $computer -Except @($unread.Attribute)
@@ -659,18 +652,6 @@ function Get-LAPSCredentialAccess {
                 }
             }
 
-            # Say so rather than staying silent: these computers do have a LAPS password
-            # stored, the directory just did not hand it over. That is a different fact
-            # from "no LAPS in this domain" and it changes what the reader does next.
-            # Rows for the encrypted ones only: a legacy or plaintext password names no one.
-            if ($withheldCount -gt 0) {
-                Show-Line "$withheldCount computer(s) have a LAPS password stored that this account may not read" -Class "Note"
-                & $showDecryptors $withheldDecryptors
-            }
-
-            if ($untestedEncryptedCount -gt 0) {
-                Show-Line "$untestedEncryptedCount computer(s) have an encrypted LAPS password that was not tested - this account's groups could not be read" -Class "Note"
-            }
 
         } catch {
             Write-Log "[Get-LAPSCredentialAccess] Error: $_" -Level Error

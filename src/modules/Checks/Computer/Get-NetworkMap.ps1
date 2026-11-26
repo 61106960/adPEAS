@@ -530,12 +530,8 @@ function Get-NetworkMap {
             # The subnets of the list -ExportTargets writes, in the order shown.
             $targets = New-Object System.Collections.Generic.List[string]
 
-            if ($subnets.Count -eq 0) {
-                Show-Line "No active computer could be mapped to an IPv4 subnet" -Class Note
-            } else {
-                Show-Line "Found $($subnets.Count) /24 subnet(s) with $($mapped.Count) computer(s) active in the last $ActiveDays days:" -Class Note
-            }
-
+            # Built first, so the headline takes the class of the heaviest subnet below it.
+            $subnetEntries = @()
             foreach ($entry in @($subnets.Values | Sort-Object -Property Network)) {
                 $n = [long]$entry.Network
                 $subnetName = '{0}.{1}.{2}.0/24' -f [Math]::Floor($n / 16777216), ([Math]::Floor($n / 65536) % 256), ([Math]::Floor($n / 256) % 256)
@@ -571,7 +567,14 @@ function Get-NetworkMap {
                 # The subnet of the domain controllers is the one to know first; the row
                 # carries the card, NETWORK_SUBNET_DOMAIN_CONTROLLERS.
                 $objectClass = if ($entry.DCs.Count -gt 0) { 'Hint' } else { 'Note' }
-                Show-Object $subnetObject -Class $objectClass
+                $subnetEntries += [PSCustomObject]@{ Object = $subnetObject; Class = $objectClass }
+            }
+
+            if ($subnets.Count -eq 0) {
+                Show-Line "No active computer could be mapped to an IPv4 subnet" -Class Note
+            } else {
+                Show-Line "Found $($subnets.Count) /24 subnet(s) with $($mapped.Count) computer(s) active in the last $ActiveDays days:" -Class (Get-ObjectListClass -Entry $subnetEntries -Default 'Note')
+                foreach ($subnetEntry in $subnetEntries) { Show-Object $subnetEntry.Object -Class $subnetEntry.Class }
             }
 
             # The subnets Sites and Services defines that hold no active computer: networks
@@ -601,15 +604,17 @@ function Get-NetworkMap {
                 foreach ($adEntry in $emptySubnets) { $targets.Add($adEntry.Name) }
             }
 
+            # On the console only (-NoCollect): about this run's file on this machine, not
+            # about the domain, and a report carries no local path.
             if ($ExportTargets) {
                 if ($targets.Count -eq 0) {
-                    Show-Line "No subnet to write to $ExportTargets" -Class Note
+                    Show-Line "No subnet to write to $ExportTargets" -Class Note -NoCollect
                 } else {
                     $export = Export-adPEASFile -Path $ExportTargets -Content (($targets -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
                     if ($export.Success) {
-                        Show-Line "Wrote $($targets.Count) subnet(s) to $($export.Path)" -Class Note
+                        Show-Line "Wrote $($targets.Count) subnet(s) to $($export.Path)" -Class Note -NoCollect
                     } else {
-                        Show-Line "The subnet list could not be written to ${ExportTargets}: $($export.Message)" -Class Hint
+                        Show-Line "The subnet list could not be written to ${ExportTargets}: $($export.Message)" -Class Hint -NoCollect
                     }
                 }
             }
