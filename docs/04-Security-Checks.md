@@ -560,6 +560,7 @@ Get-CriticalObjectACLs
 - Account control modification rights
 - Group membership modification rights
 - Object creation rights
+- Not the rights on the LAPS, credential roaming and BitLocker recovery attributes: Get-LAPSPermissions, Get-CredentialRoaming and Get-BitLockerRecoveryKeyAccess report them
 
 **Security Impact**: Dangerous OU permissions enable attackers to reset passwords, modify group memberships, or create new privileged accounts within the OU.
 
@@ -1904,7 +1905,7 @@ Get-SCCMInfrastructure
 **What it checks**:
 - SCOM management servers - computers with the SCOM SPNs (`MSOMSdkSvc/*`, `MSOMHSvc/*`)
 - SCOM service accounts - user accounts with those SPNs, and whether they hold privileged rights in the domain
-- SCOM-related security groups (`*SCOM*`, `*OpsMgr*`, `*Operations Manager*`)
+- SCOM-related security groups - SCOM or OpsMgr as a word of its own in the name (`SCOM Admins`, `SCOM_Admins`, `SCOM2022 Readers`, `OpsMgrAdmins`, not `TeamsCommunicationsCom`), or `Operations Manager`
 
 **Security Impact**: SCOM makes its service accounts local administrator on every monitored server. A privileged one turns the compromise of a management server into a compromise of the domain.
 

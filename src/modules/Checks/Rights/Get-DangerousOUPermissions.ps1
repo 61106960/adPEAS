@@ -34,7 +34,10 @@
     Only analyze explicit ACEs (exclude inherited permissions).
 
 .PARAMETER CheckType
-    Specific check types to perform. Default: All critical checks.
+    Specific check types to perform. Default: All critical checks. The rights on the LAPS,
+    credential roaming and BitLocker recovery attributes are not among them: each has a
+    check of its own (Get-LAPSPermissions, Get-CredentialRoaming,
+    Get-BitLockerRecoveryKeyAccess), which can say whether the right works at all.
 
 .EXAMPLE
     Get-DangerousOUPermissions
@@ -88,7 +91,6 @@ function Get-DangerousOUPermissions {
             'KeyCredentialLink',
             'ScriptPath',
             'Delegation',
-            'LAPS',
             'ObjectCreation',
             'GPOLinking'
         )]

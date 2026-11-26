@@ -12,7 +12,8 @@ function Get-SCOMInfrastructure {
     2. User accounts with SCOM-related SPNs, and whether they hold privileged rights in the
        domain - SCOM already makes them local administrator on every monitored server, so a
        privileged one turns a management server compromise into a domain compromise
-    3. SCOM-related security groups (*SCOM*, *OpsMgr*, *Operations Manager*)
+    3. SCOM-related security groups: SCOM or OpsMgr as a word of its own in the name -
+       SCOM Admins, SCOM_Admins, SCOM2022 Readers, OpsMgrAdmins - or Operations Manager
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -65,6 +66,12 @@ function Get-SCOMInfrastructure {
 
             $scomDetected = $false
 
+            # A SCOM group by its name: SCOM or OpsMgr as a word of its own, which an underscore,
+            # a digit or a capital letter ends as well as a space does - SCOM_Admins, SCOM2022
+            # Readers, OpsMgrAdmins - but not inside another word (TeamsCommunicationsCom,
+            # MyOpsMgrTools). \b would not do: it counts "_" and digits as part of the word.
+            $scomGroupNamePattern = '(?<![A-Za-z])(?:SCOM|OpsMgr)(?-i:(?![a-z]))|Operations\s+Manager'
+
             # Detection Method 1: SCOM SPNs on computers (SDK Service, Health Service)
             $scomSPNPatterns = @("MSOMSdkSvc*", "MSOMHSvc*")
             foreach ($spnPattern in $scomSPNPatterns) {
@@ -75,16 +82,11 @@ function Get-SCOMInfrastructure {
                 }
             }
 
-            # Detection Method 2: SCOM-related groups (with word boundary filtering)
+            # Detection Method 2: SCOM-related groups, by the name pattern above
             if (-not $scomDetected) {
                 $allGroups = Get-DomainGroup -LDAPFilter "(|(cn=*SCOM*)(cn=*OpsMgr*)(cn=*Operations Manager*))" @PSBoundParameters
                 if ($allGroups) {
-                    # Apply word boundary regex to avoid false positives (e.g., "TeamsCommunicationsCom")
-                    $filteredGroups = @($allGroups | Where-Object {
-                        $_.cn -match '\bSCOM\b' -or
-                        $_.cn -match '\bOpsMgr\b' -or
-                        $_.cn -match 'Operations\s+Manager'
-                    })
+                    $filteredGroups = @($allGroups | Where-Object { "$($_.cn)" -match $scomGroupNamePattern })
                     if ($filteredGroups.Count -gt 0) {
                         $scomDetected = $true
                     }
@@ -200,15 +202,10 @@ function Get-SCOMInfrastructure {
             # Broad LDAP query to get potential SCOM groups
             $allGroups = Get-DomainGroup -LDAPFilter "(|(cn=*SCOM*)(cn=*OpsMgr*)(cn=*Operations Manager*))" @PSBoundParameters
 
-            # Client-side filtering with word boundary regex to eliminate false positives
-            # (e.g., "TeamsCommunicationsCom" should NOT match)
+            # The LDAP wildcard is broad; the name pattern above decides.
             $scomGroupsFound = @()
             if ($allGroups) {
-                $scomGroupsFound = @($allGroups | Where-Object {
-                    $_.cn -match '\bSCOM\b' -or
-                    $_.cn -match '\bOpsMgr\b' -or
-                    $_.cn -match 'Operations\s+Manager'
-                })
+                $scomGroupsFound = @($allGroups | Where-Object { "$($_.cn)" -match $scomGroupNamePattern })
             }
 
             if (@($scomGroupsFound).Count -gt 0) {

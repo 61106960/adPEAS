@@ -82024,7 +82024,6 @@ function Get-DangerousOUPermissions {
             'KeyCredentialLink',
             'ScriptPath',
             'Delegation',
-            'LAPS',
             'ObjectCreation',
             'GPOLinking'
         )]
@@ -93449,6 +93448,7 @@ function Get-SCOMInfrastructure {
             }
             Show-SubHeader "Checking for SCOM infrastructure..." -ObjectType "SCOMServer"
             $scomDetected = $false
+            $scomGroupNamePattern = '(?<![A-Za-z])(?:SCOM|OpsMgr)(?-i:(?![a-z]))|Operations\s+Manager'
             $scomSPNPatterns = @("MSOMSdkSvc*", "MSOMHSvc*")
             foreach ($spnPattern in $scomSPNPatterns) {
                 $scomComputers = Get-DomainComputer -LDAPFilter "(servicePrincipalName=$spnPattern)" @PSBoundParameters
@@ -93460,11 +93460,7 @@ function Get-SCOMInfrastructure {
             if (-not $scomDetected) {
                 $allGroups = Get-DomainGroup -LDAPFilter "(|(cn=*SCOM*)(cn=*OpsMgr*)(cn=*Operations Manager*))" @PSBoundParameters
                 if ($allGroups) {
-                    $filteredGroups = @($allGroups | Where-Object {
-                        $_.cn -match '\bSCOM\b' -or
-                        $_.cn -match '\bOpsMgr\b' -or
-                        $_.cn -match 'Operations\s+Manager'
-                    })
+                    $filteredGroups = @($allGroups | Where-Object { "$($_.cn)" -match $scomGroupNamePattern })
                     if ($filteredGroups.Count -gt 0) {
                         $scomDetected = $true
                     }
@@ -93543,11 +93539,7 @@ function Get-SCOMInfrastructure {
             $allGroups = Get-DomainGroup -LDAPFilter "(|(cn=*SCOM*)(cn=*OpsMgr*)(cn=*Operations Manager*))" @PSBoundParameters
             $scomGroupsFound = @()
             if ($allGroups) {
-                $scomGroupsFound = @($allGroups | Where-Object {
-                    $_.cn -match '\bSCOM\b' -or
-                    $_.cn -match '\bOpsMgr\b' -or
-                    $_.cn -match 'Operations\s+Manager'
-                })
+                $scomGroupsFound = @($allGroups | Where-Object { "$($_.cn)" -match $scomGroupNamePattern })
             }
             if (@($scomGroupsFound).Count -gt 0) {
                 Show-Line "Found $(@($scomGroupsFound).Count) SCOM-related group(s):" -Class Hint
@@ -107034,7 +107026,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-2342"
+$Script:adPEASVersion = "2.12.0+20261127-0039"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
