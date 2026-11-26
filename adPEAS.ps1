@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 17:35:32
-    Version: 2.12.0+20261126-1735
+    Build: 2026-11-26 18:12:49
+    Version: 2.12.0+20261126-1812
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32059,7 +32059,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "A deleted object keeps its security descriptor, so whoever may list the container reads of each deleted object what its own ACL allows - for most objects everything an authenticated user could read while it was alive, and with the Recycle Bin that is every attribute it had. Microsoft documents granting List Contents and Read Property on the container to let a team view deleted objects; the question is who was given it."
         WhatWeCheck = @(
             "List Contents, generic read and full control on CN=Deleted Objects of the domain, as far as the ACE applies to the container itself"
-            "The owner of the container, who may grant itself the rest"
+            "The owner of the container, and whoever may change its permissions or take its ownership - each may grant itself the rest"
             "Whether the holder is Tier 0, an Exchange service group or a broad group"
         )
         FilteringNote = "The container's ACL is readable by administrators only by default; run as an ordinary user, the check says it could not be read. Tier 0 holds the right by default and Exchange setup grants it to Exchange Servers and Exchange Trusted Subsystem - both are hidden unless -IncludePrivileged. Restoring a deleted object is a different right, Reanimate-Tombstones on the naming context head, reported by the Dangerous ACLs and the Critical Object ACLs checks."
@@ -135333,8 +135333,10 @@ function Get-InfrastructureServers {
 
     Counted on the object itself (not inherit-only): GenericAll, GenericWrite, WriteDacl,
     WriteOwner, WriteProperty on every attribute, all extended rights, the password reset
-    right, and WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD),
-    msDS-KeyCredentialLink (shadow credentials), servicePrincipalName and dNSHostName.
+    right, and WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD) - by name
+    or through the User-Account-Restrictions property set, which carries it from the
+    Windows Server 2012 schema on - msDS-KeyCredentialLink (shadow credentials),
+    servicePrincipalName and dNSHostName.
 
     An InheritedObjectType does not take an entry off the object that carries it: it names
     the class of the children that may inherit the entry (MS-DTYP, ACE; "ACE Inheritance
@@ -135363,6 +135365,7 @@ function Get-ComputerExplicitRight {
 
     $watchedAttributes = @{
         '3f78c3e5-f79a-46bd-a0b8-9d18116ddc79' = 'msDS-AllowedToActOnBehalfOfOtherIdentity'
+        '4c164200-20c0-11d0-a768-00aa006e0529' = 'User-Account-Restrictions, with msDS-AllowedToActOnBehalfOfOtherIdentity'
         '5b47d60f-6090-40b2-9f37-2a4de88f3063' = 'msDS-KeyCredentialLink'
         'f3a64788-5306-11d1-a9c5-0000f80367c1' = 'servicePrincipalName'
         '72e39547-7b18-11d1-adef-00c04fd8d5cd' = 'dNSHostName'
@@ -154163,9 +154166,14 @@ function Show-DeletedObjectsReaders {
         $granted = @()
         if ($rights -contains 'GenericAll') {
             $granted += 'Full control'
-        } elseif ($rights -contains 'GenericRead' -or $rights -contains 'ListChildren') {
-            $granted += 'List contents'
-            if ($rights -contains 'GenericRead' -or $rights -contains 'ReadProperty') { $granted += 'Read properties' }
+        } else {
+            if ($rights -contains 'GenericRead' -or $rights -contains 'ListChildren') {
+                $granted += 'List contents'
+                if ($rights -contains 'GenericRead' -or $rights -contains 'ReadProperty') { $granted += 'Read properties' }
+            }
+            # For the reason the owner counts: either holder may grant itself the list right.
+            if ($rights -contains 'WriteDacl') { $granted += 'Change permissions' }
+            if ($rights -contains 'WriteOwner') { $granted += 'Take ownership' }
         }
         if ($granted.Count -eq 0) { continue }
 
@@ -167063,7 +167071,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1735"
+$Script:adPEASVersion = "2.12.0+20261126-1812"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

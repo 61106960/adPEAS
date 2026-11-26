@@ -354,9 +354,14 @@ function Show-DeletedObjectsReaders {
         $granted = @()
         if ($rights -contains 'GenericAll') {
             $granted += 'Full control'
-        } elseif ($rights -contains 'GenericRead' -or $rights -contains 'ListChildren') {
-            $granted += 'List contents'
-            if ($rights -contains 'GenericRead' -or $rights -contains 'ReadProperty') { $granted += 'Read properties' }
+        } else {
+            if ($rights -contains 'GenericRead' -or $rights -contains 'ListChildren') {
+                $granted += 'List contents'
+                if ($rights -contains 'GenericRead' -or $rights -contains 'ReadProperty') { $granted += 'Read properties' }
+            }
+            # For the reason the owner counts: either holder may grant itself the list right.
+            if ($rights -contains 'WriteDacl') { $granted += 'Change permissions' }
+            if ($rights -contains 'WriteOwner') { $granted += 'Take ownership' }
         }
         if ($granted.Count -eq 0) { continue }
 

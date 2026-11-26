@@ -1739,7 +1739,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "A deleted object keeps its security descriptor, so whoever may list the container reads of each deleted object what its own ACL allows - for most objects everything an authenticated user could read while it was alive, and with the Recycle Bin that is every attribute it had. Microsoft documents granting List Contents and Read Property on the container to let a team view deleted objects; the question is who was given it."
         WhatWeCheck = @(
             "List Contents, generic read and full control on CN=Deleted Objects of the domain, as far as the ACE applies to the container itself"
-            "The owner of the container, who may grant itself the rest"
+            "The owner of the container, and whoever may change its permissions or take its ownership - each may grant itself the rest"
             "Whether the holder is Tier 0, an Exchange service group or a broad group"
         )
         FilteringNote = "The container's ACL is readable by administrators only by default; run as an ordinary user, the check says it could not be read. Tier 0 holds the right by default and Exchange setup grants it to Exchange Servers and Exchange Trusted Subsystem - both are hidden unless -IncludePrivileged. Restoring a deleted object is a different right, Reanimate-Tombstones on the naming context head, reported by the Dangerous ACLs and the Critical Object ACLs checks."

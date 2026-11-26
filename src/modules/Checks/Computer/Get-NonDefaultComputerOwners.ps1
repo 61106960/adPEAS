@@ -17,8 +17,10 @@
 
     Counted on the object itself (not inherit-only): GenericAll, GenericWrite, WriteDacl,
     WriteOwner, WriteProperty on every attribute, all extended rights, the password reset
-    right, and WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD),
-    msDS-KeyCredentialLink (shadow credentials), servicePrincipalName and dNSHostName.
+    right, and WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD) - by name
+    or through the User-Account-Restrictions property set, which carries it from the
+    Windows Server 2012 schema on - msDS-KeyCredentialLink (shadow credentials),
+    servicePrincipalName and dNSHostName.
 
     An InheritedObjectType does not take an entry off the object that carries it: it names
     the class of the children that may inherit the entry (MS-DTYP, ACE; "ACE Inheritance
@@ -47,6 +49,7 @@ function Get-ComputerExplicitRight {
 
     $watchedAttributes = @{
         '3f78c3e5-f79a-46bd-a0b8-9d18116ddc79' = 'msDS-AllowedToActOnBehalfOfOtherIdentity'
+        '4c164200-20c0-11d0-a768-00aa006e0529' = 'User-Account-Restrictions, with msDS-AllowedToActOnBehalfOfOtherIdentity'
         '5b47d60f-6090-40b2-9f37-2a4de88f3063' = 'msDS-KeyCredentialLink'
         'f3a64788-5306-11d1-a9c5-0000f80367c1' = 'servicePrincipalName'
         '72e39547-7b18-11d1-adef-00c04fd8d5cd' = 'dNSHostName'

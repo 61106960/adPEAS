@@ -425,7 +425,7 @@ Get-PasswordInDescription -OPSEC
 - Every deleted object the current user can list in the Deleted Objects container of the domain, found by its well-known GUID and read with the show-deleted control (`1.2.840.113556.1.4.417`)
 - Whether the current user reads them as a member of Administrators, or through a delegation on the container - the latter is a *Hint*
 - The free-text attributes `Get-PasswordInDescription` reads, with the same patterns (shared through `Get-CredentialTextMatch`), and the Unix password attributes `Get-UnixPasswordAccounts` reads
-- The principals outside Tier 0 that may list the container: an ACE that applies to it and grants List Contents, generic read or full control, and its owner
+- The principals outside Tier 0 that may list the container: an ACE that applies to it and grants List Contents, generic read or full control, and its owner and whoever may change its permissions or take its ownership - each may grant itself the rest
 
 **Security Impact**: With the AD Recycle Bin enabled, a deleted object keeps every attribute in the Deleted Objects container until its deleted object lifetime ends - 180 days by default. A password typed into the description of a service account outlives the account, and no check that reads live objects sees it any more. By default only SYSTEM and Administrators may list the container (measured: a domain user sees its DN and nothing else); Microsoft documents granting List Contents and Read Property on it to let a team view deleted objects. A deleted object keeps its security descriptor, so whoever may list the container reads of each object what its own ACL allows. A broad group holding the right is a *Finding*, any other principal a *Hint*.
 
