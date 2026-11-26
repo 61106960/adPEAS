@@ -295,9 +295,8 @@ function Get-GPORegistrySettings {
 
                 $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
@@ -376,6 +375,7 @@ function Get-GPORegistrySettings {
                 foreach ($settingEntry in $settingEntries) {
                     Show-Object $settingEntry.Object -Class $settingEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # Names the GPO folders that could not be read, and the policy files that
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken

@@ -192,10 +192,8 @@ function Show-DCPolicySettingSection {
 
     $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-    # Held-back policies first, then the headline for the active ones, then the active
-    # ones. The "Found ..." line is the heading for the finding objects, so it belongs
-    # directly above them - not above the dampening block, which is a separate statement
-    # about what was left out.
+    # The count of the held-back policies first, as fine print, then the headline and the
+    # active ones, then the held-back policies by name.
     Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
         -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -216,6 +214,8 @@ function Show-DCPolicySettingSection {
             Show-Object $gpoFinding -Class Hint
         }
     }
+    # The dormant policies by name, after the ones that apply - see Show-GPOInactiveGroups.
+    Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
     # What is in force on the domain controllers, value by value, and which policy each
     # comes from - the question a reader otherwise works out by hand from the rows above.

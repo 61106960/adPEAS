@@ -437,9 +437,8 @@ function Get-SMBSigningStatus {
 
                 $shown = if ($IncludeInactive) { @($gpoFindings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -460,6 +459,9 @@ function Get-SMBSigningStatus {
                         Show-Object $gpoFinding -Class Hint
                     }
                 }
+
+                # The dormant policies by name, after the ones that apply.
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
                 # What is in force on the domain controllers, value by value, and which
                 # policy each comes from. Not without the linkage - every policy is then

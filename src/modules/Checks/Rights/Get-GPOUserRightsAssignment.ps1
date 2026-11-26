@@ -469,22 +469,20 @@ function Get-GPOUserRightsAssignment {
                 # a number the body does not deliver.
                 $deviations = @($shown | Where-Object { $_._severity -ne 'Note' })
 
-                # Held back first, then the headline, then the deviations. Three kinds of
-                # held-back material sit above the "Found ..." line: the assignments that only
-                # remove default holders, and (through the dampening summary) the dormant
-                # policies. The headline heads the deviations that are actually reported.
+                # Held back: the assignments that only remove default holders, and the dormant
+                # policies. Counted above the "Found ..." line, as the fine print of the card,
+                # and named after the deviations that are reported.
                 #
                 # Everything that is not a deviation in the direction this tool cares about:
                 # assignments that only take default holders away, and - with -IncludeDefaults -
-                # assignments that match the default exactly. Both carry severity Note.
+                # assignments that match the default exactly. Both carry severity Note; only a
+                # removal takes a holder away.
                 #
                 # adPEAS looks for a right granted to somebody who should not have it. A GPO that
                 # removes Backup Operators from SeDebugPrivilege is hardening: worth knowing,
                 # nothing to act on, and nine of those as full blocks bury the two that matter.
                 # Counted AND named, the same treatment the dormant policies get - a count alone
                 # leaves a reader guessing which policies, which the dormant list does not.
-                # Severity Note covers both kinds; only a removal takes a holder away. The
-                # exact matches are only here with -IncludeDefaults, and are not removals.
                 $noteAssignments = @($shown | Where-Object { $_._severity -eq 'Note' })
                 $removalsOnly = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -gt 0 })
                 $defaultMatches = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -eq 0 })
@@ -506,9 +504,6 @@ function Get-GPOUserRightsAssignment {
                     if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
 
                     Show-Line $text -Class "Note"
-                    Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
-                        -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
-                        -CountText $countText -Policy $removalPolicies
                 }
 
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
@@ -561,6 +556,13 @@ function Get-GPOUserRightsAssignment {
                 foreach ($rightEntry in $rightEntries) {
                     Show-Object $rightEntry.Object -Class $rightEntry.Class
                 }
+
+                if ($removalsOnly.Count -gt 0) {
+                    Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
+                        -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
+                        -CountText $countText -Policy $removalPolicies
+                }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
                 Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"

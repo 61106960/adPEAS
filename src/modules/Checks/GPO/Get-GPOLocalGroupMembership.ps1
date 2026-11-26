@@ -331,9 +331,8 @@ function Get-GPOLocalGroupMembership {
 
                 $shown = if ($IncludeInactive) { @($vulnerableGPOs) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Groups.xml'))
@@ -377,6 +376,7 @@ function Get-GPOLocalGroupMembership {
                 foreach ($assignmentEntry in $assignmentEntries) {
                     Show-Object $assignmentEntry.Object -Class $assignmentEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # The count says how many GPOs were looked at, not how many were readable.
                 # Without the coverage line a scan that was denied every Policies folder

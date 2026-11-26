@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 11:16:02
-    Version: 2.12.0+20261126-1116
+    Build: 2026-11-26 11:53:51
+    Version: 2.12.0+20261126-1153
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -92680,11 +92680,15 @@ function Split-GPOFindingByReach {
     Short on purpose. Ten GPO checks print this during a full scan, and a sentence of
     advice repeated ten times is the kind of noise the dampening exists to remove.
 
-    It names the reason rather than the consequence. An earlier wording said the policy
-    "reaches no machine", which claimed more than adPEAS establishes: a policy linked to an
-    OU that holds no computer reaches nothing and is not what this counts. There are only
-    two reasons here, and they are the two a reader acts on differently - an unlinked
-    policy is a cleanup candidate, a disabled one is a switch somebody threw on purpose.
+    It names the reason rather than the consequence: a policy linked to an OU that holds no
+    computer reaches nothing too, and is not what this counts. There are only two reasons
+    here, and they are the two a reader acts on differently - an unlinked policy is a
+    cleanup candidate, a disabled one is a switch somebody threw on purpose.
+
+    The line goes out before the check's headline, as the fine print of its card. The
+    dormant policies themselves follow the check's objects, through Show-GPOInactiveGroups:
+    in front of the headline, the HTML report took the line above them for the headline of
+    the whole card.
 
     The -IncludeInactive hint appears only when the check was called directly, because that
     is the only context in which it is true: the switch belongs to the individual check and
@@ -92706,39 +92710,16 @@ function Split-GPOFindingByReach {
 
 .PARAMETER Dormant
     One entry per dormant POLICY - GPOGUID, GPOName, Category ('unlinked' or 'disabled') -
-    as Split-GPOFindingByReach returns it in its Dormant field. Each is named on its own
-    line below the summary.
-
-    Naming them is the point: a count alone tells a reader that something was held back but
-    not whether they care, and a GPO nobody can identify cannot be cleaned up either. Both
-    the name and the GUID, because the name is what a reader recognises and the GUID is the
-    folder under \\<domain>\SYSVOL\<domain>\Policies\ they need in order to go and look.
-
-    Laid out as display name, a space, GUID. When both
-    reasons occur the rows are grouped under a header naming the reason and its count, and
-    the summary above drops the reason rather than stating it twice; one reason needs no
-    header, so the summary keeps the sentence and the rows follow it directly.
-
-    Policies, not findings: ten registry values in one unlinked GPO are one line. The
-    summary above still counts findings, which is why the two numbers can differ.
-
-    Not truncated. The list is bounded by the number of policies in the domain, and cutting
-    it off would leave a reader with only -IncludeInactive to learn the missing names - which
-    prints every held-back finding, far more output than the lines a cap saves.
+    as Split-GPOFindingByReach returns it in its Dormant field. Read for the number of
+    policies only; Show-GPOInactiveGroups names them.
 
 .OUTPUTS
-    None. Writes one Note line plus one per dormant policy, and nothing at all when both
-    counts are zero.
+    None. Writes one Note line, and nothing at all when both counts are zero.
 
 .EXAMPLE
     Show-GPOInactiveSummary -Unlinked 2 -Disabled 1 -Dormant $split.Dormant
 
-    [*] 3 finding(s) hidden:
-
-    Group:       Dormant policies - not linked
-    Count:       2 policies
-    Policies:    Example Policy A {11111111-1111-1111-1111-111111111111}
-                 Example Policy B {22222222-2222-2222-2222-222222222222}
+    [*] 3 finding(s) hidden - 2 on unlinked policies, 1 on disabled ones (-IncludeInactive to list)
 #>
 function Show-GPOInactiveSummary {
     [CmdletBinding()]
@@ -92774,27 +92755,16 @@ function Show-GPOInactiveSummary {
         return
     }
 
-    # Unlinked before disabled, matching the order the summary names them, and by name
-    # within each so that two runs against the same domain print the same thing. A policy
-    # with no name sorts under its GUID rather than to the front.
-    $rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
-        @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
-        @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
-
-    # With the policies listed below, the reason belongs to the group that carries it rather
-    # than to the summary - naming both counts up here and then again in the headers says the
-    # same thing twice. One reason present means no group header is needed at all, so the
-    # summary keeps the sentence and the rows follow directly.
-    $grouped = ($rows.Count -gt 0 -and $Unlinked -gt 0 -and $Disabled -gt 0)
-    $text = if ($grouped) { "$Count finding(s) hidden" } else { "$Count finding(s) hidden - $reason" }
-
-    # The two numbers count different things - findings up here, policies in the group headers
-    # and in the rows - so when they differ the headline has to name the unit. Thirty-four
-    # findings over four policies otherwise reads as "(2)" meaning two findings. GPO(s) rather
-    # than "policies" because that is the word the rest of the output uses.
-    if ($rows.Count -gt 0 -and $rows.Count -ne $Count) {
-        $text += " on $($rows.Count) GPO(s)"
+    # The two numbers count different things - findings here, policies in the group cards -
+    # so when they differ the line has to name the unit. Thirty-four findings over four
+    # policies otherwise reads as four findings. GPO(s) rather than "policies" because that
+    # is the word the rest of the output uses.
+    $text = "$Count finding(s)"
+    $policyCount = @(@($Dormant) | Where-Object { $_ }).Count
+    if ($policyCount -gt 0 -and $policyCount -ne $Count) {
+        $text += " on $policyCount GPO(s)"
     }
+    $text += " hidden - $reason"
 
     # Invoke-adPEAS sets the context for the duration of each check, so no context means
     # the check was called on its own and the switch is reachable.
@@ -92802,21 +92772,62 @@ function Show-GPOInactiveSummary {
         $text += ' (-IncludeInactive to list)'
     }
 
-    if ($rows.Count -eq 0) {
-        Show-Line $text -Class Note
-        return
-    }
+    Show-Line $text -Class Note
+}
 
-    # The headline is the entry point and stays a plain line; the policies follow as one card
-    # per reason. A card each rather than one for both, because an unlinked policy and a disabled
-    # one call for different work - cleanup versus a switch somebody threw - and the HTML report
-    # then carries two titles a reader can scan rather than one mixed list.
-    Show-Line "${text}:" -Class Note
+<#
+.SYNOPSIS
+    Names the dormant policies a check held back, one card per reason.
 
-    # Not capped. It was, at ten, and the first real domain it met had twelve dormant policies:
-    # the cap saved two lines and cost the list its completeness, leaving -IncludeInactive - which
-    # prints every held-back finding - as the only way to recover two names. The length is bounded
-    # by what somebody has to administer, and one line per policy is already the compression.
+.DESCRIPTION
+    The second half of Show-GPOInactiveSummary, called after the check's own objects: the
+    count line stands above the headline, the policies below the findings it stands for.
+
+    Naming them is the point: a count alone tells a reader that something was held back but
+    not whether they care, and a GPO nobody can identify cannot be cleaned up either. Both
+    the name and the GUID, because the name is what a reader recognises and the GUID is the
+    folder under \\<domain>\SYSVOL\<domain>\Policies\ they need in order to go and look.
+
+    A card each per reason rather than one for both, because an unlinked policy and a
+    disabled one call for different work - cleanup versus a switch somebody threw. Policies,
+    not findings: ten registry values in one unlinked GPO are one line.
+
+    Not truncated. The list is bounded by the number of policies in the domain, and cutting
+    it off would leave a reader with only -IncludeInactive to learn the missing names - which
+    prints every held-back finding, far more output than the lines a cap saves.
+
+.PARAMETER Dormant
+    One entry per dormant policy - GPOGUID, GPOName, Category ('unlinked' or 'disabled') -
+    as Split-GPOFindingByReach returns it in its Dormant field.
+
+.PARAMETER Listed
+    Whether the findings are printed as well (-IncludeInactive). Then each carries its own
+    GPOName and GPOGUID rows, and a card repeating them would state the same fact twice.
+
+.OUTPUTS
+    None. Emits one GPOSuppressedGroup object per reason that occurs.
+#>
+function Show-GPOInactiveGroups {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $Dormant,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$Listed
+    )
+
+    if ($Listed) { return }
+
+    # Unlinked before disabled, matching the order the summary names them, and by name
+    # within each so that two runs against the same domain print the same thing. A policy
+    # with no name sorts under its GUID rather than to the front.
+    $rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
+        @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
+        @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
+    if ($rows.Count -eq 0) { return }
+
     foreach ($category in @('unlinked', 'disabled')) {
         $inCategory = @($rows | Where-Object { $_.Category -eq $category })
         if ($inCategory.Count -eq 0) { continue }
@@ -92840,8 +92851,10 @@ function Show-GPOInactiveSummary {
 
 .DESCRIPTION
     Hands a group of held-back policies to Show-Object as a single GPOSuppressedGroup object, so
-    the group renders as a titled block in the console and as a collapsible card - grey, sorted to
-    the end, folded by default - in the HTML report, the same machinery a finding uses.
+    the group renders as a titled block in the console and as a grey object in the HTML report,
+    the same machinery a finding uses. Called after the check's own objects: the report keeps
+    the order it is given, and a group in front of the headline turns the line above it into
+    the headline of the card.
 
     One card per group, never per policy: these are the things a check deliberately did not report
     in full, so a card each would put back the noise the grouping removed.
@@ -92904,8 +92917,7 @@ function Show-GPOSuppressedGroup {
     }
     $card | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSuppressedGroup' -Force
 
-    # Note, not a finding: held-back, low-priority material. The HTML pipeline colours it grey,
-    # sorts it behind the real findings and folds it shut on this class alone.
+    # Note, not a finding: held-back, low-priority material, grey in the HTML report.
     Show-Object $card -Class Note
 }
 
@@ -119583,10 +119595,8 @@ function Show-DCPolicySettingSection {
 
     $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-    # Held-back policies first, then the headline for the active ones, then the active
-    # ones. The "Found ..." line is the heading for the finding objects, so it belongs
-    # directly above them - not above the dampening block, which is a separate statement
-    # about what was left out.
+    # The count of the held-back policies first, as fine print, then the headline and the
+    # active ones, then the held-back policies by name.
     Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
         -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -119607,6 +119617,8 @@ function Show-DCPolicySettingSection {
             Show-Object $gpoFinding -Class Hint
         }
     }
+    # The dormant policies by name, after the ones that apply - see Show-GPOInactiveGroups.
+    Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
     # What is in force on the domain controllers, value by value, and which policy each
     # comes from - the question a reader otherwise works out by hand from the rows above.
@@ -120672,9 +120684,8 @@ function Get-SMBSigningStatus {
 
                 $shown = if ($IncludeInactive) { @($gpoFindings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
@@ -120695,6 +120706,9 @@ function Get-SMBSigningStatus {
                         Show-Object $gpoFinding -Class Hint
                     }
                 }
+
+                # The dormant policies by name, after the ones that apply.
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
                 # What is in force on the domain controllers, value by value, and which
                 # policy each comes from. Not without the linkage - every policy is then
@@ -131075,8 +131089,8 @@ function Get-AddComputerRights {
                     }
                 })
 
-                # Held-back policies first, then the headline for the active ones - the
-                # "Found ..." line heads the finding objects, not the dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 Show-GPOInactiveSummary `
                     -Unlinked @($inactiveGPOs | Where-Object { $_._ReachUnlinked }).Count `
                     -Disabled @($inactiveGPOs | Where-Object { -not $_._ReachUnlinked }).Count `
@@ -131116,6 +131130,7 @@ function Get-AddComputerRights {
                     }
                     Show-Object $gpo -Class $objectClass
                 }
+                Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
                 Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
             } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
@@ -131876,22 +131891,20 @@ function Get-GPOUserRightsAssignment {
                 # a number the body does not deliver.
                 $deviations = @($shown | Where-Object { $_._severity -ne 'Note' })
 
-                # Held back first, then the headline, then the deviations. Three kinds of
-                # held-back material sit above the "Found ..." line: the assignments that only
-                # remove default holders, and (through the dampening summary) the dormant
-                # policies. The headline heads the deviations that are actually reported.
+                # Held back: the assignments that only remove default holders, and the dormant
+                # policies. Counted above the "Found ..." line, as the fine print of the card,
+                # and named after the deviations that are reported.
                 #
                 # Everything that is not a deviation in the direction this tool cares about:
                 # assignments that only take default holders away, and - with -IncludeDefaults -
-                # assignments that match the default exactly. Both carry severity Note.
+                # assignments that match the default exactly. Both carry severity Note; only a
+                # removal takes a holder away.
                 #
                 # adPEAS looks for a right granted to somebody who should not have it. A GPO that
                 # removes Backup Operators from SeDebugPrivilege is hardening: worth knowing,
                 # nothing to act on, and nine of those as full blocks bury the two that matter.
                 # Counted AND named, the same treatment the dormant policies get - a count alone
                 # leaves a reader guessing which policies, which the dormant list does not.
-                # Severity Note covers both kinds; only a removal takes a holder away. The
-                # exact matches are only here with -IncludeDefaults, and are not removals.
                 $noteAssignments = @($shown | Where-Object { $_._severity -eq 'Note' })
                 $removalsOnly = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -gt 0 })
                 $defaultMatches = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -eq 0 })
@@ -131913,9 +131926,6 @@ function Get-GPOUserRightsAssignment {
                     if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
 
                     Show-Line $text -Class "Note"
-                    Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
-                        -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
-                        -CountText $countText -Policy $removalPolicies
                 }
 
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
@@ -131968,6 +131978,13 @@ function Get-GPOUserRightsAssignment {
                 foreach ($rightEntry in $rightEntries) {
                     Show-Object $rightEntry.Object -Class $rightEntry.Class
                 }
+
+                if ($removalsOnly.Count -gt 0) {
+                    Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
+                        -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
+                        -CountText $countText -Policy $removalPolicies
+                }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
                 Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
@@ -132291,6 +132308,7 @@ function Get-GPOLogonRestrictions {
                 foreach ($restrictionEntry in $restrictionEntries) {
                     Show-Object $restrictionEntry.Object -Class $restrictionEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif (@($restrictions).Count -gt 0) {
                 Show-Line "No logon is denied by a policy that is linked and enabled" -Class Note
             } elseif ($partial) {
@@ -138646,9 +138664,8 @@ function Get-GPOLocalGroupMembership {
 
                 $shown = if ($IncludeInactive) { @($vulnerableGPOs) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Groups.xml'))
@@ -138692,6 +138709,7 @@ function Get-GPOLocalGroupMembership {
                 foreach ($assignmentEntry in $assignmentEntries) {
                     Show-Object $assignmentEntry.Object -Class $assignmentEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # The count says how many GPOs were looked at, not how many were readable.
                 # Without the coverage line a scan that was denied every Policies folder
@@ -139634,12 +139652,8 @@ function Get-GPOScheduledTasks {
 
                 $shown = if ($IncludeInactive) { @($scheduledTasks) + @($deleteTasks) } else { @($split.Active) }
 
-                $hasFinding = @($shown | Where-Object { $_._Severity -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
-
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies and items first, as fine print, then
+                # the headline and the active tasks, then the held-back ones by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml'))
@@ -139655,22 +139669,11 @@ function Get-GPOScheduledTasks {
                         # Invoke-adPEAS sets the context for each check; without one the
                         # switch is reachable, as in Show-GPOInactiveSummary.
                         if ($null -eq $Script:adPEAS_CurrentCheckContext) { $deleteText += ' (-IncludeInactive to list)' }
-                        Show-Line "${deleteText}:" -Class Note
-                        $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
-                        $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
-                        Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
-                            -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
-                            -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+                        Show-Line $deleteText -Class Note
                     }
                 }
 
-                if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO" -Class $headerClass
-                } else {
-                    Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($task in $shown) {
+                $taskEntries = @(foreach ($task in $shown) {
                     # Grey whatever the severity analysis concluded: the class describes the
                     # task, the colour has to describe today's risk.
                     $taskClass = if (@($split.Inactive) -contains $task) {
@@ -139691,8 +139694,29 @@ function Get-GPOScheduledTasks {
                         $task | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue $taskRisk -Force
                     }
                     $task | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScheduledTask' -Force
-                    Show-Object $task -Class $taskClass
+                    # A dormant task does not lift the headline.
+                    [PSCustomObject]@{ Object = $task; Class = $taskClass; Damped = (@($split.Inactive) -contains $task) }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO:" -Class (Get-ObjectListClass -Entry $taskEntries -Default 'Note')
+                } else {
+                    Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
                 }
+
+                foreach ($taskEntry in $taskEntries) {
+                    Show-Object $taskEntry.Object -Class $taskEntry.Class
+                }
+
+                # The held-back items and policies by name, after the tasks that apply.
+                if ($deleteTasks.Count -gt 0 -and -not $IncludeInactive) {
+                    $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
+                    $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
+                    Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
+                        -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
+                        -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+                }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # The count is the number of GPOs looked at, not the number that could be
                 # read; the coverage line says which folders were skipped and which task
@@ -140891,9 +140915,8 @@ function Get-GPOScriptPaths {
 
                 $shown = if ($IncludeInactive) { @($scriptFindings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('scripts.ini', 'psscripts.ini'))
@@ -140922,6 +140945,7 @@ function Get-GPOScriptPaths {
                 foreach ($scriptEntry in $scriptEntries) {
                     Show-Object $scriptEntry.Object -Class $scriptEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # Logon scripts live in the GPO folders; an unreadable folder hides them
                 # without a trace unless the coverage line names it, and so does a
@@ -141560,9 +141584,8 @@ function Get-GPORegistrySettings {
 
                 $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
@@ -141641,6 +141664,7 @@ function Get-GPORegistrySettings {
                 foreach ($settingEntry in $settingEntries) {
                     Show-Object $settingEntry.Object -Class $settingEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # Names the GPO folders that could not be read, and the policy files that
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken
@@ -142321,9 +142345,9 @@ function Get-GPOPointAndPrint {
             # Counted over what is printed, for the same reason the exploitable tally is.
             $exploitable = @($listed | Where-Object { $_.Exploitability -like 'Exploitable*' })
 
-            # Held back first: the hardened configurations, then the dormant policies. Both are
-            # separate statements about what was left out, so they sit above the "Found ..."
-            # headline, which heads the configurations that are actually reported.
+            # Held back: the hardened configurations, then the dormant policies. Counted above
+            # the "Found ..." headline, as the fine print of the card, and named after the
+            # configurations that are reported.
             #
             # Counted AND named: a count alone tells a reader something was held back but not
             # whether they care, and a GPO nobody can identify cannot be looked at either.
@@ -142342,9 +142366,6 @@ function Get-GPOPointAndPrint {
                 $text += ' (-IncludeDefaults to list)'
 
                 Show-Line $text -Class Note
-                Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
-                    -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
-                    -CountText $countText -Policy $settledPolicies
             }
 
             # On every path, not only where nothing was found: a folder or a file that was not
@@ -142398,6 +142419,13 @@ function Get-GPOPointAndPrint {
             foreach ($configEntry in $configEntries) {
                 Show-Object $configEntry.Object -Class $configEntry.Class -Damped:$configEntry.Damped
             }
+
+            if (-not $IncludeDefaults -and $settled.Count -gt 0) {
+                Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
+                    -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
+                    -CountText $countText -Policy $settledPolicies
+            }
+            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
         } catch {
             Write-Log "[Get-GPOPointAndPrint] Error: $_" -Level Error
@@ -166894,7 +166922,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1116"
+$Script:adPEASVersion = "2.12.0+20261126-1153"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

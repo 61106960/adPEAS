@@ -58073,22 +58073,31 @@ function Show-GPOInactiveSummary {
 	    Show-Line "$Count of the findings below sit on a policy that is not linked or not enabled" -Class Note
 	    return
 	}
-	$rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
-	    @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
-	    @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
-	$grouped = ($rows.Count -gt 0 -and $Unlinked -gt 0 -and $Disabled -gt 0)
-	$text = if ($grouped) { "$Count finding(s) hidden" } else { "$Count finding(s) hidden - $reason" }
-	if ($rows.Count -gt 0 -and $rows.Count -ne $Count) {
-	    $text += " on $($rows.Count) GPO(s)"
+	$text = "$Count finding(s)"
+	$policyCount = @(@($Dormant) | Where-Object { $_ }).Count
+	if ($policyCount -gt 0 -and $policyCount -ne $Count) {
+	    $text += " on $policyCount GPO(s)"
 	}
+	$text += " hidden - $reason"
 	if ($null -eq $Script:adPEAS_CurrentCheckContext) {
 	    $text += ' (-IncludeInactive to list)'
 	}
-	if ($rows.Count -eq 0) {
-	    Show-Line $text -Class Note
-	    return
-	}
-	Show-Line "${text}:" -Class Note
+	Show-Line $text -Class Note
+}
+function Show-GPOInactiveGroups {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory=$false)]
+	    [AllowNull()]
+	    $Dormant,
+	    [Parameter(Mandatory=$false)]
+	    [switch]$Listed
+	)
+	if ($Listed) { return }
+	$rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
+	    @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
+	    @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
+	if ($rows.Count -eq 0) { return }
 	foreach ($category in @('unlinked', 'disabled')) {
 	    $inCategory = @($rows | Where-Object { $_.Category -eq $category })
 	    if ($inCategory.Count -eq 0) { continue }
@@ -73669,6 +73678,7 @@ function Show-DCPolicySettingSection {
 	        Show-Object $gpoFinding -Class Hint
 	    }
 	}
+	Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	if ($null -ne $gpoLinkage) {
 	    $postureValues = [ordered]@{}
 	    foreach ($entry in $Setting) {
@@ -74297,6 +74307,7 @@ function Get-SMBSigningStatus {
 	                    Show-Object $gpoFinding -Class Hint
 	                }
 	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	            if ($null -ne $gpoLinkageForEff) {
 	                $posture = [PSCustomObject]@{
 	                    ServerSigning = $(if ($settingWinners['ServerSigning']) { $settingWinners['ServerSigning'].ServerSigning } else { 'Not configured' })
@@ -80214,6 +80225,7 @@ function Get-AddComputerRights {
 	                }
 	                Show-Object $gpo -Class $objectClass
 	            }
+	            Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
 	        } elseif (-not $gpoScan['Complete']) {
 	            Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
 	        } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
@@ -80631,9 +80643,6 @@ function Get-GPOUserRightsAssignment {
 	                }
 	                if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
 	                Show-Line $text -Class "Note"
-	                Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
-	                    -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
-	                    -CountText $countText -Policy $removalPolicies
 	            }
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
@@ -80659,6 +80668,12 @@ function Get-GPOUserRightsAssignment {
 	            foreach ($rightEntry in $rightEntries) {
 	                Show-Object $rightEntry.Object -Class $rightEntry.Class
 	            }
+	            if ($removalsOnly.Count -gt 0) {
+	                Show-GPOSuppressedGroup -Group 'Assignments that only remove default holders' `
+	                    -Reason 'Hardening more often than not, occasionally a service about to break - never a grant.' `
+	                    -CountText $countText -Policy $removalPolicies
+	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } elseif ((Test-SysvolAccessible) -eq $false) {
 	            Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
 	        } elseif (-not $sysvolScanned) {
@@ -80843,6 +80858,7 @@ function Get-GPOLogonRestrictions {
 	            foreach ($restrictionEntry in $restrictionEntries) {
 	                Show-Object $restrictionEntry.Object -Class $restrictionEntry.Class
 	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } elseif (@($restrictions).Count -gt 0) {
 	            Show-Line "No logon is denied by a policy that is linked and enabled" -Class Note
 	        } elseif ($partial) {
@@ -84380,6 +84396,7 @@ function Get-GPOLocalGroupMembership {
 	            foreach ($assignmentEntry in $assignmentEntries) {
 	                Show-Object $assignmentEntry.Object -Class $assignmentEntry.Class
 	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } else {
 	            $groupClass = 'Secure'
 	            if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Groups.xml')) { $groupClass = 'Note' }
@@ -84892,8 +84909,6 @@ function Get-GPOScheduledTasks {
 	            $split = Split-GPOFindingByReach -Finding $scheduledTasks -GPOStatusMap $gpoStatusMap `
 	                -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
 	            $shown = if ($IncludeInactive) { @($scheduledTasks) + @($deleteTasks) } else { @($split.Active) }
-	            $hasFinding = @($shown | Where-Object { $_._Severity -eq 'Finding' }).Count -gt 0
-	            $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
 	            $null = (Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml'))
 	            Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
 	                -Dormant $split.Dormant -Listed:$IncludeInactive
@@ -84903,20 +84918,10 @@ function Get-GPOScheduledTasks {
 	                } else {
 	                    $deleteText = "$($deleteTasks.Count) task item(s) hidden - they delete their task, nothing runs"
 	                    if ($null -eq $Script:adPEAS_CurrentCheckContext) { $deleteText += ' (-IncludeInactive to list)' }
-	                    Show-Line "${deleteText}:" -Class Note
-	                    $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
-	                    $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
-	                    Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
-	                        -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
-	                        -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+	                    Show-Line $deleteText -Class Note
 	                }
 	            }
-	            if (@($shown).Count -gt 0) {
-	                Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO" -Class $headerClass
-	            } else {
-	                Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
-	            }
-	            foreach ($task in $shown) {
+	            $taskEntries = @(foreach ($task in $shown) {
 	                $taskClass = if (@($split.Inactive) -contains $task) {
 	                    'Note'
 	                } elseif ($task._Severity) {
@@ -84931,8 +84936,24 @@ function Get-GPOScheduledTasks {
 	                    $task | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue $taskRisk -Force
 	                }
 	                $task | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScheduledTask' -Force
-	                Show-Object $task -Class $taskClass
+	                [PSCustomObject]@{ Object = $task; Class = $taskClass; Damped = (@($split.Inactive) -contains $task) }
+	            })
+	            if (@($shown).Count -gt 0) {
+	                Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO:" -Class (Get-ObjectListClass -Entry $taskEntries -Default 'Note')
+	            } else {
+	                Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
 	            }
+	            foreach ($taskEntry in $taskEntries) {
+	                Show-Object $taskEntry.Object -Class $taskEntry.Class
+	            }
+	            if ($deleteTasks.Count -gt 0 -and -not $IncludeInactive) {
+	                $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
+	                $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
+	                Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
+	                    -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
+	                    -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } else {
 	            $null = Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml')
 	            Show-Line "No scheduled tasks distributed via GPO in $($gpos.Count) analyzed GPO(s)" -Class Note
@@ -85642,6 +85663,7 @@ function Get-GPOScriptPaths {
 	            foreach ($scriptEntry in $scriptEntries) {
 	                Show-Object $scriptEntry.Object -Class $scriptEntry.Class
 	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } else {
 	            $null = Show-SYSVOLCoverageNote -FileFilter @('scripts.ini', 'psscripts.ini')
 	            Show-Line "No scripts distributed via GPO" -Class Note
@@ -86033,6 +86055,7 @@ function Get-GPORegistrySettings {
 	            foreach ($settingEntry in $settingEntries) {
 	                Show-Object $settingEntry.Object -Class $settingEntry.Class
 	            }
+	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } else {
 	            $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf')
 	            Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
@@ -86402,9 +86425,6 @@ function Get-GPOPointAndPrint {
 	            }
 	            $text += ' (-IncludeDefaults to list)'
 	            Show-Line $text -Class Note
-	            Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
-	                -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
-	                -CountText $countText -Policy $settledPolicies
 	        }
 	        $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
 	        Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
@@ -86441,6 +86461,12 @@ function Get-GPOPointAndPrint {
 	        foreach ($configEntry in $configEntries) {
 	            Show-Object $configEntry.Object -Class $configEntry.Class -Damped:$configEntry.Damped
 	        }
+	        if (-not $IncludeDefaults -and $settled.Count -gt 0) {
+	            Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
+	                -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
+	                -CountText $countText -Policy $settledPolicies
+	        }
+	        Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	    } catch {
 	        Show-Line "Error during check - Point and Print settings could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
@@ -103714,7 +103740,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261126-1116"
+$Script:adPEASVersion = "2.12.0+20261126-1153"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

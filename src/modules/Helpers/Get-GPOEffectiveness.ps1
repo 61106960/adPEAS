@@ -629,11 +629,15 @@ function Split-GPOFindingByReach {
     Short on purpose. Ten GPO checks print this during a full scan, and a sentence of
     advice repeated ten times is the kind of noise the dampening exists to remove.
 
-    It names the reason rather than the consequence. An earlier wording said the policy
-    "reaches no machine", which claimed more than adPEAS establishes: a policy linked to an
-    OU that holds no computer reaches nothing and is not what this counts. There are only
-    two reasons here, and they are the two a reader acts on differently - an unlinked
-    policy is a cleanup candidate, a disabled one is a switch somebody threw on purpose.
+    It names the reason rather than the consequence: a policy linked to an OU that holds no
+    computer reaches nothing too, and is not what this counts. There are only two reasons
+    here, and they are the two a reader acts on differently - an unlinked policy is a
+    cleanup candidate, a disabled one is a switch somebody threw on purpose.
+
+    The line goes out before the check's headline, as the fine print of its card. The
+    dormant policies themselves follow the check's objects, through Show-GPOInactiveGroups:
+    in front of the headline, the HTML report took the line above them for the headline of
+    the whole card.
 
     The -IncludeInactive hint appears only when the check was called directly, because that
     is the only context in which it is true: the switch belongs to the individual check and
@@ -655,39 +659,16 @@ function Split-GPOFindingByReach {
 
 .PARAMETER Dormant
     One entry per dormant POLICY - GPOGUID, GPOName, Category ('unlinked' or 'disabled') -
-    as Split-GPOFindingByReach returns it in its Dormant field. Each is named on its own
-    line below the summary.
-
-    Naming them is the point: a count alone tells a reader that something was held back but
-    not whether they care, and a GPO nobody can identify cannot be cleaned up either. Both
-    the name and the GUID, because the name is what a reader recognises and the GUID is the
-    folder under \\<domain>\SYSVOL\<domain>\Policies\ they need in order to go and look.
-
-    Laid out as display name, a space, GUID. When both
-    reasons occur the rows are grouped under a header naming the reason and its count, and
-    the summary above drops the reason rather than stating it twice; one reason needs no
-    header, so the summary keeps the sentence and the rows follow it directly.
-
-    Policies, not findings: ten registry values in one unlinked GPO are one line. The
-    summary above still counts findings, which is why the two numbers can differ.
-
-    Not truncated. The list is bounded by the number of policies in the domain, and cutting
-    it off would leave a reader with only -IncludeInactive to learn the missing names - which
-    prints every held-back finding, far more output than the lines a cap saves.
+    as Split-GPOFindingByReach returns it in its Dormant field. Read for the number of
+    policies only; Show-GPOInactiveGroups names them.
 
 .OUTPUTS
-    None. Writes one Note line plus one per dormant policy, and nothing at all when both
-    counts are zero.
+    None. Writes one Note line, and nothing at all when both counts are zero.
 
 .EXAMPLE
     Show-GPOInactiveSummary -Unlinked 2 -Disabled 1 -Dormant $split.Dormant
 
-    [*] 3 finding(s) hidden:
-
-    Group:       Dormant policies - not linked
-    Count:       2 policies
-    Policies:    Example Policy A {11111111-1111-1111-1111-111111111111}
-                 Example Policy B {22222222-2222-2222-2222-222222222222}
+    [*] 3 finding(s) hidden - 2 on unlinked policies, 1 on disabled ones (-IncludeInactive to list)
 #>
 function Show-GPOInactiveSummary {
     [CmdletBinding()]
@@ -723,27 +704,16 @@ function Show-GPOInactiveSummary {
         return
     }
 
-    # Unlinked before disabled, matching the order the summary names them, and by name
-    # within each so that two runs against the same domain print the same thing. A policy
-    # with no name sorts under its GUID rather than to the front.
-    $rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
-        @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
-        @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
-
-    # With the policies listed below, the reason belongs to the group that carries it rather
-    # than to the summary - naming both counts up here and then again in the headers says the
-    # same thing twice. One reason present means no group header is needed at all, so the
-    # summary keeps the sentence and the rows follow directly.
-    $grouped = ($rows.Count -gt 0 -and $Unlinked -gt 0 -and $Disabled -gt 0)
-    $text = if ($grouped) { "$Count finding(s) hidden" } else { "$Count finding(s) hidden - $reason" }
-
-    # The two numbers count different things - findings up here, policies in the group headers
-    # and in the rows - so when they differ the headline has to name the unit. Thirty-four
-    # findings over four policies otherwise reads as "(2)" meaning two findings. GPO(s) rather
-    # than "policies" because that is the word the rest of the output uses.
-    if ($rows.Count -gt 0 -and $rows.Count -ne $Count) {
-        $text += " on $($rows.Count) GPO(s)"
+    # The two numbers count different things - findings here, policies in the group cards -
+    # so when they differ the line has to name the unit. Thirty-four findings over four
+    # policies otherwise reads as four findings. GPO(s) rather than "policies" because that
+    # is the word the rest of the output uses.
+    $text = "$Count finding(s)"
+    $policyCount = @(@($Dormant) | Where-Object { $_ }).Count
+    if ($policyCount -gt 0 -and $policyCount -ne $Count) {
+        $text += " on $policyCount GPO(s)"
     }
+    $text += " hidden - $reason"
 
     # Invoke-adPEAS sets the context for the duration of each check, so no context means
     # the check was called on its own and the switch is reachable.
@@ -751,21 +721,62 @@ function Show-GPOInactiveSummary {
         $text += ' (-IncludeInactive to list)'
     }
 
-    if ($rows.Count -eq 0) {
-        Show-Line $text -Class Note
-        return
-    }
+    Show-Line $text -Class Note
+}
 
-    # The headline is the entry point and stays a plain line; the policies follow as one card
-    # per reason. A card each rather than one for both, because an unlinked policy and a disabled
-    # one call for different work - cleanup versus a switch somebody threw - and the HTML report
-    # then carries two titles a reader can scan rather than one mixed list.
-    Show-Line "${text}:" -Class Note
+<#
+.SYNOPSIS
+    Names the dormant policies a check held back, one card per reason.
 
-    # Not capped. It was, at ten, and the first real domain it met had twelve dormant policies:
-    # the cap saved two lines and cost the list its completeness, leaving -IncludeInactive - which
-    # prints every held-back finding - as the only way to recover two names. The length is bounded
-    # by what somebody has to administer, and one line per policy is already the compression.
+.DESCRIPTION
+    The second half of Show-GPOInactiveSummary, called after the check's own objects: the
+    count line stands above the headline, the policies below the findings it stands for.
+
+    Naming them is the point: a count alone tells a reader that something was held back but
+    not whether they care, and a GPO nobody can identify cannot be cleaned up either. Both
+    the name and the GUID, because the name is what a reader recognises and the GUID is the
+    folder under \\<domain>\SYSVOL\<domain>\Policies\ they need in order to go and look.
+
+    A card each per reason rather than one for both, because an unlinked policy and a
+    disabled one call for different work - cleanup versus a switch somebody threw. Policies,
+    not findings: ten registry values in one unlinked GPO are one line.
+
+    Not truncated. The list is bounded by the number of policies in the domain, and cutting
+    it off would leave a reader with only -IncludeInactive to learn the missing names - which
+    prints every held-back finding, far more output than the lines a cap saves.
+
+.PARAMETER Dormant
+    One entry per dormant policy - GPOGUID, GPOName, Category ('unlinked' or 'disabled') -
+    as Split-GPOFindingByReach returns it in its Dormant field.
+
+.PARAMETER Listed
+    Whether the findings are printed as well (-IncludeInactive). Then each carries its own
+    GPOName and GPOGUID rows, and a card repeating them would state the same fact twice.
+
+.OUTPUTS
+    None. Emits one GPOSuppressedGroup object per reason that occurs.
+#>
+function Show-GPOInactiveGroups {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $Dormant,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$Listed
+    )
+
+    if ($Listed) { return }
+
+    # Unlinked before disabled, matching the order the summary names them, and by name
+    # within each so that two runs against the same domain print the same thing. A policy
+    # with no name sorts under its GUID rather than to the front.
+    $rows = @(@($Dormant) | Where-Object { $_ } | Sort-Object `
+        @{Expression = { if ($_.Category -eq 'unlinked') { 0 } else { 1 } }}, `
+        @{Expression = { if ([string]::IsNullOrWhiteSpace("$($_.GPOName)")) { "$($_.GPOGUID)" } else { "$($_.GPOName)" } }})
+    if ($rows.Count -eq 0) { return }
+
     foreach ($category in @('unlinked', 'disabled')) {
         $inCategory = @($rows | Where-Object { $_.Category -eq $category })
         if ($inCategory.Count -eq 0) { continue }
@@ -789,8 +800,10 @@ function Show-GPOInactiveSummary {
 
 .DESCRIPTION
     Hands a group of held-back policies to Show-Object as a single GPOSuppressedGroup object, so
-    the group renders as a titled block in the console and as a collapsible card - grey, sorted to
-    the end, folded by default - in the HTML report, the same machinery a finding uses.
+    the group renders as a titled block in the console and as a grey object in the HTML report,
+    the same machinery a finding uses. Called after the check's own objects: the report keeps
+    the order it is given, and a group in front of the headline turns the line above it into
+    the headline of the card.
 
     One card per group, never per policy: these are the things a check deliberately did not report
     in full, so a card each would put back the noise the grouping removed.
@@ -853,8 +866,7 @@ function Show-GPOSuppressedGroup {
     }
     $card | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSuppressedGroup' -Force
 
-    # Note, not a finding: held-back, low-priority material. The HTML pipeline colours it grey,
-    # sorts it behind the real findings and folds it shut on this class alone.
+    # Note, not a finding: held-back, low-priority material, grey in the HTML report.
     Show-Object $card -Class Note
 }
 

@@ -364,8 +364,8 @@ function Get-AddComputerRights {
                     }
                 })
 
-                # Held-back policies first, then the headline for the active ones - the
-                # "Found ..." line heads the finding objects, not the dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 Show-GPOInactiveSummary `
                     -Unlinked @($inactiveGPOs | Where-Object { $_._ReachUnlinked }).Count `
                     -Disabled @($inactiveGPOs | Where-Object { -not $_._ReachUnlinked }).Count `
@@ -405,6 +405,7 @@ function Get-AddComputerRights {
                     }
                     Show-Object $gpo -Class $objectClass
                 }
+                Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
                 Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
             } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {

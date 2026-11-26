@@ -285,12 +285,8 @@ function Get-GPOScheduledTasks {
 
                 $shown = if ($IncludeInactive) { @($scheduledTasks) + @($deleteTasks) } else { @($split.Active) }
 
-                $hasFinding = @($shown | Where-Object { $_._Severity -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
-
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies and items first, as fine print, then
+                # the headline and the active tasks, then the held-back ones by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('ScheduledTasks.xml'))
@@ -306,22 +302,11 @@ function Get-GPOScheduledTasks {
                         # Invoke-adPEAS sets the context for each check; without one the
                         # switch is reachable, as in Show-GPOInactiveSummary.
                         if ($null -eq $Script:adPEAS_CurrentCheckContext) { $deleteText += ' (-IncludeInactive to list)' }
-                        Show-Line "${deleteText}:" -Class Note
-                        $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
-                        $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
-                        Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
-                            -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
-                            -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+                        Show-Line $deleteText -Class Note
                     }
                 }
 
-                if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO" -Class $headerClass
-                } else {
-                    Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($task in $shown) {
+                $taskEntries = @(foreach ($task in $shown) {
                     # Grey whatever the severity analysis concluded: the class describes the
                     # task, the colour has to describe today's risk.
                     $taskClass = if (@($split.Inactive) -contains $task) {
@@ -342,8 +327,29 @@ function Get-GPOScheduledTasks {
                         $task | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue $taskRisk -Force
                     }
                     $task | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScheduledTask' -Force
-                    Show-Object $task -Class $taskClass
+                    # A dormant task does not lift the headline.
+                    [PSCustomObject]@{ Object = $task; Class = $taskClass; Damped = (@($split.Inactive) -contains $task) }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    Show-Line "Found $(@($shown).Count) scheduled task(s) distributed via GPO:" -Class (Get-ObjectListClass -Entry $taskEntries -Default 'Note')
+                } else {
+                    Show-Line "No scheduled task is distributed by a policy that is linked and enabled" -Class Note
                 }
+
+                foreach ($taskEntry in $taskEntries) {
+                    Show-Object $taskEntry.Object -Class $taskEntry.Class
+                }
+
+                # The held-back items and policies by name, after the tasks that apply.
+                if ($deleteTasks.Count -gt 0 -and -not $IncludeInactive) {
+                    $deletePolicies = @(Get-GPOPolicySummary -Finding $deleteTasks).Count
+                    $deletePolicyWord = if ($deletePolicies -eq 1) { 'policy' } else { 'policies' }
+                    Show-GPOSuppressedGroup -Group 'Task items that delete their task' `
+                        -Reason 'A Delete item removes the task it names from the computers in scope. The account and the program in it are never used.' `
+                        -CountText "$deletePolicies $deletePolicyWord" -Policy $deleteTasks
+                }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # The count is the number of GPOs looked at, not the number that could be
                 # read; the coverage line says which folders were skipped and which task

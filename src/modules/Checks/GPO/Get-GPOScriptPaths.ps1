@@ -243,9 +243,8 @@ function Get-GPOScriptPaths {
 
                 $shown = if ($IncludeInactive) { @($scriptFindings) } else { @($split.Active) }
 
-                # Held-back policies first, then the headline for the active ones, then the
-                # active ones - the "Found ..." line heads the finding objects, not the
-                # dampening block.
+                # The count of the held-back policies first, as fine print, then the
+                # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
                 $null = (Show-SYSVOLCoverageNote -FileFilter @('scripts.ini', 'psscripts.ini'))
@@ -274,6 +273,7 @@ function Get-GPOScriptPaths {
                 foreach ($scriptEntry in $scriptEntries) {
                     Show-Object $scriptEntry.Object -Class $scriptEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } else {
                 # Logon scripts live in the GPO folders; an unreadable folder hides them
                 # without a trace unless the coverage line names it, and so does a

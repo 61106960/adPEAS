@@ -262,6 +262,7 @@ function Get-GPOLogonRestrictions {
                 foreach ($restrictionEntry in $restrictionEntries) {
                     Show-Object $restrictionEntry.Object -Class $restrictionEntry.Class
                 }
+                Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif (@($restrictions).Count -gt 0) {
                 Show-Line "No logon is denied by a policy that is linked and enabled" -Class Note
             } elseif ($partial) {

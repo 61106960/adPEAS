@@ -306,9 +306,9 @@ function Get-GPOPointAndPrint {
             # Counted over what is printed, for the same reason the exploitable tally is.
             $exploitable = @($listed | Where-Object { $_.Exploitability -like 'Exploitable*' })
 
-            # Held back first: the hardened configurations, then the dormant policies. Both are
-            # separate statements about what was left out, so they sit above the "Found ..."
-            # headline, which heads the configurations that are actually reported.
+            # Held back: the hardened configurations, then the dormant policies. Counted above
+            # the "Found ..." headline, as the fine print of the card, and named after the
+            # configurations that are reported.
             #
             # Counted AND named: a count alone tells a reader something was held back but not
             # whether they care, and a GPO nobody can identify cannot be looked at either.
@@ -327,9 +327,6 @@ function Get-GPOPointAndPrint {
                 $text += ' (-IncludeDefaults to list)'
 
                 Show-Line $text -Class Note
-                Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
-                    -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
-                    -CountText $countText -Policy $settledPolicies
             }
 
             # On every path, not only where nothing was found: a folder or a file that was not
@@ -383,6 +380,13 @@ function Get-GPOPointAndPrint {
             foreach ($configEntry in $configEntries) {
                 Show-Object $configEntry.Object -Class $configEntry.Class -Damped:$configEntry.Damped
             }
+
+            if (-not $IncludeDefaults -and $settled.Count -gt 0) {
+                Show-GPOSuppressedGroup -Group 'Hardened Point and Print configurations' `
+                    -Reason 'Driver installation is limited to Administrators, or the GPO controls none - no exposure either way.' `
+                    -CountText $countText -Policy $settledPolicies
+            }
+            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 
         } catch {
             Write-Log "[Get-GPOPointAndPrint] Error: $_" -Level Error
