@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 16:05:44
-    Version: 2.12.0+20261126-1605
+    Build: 2026-11-26 16:39:39
+    Version: 2.12.0+20261126-1639
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32442,7 +32442,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "The owner of each GPO, which holds WRITE_DAC implicitly and needs no ACE at all"
             "Which attribute an attribute-scoped write is restricted to, since only a few of them carry the policy content"
             "The NTFS permissions of each policy folder in SYSVOL, where the policy content actually lives - write access there needs no permission on the directory object"
-            "Which computers/users are affected by each GPO"
+            "How many computers the links of each GPO reach - not those of a linked site, which the directory does not record"
             "Potential impact of GPO modification"
         )
         SecureMessage = "No dangerous permissions and no non-default owner on the GPO directory objects, and no unexpected write access to the policy folders in SYSVOL that could be read."
@@ -142203,8 +142203,8 @@ function Get-GPOPointAndPrint {
 
     .PARAMETER IncludeDefaults
     Also list the configurations that expose nothing - hardened, or controlling no driver
-    installation. Aliased as -IncludePrivileged, which is the switch Invoke-adPEAS passes, so
-    the hint naming it is reachable from a full scan.
+    installation. Aliased as -IncludePrivileged; Invoke-adPEAS passes its -IncludePrivileged
+    on as this switch, and in a full scan the count of what was left out names that one.
 
     .EXAMPLE
     Get-GPOPointAndPrint
@@ -145740,8 +145740,8 @@ function Get-WeakCertificateMapping {
     domain at once. Those rights are real, and Exchange holding GenericAll on an
     administrator is a documented escalation path, so they are kept and shown; they are not
     the delegation this check is looking for, so they are shown apart and in a different
-    colour. Reporting them red alongside the genuine ones taught the reader to skip the
-    section that carries both.
+    colour: red beside the genuine ones, they would teach the reader to skip the section
+    that carries both.
 
     .PARAMETER Domain
     Domain to analyze. Defaults to the domain of the current session.
@@ -167025,7 +167025,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1605"
+$Script:adPEASVersion = "2.12.0+20261126-1639"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

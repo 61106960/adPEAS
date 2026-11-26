@@ -24696,7 +24696,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "The owner of each GPO, which holds WRITE_DAC implicitly and needs no ACE at all"
             "Which attribute an attribute-scoped write is restricted to, since only a few of them carry the policy content"
             "The NTFS permissions of each policy folder in SYSVOL, where the policy content actually lives - write access there needs no permission on the directory object"
-            "Which computers/users are affected by each GPO"
+            "How many computers the links of each GPO reach - not those of a linked site, which the directory does not record"
             "Potential impact of GPO modification"
         )
         SecureMessage = "No dangerous permissions and no non-default owner on the GPO directory objects, and no unexpected write access to the policy folders in SYSVOL that could be read."
@@ -106973,7 +106973,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-1605"
+$Script:adPEASVersion = "2.12.0+20261126-1639"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

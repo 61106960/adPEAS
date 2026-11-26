@@ -94,8 +94,8 @@ function Get-GPOPointAndPrint {
 
     .PARAMETER IncludeDefaults
     Also list the configurations that expose nothing - hardened, or controlling no driver
-    installation. Aliased as -IncludePrivileged, which is the switch Invoke-adPEAS passes, so
-    the hint naming it is reachable from a full scan.
+    installation. Aliased as -IncludePrivileged; Invoke-adPEAS passes its -IncludePrivileged
+    on as this switch, and in a full scan the count of what was left out names that one.
 
     .EXAMPLE
     Get-GPOPointAndPrint

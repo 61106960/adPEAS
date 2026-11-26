@@ -45,8 +45,8 @@ function Get-WeakCertificateMapping {
     domain at once. Those rights are real, and Exchange holding GenericAll on an
     administrator is a documented escalation path, so they are kept and shown; they are not
     the delegation this check is looking for, so they are shown apart and in a different
-    colour. Reporting them red alongside the genuine ones taught the reader to skip the
-    section that carries both.
+    colour: red beside the genuine ones, they would teach the reader to skip the section
+    that carries both.
 
     .PARAMETER Domain
     Domain to analyze. Defaults to the domain of the current session.
