@@ -31,6 +31,12 @@ function Get-PrivilegedGroupMembers {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists, in the ACL reviews of AdminSDHolder, the privileged groups and the
+    privileged accounts, the principals whose rights there are expected - the default
+    holders, Account Operators and the Exchange service groups - as hints. Without it
+    they are counted. The members of the groups are listed either way.
+
     .EXAMPLE
     Get-PrivilegedGroupMembers
 

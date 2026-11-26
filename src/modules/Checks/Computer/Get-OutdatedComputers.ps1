@@ -21,6 +21,9 @@ function Get-OutdatedComputers {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER OPSEC
+    Skips the check: it reads every enabled computer account.
+
     .PARAMETER InactiveDays
     Number of days since last logon to consider a computer as inactive (default: 90)
 

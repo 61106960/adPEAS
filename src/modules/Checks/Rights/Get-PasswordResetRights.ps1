@@ -40,6 +40,10 @@
 .PARAMETER Credential
     PSCredential object for authentication.
 
+.PARAMETER IncludePrivileged
+    Also lists the privileged principals and the Exchange service groups, whose reset
+    rights are by design, as hints. Without it only the non-privileged ones are listed.
+
 .PARAMETER IncludeAllOUs
     Analyze all OUs (not just those containing privileged users).
 

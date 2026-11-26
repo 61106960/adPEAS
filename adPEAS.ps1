@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 14:34:55
-    Version: 2.12.0+20261126-1434
+    Build: 2026-11-26 15:30:06
+    Version: 2.12.0+20261126-1530
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -31471,7 +31471,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Finds administrative accounts that haven't been used recently."
         WhyItMatters = "Inactive privileged accounts increase attack surface. They may have weak passwords, be forgotten during password rotations, or indicate compromised credentials."
         WhatWeCheck = @(
-            "Privileged accounts with no recent logon activity (>180 days)"
+            "Privileged accounts with no recent logon activity (-InactiveDays: 90 days in a full scan, 180 on its own)"
             "Last logon timestamp for each account"
             "Group memberships of inactive accounts"
             "Orphaned admin accounts (AdminCount but no privileges)"
@@ -119750,6 +119750,10 @@ function Get-LDAPConfiguration {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .EXAMPLE
     Get-LDAPConfiguration
 
@@ -120328,6 +120332,10 @@ function Get-SMBSigningStatus {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
 
     .EXAMPLE
     Get-SMBSigningStatus
@@ -120935,6 +120943,12 @@ function Get-PrivilegedGroupMembers {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER IncludePrivileged
+    Also lists, in the ACL reviews of AdminSDHolder, the privileged groups and the
+    privileged accounts, the principals whose rights there are expected - the default
+    holders, Account Operators and the Exchange service groups - as hints. Without it
+    they are counted. The members of the groups are listed either way.
 
     .EXAMPLE
     Get-PrivilegedGroupMembers
@@ -125128,7 +125142,8 @@ function Get-InactiveAdminAccounts {
     PSCredential object for authentication (optional, uses current user if not specified)
 
     .PARAMETER InactiveDays
-    Number of days without login to consider an account inactive (default: 180)
+    Number of days without login to consider an account inactive (default: 180). A full
+    scan hands on its own -InactiveDays.
 
     .EXAMPLE
     Get-InactiveAdminAccounts
@@ -127292,6 +127307,9 @@ function Get-NonDefaultUserOwners {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER OPSEC
+    Skips the check: reading the owners takes the security descriptor of every user account.
+
     .PARAMETER IncludeHealthMailboxes
     Include Exchange Health Mailboxes in output. By default, these are filtered out as they are
     expected to be owned by the Exchange server that created them.
@@ -128791,6 +128809,11 @@ function Get-DangerousACLs {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on the domain root are expected - the privileged
+    groups and the defaults that hold them by design, the replication rights of the domain
+    controllers among them - as hints. Without it they are left out.
+
     .EXAMPLE
     Get-DangerousACLs
 
@@ -129498,6 +129521,10 @@ function Get-CriticalObjectACLs {
 .PARAMETER Credential
     PSCredential object for authentication.
 
+.PARAMETER IncludePrivileged
+    Also lists the privileged principals and the Exchange service groups, whose rights on
+    the OUs are by design, as hints. Without it only the non-privileged ones are listed.
+
 .PARAMETER ExcludeInherited
     Only analyze explicit ACEs (exclude inherited permissions).
 
@@ -130192,6 +130219,10 @@ function Get-UntaggedInheritanceSource {
 .PARAMETER Credential
     PSCredential object for authentication.
 
+.PARAMETER IncludePrivileged
+    Also lists the privileged principals and the Exchange service groups, whose reset
+    rights are by design, as hints. Without it only the non-privileged ones are listed.
+
 .PARAMETER IncludeAllOUs
     Analyze all OUs (not just those containing privileged users).
 
@@ -130752,6 +130783,15 @@ function Get-AddComputerRights {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on the computer container are expected - the
+    privileged groups and the defaults that hold them by design - as hints. Without it
+    they are left out.
+
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
 
     .EXAMPLE
     Get-AddComputerRights
@@ -131497,6 +131537,10 @@ function Get-GPOUserRightsAssignment {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .PARAMETER IncludeDefaults
     Also report the assignments that are not a deviation in the direction this check looks:
     the ones that match the Windows default exactly, and the ones that only remove default
@@ -131508,9 +131552,7 @@ function Get-GPOUserRightsAssignment {
     Without it they are counted only.
 
     .PARAMETER IncludePrivileged
-    Kept as an alias of -IncludeDefaults, so an existing invocation keeps working. Under
-    the old identity filter it meant "also show privileged holders"; the closest thing in
-    a baseline model is "also show what matches the baseline".
+    An alias of -IncludeDefaults. Invoke-adPEAS -IncludePrivileged passes it on.
 
     .EXAMPLE
     Get-GPOUserRightsAssignment
@@ -131926,7 +131968,10 @@ function Get-GPOUserRightsAssignment {
                         $text += " on $($removalPolicies.Count) GPO(s)"
                         $countText += " on $($removalPolicies.Count) GPO(s)"
                     }
-                    if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
+                    # A full scan hands its -IncludePrivileged on as -IncludeDefaults.
+                    if (-not $showDefaults) {
+                        $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
+                    }
 
                     Show-Line $text -Class "Note"
                 }
@@ -134329,6 +134374,9 @@ function Get-OutdatedComputers {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER OPSEC
+    Skips the check: it reads every enabled computer account.
 
     .PARAMETER InactiveDays
     Number of days since last logon to consider a computer as inactive (default: 90)
@@ -137420,6 +137468,10 @@ function Get-GPOPermissions {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on a GPO are expected - the privileged groups
+    and the defaults that hold them by design - as hints. Without it they are left out.
+
     .EXAMPLE
     Get-GPOPermissions
 
@@ -138360,6 +138412,10 @@ function Get-GPOLocalGroupMembership {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
 
     .EXAMPLE
     Get-GPOLocalGroupMembership
@@ -140714,6 +140770,10 @@ function Get-GPOScriptPaths {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .EXAMPLE
     Get-GPOScriptPaths
 
@@ -142373,7 +142433,8 @@ function Get-GPOPointAndPrint {
                     $text += " on $($settledPolicies.Count) GPO(s)"
                     $countText += " on $($settledPolicies.Count) GPO(s)"
                 }
-                $text += ' (-IncludeDefaults to list)'
+                # A full scan hands its -IncludePrivileged on as -IncludeDefaults.
+                $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
 
                 Show-Line $text -Class Note
             }
@@ -145678,6 +145739,10 @@ function Get-WeakCertificateMapping {
 
     .PARAMETER Credential
     Credentials for the connection.
+
+    .PARAMETER IncludePrivileged
+    Also lists the privileged accounts whose altSecurityIdentities only an Exchange
+    service group may write - by design. Without it they are counted.
 
     .EXAMPLE
     Get-WeakCertificateMapping
@@ -153459,6 +153524,9 @@ function Get-PasswordInDescription {
 
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
+
+    .PARAMETER OPSEC
+    Skips the check: it searches the free-text attributes of every object.
 
     .EXAMPLE
     Get-PasswordInDescription
@@ -166945,7 +167013,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1434"
+$Script:adPEASVersion = "2.12.0+20261126-1530"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
@@ -167062,7 +167130,8 @@ function Invoke-adPEAS {
 .PARAMETER InactiveDays
     Threshold in days for account activity analysis. Accounts without login activity
     within this period are considered inactive/stale. Default: 90 days.
-    This affects checks like Get-LAPSPermissions, Get-LAPSConfiguration, Get-InactiveAdminAccounts, etc.
+    Get-InactiveAdminAccounts and Get-OutdatedComputers take it as their window; the LAPS
+    and Exchange checks and the activity status shown beside accounts and computers read it too.
 
 .PARAMETER IncludePrivileged
     Include privileged accounts (Domain Admins, Enterprise Admins, etc.) in permission checks.
@@ -167897,7 +167966,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-ProtectedUsersStatus' -Title 'Protected Users Status' -Check { Get-ProtectedUsersStatus }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AuthenticationPolicySilos' -Title 'Authentication Policy Silos' -Check { Get-AuthenticationPolicySilos }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-RODCPasswordReplication' -Title 'RODC Password Replication Policy' -Check { Get-RODCPasswordReplication }
-            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-InactiveAdminAccounts' -Title 'Inactive Admin Accounts' -Check { Get-InactiveAdminAccounts }
+            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-InactiveAdminAccounts' -Title 'Inactive Admin Accounts' -Check { Get-InactiveAdminAccounts -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminPasswordNeverExpires' -Title 'Admin Password Never Expires' -Check { Get-AdminPasswordNeverExpires }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminReversibleEncryption' -Title 'Admin Reversible Encryption' -Check { Get-AdminReversibleEncryption }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-PasswordNotRequired' -Title 'Password Not Required Accounts' -Check { Get-PasswordNotRequired }
@@ -167938,7 +168007,7 @@ try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-InfrastructureServers' -Title 'Infrastructure Servers' -Check { Get-InfrastructureServers }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerPasswordAge' -Title 'Machine Account Password Age' -Check { Get-ComputerPasswordAge }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }

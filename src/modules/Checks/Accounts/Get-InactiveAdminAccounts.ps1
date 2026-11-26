@@ -17,7 +17,8 @@ function Get-InactiveAdminAccounts {
     PSCredential object for authentication (optional, uses current user if not specified)
 
     .PARAMETER InactiveDays
-    Number of days without login to consider an account inactive (default: 180)
+    Number of days without login to consider an account inactive (default: 180). A full
+    scan hands on its own -InactiveDays.
 
     .EXAMPLE
     Get-InactiveAdminAccounts

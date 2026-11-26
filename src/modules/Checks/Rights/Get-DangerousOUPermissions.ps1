@@ -26,6 +26,10 @@
 .PARAMETER Credential
     PSCredential object for authentication.
 
+.PARAMETER IncludePrivileged
+    Also lists the privileged principals and the Exchange service groups, whose rights on
+    the OUs are by design, as hints. Without it only the non-privileged ones are listed.
+
 .PARAMETER ExcludeInherited
     Only analyze explicit ACEs (exclude inherited permissions).
 

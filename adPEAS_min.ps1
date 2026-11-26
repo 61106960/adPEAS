@@ -23808,7 +23808,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Finds administrative accounts that haven't been used recently."
         WhyItMatters = "Inactive privileged accounts increase attack surface. They may have weak passwords, be forgotten during password rotations, or indicate compromised credentials."
         WhatWeCheck = @(
-            "Privileged accounts with no recent logon activity (>180 days)"
+            "Privileged accounts with no recent logon activity (-InactiveDays: 90 days in a full scan, 180 on its own)"
             "Last logon timestamp for each account"
             "Group memberships of inactive accounts"
             "Orphaned admin accounts (AdminCount but no privileges)"
@@ -83325,7 +83325,9 @@ function Get-GPOUserRightsAssignment {
                         $text += " on $($removalPolicies.Count) GPO(s)"
                         $countText += " on $($removalPolicies.Count) GPO(s)"
                     }
-                    if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
+                    if (-not $showDefaults) {
+                        $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
+                    }
                     Show-Line $text -Class "Note"
                 }
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
@@ -89300,7 +89302,7 @@ function Get-GPOPointAndPrint {
                     $text += " on $($settledPolicies.Count) GPO(s)"
                     $countText += " on $($settledPolicies.Count) GPO(s)"
                 }
-                $text += ' (-IncludeDefaults to list)'
+                $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
                 Show-Line $text -Class Note
             }
             $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
@@ -106965,7 +106967,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-1434"
+$Script:adPEASVersion = "2.12.0+20261126-1530"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
@@ -107462,7 +107464,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-ProtectedUsersStatus' -Title 'Protected Users Status' -Check { Get-ProtectedUsersStatus }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AuthenticationPolicySilos' -Title 'Authentication Policy Silos' -Check { Get-AuthenticationPolicySilos }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-RODCPasswordReplication' -Title 'RODC Password Replication Policy' -Check { Get-RODCPasswordReplication }
-            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-InactiveAdminAccounts' -Title 'Inactive Admin Accounts' -Check { Get-InactiveAdminAccounts }
+            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-InactiveAdminAccounts' -Title 'Inactive Admin Accounts' -Check { Get-InactiveAdminAccounts -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminPasswordNeverExpires' -Title 'Admin Password Never Expires' -Check { Get-AdminPasswordNeverExpires }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminReversibleEncryption' -Title 'Admin Reversible Encryption' -Check { Get-AdminReversibleEncryption }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-PasswordNotRequired' -Title 'Password Not Required Accounts' -Check { Get-PasswordNotRequired }
@@ -107499,7 +107501,7 @@ try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-InfrastructureServers' -Title 'Infrastructure Servers' -Check { Get-InfrastructureServers }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerPasswordAge' -Title 'Machine Account Password Age' -Check { Get-ComputerPasswordAge }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }

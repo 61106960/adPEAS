@@ -25,6 +25,15 @@ function Get-AddComputerRights {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on the computer container are expected - the
+    privileged groups and the defaults that hold them by design - as hints. Without it
+    they are left out.
+
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .EXAMPLE
     Get-AddComputerRights
 

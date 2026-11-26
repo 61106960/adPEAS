@@ -22,6 +22,11 @@ function Get-DangerousACLs {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on the domain root are expected - the privileged
+    groups and the defaults that hold them by design, the replication rights of the domain
+    controllers among them - as hints. Without it they are left out.
+
     .EXAMPLE
     Get-DangerousACLs
 

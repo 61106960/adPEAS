@@ -32,6 +32,10 @@ function Get-GPOScriptPaths {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .EXAMPLE
     Get-GPOScriptPaths
 

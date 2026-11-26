@@ -57,6 +57,10 @@ function Get-WeakCertificateMapping {
     .PARAMETER Credential
     Credentials for the connection.
 
+    .PARAMETER IncludePrivileged
+    Also lists the privileged accounts whose altSecurityIdentities only an Exchange
+    service group may write - by design. Without it they are counted.
+
     .EXAMPLE
     Get-WeakCertificateMapping
 

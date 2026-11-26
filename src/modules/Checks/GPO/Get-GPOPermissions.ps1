@@ -20,6 +20,10 @@ function Get-GPOPermissions {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludePrivileged
+    Also lists the principals whose rights on a GPO are expected - the privileged groups
+    and the defaults that hold them by design - as hints. Without it they are left out.
+
     .EXAMPLE
     Get-GPOPermissions
 

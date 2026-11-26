@@ -26,6 +26,9 @@ function Get-PasswordInDescription {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER OPSEC
+    Skips the check: it searches the free-text attributes of every object.
+
     .EXAMPLE
     Get-PasswordInDescription
 

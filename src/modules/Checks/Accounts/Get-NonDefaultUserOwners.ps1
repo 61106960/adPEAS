@@ -20,6 +20,9 @@ function Get-NonDefaultUserOwners {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER OPSEC
+    Skips the check: reading the owners takes the security descriptor of every user account.
+
     .PARAMETER IncludeHealthMailboxes
     Include Exchange Health Mailboxes in output. By default, these are filtered out as they are
     expected to be owned by the Exchange server that created them.

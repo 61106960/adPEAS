@@ -1151,7 +1151,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Finds administrative accounts that haven't been used recently."
         WhyItMatters = "Inactive privileged accounts increase attack surface. They may have weak passwords, be forgotten during password rotations, or indicate compromised credentials."
         WhatWeCheck = @(
-            "Privileged accounts with no recent logon activity (>180 days)"
+            "Privileged accounts with no recent logon activity (-InactiveDays: 90 days in a full scan, 180 on its own)"
             "Last logon timestamp for each account"
             "Group memberships of inactive accounts"
             "Orphaned admin accounts (AdminCount but no privileges)"

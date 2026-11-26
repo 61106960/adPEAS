@@ -72,6 +72,10 @@ function Get-GPOUserRightsAssignment {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER IncludeInactive
+    Also lists the findings on policies that are not linked or not enabled, as notes.
+    Without it they are counted and the policies named.
+
     .PARAMETER IncludeDefaults
     Also report the assignments that are not a deviation in the direction this check looks:
     the ones that match the Windows default exactly, and the ones that only remove default
@@ -83,9 +87,7 @@ function Get-GPOUserRightsAssignment {
     Without it they are counted only.
 
     .PARAMETER IncludePrivileged
-    Kept as an alias of -IncludeDefaults, so an existing invocation keeps working. Under
-    the old identity filter it meant "also show privileged holders"; the closest thing in
-    a baseline model is "also show what matches the baseline".
+    An alias of -IncludeDefaults. Invoke-adPEAS -IncludePrivileged passes it on.
 
     .EXAMPLE
     Get-GPOUserRightsAssignment
@@ -501,7 +503,10 @@ function Get-GPOUserRightsAssignment {
                         $text += " on $($removalPolicies.Count) GPO(s)"
                         $countText += " on $($removalPolicies.Count) GPO(s)"
                     }
-                    if (-not $showDefaults) { $text += ' (-IncludeDefaults to list)' }
+                    # A full scan hands its -IncludePrivileged on as -IncludeDefaults.
+                    if (-not $showDefaults) {
+                        $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
+                    }
 
                     Show-Line $text -Class "Note"
                 }

@@ -324,7 +324,8 @@ function Get-GPOPointAndPrint {
                     $text += " on $($settledPolicies.Count) GPO(s)"
                     $countText += " on $($settledPolicies.Count) GPO(s)"
                 }
-                $text += ' (-IncludeDefaults to list)'
+                # A full scan hands its -IncludePrivileged on as -IncludeDefaults.
+                $text += if ($null -eq $Script:adPEAS_CurrentCheckContext) { ' (-IncludeDefaults to list)' } else { ' (-IncludePrivileged to list)' }
 
                 Show-Line $text -Class Note
             }
