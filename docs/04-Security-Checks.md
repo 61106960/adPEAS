@@ -15,19 +15,21 @@ The following checks filter high-privileged accounts by default:
 | Check | What's Filtered | Override Parameter |
 |-------|-----------------|-------------------|
 | **Get-DangerousACLs** | Domain Admins, Enterprise Admins, SYSTEM with GenericAll/WriteDACL/WriteOwner/DCSync rights | `-IncludePrivileged` |
-| **Get-PrivilegedGroupMembers** | AdminSDHolder ACL analysis excludes expected privileged principals | `-IncludePrivileged` |
-| **Get-PasswordResetRights** | Only Critical/High severity findings shown; privileged accounts with reset rights are low severity | `-IncludePrivileged` |
-| **Get-LAPSPermissions** | Only Critical/High/Medium severity; Domain Admins with LAPS read are expected | `-IncludePrivileged` |
+| **Get-PrivilegedGroupMembers** | The expected holders in the ACL reviews of AdminSDHolder, the privileged groups and the privileged accounts - the default holders, Account Operators, the Exchange service groups. The members of the groups are listed either way | `-IncludePrivileged` |
+| **Get-PasswordResetRights** | Privileged principals and the Exchange service groups with reset rights on OUs - by design | `-IncludePrivileged` |
+| **Get-LAPSPermissions** | Privileged principals and the Exchange service groups that may read the LAPS password - Domain Admins may by default | `-IncludePrivileged` |
 | **Get-GPOPermissions** | Group Policy Creator Owners, Domain Admins with GPO modification rights | `-IncludePrivileged` |
-| **Get-ADCSVulnerabilities** | Domain Admins, Enterprise Admins with certificate enrollment | `-IncludePrivileged` |
-| **Get-AddComputerRights** | Domain Admins, Account Operators with computer creation rights | `-IncludePrivileged` |
+| **Get-ADCSVulnerabilities** | The expected writers of templates and PKI containers - Domain Admins, Enterprise Admins, an owner among them. A template with no other writer is no ESC4. Who may enroll and the rights on the CA objects are not filtered | `-IncludePrivileged` |
+| **Get-AddComputerRights** | The principals expected to hold CreateChild on `CN=Computers` - the privileged groups. The default right of Account and Print Operators there is not listed even with the switch | `-IncludePrivileged` |
 | **Get-BitLockerRecoveryKeyAccess** | Privileged principals with a delegated read of the recovery passwords - Domain Admins read them by default | `-IncludePrivileged` |
 | **Get-DeletedObjectAccess** | Tier-0 principals and the Exchange service groups that may list the Deleted Objects container - Administrators may by default, Exchange setup grants it | `-IncludePrivileged` |
-| **Get-DangerousOUPermissions** | Privileged principals with write/control rights on OUs | `-IncludePrivileged` |
+| **Get-DangerousOUPermissions** | Privileged principals and the Exchange service groups with write or control rights on OUs - by design | `-IncludePrivileged` |
 | **Get-CredentialRoaming** | Privileged principals with a delegated read of the roamed credential attributes | `-IncludePrivileged` |
-| **Get-WeakCertificateMapping** | Privileged principals among the accounts with a weak explicit certificate mapping | `-IncludePrivileged` |
+| **Get-WeakCertificateMapping** | Privileged accounts whose `altSecurityIdentities` only an Exchange service group may write - by design. Without the switch they are counted | `-IncludePrivileged` |
 
-For **Get-GPOUserRightsAssignment** and **Get-GPOPointAndPrint**, `-IncludePrivileged` is an alias of `-IncludeDefaults`: it does not recolour privileged principals but adds the default rows the check otherwise leaves out (the documented Windows defaults, and the parts of the policy that were not hardened).
+For **Get-GPOUserRightsAssignment** and **Get-GPOPointAndPrint**, `-IncludePrivileged` is an alias of `-IncludeDefaults`: it does not recolour privileged principals but adds the default rows the check otherwise leaves out (the documented Windows defaults, and the parts of the policy that were not hardened). A full scan passes its `-IncludePrivileged` on as that switch, so there the count of what was left out names `-IncludePrivileged`.
+
+**Get-CriticalObjectACLs** has no such switch: Tier-0 principals are the expected holders of the objects it reads and are never listed.
 
 ### How Filtering Works
 
@@ -118,7 +120,7 @@ data collector rather than a security check, so it is not counted below.
 | ADCS          | 2      | Certificate Services vulnerabilities (plus the standalone `Get-ADCSTemplate` query) |
 | Accounts      | 12     | Privileged accounts and security settings |
 | GPO           | 6      | Group Policy security                     |
-| Computer      | 6      | Computer account security                 |
+| Computer      | 7      | Computer account security                 |
 | Application   | 4      | Enterprise application infrastructure     |
 | Shares        | 1      | Readable shares and the credentials on them (opt-in) |
 
@@ -141,13 +143,12 @@ Analyzes domain-level configuration and security settings.
 
 **Security Impact**: Outdated functional levels may lack security features and indicate older, vulnerable DCs.
 
-| Functional Level | Severity |
-|-----------------|----------|
-| Windows 2000/2003 | Critical (EOL) |
-| Windows 2008/R2 | High (EOL) |
-| Windows 2012/R2 | Medium |
-| Windows 2016 | Low |
-| Windows 2019+ | Info |
+| Functional Level | Class |
+|-----------------|-------|
+| Windows 2000 to Windows 2012 R2 | Hint |
+| Windows 2016, Windows 2025 | - |
+
+Windows Server 2019 and 2022 brought no functional level of their own; a domain of them runs at Windows 2016.
 
 **Usage**:
 ```powershell
@@ -388,13 +389,12 @@ Get-CredentialExposure -Path "\\server\share"
 
 ### Get-PasswordInDescription
 
-**Purpose**: Detects user and computer accounts with potential credentials in description or info attributes.
+**Purpose**: Detects directory objects with potential credentials in their free-text attributes.
 
 **What it checks**:
-- Description and info attributes of user accounts
-- Description and info attributes of computer accounts
-- High-confidence password assignments (e.g., `password=Secret123`)
-- Lower-confidence credential mentions for manual review
+- The free-text attributes of every object class: `description`, `info`, `comment`, `adminDescription`, `wWWHomePage`, `url`, `scriptPath`, `homeDirectory`, `profilePath`, `extensionAttribute1`-`15` and `msDS-cloudExtensionAttribute1`-`20`
+- High-confidence password assignments (e.g., `password=Secret123`) and credentials in a URL (`https://svc:Secret123@host`)
+- Lower-confidence credential mentions for manual review - not in the link and path attributes, where a link to a password reset page or a share named after a team mentions the word and holds nothing
 
 **Security Impact**: Administrators sometimes store passwords directly in the description or info attributes of AD objects. These attributes are readable by all authenticated domain users, exposing credentials to anyone with basic domain access.
 
@@ -410,6 +410,9 @@ Get-CredentialExposure -Path "\\server\share"
 **Usage**:
 ```powershell
 Get-PasswordInDescription
+
+# Skip it: the search reads the free-text attributes of every object
+Get-PasswordInDescription -OPSEC
 ```
 
 ---
@@ -545,12 +548,6 @@ Get-DangerousACLs -IncludePrivileged
 Get-CriticalObjectACLs
 ```
 
-**Parameters**:
-
-| Parameter | Description |
-|-----------|-------------|
-| `-IncludePrivileged` | Include privileged accounts in output (shown in yellow) |
-
 ---
 
 ### Get-DangerousOUPermissions
@@ -558,7 +555,7 @@ Get-CriticalObjectACLs
 **Purpose**: Scans all OUs for dangerous permissions.
 
 **What it checks**:
-- GenericAll on OUs containing privileged users
+- GenericAll on every OU
 - Password reset rights on OUs
 - Account control modification rights
 - Group membership modification rights
@@ -569,6 +566,9 @@ Get-CriticalObjectACLs
 **Usage**:
 ```powershell
 Get-DangerousOUPermissions
+
+# Also list the privileged principals and the Exchange service groups, as hints
+Get-DangerousOUPermissions -IncludePrivileged
 ```
 
 ---
@@ -587,6 +587,9 @@ Get-DangerousOUPermissions
 **Usage**:
 ```powershell
 Get-PasswordResetRights
+
+# Also list the privileged principals and the Exchange service groups, as hints
+Get-PasswordResetRights -IncludePrivileged
 ```
 
 ---
@@ -607,7 +610,7 @@ Get-PasswordResetRights
 # Show non-privileged accounts with add computer rights (default)
 Get-AddComputerRights
 
-# Include privileged accounts (Domain Admins, Account Operators, etc.)
+# Also list the principals expected to hold CreateChild on CN=Computers, as hints
 Get-AddComputerRights -IncludePrivileged
 ```
 
@@ -615,7 +618,8 @@ Get-AddComputerRights -IncludePrivileged
 
 | Parameter | Description |
 |-----------|-------------|
-| `-IncludePrivileged` | Include privileged accounts in output (shown in yellow) |
+| `-IncludePrivileged` | Also list the principals expected to hold CreateChild on `CN=Computers` - the privileged groups - as hints. The default right of Account and Print Operators there is not listed either way |
+| `-IncludeInactive` | Also list the `SeMachineAccountPrivilege` assignments of policies that are not linked or not enabled |
 
 ---
 
@@ -655,7 +659,7 @@ Get-GPOUserRightsAssignment -IncludeDefaults
 | Parameter | Description |
 |-----------|-------------|
 | `-IncludeDefaults` | Also report assignments that match the Windows default |
-| `-IncludePrivileged` | Alias of `-IncludeDefaults`, kept so existing invocations keep working |
+| `-IncludePrivileged` | Alias of `-IncludeDefaults`; `Invoke-adPEAS -IncludePrivileged` passes it on |
 | `-IncludeUnknown` | List the assignments of rights the check does not judge, one object per policy file |
 
 ---
@@ -790,7 +794,7 @@ Get-CertificateAuthority
 **Purpose**: Lists all certificate templates and their configuration.
 
 **What it checks**:
-- Template name and OID
+- Template name
 - Enrollment permissions
 - Extended Key Usage (EKU)
 - Authentication capability settings
@@ -814,7 +818,7 @@ Get-ADCSTemplate
 | ----- | -------------------------------------------------------- |
 | ESC1  | Template allows enrollee-supplied SAN + client auth      |
 | ESC2  | Template allows any purpose EKU                          |
-| ESC3  | Enrollment agent template abuse (both the agent template and its target) |
+| ESC3  | Enrollment agent template abuse: a template with the Certificate Request Agent EKU, and a target template that requires an agent signature |
 | ESC4  | Template with vulnerable ACLs                            |
 | ESC5  | Vulnerable PKI container permissions                     |
 | ESC8  | Web enrollment detection (HTTP/HTTPS + NTLM/EPA config)  |
@@ -882,10 +886,10 @@ the link themselves.
 
 **Usage**:
 ```powershell
-# Show non-privileged accounts with enrollment rights (default)
+# Findings only (default)
 Get-ADCSVulnerabilities
 
-# Include privileged accounts (Domain Admins, Enterprise Admins, etc.)
+# Also list the expected writers of templates and PKI containers, as hints
 Get-ADCSVulnerabilities -IncludePrivileged
 ```
 
@@ -893,7 +897,28 @@ Get-ADCSVulnerabilities -IncludePrivileged
 
 | Parameter | Description |
 |-----------|-------------|
-| `-IncludePrivileged` | Include privileged accounts in output (shown in yellow) |
+| `-IncludePrivileged` | Also list the principals whose write rights on a template (ESC4) or a PKI container (ESC5) are expected - the privileged groups and the defaults that hold them by design, an owner among them - as hints. A template whose writers are all of that kind is listed for them, counted as "with privileged writers only", and is no ESC4. Who may enroll and the rights on the CA objects are judged the same either way |
+
+---
+
+### Get-WeakCertificateMapping
+
+**Purpose**: Finds explicit certificate mappings (`altSecurityIdentities`) that let a certificate authenticate as another principal - ESC14.
+
+**What it checks**:
+- Principals that carry a weak mapping - `X509:<I>Issuer<S>Subject`, `X509:<S>Subject` or `X509:<RFC822>mail@domain` (KB5014754). The strong forms name the serial number, the subject key identifier or the public key hash; the weak ones name what an attacker can put into a certificate of their own. The two issuer forms are told apart by their second tag: `<SR>` is strong, `<S>` weak
+- Privileged principals whose `altSecurityIdentities` a non-privileged trustee may write - the mapping being added rather than found, which works whether or not a mapping is there today
+- Writers that are Exchange service groups (Exchange Trusted Subsystem, Exchange Servers, Organization Management and the rest of `OU=Microsoft Exchange Security Groups`) are reported apart, as hints: Exchange setup grants them blanket rights on user objects
+
+**Security Impact**: Anyone who can obtain a certificate whose subject or e-mail matches a weak mapping authenticates as that principal; on a template where the enrollee supplies the subject that is a single request. Write access to the attribute of a privileged account lets the writer map a certificate of their own to it.
+
+**Usage**:
+```powershell
+Get-WeakCertificateMapping
+
+# Also list the privileged accounts only an Exchange service group may write
+Get-WeakCertificateMapping -IncludePrivileged
+```
 
 ---
 
@@ -923,10 +948,10 @@ Analyzes privileged account security.
 
 **Usage**:
 ```powershell
-# Show non-privileged accounts with group membership (default)
+# The members of the privileged groups, and who may take them over (default)
 Get-PrivilegedGroupMembers
 
-# Include privileged accounts (Domain Admins, etc.) in output
+# Also list the expected holders in the ACL reviews, as hints
 Get-PrivilegedGroupMembers -IncludePrivileged
 ```
 
@@ -934,7 +959,7 @@ Get-PrivilegedGroupMembers -IncludePrivileged
 
 | Parameter | Description |
 |-----------|-------------|
-| `-IncludePrivileged` | Include privileged accounts in output (shown in yellow) |
+| `-IncludePrivileged` | Also list, in the ACL reviews of AdminSDHolder, the privileged groups and the privileged accounts, the principals whose rights there are expected - the default holders, Account Operators and the Exchange service groups - as hints. Without it they are counted. The members of the groups are listed either way |
 
 ---
 
@@ -989,13 +1014,14 @@ Get-SIDHistoryInjection -IncludeNonPrivileged
 **Purpose**: Analyzes security of (Group) Managed Service Accounts.
 
 **What it checks**:
-- gMSA password readers (who can read the managed password)
-- Constrained delegation configuration
-- Password age and rotation status
+- gMSA password readers (who can read the managed password) and the owner of that descriptor, who may grant itself the password
+- Whether the scan account can read the managed password - if it can, the NT hash is shown
+- A rotation interval above 90 days (`msDS-ManagedPasswordInterval`) and an `accountExpires` date
+- Standalone managed service accounts
 - Delegated Managed Service Account (dMSA, Windows Server 2025) links, read from the accounts a dMSA replaces: pairings outside a regular migration, links the account does not return, privileged accounts replaced by a dMSA, and migrations started or completed
 - Who may use each dMSA (msDS-GroupMSAMembership) and who owns that descriptor, judged like a gMSA's password readers - only where the scan can read the dMSAs, which by default takes an administrator
 
-**Security Impact**: Overly permissive gMSA password readers can obtain service account credentials. Misconfigured delegation enables privilege escalation. A dMSA paired with an account receives that account's group memberships and keys from the KDC, so a pairing outside a migration hands the account to whoever controls the dMSA.
+**Security Impact**: Overly permissive gMSA password readers can obtain service account credentials. A dMSA paired with an account receives that account's group memberships and keys from the KDC, so a pairing outside a migration hands the account to whoever controls the dMSA.
 
 **Usage**:
 ```powershell
@@ -1070,9 +1096,9 @@ Get-RODCPasswordReplication
 **Purpose**: Finds privileged accounts that haven't been used.
 
 **What it checks**:
-- Accounts inactive for 90+ days
+- Enabled privileged accounts without a logon within the window - `-InactiveDays`: 90 days in a full scan (`Invoke-adPEAS -InactiveDays`), 180 when the check runs on its own
 - Accounts that have never logged on
-- Enabled accounts with old passwords
+- Orphaned `adminCount=1` accounts among them - in no privileged group any more
 
 **Security Impact**: Inactive admin accounts are forgotten attack vectors. They may have weak/known passwords and can be compromised without detection.
 
@@ -1102,11 +1128,11 @@ Get-AdminPasswordNeverExpires
 
 ### Get-AdminReversibleEncryption
 
-**Purpose**: Finds privileged accounts storing passwords with reversible encryption.
+**Purpose**: Finds every account whose password is stored with reversible encryption, and names the privileged ones.
 
 **What it checks**:
-- Reversible encryption flag on privileged accounts
-- Which admin accounts have this dangerous setting
+- The reversible encryption flag (`ENCRYPTED_TEXT_PWD_ALLOWED`) on every user account
+- Which of them are privileged - decided by `Test-IsPrivileged`, not by `adminCount`
 
 **Security Impact**: Passwords can be decrypted from ntds.dit if an attacker obtains the database.
 
@@ -1256,7 +1282,9 @@ distinct GPOs it covers, and one card per reason names the policies held back:
 
 ```
 [?] Analyzing LDAP Signing/Channel Binding via GPO (SYSVOL)... (Get-LDAPConfiguration)
-[*] 4 finding(s) hidden:
+[*] 4 finding(s) on 3 GPO(s) hidden - the policy is not linked
+[+] Found LDAP security configuration in 2 GPO(s):
+    ... the active findings ...
 
 Group:       Dormant policies - not linked
 Reason:      Linked nowhere, so the settings reach no machine until the policy is linked.
@@ -1264,15 +1292,14 @@ Count:       3 policies
 Policies:    Workstation Baseline V2              {11111111-1111-1111-1111-111111111111}
              DC Hardening V2                     {22222222-2222-2222-2222-222222222222}
              Member Server Baseline V2           {33333333-3333-3333-3333-333333333333}
-
-[+] Found LDAP security configuration in 2 GPO(s):
-    ... the active findings ...
 ```
 
-**The held-back block comes first, before the active findings.** After the `[?] Analyzing`
-line a reader sees what was held back and why, then `[+] Found ...` as the heading for the
-policies actually reported. The `[+] Found` line heads the finding objects, not the dampening
-block, so it sits directly above them.
+**The count comes first, the cards after the findings.** After the `[?] Analyzing` line a
+reader sees how many findings were held back and why, then `[+] Found ...` directly above the
+policies actually reported - in the HTML report the line above the first object is the
+headline of the card. The cards that name the held-back policies follow the findings. Run on
+its own, the check closes the count line with `(-IncludeInactive to list)`; a full scan has no
+such switch and leaves it off.
 
 Each reason is one **card** - a grey object in the console, a collapsible card in the HTML
 report, folded by default and sorted behind the real findings. One card per reason, not per
@@ -1293,10 +1320,11 @@ length is bounded by the number of policies in the domain, and cutting it off wo
 **A configuration that exposes nothing is counted and named, not printed in full.** The same
 reasoning in a second direction: adPEAS reports a right or a setting granted to somebody who
 should not have it, so the opposite - a GPO that hardens - is worth a card and the policy
-named, not a block per finding. It is the same card the dampening summary uses and sits in the
-same place: before the active headline, grey, folded in the HTML report. Both checks are behind
-`-IncludeDefaults` (aliased `-IncludePrivileged`, which `Invoke-adPEAS` passes, so the hint
-naming it is reachable from a full scan), which lists them in full:
+named, not a block per finding. It is the same card the dampening summary uses, in the same
+place: the count line before the active headline, the card after the findings, grey, folded in
+the HTML report. Both checks list them in full with `-IncludeDefaults`, which the count line
+names when the check runs on its own; a full scan passes its `-IncludePrivileged` on as that
+switch, and there the line names `-IncludePrivileged`:
 
 ```
 [*] 10 assignment(s) only remove default holders - hardening, or a service about to break on 2 GPO(s) (-IncludeDefaults to list)
@@ -1393,7 +1421,7 @@ separate question, answered by `GPOStatus`.
 # Show non-privileged accounts with GPO modification rights (default)
 Get-GPOPermissions
 
-# Include privileged accounts (Domain Admins, Group Policy Creator Owners, etc.)
+# Also list the principals expected to hold write rights on a GPO, as hints
 Get-GPOPermissions -IncludePrivileged
 ```
 
@@ -1401,13 +1429,17 @@ Get-GPOPermissions -IncludePrivileged
 
 | Parameter | Description |
 |-----------|-------------|
-| `-IncludePrivileged` | Include privileged accounts in output (shown in yellow) |
+| `-IncludePrivileged` | Also list the principals expected to hold write rights on a GPO - the privileged groups and the defaults that hold them by design - as hints |
 
 **Output Properties**:
-- `VulnerableIdentity`: Account(s) with dangerous GPO permissions
-- `Scope`: GPO scope (DOMAIN-WIDE, Linked to X OU(s), or NOT LINKED)
-- `LinkedOUs`: Full DN of OUs where the GPO is linked
-- `AffectedComputers`: Number of computers affected by this GPO
+- `DangerousPermissions`: the principals with write rights on the policy object, and the rights
+- `SysvolPermissions`: write access to the policy's folder in SYSVOL
+- `GPOOwner`: the owner of the policy object
+- `GPOStatus`: which halves of the policy are enabled
+- `IsDomainWide`: linked at the domain head
+- `LinkedOUs`: every link of the policy, disabled ones included
+- `affectedComputerCount`, `affectedComputersNote`: the computers the links reach, and what the count cannot include - the computers of a linked site
+- `oneLinkAway`: an unlinked policy a broad group may change
 
 ---
 
@@ -1537,6 +1569,35 @@ Get-GPORegistrySettings -IncludeUnknown
 
 ---
 
+### Get-GPOPointAndPrint
+
+**Purpose**: Reports the Point and Print printer driver policies deployed via Group Policy, and whether a non-administrator can install a printer driver - code that runs as SYSTEM - on the machines in scope.
+
+**What it checks**: the combination, because no single value decides it:
+1. `RestrictDriverInstallationToAdministrators` 1 or absent blocks the install, and nothing else matters - the default since the 2021-08-10 update, so a policy that suppresses the elevation prompt is inert on a patched machine
+2. `RestrictDriverInstallationToAdministrators` 0 re-opens the install; `NoWarningNoElevationOnInstall` 1 or `UpdatePromptSettings` 1 or 2 then removes the elevation prompt (KB5005010) - PrintNightmare-style privilege escalation
+3. Approved-server restrictions (`TrustedServers`/`ServerList`, `InForest`, Package Point and Print) never compensate for a suppressed prompt; they are reported as the driver source
+
+Also reported where a policy sets them: `RegisterSpoolerRemoteRpcEndPoint`, `CopyFilesPolicy` (CVE-2021-36958), `DisableWebPnPDownload`, `DisableHTTPPrinting` and the Security Option "Devices: Prevent users from installing printer drivers" from `GptTmpl.inf`. Settings in User Configuration are shown and never scored as exploitable: Windows ignores Point and Print Restrictions in the user context (KB2307161). Only values a policy sets are reported - the Windows default is the secure one, so absence is never a finding. A configuration that exposes nothing - hardened, or controlling no driver installation - is counted and named rather than printed (see above).
+
+**Usage**:
+```powershell
+Get-GPOPointAndPrint
+
+# Also list the configurations that expose nothing
+Get-GPOPointAndPrint -IncludeDefaults
+```
+
+**Parameters**:
+
+| Parameter | Description |
+|-----------|-------------|
+| `-IncludeInactive` | Also list the findings of policies that are not linked or not enabled |
+| `-IncludeDefaults` | Also list the configurations that expose nothing |
+| `-IncludePrivileged` | Alias of `-IncludeDefaults`; `Invoke-adPEAS -IncludePrivileged` passes it on |
+
+---
+
 ## Computer Module
 
 Analyzes computer account security.
@@ -1565,17 +1626,21 @@ Get-LAPSConfiguration
 **What it checks**:
 Uses a central lifecycle database (`adPEAS-SoftwareLifecycle.ps1`) with EOL dates from Microsoft. Detection is dynamic — as dates pass, systems are automatically flagged.
 
-| Operating System | EOL Date | Status (as of 2026) |
-|-----------------|----------|---------------------|
-| Windows XP | 2014-04-08 | EOL |
-| Windows Vista | 2017-04-11 | EOL |
-| Windows 7 | 2023-01-10 | EOL (incl. ESU) |
-| Windows 8 / 8.1 | 2016/2023 | EOL |
-| Windows 10 | 2025-10-14 | EOL |
-| Windows Server 2003 | 2015-07-14 | EOL |
-| Windows Server 2008 (R2) | 2023-01-10 | EOL (incl. ESU) |
-| Windows Server 2012 (R2) | 2026-10-13 | EOL (incl. ESU) |
-| Windows Server 2016 | 2027-01-12 | Approaching EOL |
+| Operating System | End of extended support | Paid ESU until |
+|-----------------|-------------------------|----------------|
+| Windows XP | 2014-04-08 | - |
+| Windows Vista | 2017-04-11 | - |
+| Windows 7 | 2020-01-14 | 2023-01-10 |
+| Windows 8 / 8.1 | 2016-01-12 / 2023-01-10 | - |
+| Windows 10 | 2025-10-14 | - (the LTSB/LTSC editions have dates of their own) |
+| Windows Server 2003 | 2015-07-14 | - |
+| Windows Server 2008 (R2) | 2020-01-14 | 2023-01-10 |
+| Windows Server 2012 (R2) | 2023-10-10 | 2026-10-13 |
+| Windows Server 2016 | 2027-01-12 | - |
+
+A computer past the end of extended support is a *Finding*. One inside a paid ESU window is a
+*Hint*, with a row naming the day the ESU ends - it is patched only if the organisation bought
+ESU. There is no "approaching" state: a system is flagged on the day its support ends.
 
 Windows 11 is dated per release from its build. Enterprise and Education follow the longer schedule; Home, Pro, Pro Education, Pro for Workstations and SE the shorter one. A trademark sign in the name (`Windows Server(R) 2008`) is ignored. A Microsoft system the table cannot place - a Windows 11 build it does not list, or a Windows name it does not know, such as Small Business Server, Hyper-V Server or an Embedded edition - is counted and named instead of passing as supported. A system not made by Microsoft is not this check's subject.
 
@@ -1704,8 +1769,12 @@ Analyzes enterprise application infrastructure.
 **Purpose**: Enumerates Exchange Server infrastructure.
 
 **What it checks**:
-- Exchange Organization presence (msExchOrganizationContainer)
-- Exchange server versions via LDAP attributes and HTTP endpoint probing
+- Exchange Organization presence (msExchOrganizationContainer), its accepted domains and SMTP send connectors, and which parts of the configuration the account could not read
+- Exchange servers, their roles, version and lifecycle state - from LDAP attributes and HTTP endpoint probing
+- Virtual directories, external host names and SMTP listening ports, from the Configuration partition
+- Hybrid deployment with Exchange Online (CVE-2025-53786)
+- SMTP receive connectors that grant relay or sender rights to unauthenticated senders
+- Whether Exchange holds WriteDacl on the domain object (the PrivExchange path)
 - Extended Protection for Authentication (EPA) status on Exchange web endpoints (EWS, MRSProxy, API, Autodiscover, OAB, MAPI, RPC), see [How the EPA probe works](#how-the-epa-probe-works)
 - Exchange Trusted Subsystem group membership (high-privilege service accounts)
 - Exchange Windows Permissions group membership (can have DCSync rights via WriteDacl on domain root)
@@ -1816,12 +1885,11 @@ Get-ExchangeRBACAssignments
 - SCCM site codes and site hierarchy via `mSSMSSite` AD objects
 - Management Points and site type determination (CAS / Primary / Secondary) via `mSSMSManagementPoint` objects with XML capabilities parsing
 - SCCM server identification via SPNs (SMS*, SMSSQLBKUP*)
-- SCCM client count via CmRcService SPN (compromise blast radius)
 - PXE/WDS boot servers (connectionPoint, intellimirrorSCP objects)
 - SCCM service accounts
 - SCCM-related security groups
 
-**Security Impact**: SCCM can deploy software to all managed systems. A Central Administration Site (CAS) controls the entire hierarchy and is a Tier 0 asset. PXE boot servers can be targeted for credential theft or OS deployment manipulation. The number of SCCM clients indicates the blast radius of a potential compromise.
+**Security Impact**: SCCM can deploy software to all managed systems. A Central Administration Site (CAS) controls the entire hierarchy and is a Tier 0 asset. PXE boot servers can be targeted for credential theft or OS deployment manipulation.
 
 **Usage**:
 ```powershell
@@ -1835,11 +1903,11 @@ Get-SCCMInfrastructure
 **Purpose**: Enumerates SCOM infrastructure.
 
 **What it checks**:
-- SCOM management servers
-- Agent configuration
-- RunAs accounts
+- SCOM management servers - computers with the SCOM SPNs (`MSOMSdkSvc/*`, `MSOMHSvc/*`)
+- SCOM service accounts - user accounts with those SPNs, and whether they hold privileged rights in the domain
+- SCOM-related security groups (`*SCOM*`, `*OpsMgr*`, `*Operations Manager*`)
 
-**Security Impact**: SCOM runs agents on many systems with local admin rights. RunAs accounts are often overly privileged. Compromise enables lateral movement.
+**Security Impact**: SCOM makes its service accounts local administrator on every monitored server. A privileged one turns the compromise of a management server into a compromise of the domain.
 
 **Usage**:
 ```powershell
