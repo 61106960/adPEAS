@@ -369,18 +369,21 @@ function Invoke-ShareHunt {
                 Called from each way out of the check, so a run that finds no readable share
                 still writes what it did find out - the limits it used and what it could not
                 reach are the part that makes two runs comparable.
+
+                Its lines go to the console only (-NoCollect): they are about this run's
+                files on this machine, not about the domain, and a report carries no local path.
             #>
             function Write-ShareHuntExport {
                 if ($ExportShares) {
                     $paths = @($readable | ForEach-Object { $_.Path } | Sort-Object)
                     if ($paths.Count -eq 0) {
-                        Show-Line "No readable share to write to $ExportShares" -Class Note
+                        Show-Line "No readable share to write to $ExportShares" -Class Note -NoCollect
                     } else {
                         $export = Export-adPEASFile -Path $ExportShares -Content (($paths -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
                         if ($export.Success) {
-                            Show-Line "Wrote $($paths.Count) share(s) to $($export.Path)" -Class Note
+                            Show-Line "Wrote $($paths.Count) share(s) to $($export.Path)" -Class Note -NoCollect
                         } else {
-                            Show-Line "The share list could not be written to ${ExportShares}: $($export.Message)" -Class Hint
+                            Show-Line "The share list could not be written to ${ExportShares}: $($export.Message)" -Class Hint -NoCollect
                         }
                     }
                 }
@@ -434,9 +437,9 @@ function Invoke-ShareHunt {
                     }
                     $export = Export-adPEASFile -Path $ExportFindings -Content $document -Type Json -JsonDepth 6 -Force -SanitizeFilename:$false
                     if ($export.Success) {
-                        Show-Line "Wrote $($results.Count) finding(s) and $($readable.Count) share(s) to $($export.Path)" -Class Note
+                        Show-Line "Wrote $($results.Count) finding(s) and $($readable.Count) share(s) to $($export.Path)" -Class Note -NoCollect
                     } else {
-                        Show-Line "The findings could not be written to ${ExportFindings}: $($export.Message)" -Class Hint
+                        Show-Line "The findings could not be written to ${ExportFindings}: $($export.Message)" -Class Hint -NoCollect
                     }
                 }
             }

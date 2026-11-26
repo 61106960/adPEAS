@@ -599,6 +599,7 @@ $Script:PrimaryAttributes = @{
         'HttpAvailable', 'HttpsAvailable',
         'ExchangeVersion', 'ExchangeBuildNumber',
         'WebEndpoints',
+        'ExternalHostnames', 'SMTPListeningPorts',
         'DangerousPermissions'
     )
 
@@ -624,6 +625,7 @@ $Script:PrimaryAttributes = @{
         'HttpAvailable', 'HttpsAvailable',
         'ExchangeVersion', 'ExchangeBuildNumber',
         'WebEndpoints',
+        'ExternalHostnames', 'SMTPListeningPorts',
         'DangerousPermissions'
     )
 

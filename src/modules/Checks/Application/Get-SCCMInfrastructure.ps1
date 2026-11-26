@@ -105,23 +105,40 @@ function Get-SCCMInfrastructure {
                 return
             }
 
-            # ===== SCCM Detected - Continue with detailed enumeration =====
-            Show-Line "SCCM/MECM infrastructure detected" -Class Hint
+            # ===== Step 2: SCCM Site Servers, under the detection header =====
+            # SCCM may be detected by SPN or group name alone, without the System Management
+            # container. Everything the steps below read lives inside it, so each says it did
+            # not read anything rather than that it found nothing: Invoke-LDAPSearch answers
+            # a missing SearchBase with an empty result and no error.
+            $sccmServers = [System.Collections.ArrayList]::new()
+            $seenServerDNs = @{}
 
-            # ===== Step 2: System Management Container Details =====
-            Show-SubHeader "Analyzing System Management container..." -ObjectType "SCCMServer"
+            $servers = Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=SMSSQLBKUP*))" @PSBoundParameters
 
-            # Reuse result from Detection Method 1 (no duplicate query)
-            if ($systemMgmt) {
-                Show-Line "System Management container found at: $systemManagementPath" -Class Hint
+            # $srv, not $server: the check declares a [string]$Server parameter, and PowerShell
+            # keeps that type constraint on a loop variable of the same name - every AD object
+            # would become its ToString() form.
+            if ($servers) {
+                foreach ($srv in @($servers)) {
+                    $dn = $srv.distinguishedName
+                    if ($dn -and -not $seenServerDNs.ContainsKey($dn)) {
+                        $seenServerDNs[$dn] = $true
+                        [void]$sccmServers.Add($srv)
+                    }
+                }
+            }
+
+            if ($sccmServers.Count -gt 0) {
+                $serverEntries = @(foreach ($srv in $sccmServers) {
+                    $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServer' -Force
+                    [PSCustomObject]@{ Object = $srv; Class = 'Hint' }
+                })
+                Show-Line "Found $($sccmServers.Count) SCCM server(s):" -Class (Get-ObjectListClass -Entry $serverEntries)
+                foreach ($srv in $sccmServers) {
+                    Show-Object $srv -Class Hint
+                }
             } else {
-                # SCCM was detected by SPN or by group name, which this module supports
-                # deliberately. Everything the three steps below read lives inside this
-                # container, so each of them has to say that it did not read anything
-                # rather than that it found nothing: Invoke-LDAPSearch answers a missing
-                # SearchBase with an empty result and no error, and the two are
-                # indistinguishable from the caller's side.
-                Show-Line "System Management container not found - sites, management points and its permissions were not read" -Class Hint
+                Show-Line "No SCCM servers found via SPN detection" -Class Note
             }
 
             # ===== Step 3: SCCM Sites via mSSMSSite =====
@@ -136,7 +153,7 @@ function Get-SCCMInfrastructure {
                 }
 
                 if ($sccmSiteObjects.Count -gt 0) {
-                    Show-Line "Found $($sccmSiteObjects.Count) SCCM site(s) published to Active Directory" -Class Hint
+                    Show-Line "Found $($sccmSiteObjects.Count) SCCM site(s) published to Active Directory:" -Class Hint
 
                     foreach ($site in $sccmSiteObjects) {
                         $siteCode = $site.mSSMSSiteCode
@@ -197,8 +214,7 @@ function Get-SCCMInfrastructure {
                 }
 
                 if ($mgmtPoints.Count -gt 0) {
-                    Show-Line "Found $($mgmtPoints.Count) SCCM Management Point(s)" -Class Hint
-
+                    $mpObjects = @()
                     foreach ($mp in $mgmtPoints) {
                         $mpName = $mp.mSSMSMPName
                         $mpSiteCode = $mp.mSSMSSiteCode
@@ -269,17 +285,19 @@ function Get-SCCMInfrastructure {
                             $mpObj | Add-Member -NotePropertyName 'Forest' -NotePropertyValue $forest -Force
                         }
                         $mpObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMManagementPoint' -Force
-                        Show-Object $mpObj -Class Hint
+                        $mpObjects += $mpObj
                     }
 
-                    # CAS Finding
+                    # Fine print above the headline: it describes the hierarchy, not one
+                    # management point. Hint, which is what SCCM_SITE_HIERARCHY itself says: a
+                    # central administration site is a normal SCCM build - one more Tier-0
+                    # system, not a misconfiguration.
                     if ($casDetected) {
-                        # Hint, which is what SCCM_SITE_HIERARCHY itself says (Risk = Hint,
-                        # BaseScore 30). A hierarchy with a central administration site is a
-                        # normal SCCM build: the finding is "there is one more Tier-0 system
-                        # here", not "something is wrong here". Red spends the colour that
-                        # the container ACL findings need.
                         Show-Line "Central Administration Site (CAS) detected - multi-site SCCM hierarchy" -Class Hint -FindingId "SCCM_SITE_HIERARCHY"
+                    }
+                    Show-Line "Found $($mgmtPoints.Count) SCCM Management Point(s):" -Class Hint
+                    foreach ($mpObj in $mpObjects) {
+                        Show-Object $mpObj -Class Hint
                     }
                 } elseif (-not $systemMgmt) {
                     Show-Line "The System Management container does not exist - no management point could be read" -Class Note
@@ -291,40 +309,7 @@ function Get-SCCMInfrastructure {
                 Show-Line "The SCCM management points could not be read - not checked" -Class Note
             }
 
-            # ===== Step 5: Enumerate SCCM Servers =====
-            Show-SubHeader "Searching for SCCM site servers..." -ObjectType "SCCMServer"
-
-            $sccmServers = [System.Collections.ArrayList]::new()
-            $seenServerDNs = @{}
-
-            $servers = Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=SMSSQLBKUP*))" @PSBoundParameters
-                # $srv, not $server: the check declares a [string]$Server parameter, and
-                # PowerShell keeps that type constraint on the loop variable. Every AD object
-                # was coerced to its ToString() form, distinguishedName came back empty, the
-                # dedup guard never fired and no SCCM site server was ever reported.
-
-            if ($servers) {
-                foreach ($srv in @($servers)) {
-                    $dn = $srv.distinguishedName
-                    if ($dn -and -not $seenServerDNs.ContainsKey($dn)) {
-                        $seenServerDNs[$dn] = $true
-                        [void]$sccmServers.Add($srv)
-                    }
-                }
-            }
-
-            if ($sccmServers.Count -gt 0) {
-                Show-Line "Found $($sccmServers.Count) SCCM server(s)" -Class Hint
-
-                foreach ($srv in $sccmServers) {
-                    $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServer' -Force
-                    Show-Object $srv -Class Hint
-                }
-            } else {
-                Show-Line "No SCCM servers found via SPN detection" -Class Note
-            }
-
-            # ===== Step 5b: Who can write to the System Management container =====
+            # ===== Step 5: Who can write to the System Management container =====
             #
             # The container is where Configuration Manager publishes its sites and its
             # management points, and a client configured for AD site discovery believes
@@ -348,11 +333,9 @@ function Get-SCCMInfrastructure {
                     if ($knownServer.objectSid) { $sccmServerSIDs["$($knownServer.objectSid)"] = $true }
                 }
 
-                # The management points as well, resolved by the host name they publish.
-                # The expected set came from one source only - the SPN query above - and
-                # the module prints "No SCCM servers found via SPN detection" itself, which
-                # is exactly when that set is empty: every legitimate site server with Full
-                # Control on the container then came out as a finding. A management point
+                # The management points as well, resolved by the host name they publish: where
+                # no site server carries an SMS* SPN, the SPN query above finds none, and each
+                # with Full Control on the container would be a finding. A management point
                 # publishes its own name in mSSMSMPName and is supposed to hold rights here.
                 foreach ($knownMP in @($sccmManagementPointNames)) {
                     if ([string]::IsNullOrWhiteSpace($knownMP)) { continue }
@@ -405,11 +388,8 @@ function Get-SCCMInfrastructure {
 
                         # ConvertTo-ExpandedADRightsName, not the string form: the SDDL
                         # generic bits have no named value in the enum, so an ACE written
-                        # as "(A;;GA;;;<sid>)" came out as the bare number 268435456 and
-                        # matched nothing below. The container is where a client finds its
-                        # management point, so a full-control ACE on it was reported as
-                        # "Only the site servers and the expected administrators can write
-                        # to the System Management container".
+                        # as "(A;;GA;;;<sid>)" is the bare number 268435456 and would match
+                        # nothing below - full control reported as no write access at all.
                         $aceRights = ConvertTo-ExpandedADRightsName -Rights $ace.ActiveDirectoryRights
 
                         # An object ACE grants its mask on the class or attribute its GUID
@@ -459,8 +439,7 @@ function Get-SCCMInfrastructure {
                     }
 
                     if ($containerFindings.Count -gt 0) {
-                        Show-Line "$($containerFindings.Count) principal(s) can write to the System Management container and are not a site server" -Class Finding
-
+                        $holderEntries = @()
                         foreach ($containerFinding in $containerFindings.Values) {
                             $sidHex = ConvertTo-LDAPSIDHex -SID $containerFinding.SID
                             $aceObject = $null
@@ -479,11 +458,21 @@ function Get-SCCMInfrastructure {
                             $aceObject | Add-Member -NotePropertyName 'containerDN' -NotePropertyValue $systemManagementPath -Force
                             $aceObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue (($containerFinding.Rights) -join ', ') -Force
                             $aceObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $containerFinding.Severity -Force
-                            $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'This principal can write to the container Configuration Manager publishes its management points in. A management point published here is trusted by every client that uses Active Directory site discovery.' -Force
+                            # The fact on the row; why it matters is the card's.
+                            $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'Can publish a management point that clients would trust' -Force
                             $aceObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMContainerPermission' -Force
                             # Damped: the sccmContainerWrite trigger colours every holder red.
                             $holderDamped = ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
-                            Show-Object $aceObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
+                            $holderEntries += [PSCustomObject]@{
+                                Object = $aceObject
+                                Class  = $(if ($holderDamped) { 'Hint' } else { 'Finding' })
+                                Damped = $holderDamped
+                            }
+                        }
+
+                        Show-Line "$($containerFindings.Count) principal(s) can write to the System Management container and are not a site server:" -Class (Get-ObjectListClass -Entry $holderEntries)
+                        foreach ($holderEntry in $holderEntries) {
+                            Show-Object $holderEntry.Object -Class $holderEntry.Class -Damped:$holderEntry.Damped
                         }
                     } else {
                         Show-Line "Only the site servers and the expected administrators can write to the System Management container" -Class Secure
@@ -498,33 +487,29 @@ function Get-SCCMInfrastructure {
             # ===== Step 6: PXE/WDS Discovery =====
             Show-SubHeader "Searching for PXE/WDS boot servers..." -ObjectType "SCCMPXEServer"
 
-            $pxeServersFound = $false
+            $bootObjects = @()
+            $seenBootDNs = @{}
             $pxeUnread = $false
 
             try {
                 # PXE Boot Servers via connectionPoint with netbootserver
                 $pxePoints = @(Get-DomainObject -LDAPFilter "(&(objectClass=connectionPoint)(netbootserver=*))" -Properties "cn","distinguishedName","netbootserver" @PSBoundParameters)
 
-                if ($pxePoints.Count -gt 0) {
-                    $pxeServersFound = $true
-                    Show-Line "Found $($pxePoints.Count) PXE boot server(s)" -Class Hint
-
-                    foreach ($pxe in $pxePoints) {
-                        $parentDN = $pxe.distinguishedName -replace '^[^,]+,', ''
-                        # netbootserver holds the DN of the server object, not a host name.
-                        # Printing the DN in a field called PXEServer read as a name nobody
-                        # could resolve; the RDN is the name, and the DN stays beside it.
-                        $pxeServerDN = "$($pxe.netbootserver)"
-                        $pxeServerName = if ($pxeServerDN -match '^CN=([^,]+),') { $Matches[1] } else { $pxeServerDN }
-                        $pxeObj = [PSCustomObject]@{
-                            Name = $pxeServerName
-                            PXEServer = $pxeServerName
-                            PXEServerDN = $pxeServerDN
-                            ParentObject = $parentDN
-                        }
-                        $pxeObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
-                        Show-Object $pxeObj -Class Hint
+                foreach ($pxe in $pxePoints) {
+                    $seenBootDNs[[string]$pxe.distinguishedName] = $true
+                    $parentDN = $pxe.distinguishedName -replace '^[^,]+,', ''
+                    # netbootserver holds the DN of the server object, not a host name: the RDN
+                    # is the name, and the DN stays beside it.
+                    $pxeServerDN = "$($pxe.netbootserver)"
+                    $pxeServerName = if ($pxeServerDN -match '^CN=([^,]+),') { $Matches[1] } else { $pxeServerDN }
+                    $pxeObj = [PSCustomObject]@{
+                        Name = $pxeServerName
+                        PXEServer = $pxeServerName
+                        PXEServerDN = $pxeServerDN
+                        ParentObject = $parentDN
                     }
+                    $pxeObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
+                    $bootObjects += $pxeObj
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying PXE connectionPoints: $_" -Level Warning
@@ -532,34 +517,37 @@ function Get-SCCMInfrastructure {
             }
 
             try {
-                # WDS Service Connection Points
+                # WDS Service Connection Points. intellimirrorSCP is a connectionPoint, so one
+                # that carries netbootserver as well is in the list already.
                 $wdsPoints = @(Get-DomainObject -LDAPFilter "(objectClass=intellimirrorSCP)" -Properties "cn","distinguishedName","serviceBindingInformation" @PSBoundParameters)
 
-                if ($wdsPoints.Count -gt 0) {
-                    $pxeServersFound = $true
-                    Show-Line "Found $($wdsPoints.Count) WDS service connection point(s)" -Class Hint
-
-                    foreach ($wds in $wdsPoints) {
-                        $parentDN = $wds.distinguishedName -replace '^[^,]+,', ''
-                        $wdsObj = [PSCustomObject]@{
-                            Name = $wds.cn
-                            WDSServicePoint = $wds.cn
-                            ParentObject = $parentDN
-                        }
-                        if ($wds.serviceBindingInformation) {
-                            $wdsObj | Add-Member -NotePropertyName 'BindingInfo' -NotePropertyValue $wds.serviceBindingInformation -Force
-                        }
-                        $wdsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
-                        Show-Object $wdsObj -Class Hint
+                foreach ($wds in $wdsPoints) {
+                    if ($seenBootDNs.ContainsKey([string]$wds.distinguishedName)) { continue }
+                    $parentDN = $wds.distinguishedName -replace '^[^,]+,', ''
+                    $wdsObj = [PSCustomObject]@{
+                        Name = $wds.cn
+                        WDSServicePoint = $wds.cn
+                        ParentObject = $parentDN
                     }
+                    if ($wds.serviceBindingInformation) {
+                        $wdsObj | Add-Member -NotePropertyName 'BindingInfo' -NotePropertyValue $wds.serviceBindingInformation -Force
+                    }
+                    $wdsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
+                    $bootObjects += $wdsObj
                 }
             } catch {
                 Write-Log "[Get-SCCMInfrastructure] Error querying intellimirrorSCP: $_" -Level Warning
                 $pxeUnread = $true
             }
 
-            if ($pxeServersFound) {
-                Show-Line "PXE/WDS servers detected" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+            if ($bootObjects.Count -gt 0) {
+                if ($pxeUnread) {
+                    Show-Line "Not every PXE/WDS boot server object could be read - the list may be incomplete" -Class Note
+                }
+                Show-Line "Found $($bootObjects.Count) PXE/WDS boot server(s):" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+                foreach ($bootObject in $bootObjects) {
+                    Show-Object $bootObject -Class Hint
+                }
             } elseif ($pxeUnread) {
                 Show-Line "The PXE and WDS boot server objects could not be read - not checked" -Class Note
             } else {
@@ -572,10 +560,14 @@ function Get-SCCMInfrastructure {
             $serviceAccounts = Get-DomainUser -LDAPFilter "(servicePrincipalName=SMS*)" @PSBoundParameters
 
             if ($serviceAccounts) {
-                Show-Line "Found $(@($serviceAccounts).Count) SCCM service account(s) with SMS* SPN" -Class Hint -FindingId "SCCM_SERVICE_ACCOUNT"
-
-                foreach ($account in $serviceAccounts) {
+                # A user account with an SPN: KERBEROASTABLE_SPN colours that row red, and the
+                # headline takes the colour the card will show.
+                $accountEntries = @(foreach ($account in @($serviceAccounts)) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServiceAccount' -Force
+                    [PSCustomObject]@{ Object = $account; Class = 'Hint' }
+                })
+                Show-Line "Found $(@($serviceAccounts).Count) SCCM service account(s) with SMS* SPN:" -Class (Get-ObjectListClass -Entry $accountEntries) -FindingId "SCCM_SERVICE_ACCOUNT"
+                foreach ($account in @($serviceAccounts)) {
                     Show-Object $account -Class Hint
                 }
             } else {
@@ -603,8 +595,6 @@ function Get-SCCMInfrastructure {
             }
 
             if ($sccmGroupsFound.Count -gt 0) {
-                Show-Line "Found $($sccmGroupsFound.Count) SCCM-related group(s)" -Class Hint
-
                 # The class each group is shown with, Finding where a broad group is a member.
                 $groupClass = @{}
                 foreach ($group in $sccmGroupsFound) {
@@ -662,9 +652,12 @@ function Get-SCCMInfrastructure {
                 }
 
                 $broadGroupCount = @($groupClass.Values | Where-Object { $_ -eq 'Finding' }).Count
-                if ($broadGroupCount -gt 0) {
-                    Show-Line "$broadGroupCount SCCM-related group(s) have a broad group as member" -Class Finding
-                }
+                $groupEntries = @(foreach ($group in $sccmGroupsFound) {
+                    [PSCustomObject]@{ Object = $group; Class = $groupClass[[string]$group.distinguishedName] }
+                })
+                $groupLead = "Found $($sccmGroupsFound.Count) SCCM-related group(s)"
+                if ($broadGroupCount -gt 0) { $groupLead = "$groupLead, $broadGroupCount of them with a broad group as member" }
+                Show-Line "$($groupLead):" -Class (Get-ObjectListClass -Entry $groupEntries)
                 foreach ($group in $sccmGroupsFound) {
                     Show-Object $group -Class $groupClass[[string]$group.distinguishedName]
                 }

@@ -97,11 +97,9 @@ function Get-SCOMInfrastructure {
                 return
             }
 
-            # ===== SCOM Detected - Continue with detailed enumeration =====
-            Show-Line "SCOM infrastructure detected" -Class Hint
-
             # ===== Step 2: Enumerate SCOM Management Servers =====
-            Show-SubHeader "Searching for SCOM management servers..." -ObjectType "SCOMServer"
+            # Under the header above: a "detected" line on a card of its own says nothing the
+            # servers below do not.
 
             # $srv, not $server: the check declares a [string]$Server parameter, and PowerShell
             # keeps that type constraint on a loop variable of the same name - every AD object
@@ -127,10 +125,12 @@ function Get-SCOMInfrastructure {
             }
 
             if (@($scomServers).Count -gt 0) {
-                Show-Line "Found $(@($scomServers).Count) SCOM management server(s)" -Class Hint
-
-                foreach ($srv in $scomServers) {
+                $serverEntries = @(foreach ($srv in $scomServers) {
                     $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServer' -Force
+                    [PSCustomObject]@{ Object = $srv; Class = 'Hint' }
+                })
+                Show-Line "Found $(@($scomServers).Count) SCOM management server(s):" -Class (Get-ObjectListClass -Entry $serverEntries)
+                foreach ($srv in $scomServers) {
                     Show-Object $srv -Class Hint
                 }
             } else {
@@ -172,23 +172,23 @@ function Get-SCOMInfrastructure {
 
                         $privilegedServiceAccounts++
                         $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
-                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue (
-                            "This SCOM service account holds privileged rights in the domain ($via). " +
-                            'SCOM already makes it local administrator on every monitored server and lets a SCOM operator run a task on any agent; whoever takes the management server takes these rights with it.') -Force
+                        # The fact on the row; what SCOM adds to it is the card's.
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue "Privileged in the domain ($via)" -Force
                     } catch {
                         Write-Log "[Get-SCOMInfrastructure] Could not evaluate privileges of $($account.sAMAccountName): $_"
                     }
                 }
 
-                if ($privilegedServiceAccounts -gt 0) {
-                    Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedServiceAccounts of them privileged in the domain" -Class Finding
-                } else {
-                    Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), none of them privileged in the domain" -Class Hint
-                }
-
-                foreach ($account in $serviceAccounts) {
+                # A user account with an SPN: KERBEROASTABLE_SPN colours that row red, and the
+                # headline takes the colour the card will show.
+                $accountEntries = @(foreach ($account in $serviceAccounts) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServiceAccount' -Force
-                    Show-Object $account -Class $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' })
+                    [PSCustomObject]@{ Object = $account; Class = $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' }) }
+                })
+                $privilegedText = if ($privilegedServiceAccounts -gt 0) { "$privilegedServiceAccounts of them" } else { 'none of them' }
+                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedText privileged in the domain:" -Class (Get-ObjectListClass -Entry $accountEntries)
+                foreach ($accountEntry in $accountEntries) {
+                    Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }
             } else {
                 Show-Line "No SCOM service accounts found" -Class Note
@@ -212,7 +212,7 @@ function Get-SCOMInfrastructure {
             }
 
             if (@($scomGroupsFound).Count -gt 0) {
-                Show-Line "Found $(@($scomGroupsFound).Count) SCOM-related group(s)" -Class Hint
+                Show-Line "Found $(@($scomGroupsFound).Count) SCOM-related group(s):" -Class Hint
 
                 foreach ($group in $scomGroupsFound) {
                     # Add member count without resolving individual members (avoids O(n) LDAP queries)

@@ -3951,6 +3951,7 @@ $Script:PrimaryAttributes = @{
 	    'HttpAvailable', 'HttpsAvailable',
 	    'ExchangeVersion', 'ExchangeBuildNumber',
 	    'WebEndpoints',
+	    'ExternalHostnames', 'SMTPListeningPorts',
 	    'DangerousPermissions'
 	)
 	ExchangeOrganization = @(
@@ -3968,6 +3969,7 @@ $Script:PrimaryAttributes = @{
 	    'HttpAvailable', 'HttpsAvailable',
 	    'ExchangeVersion', 'ExchangeBuildNumber',
 	    'WebEndpoints',
+	    'ExternalHostnames', 'SMTPListeningPorts',
 	    'DangerousPermissions'
 	)
 	ExchangeHybridConfiguration = @(
@@ -23130,7 +23132,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    WhatWeCheck = @(
 	        "Exchange servers and their versions"
 	        "Exchange roles (Mailbox, CAS, etc.)"
-	        "Web enrollment endpoints and NTLM status"
+	        "Web endpoints with their authentication methods and Extended Protection"
+	        "Virtual directories, external host names and SMTP listening ports, from the Configuration partition"
 	        "Exchange security groups and permissions"
 	    )
 	    SecureMessage = "Exchange infrastructure is running a supported version with proper security configuration. Web services use HTTPS with EPA, and Exchange permissions follow expected patterns."
@@ -23166,8 +23169,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "Exchange Server: {Name}"
 	    Module = "Application"
 	    Category = "Infrastructure"
-	    SectionTitle = "Exchange Server (Config Partition)"
-	    Summary = "Exchange server details from the Configuration partition (forest-wide, visible from any domain)."
+	    SectionTitle = "Exchange Servers Outside This Domain"
+	    Summary = "Exchange servers the Configuration partition lists but this domain holds no computer for - as a rule, servers of another domain of the forest."
 	    WhyItMatters = "The Configuration partition provides Exchange server details visible from any domain in the forest. This includes virtual directories, SMTP connectors and listening ports that reveal the server's attack surface."
 	    WhatWeCheck = @(
 	        "Server FQDN, Exchange version and hosting domain"
@@ -23378,9 +23381,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    Category = "Infrastructure"
 	    SectionTitle = "SCOM Service Accounts"
 	    Summary = "Identifies service accounts used by SCOM infrastructure."
-	    WhyItMatters = "SCOM service accounts often have elevated privileges for monitoring."
+	    WhyItMatters = "SCOM makes its action and SDK accounts local administrator on every monitored server and lets a SCOM operator run a task on any agent. An account that is privileged in the domain as well hands whoever takes the management server the domain with it."
 	    WhatWeCheck = @(
-	        "Service accounts with SCOM-related attributes"
+	        "Accounts that run the SCOM SDK and health services, found by their service principal names"
+	        "Whether such an account is privileged in the domain"
 	    )
 	}
 	'SCOMGroup' = @{
@@ -83121,13 +83125,13 @@ function Invoke-ShareHunt {
 	            if ($ExportShares) {
 	                $paths = @($readable | ForEach-Object { $_.Path } | Sort-Object)
 	                if ($paths.Count -eq 0) {
-	                    Show-Line "No readable share to write to $ExportShares" -Class Note
+	                    Show-Line "No readable share to write to $ExportShares" -Class Note -NoCollect
 	                } else {
 	                    $export = Export-adPEASFile -Path $ExportShares -Content (($paths -join "`r`n") + "`r`n") -Type Text -Force -SanitizeFilename:$false
 	                    if ($export.Success) {
-	                        Show-Line "Wrote $($paths.Count) share(s) to $($export.Path)" -Class Note
+	                        Show-Line "Wrote $($paths.Count) share(s) to $($export.Path)" -Class Note -NoCollect
 	                    } else {
-	                        Show-Line "The share list could not be written to ${ExportShares}: $($export.Message)" -Class Hint
+	                        Show-Line "The share list could not be written to ${ExportShares}: $($export.Message)" -Class Hint -NoCollect
 	                    }
 	                }
 	            }
@@ -83179,9 +83183,9 @@ function Invoke-ShareHunt {
 	                }
 	                $export = Export-adPEASFile -Path $ExportFindings -Content $document -Type Json -JsonDepth 6 -Force -SanitizeFilename:$false
 	                if ($export.Success) {
-	                    Show-Line "Wrote $($results.Count) finding(s) and $($readable.Count) share(s) to $($export.Path)" -Class Note
+	                    Show-Line "Wrote $($results.Count) finding(s) and $($readable.Count) share(s) to $($export.Path)" -Class Note -NoCollect
 	                } else {
-	                    Show-Line "The findings could not be written to ${ExportFindings}: $($export.Message)" -Class Hint
+	                    Show-Line "The findings could not be written to ${ExportFindings}: $($export.Message)" -Class Hint -NoCollect
 	                }
 	            }
 	        }
@@ -88721,6 +88725,9 @@ function Get-ExchangeInfrastructure {
 	        Show-Line "Exchange Organization found in Configuration partition" -Class (Get-ObjectListClass -Entry @([PSCustomObject]@{ Object = $orgObj; Class = 'Hint' }))
 	        Show-Object $orgObj -Class Hint
 	        $configVersionByName = @{}
+	        $configServerObjects = @()
+	        $configServerByName = @{}
+	        $mergedConfigNames = @{}
 	        foreach ($srv in $realServers) {
 	            $srvName = $srv.name
 	            $srvDN = $srv.distinguishedName
@@ -88802,7 +88809,8 @@ function Get-ExchangeInfrastructure {
 	                }
 	            }
 	            $srvObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeConfigServer' -Force
-	            Show-Object $srvObj -Class Hint
+	            $configServerObjects += $srvObj
+	            if ($srvName) { $configServerByName[([string]$srvName).Split('.')[0].ToLower()] = $srvObj }
 	        }
 	        Show-SubHeader "Checking the Exchange servers and their web endpoints..." -ObjectType "ExchangeServer"
 	        $exchangeServers = @()
@@ -88975,6 +88983,16 @@ function Get-ExchangeInfrastructure {
 	                    if (-not $serverObject.ExchangeBuildNumber -and $exServer.VersionString -and $exServer.VersionString -ne "0.0.0.0") {
 	                        $serverObject | Add-Member -NotePropertyName "ExchangeBuildNumber" -NotePropertyValue $exServer.VersionString -Force
 	                    }
+	                    $configShortName = ([string]$exServer.ComputerName).Split('.')[0].ToLower()
+	                    if ($configServerByName.ContainsKey($configShortName)) {
+	                        $configServer = $configServerByName[$configShortName]
+	                        $mergedConfigNames[$configShortName] = $true
+	                        foreach ($detail in 'VirtualDirectories', 'ExternalHostnames', 'SMTPReceiveConnectors', 'SMTPListeningPorts') {
+	                            if ($configServer.PSObject.Properties[$detail] -and -not $serverObject.PSObject.Properties[$detail]) {
+	                                $serverObject | Add-Member -NotePropertyName $detail -NotePropertyValue $configServer.$detail -Force
+	                            }
+	                        }
+	                    }
 	                    $displayVersion = if ($serverObject.ExchangeVersion) { $serverObject.ExchangeVersion } else { $exServer.ExchangeVersion }
 	                    if ($displayVersion -and $displayVersion -ne "Unknown Exchange Version") {
 	                        $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
@@ -88997,6 +89015,15 @@ function Get-ExchangeInfrastructure {
 	            }
 	        } else {
 	            Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
+	        }
+	        $otherConfigServers = @($configServerObjects | Where-Object { -not $mergedConfigNames.ContainsKey(([string]$_.Name).Split('.')[0].ToLower()) })
+	        if ($otherConfigServers.Count -gt 0) {
+	            Show-SubHeader "Checking the Exchange servers outside this domain..." -ObjectType "ExchangeConfigServer"
+	            $configEntries = @(foreach ($configServer in $otherConfigServers) { [PSCustomObject]@{ Object = $configServer; Class = 'Hint' } })
+	            Show-Line "Found $($otherConfigServers.Count) Exchange server(s) in the Configuration partition, not found among this domain's computers:" -Class (Get-ObjectListClass -Entry $configEntries)
+	            foreach ($configServer in $otherConfigServers) {
+	                Show-Object $configServer -Class Hint
+	            }
 	        }
 	        $hybridOnOrgCard = ($orgConfigHidden -and -not $hybridQueryFailed -and @($hybridRelationships).Count -eq 0)
 	        if (-not $hybridOnOrgCard) {
@@ -89234,14 +89261,22 @@ function Get-ExchangeInfrastructure {
 	                $connectorResults += $connectorObj
 	            }
 	            $riskyConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Finding' })
+	            $broadRelayConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Hint' -and $_.RelayStatus -like 'Broad*' })
 	            $unreadConnectors = @($connectorResults | Where-Object { $_.RelayStatus -like 'Unknown*' })
-	            if (@($riskyConnectors).Count -gt 0) {
-	                Show-Line "Found $(@($riskyConnectors).Count) of $(@($connectorResults).Count) receive connector(s) granting SMTP rights to unauthenticated senders" -Class Finding
+	            if ($unreadConnectors.Count -gt 0) {
+	                Show-Line "$($unreadConnectors.Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
 	            }
-	            elseif (@($unreadConnectors).Count -gt 0) {
-	                Show-Line "$(@($unreadConnectors).Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
+	            if ($riskyConnectors.Count -gt 0) {
+	                $broadRiskyCount = @($riskyConnectors | Where-Object { $_.RelayStatus -like 'Broad*' }).Count
+	                $whom = @()
+	                if ($riskyConnectors.Count - $broadRiskyCount -gt 0) { $whom += "$($riskyConnectors.Count - $broadRiskyCount) for anonymous senders" }
+	                if ($broadRiskyCount -gt 0) { $whom += "$broadRiskyCount for all domain principals" }
+	                Show-Line "Found $($riskyConnectors.Count) of $(@($connectorResults).Count) receive connector(s) with abusable SMTP rights - $($whom -join ', '):" -Class Finding
 	            }
-	            else {
+	            elseif ($broadRelayConnectors.Count -gt 0) {
+	                Show-Line "Found $($broadRelayConnectors.Count) of $(@($connectorResults).Count) receive connector(s) that let every domain principal relay:" -Class Hint
+	            }
+	            elseif ($unreadConnectors.Count -eq 0) {
 	                Show-Line "No receive connector grants relay or sender-spoofing rights to unauthenticated senders" -Class Secure
 	            }
 	            foreach ($connectorObj in $connectorResults) {
@@ -89680,18 +89715,16 @@ function Get-ExchangeRBACAssignments {
 	            Show-Line "None of the high-value Exchange roles is assigned ($(@($roleAssignments).Count) role assignment(s) examined)" -Class Secure
 	            return
 	        }
-	        $unexpected = @($results | Where-Object { $_.ConsoleClass -eq 'Finding' })
-	        if (@($unexpected).Count -gt 0) {
-	            Show-Line "Found $(@($unexpected).Count) high-value Exchange role assignment(s) beyond the roles Exchange ships assigned" -Class Finding
-	        } else {
-	            Show-Line "The high-value Exchange roles are assigned only to the role groups Exchange ships them on" -Class Hint
+	        $unexpected = @($results | Where-Object { $_.ConsoleClass -eq 'Finding' } | Sort-Object -Property RoleName, Assignee)
+	        $expected = @($results | Where-Object { $_.ConsoleClass -ne 'Finding' } | Sort-Object -Property RoleName, Assignee)
+	        if ($unexpected.Count -gt 0) {
+	            Show-Line "Found $($unexpected.Count) high-value Exchange role assignment(s) beyond the roles Exchange ships assigned:" -Class Finding
+	            foreach ($result in $unexpected) { Show-Object $result -Class $result.ConsoleClass }
 	        }
-	        $ordered = @($results | Sort-Object -Property `
-	            @{ Expression = { if ($_.ConsoleClass -eq 'Finding') { 0 } else { 1 } } }, `
-	            @{ Expression = { $_.RoleName } }, `
-	            @{ Expression = { $_.Assignee } })
-	        foreach ($result in $ordered) {
-	            Show-Object $result -Class $result.ConsoleClass
+	        if ($expected.Count -gt 0) {
+	            $expectedLead = if ($unexpected.Count -gt 0) { "$($expected.Count) further assignment(s)" } else { "Found $($expected.Count) high-value Exchange role assignment(s)" }
+	            Show-Line "$expectedLead shipped by Exchange or held by an account that is already privileged:" -Class Hint
+	            foreach ($result in $expected) { Show-Object $result -Class $result.ConsoleClass }
 	        }
 	    }
 	    catch {
@@ -89742,12 +89775,29 @@ function Get-SCCMInfrastructure {
 	            Show-Line "No SCCM/MECM infrastructure detected" -Class Note
 	            return
 	        }
-	        Show-Line "SCCM/MECM infrastructure detected" -Class Hint
-	        Show-SubHeader "Analyzing System Management container..." -ObjectType "SCCMServer"
-	        if ($systemMgmt) {
-	            Show-Line "System Management container found at: $systemManagementPath" -Class Hint
+	        $sccmServers = [System.Collections.ArrayList]::new()
+	        $seenServerDNs = @{}
+	        $servers = Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=SMSSQLBKUP*))" @PSBoundParameters
+	        if ($servers) {
+	            foreach ($srv in @($servers)) {
+	                $dn = $srv.distinguishedName
+	                if ($dn -and -not $seenServerDNs.ContainsKey($dn)) {
+	                    $seenServerDNs[$dn] = $true
+	                    [void]$sccmServers.Add($srv)
+	                }
+	            }
+	        }
+	        if ($sccmServers.Count -gt 0) {
+	            $serverEntries = @(foreach ($srv in $sccmServers) {
+	                $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServer' -Force
+	                [PSCustomObject]@{ Object = $srv; Class = 'Hint' }
+	            })
+	            Show-Line "Found $($sccmServers.Count) SCCM server(s):" -Class (Get-ObjectListClass -Entry $serverEntries)
+	            foreach ($srv in $sccmServers) {
+	                Show-Object $srv -Class Hint
+	            }
 	        } else {
-	            Show-Line "System Management container not found - sites, management points and its permissions were not read" -Class Hint
+	            Show-Line "No SCCM servers found via SPN detection" -Class Note
 	        }
 	        Show-SubHeader "Enumerating SCCM sites from AD schema objects..." -ObjectType "SCCMSite"
 	        $sccmSiteInfos = @{}
@@ -89757,7 +89807,7 @@ function Get-SCCMInfrastructure {
 	                $sccmSiteObjects = @(Get-DomainObject -LDAPFilter "(objectClass=mSSMSSite)" -SearchBase $systemManagementPath -Properties "mSSMSSiteCode","mSSMSSourceForest","mSSMSHealthState","cn","distinguishedName" @PSBoundParameters)
 	            }
 	            if ($sccmSiteObjects.Count -gt 0) {
-	                Show-Line "Found $($sccmSiteObjects.Count) SCCM site(s) published to Active Directory" -Class Hint
+	                Show-Line "Found $($sccmSiteObjects.Count) SCCM site(s) published to Active Directory:" -Class Hint
 	                foreach ($site in $sccmSiteObjects) {
 	                    $siteCode = $site.mSSMSSiteCode
 	                    $sourceForest = $site.mSSMSSourceForest
@@ -89799,7 +89849,7 @@ function Get-SCCMInfrastructure {
 	                $mgmtPoints = @(Get-DomainObject -LDAPFilter "(objectClass=mSSMSManagementPoint)" -SearchBase $systemManagementPath -Properties "mSSMSMPName","mSSMSSiteCode","mSSMSCapabilities","cn","distinguishedName" @PSBoundParameters)
 	            }
 	            if ($mgmtPoints.Count -gt 0) {
-	                Show-Line "Found $($mgmtPoints.Count) SCCM Management Point(s)" -Class Hint
+	                $mpObjects = @()
 	                foreach ($mp in $mgmtPoints) {
 	                    $mpName = $mp.mSSMSMPName
 	                    $mpSiteCode = $mp.mSSMSSiteCode
@@ -89851,10 +89901,14 @@ function Get-SCCMInfrastructure {
 	                        $mpObj | Add-Member -NotePropertyName 'Forest' -NotePropertyValue $forest -Force
 	                    }
 	                    $mpObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMManagementPoint' -Force
-	                    Show-Object $mpObj -Class Hint
+	                    $mpObjects += $mpObj
 	                }
 	                if ($casDetected) {
 	                    Show-Line "Central Administration Site (CAS) detected - multi-site SCCM hierarchy" -Class Hint -FindingId "SCCM_SITE_HIERARCHY"
+	                }
+	                Show-Line "Found $($mgmtPoints.Count) SCCM Management Point(s):" -Class Hint
+	                foreach ($mpObj in $mpObjects) {
+	                    Show-Object $mpObj -Class Hint
 	                }
 	            } elseif (-not $systemMgmt) {
 	                Show-Line "The System Management container does not exist - no management point could be read" -Class Note
@@ -89863,28 +89917,6 @@ function Get-SCCMInfrastructure {
 	            }
 	        } catch {
 	            Show-Line "The SCCM management points could not be read - not checked" -Class Note
-	        }
-	        Show-SubHeader "Searching for SCCM site servers..." -ObjectType "SCCMServer"
-	        $sccmServers = [System.Collections.ArrayList]::new()
-	        $seenServerDNs = @{}
-	        $servers = Get-DomainComputer -LDAPFilter "(|(servicePrincipalName=SMS*)(servicePrincipalName=SMSSQLBKUP*))" @PSBoundParameters
-	        if ($servers) {
-	            foreach ($srv in @($servers)) {
-	                $dn = $srv.distinguishedName
-	                if ($dn -and -not $seenServerDNs.ContainsKey($dn)) {
-	                    $seenServerDNs[$dn] = $true
-	                    [void]$sccmServers.Add($srv)
-	                }
-	            }
-	        }
-	        if ($sccmServers.Count -gt 0) {
-	            Show-Line "Found $($sccmServers.Count) SCCM server(s)" -Class Hint
-	            foreach ($srv in $sccmServers) {
-	                $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServer' -Force
-	                Show-Object $srv -Class Hint
-	            }
-	        } else {
-	            Show-Line "No SCCM servers found via SPN detection" -Class Note
 	        }
 	        Show-SubHeader "Checking permissions on the System Management container..." -ObjectType "SCCMContainerPermission"
 	        try {
@@ -89947,7 +89979,7 @@ function Get-SCCMInfrastructure {
 	                    }
 	                }
 	                if ($containerFindings.Count -gt 0) {
-	                    Show-Line "$($containerFindings.Count) principal(s) can write to the System Management container and are not a site server" -Class Finding
+	                    $holderEntries = @()
 	                    foreach ($containerFinding in $containerFindings.Values) {
 	                        $sidHex = ConvertTo-LDAPSIDHex -SID $containerFinding.SID
 	                        $aceObject = $null
@@ -89964,10 +89996,18 @@ function Get-SCCMInfrastructure {
 	                        $aceObject | Add-Member -NotePropertyName 'containerDN' -NotePropertyValue $systemManagementPath -Force
 	                        $aceObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue (($containerFinding.Rights) -join ', ') -Force
 	                        $aceObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $containerFinding.Severity -Force
-	                        $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'This principal can write to the container Configuration Manager publishes its management points in. A management point published here is trusted by every client that uses Active Directory site discovery.' -Force
+	                        $aceObject | Add-Member -NotePropertyName 'sccmContainerWrite' -NotePropertyValue 'Can publish a management point that clients would trust' -Force
 	                        $aceObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMContainerPermission' -Force
 	                        $holderDamped = ([string]$aceObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint'))
-	                        Show-Object $aceObject -Class $(if ($holderDamped) { 'Hint' } else { 'Finding' }) -Damped:$holderDamped
+	                        $holderEntries += [PSCustomObject]@{
+	                            Object = $aceObject
+	                            Class  = $(if ($holderDamped) { 'Hint' } else { 'Finding' })
+	                            Damped = $holderDamped
+	                        }
+	                    }
+	                    Show-Line "$($containerFindings.Count) principal(s) can write to the System Management container and are not a site server:" -Class (Get-ObjectListClass -Entry $holderEntries)
+	                    foreach ($holderEntry in $holderEntries) {
+	                        Show-Object $holderEntry.Object -Class $holderEntry.Class -Damped:$holderEntry.Damped
 	                    }
 	                } else {
 	                    Show-Line "Only the site servers and the expected administrators can write to the System Management container" -Class Secure
@@ -89978,54 +90018,55 @@ function Get-SCCMInfrastructure {
 	            Show-Line "The System Management container permissions could not be analysed - result unknown, not clean" -Class Note
 	        }
 	        Show-SubHeader "Searching for PXE/WDS boot servers..." -ObjectType "SCCMPXEServer"
-	        $pxeServersFound = $false
+	        $bootObjects = @()
+	        $seenBootDNs = @{}
 	        $pxeUnread = $false
 	        try {
 	            $pxePoints = @(Get-DomainObject -LDAPFilter "(&(objectClass=connectionPoint)(netbootserver=*))" -Properties "cn","distinguishedName","netbootserver" @PSBoundParameters)
-	            if ($pxePoints.Count -gt 0) {
-	                $pxeServersFound = $true
-	                Show-Line "Found $($pxePoints.Count) PXE boot server(s)" -Class Hint
-	                foreach ($pxe in $pxePoints) {
-	                    $parentDN = $pxe.distinguishedName -replace '^[^,]+,', ''
-	                    $pxeServerDN = "$($pxe.netbootserver)"
-	                    $pxeServerName = if ($pxeServerDN -match '^CN=([^,]+),') { $Matches[1] } else { $pxeServerDN }
-	                    $pxeObj = [PSCustomObject]@{
-	                        Name = $pxeServerName
-	                        PXEServer = $pxeServerName
-	                        PXEServerDN = $pxeServerDN
-	                        ParentObject = $parentDN
-	                    }
-	                    $pxeObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
-	                    Show-Object $pxeObj -Class Hint
+	            foreach ($pxe in $pxePoints) {
+	                $seenBootDNs[[string]$pxe.distinguishedName] = $true
+	                $parentDN = $pxe.distinguishedName -replace '^[^,]+,', ''
+	                $pxeServerDN = "$($pxe.netbootserver)"
+	                $pxeServerName = if ($pxeServerDN -match '^CN=([^,]+),') { $Matches[1] } else { $pxeServerDN }
+	                $pxeObj = [PSCustomObject]@{
+	                    Name = $pxeServerName
+	                    PXEServer = $pxeServerName
+	                    PXEServerDN = $pxeServerDN
+	                    ParentObject = $parentDN
 	                }
+	                $pxeObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
+	                $bootObjects += $pxeObj
 	            }
 	        } catch {
 	            $pxeUnread = $true
 	        }
 	        try {
 	            $wdsPoints = @(Get-DomainObject -LDAPFilter "(objectClass=intellimirrorSCP)" -Properties "cn","distinguishedName","serviceBindingInformation" @PSBoundParameters)
-	            if ($wdsPoints.Count -gt 0) {
-	                $pxeServersFound = $true
-	                Show-Line "Found $($wdsPoints.Count) WDS service connection point(s)" -Class Hint
-	                foreach ($wds in $wdsPoints) {
-	                    $parentDN = $wds.distinguishedName -replace '^[^,]+,', ''
-	                    $wdsObj = [PSCustomObject]@{
-	                        Name = $wds.cn
-	                        WDSServicePoint = $wds.cn
-	                        ParentObject = $parentDN
-	                    }
-	                    if ($wds.serviceBindingInformation) {
-	                        $wdsObj | Add-Member -NotePropertyName 'BindingInfo' -NotePropertyValue $wds.serviceBindingInformation -Force
-	                    }
-	                    $wdsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
-	                    Show-Object $wdsObj -Class Hint
+	            foreach ($wds in $wdsPoints) {
+	                if ($seenBootDNs.ContainsKey([string]$wds.distinguishedName)) { continue }
+	                $parentDN = $wds.distinguishedName -replace '^[^,]+,', ''
+	                $wdsObj = [PSCustomObject]@{
+	                    Name = $wds.cn
+	                    WDSServicePoint = $wds.cn
+	                    ParentObject = $parentDN
 	                }
+	                if ($wds.serviceBindingInformation) {
+	                    $wdsObj | Add-Member -NotePropertyName 'BindingInfo' -NotePropertyValue $wds.serviceBindingInformation -Force
+	                }
+	                $wdsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMPXEServer' -Force
+	                $bootObjects += $wdsObj
 	            }
 	        } catch {
 	            $pxeUnread = $true
 	        }
-	        if ($pxeServersFound) {
-	            Show-Line "PXE/WDS servers detected" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+	        if ($bootObjects.Count -gt 0) {
+	            if ($pxeUnread) {
+	                Show-Line "Not every PXE/WDS boot server object could be read - the list may be incomplete" -Class Note
+	            }
+	            Show-Line "Found $($bootObjects.Count) PXE/WDS boot server(s):" -Class Hint -FindingId "SCCM_PXE_EXPOSURE"
+	            foreach ($bootObject in $bootObjects) {
+	                Show-Object $bootObject -Class Hint
+	            }
 	        } elseif ($pxeUnread) {
 	            Show-Line "The PXE and WDS boot server objects could not be read - not checked" -Class Note
 	        } else {
@@ -90034,9 +90075,12 @@ function Get-SCCMInfrastructure {
 	        Show-SubHeader "Searching for SCCM service accounts..." -ObjectType "SCCMServiceAccount"
 	        $serviceAccounts = Get-DomainUser -LDAPFilter "(servicePrincipalName=SMS*)" @PSBoundParameters
 	        if ($serviceAccounts) {
-	            Show-Line "Found $(@($serviceAccounts).Count) SCCM service account(s) with SMS* SPN" -Class Hint -FindingId "SCCM_SERVICE_ACCOUNT"
-	            foreach ($account in $serviceAccounts) {
+	            $accountEntries = @(foreach ($account in @($serviceAccounts)) {
 	                $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMServiceAccount' -Force
+	                [PSCustomObject]@{ Object = $account; Class = 'Hint' }
+	            })
+	            Show-Line "Found $(@($serviceAccounts).Count) SCCM service account(s) with SMS* SPN:" -Class (Get-ObjectListClass -Entry $accountEntries) -FindingId "SCCM_SERVICE_ACCOUNT"
+	            foreach ($account in @($serviceAccounts)) {
 	                Show-Object $account -Class Hint
 	            }
 	        } else {
@@ -90056,7 +90100,6 @@ function Get-SCCMInfrastructure {
 	            }
 	        }
 	        if ($sccmGroupsFound.Count -gt 0) {
-	            Show-Line "Found $($sccmGroupsFound.Count) SCCM-related group(s)" -Class Hint
 	            $groupClass = @{}
 	            foreach ($group in $sccmGroupsFound) {
 	                $memberDNs = @(@($group.member) | Where-Object { $_ })
@@ -90096,9 +90139,12 @@ function Get-SCCMInfrastructure {
 	                $group | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCCMGroup' -Force
 	            }
 	            $broadGroupCount = @($groupClass.Values | Where-Object { $_ -eq 'Finding' }).Count
-	            if ($broadGroupCount -gt 0) {
-	                Show-Line "$broadGroupCount SCCM-related group(s) have a broad group as member" -Class Finding
-	            }
+	            $groupEntries = @(foreach ($group in $sccmGroupsFound) {
+	                [PSCustomObject]@{ Object = $group; Class = $groupClass[[string]$group.distinguishedName] }
+	            })
+	            $groupLead = "Found $($sccmGroupsFound.Count) SCCM-related group(s)"
+	            if ($broadGroupCount -gt 0) { $groupLead = "$groupLead, $broadGroupCount of them with a broad group as member" }
+	            Show-Line "$($groupLead):" -Class (Get-ObjectListClass -Entry $groupEntries)
 	            foreach ($group in $sccmGroupsFound) {
 	                Show-Object $group -Class $groupClass[[string]$group.distinguishedName]
 	            }
@@ -90152,8 +90198,6 @@ function Get-SCOMInfrastructure {
 	            Show-Line "No SCOM infrastructure detected" -Class Note
 	            return
 	        }
-	        Show-Line "SCOM infrastructure detected" -Class Hint
-	        Show-SubHeader "Searching for SCOM management servers..." -ObjectType "SCOMServer"
 	        $scomServers = @()
 	        $seenServerDNs = @{}
 	        foreach ($spnPattern in $scomSPNPatterns) {
@@ -90169,9 +90213,12 @@ function Get-SCOMInfrastructure {
 	            }
 	        }
 	        if (@($scomServers).Count -gt 0) {
-	            Show-Line "Found $(@($scomServers).Count) SCOM management server(s)" -Class Hint
-	            foreach ($srv in $scomServers) {
+	            $serverEntries = @(foreach ($srv in $scomServers) {
 	                $srv | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServer' -Force
+	                [PSCustomObject]@{ Object = $srv; Class = 'Hint' }
+	            })
+	            Show-Line "Found $(@($scomServers).Count) SCOM management server(s):" -Class (Get-ObjectListClass -Entry $serverEntries)
+	            foreach ($srv in $scomServers) {
 	                Show-Object $srv -Class Hint
 	            }
 	        } else {
@@ -90199,20 +90246,18 @@ function Get-SCOMInfrastructure {
 	                    if ($privilegeCheck.IsPrivileged -ne $true) { continue }
 	                    $privilegedServiceAccounts++
 	                    $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
-	                    $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue (
-	                        "This SCOM service account holds privileged rights in the domain ($via). " +
-	                        'SCOM already makes it local administrator on every monitored server and lets a SCOM operator run a task on any agent; whoever takes the management server takes these rights with it.') -Force
+	                    $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue "Privileged in the domain ($via)" -Force
 	                } catch {
 	                }
 	            }
-	            if ($privilegedServiceAccounts -gt 0) {
-	                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedServiceAccounts of them privileged in the domain" -Class Finding
-	            } else {
-	                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), none of them privileged in the domain" -Class Hint
-	            }
-	            foreach ($account in $serviceAccounts) {
+	            $accountEntries = @(foreach ($account in $serviceAccounts) {
 	                $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServiceAccount' -Force
-	                Show-Object $account -Class $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' })
+	                [PSCustomObject]@{ Object = $account; Class = $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' }) }
+	            })
+	            $privilegedText = if ($privilegedServiceAccounts -gt 0) { "$privilegedServiceAccounts of them" } else { 'none of them' }
+	            Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedText privileged in the domain:" -Class (Get-ObjectListClass -Entry $accountEntries)
+	            foreach ($accountEntry in $accountEntries) {
+	                Show-Object $accountEntry.Object -Class $accountEntry.Class
 	            }
 	        } else {
 	            Show-Line "No SCOM service accounts found" -Class Note
@@ -90228,7 +90273,7 @@ function Get-SCOMInfrastructure {
 	            })
 	        }
 	        if (@($scomGroupsFound).Count -gt 0) {
-	            Show-Line "Found $(@($scomGroupsFound).Count) SCOM-related group(s)" -Class Hint
+	            Show-Line "Found $(@($scomGroupsFound).Count) SCOM-related group(s):" -Class Hint
 	            foreach ($group in $scomGroupsFound) {
 	                $memberCount = 0
 	                if ($group.member) {
@@ -103532,7 +103577,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261125-2012"
+$Script:adPEASVersion = "2.12.0+20261126-0050"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -436,7 +436,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Exchange servers and their versions"
             "Exchange roles (Mailbox, CAS, etc.)"
-            "Web enrollment endpoints and NTLM status"
+            "Web endpoints with their authentication methods and Extended Protection"
+            "Virtual directories, external host names and SMTP listening ports, from the Configuration partition"
             "Exchange security groups and permissions"
         )
         SecureMessage = "Exchange infrastructure is running a supported version with proper security configuration. Web services use HTTPS with EPA, and Exchange permissions follow expected patterns."
@@ -475,8 +476,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "Exchange Server: {Name}"
         Module = "Application"
         Category = "Infrastructure"
-        SectionTitle = "Exchange Server (Config Partition)"
-        Summary = "Exchange server details from the Configuration partition (forest-wide, visible from any domain)."
+        SectionTitle = "Exchange Servers Outside This Domain"
+        Summary = "Exchange servers the Configuration partition lists but this domain holds no computer for - as a rule, servers of another domain of the forest."
         WhyItMatters = "The Configuration partition provides Exchange server details visible from any domain in the forest. This includes virtual directories, SMTP connectors and listening ports that reveal the server's attack surface."
         WhatWeCheck = @(
             "Server FQDN, Exchange version and hosting domain"
@@ -706,9 +707,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Infrastructure"
         SectionTitle = "SCOM Service Accounts"
         Summary = "Identifies service accounts used by SCOM infrastructure."
-        WhyItMatters = "SCOM service accounts often have elevated privileges for monitoring."
+        WhyItMatters = "SCOM makes its action and SDK accounts local administrator on every monitored server and lets a SCOM operator run a task on any agent. An account that is privileged in the domain as well hands whoever takes the management server the domain with it."
         WhatWeCheck = @(
-            "Service accounts with SCOM-related attributes"
+            "Accounts that run the SCOM SDK and health services, found by their service principal names"
+            "Whether such an account is privileged in the domain"
         )
     }
 

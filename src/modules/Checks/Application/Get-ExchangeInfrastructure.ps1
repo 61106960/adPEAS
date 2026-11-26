@@ -263,6 +263,12 @@ function Get-ExchangeInfrastructure {
             # computer object carries no version attribute, and msExchVersion is the object
             # format version rather than the product one.
             $configVersionByName = @{}
+            # Shown after the servers of this domain: a server that is a computer here takes
+            # these details onto its card there, so an end-of-life server is one red card, not
+            # two. The rest - servers of other domains of the forest - get a card of their own.
+            $configServerObjects = @()
+            $configServerByName = @{}
+            $mergedConfigNames = @{}
 
             foreach ($srv in $realServers) {
                 $srvName = $srv.name
@@ -364,7 +370,8 @@ function Get-ExchangeInfrastructure {
                 }
 
                 $srvObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeConfigServer' -Force
-                Show-Object $srvObj -Class Hint
+                $configServerObjects += $srvObj
+                if ($srvName) { $configServerByName[([string]$srvName).Split('.')[0].ToLower()] = $srvObj }
             }
 
             # ===== Step 2: Enumerate Exchange Servers (Domain Partition - detailed) =====
@@ -640,6 +647,16 @@ function Get-ExchangeInfrastructure {
                         if (-not $serverObject.ExchangeBuildNumber -and $exServer.VersionString -and $exServer.VersionString -ne "0.0.0.0") {
                             $serverObject | Add-Member -NotePropertyName "ExchangeBuildNumber" -NotePropertyValue $exServer.VersionString -Force
                         }
+                        $configShortName = ([string]$exServer.ComputerName).Split('.')[0].ToLower()
+                        if ($configServerByName.ContainsKey($configShortName)) {
+                            $configServer = $configServerByName[$configShortName]
+                            $mergedConfigNames[$configShortName] = $true
+                            foreach ($detail in 'VirtualDirectories', 'ExternalHostnames', 'SMTPReceiveConnectors', 'SMTPListeningPorts') {
+                                if ($configServer.PSObject.Properties[$detail] -and -not $serverObject.PSObject.Properties[$detail]) {
+                                    $serverObject | Add-Member -NotePropertyName $detail -NotePropertyValue $configServer.$detail -Force
+                                }
+                            }
+                        }
                         $displayVersion = if ($serverObject.ExchangeVersion) { $serverObject.ExchangeVersion } else { $exServer.ExchangeVersion }
                         # Only set context if we have a valid version (not "Unknown Exchange Version")
                         if ($displayVersion -and $displayVersion -ne "Unknown Exchange Version") {
@@ -666,6 +683,16 @@ function Get-ExchangeInfrastructure {
                 }
             } else {
                 Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
+            }
+
+            $otherConfigServers = @($configServerObjects | Where-Object { -not $mergedConfigNames.ContainsKey(([string]$_.Name).Split('.')[0].ToLower()) })
+            if ($otherConfigServers.Count -gt 0) {
+                Show-SubHeader "Checking the Exchange servers outside this domain..." -ObjectType "ExchangeConfigServer"
+                $configEntries = @(foreach ($configServer in $otherConfigServers) { [PSCustomObject]@{ Object = $configServer; Class = 'Hint' } })
+                Show-Line "Found $($otherConfigServers.Count) Exchange server(s) in the Configuration partition, not found among this domain's computers:" -Class (Get-ObjectListClass -Entry $configEntries)
+                foreach ($configServer in $otherConfigServers) {
+                    Show-Object $configServer -Class Hint
+                }
             }
 
             # ===== Step 3: Hybrid deployment with Exchange Online =====
@@ -1024,17 +1051,27 @@ function Get-ExchangeInfrastructure {
                 }
 
                 $riskyConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Finding' })
+                $broadRelayConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Hint' -and $_.RelayStatus -like 'Broad*' })
                 $unreadConnectors = @($connectorResults | Where-Object { $_.RelayStatus -like 'Unknown*' })
 
-                if (@($riskyConnectors).Count -gt 0) {
-                    Show-Line "Found $(@($riskyConnectors).Count) of $(@($connectorResults).Count) receive connector(s) granting SMTP rights to unauthenticated senders" -Class Finding
+                # A connector whose descriptor did not come back was not assessed: said first,
+                # and no Secure line claims a result for it.
+                if ($unreadConnectors.Count -gt 0) {
+                    Show-Line "$($unreadConnectors.Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
                 }
-                elseif (@($unreadConnectors).Count -gt 0) {
-                    # A connector whose descriptor did not come back was not assessed; the
-                    # Secure line below would claim a result for it.
-                    Show-Line "$(@($unreadConnectors).Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
+                if ($riskyConnectors.Count -gt 0) {
+                    # Broad sender spoofing is a finding as well, and is granted to every
+                    # domain principal, not to unauthenticated senders.
+                    $broadRiskyCount = @($riskyConnectors | Where-Object { $_.RelayStatus -like 'Broad*' }).Count
+                    $whom = @()
+                    if ($riskyConnectors.Count - $broadRiskyCount -gt 0) { $whom += "$($riskyConnectors.Count - $broadRiskyCount) for anonymous senders" }
+                    if ($broadRiskyCount -gt 0) { $whom += "$broadRiskyCount for all domain principals" }
+                    Show-Line "Found $($riskyConnectors.Count) of $(@($connectorResults).Count) receive connector(s) with abusable SMTP rights - $($whom -join ', '):" -Class Finding
                 }
-                else {
+                elseif ($broadRelayConnectors.Count -gt 0) {
+                    Show-Line "Found $($broadRelayConnectors.Count) of $(@($connectorResults).Count) receive connector(s) that let every domain principal relay:" -Class Hint
+                }
+                elseif ($unreadConnectors.Count -eq 0) {
                     Show-Line "No receive connector grants relay or sender-spoofing rights to unauthenticated senders" -Class Secure
                 }
 

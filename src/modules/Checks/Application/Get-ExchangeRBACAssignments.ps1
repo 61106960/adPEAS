@@ -187,8 +187,8 @@ function Get-ExchangeRBACAssignments {
                 $assigneeName = $null
                 $assigneeType = $null
                 # Reset with the other two: only the principal branch below sets it, and a
-                # policy assignment used to inherit the object of the assignment before it -
-                # and that account's privilege verdict with it.
+                # policy assignment would otherwise inherit the object of the assignment
+                # before it - and that account's privilege verdict with it.
                 $assigneeObject = $null
 
                 if ($userDN -match ',CN=Policies,CN=RBAC,') {
@@ -258,7 +258,7 @@ function Get-ExchangeRBACAssignments {
                 # Delegating or regular. A delegating assignment does not give its holder the
                 # role, only the right to assign it, and Exchange setup creates one for
                 # Organization Management on practically every role. Read as role holders,
-                # they made findings of every standard installation: ApplicationImpersonation,
+                # they would make findings of every standard installation: ApplicationImpersonation,
                 # Unscoped Role Management and Mailbox Import Export, each "assigned" to
                 # Organization Management.
                 #
@@ -268,7 +268,7 @@ function Get-ExchangeRBACAssignments {
                 # nothing measured tells the two apart, so 49 is a choice, not a finding. The
                 # "-Delegating" name suffix is no substitute - Exchange cuts the name at 64
                 # characters, and four of the 87 had lost it. A value that cannot be read
-                # counts as regular, which is what every assignment was taken for before.
+                # counts as regular.
                 $isDelegating = $false
                 $rawRoleFlags = $assignment.msExchRoleAssignmentFlags
                 $parsedRoleFlags = [int64]0
@@ -293,9 +293,7 @@ function Get-ExchangeRBACAssignments {
 
                 # What the assignee already holds. A Domain Admin with Mailbox Import Export
                 # gains nothing from the assignment - that account reaches every mailbox
-                # anyway - while a help desk group with the same role is the finding. Both
-                # were reported identically, and the output is sorted by role name, so the
-                # one that matters sat wherever the alphabet put it.
+                # anyway - while a help desk group with the same role is the finding.
                 #
                 # Asked by SID where the object was resolved, with -IncludeOperators for the
                 # same reason the roasting checks use it: an Account Operator can reset the
@@ -388,22 +386,19 @@ function Get-ExchangeRBACAssignments {
                 return
             }
 
-            $unexpected = @($results | Where-Object { $_.ConsoleClass -eq 'Finding' })
-            if (@($unexpected).Count -gt 0) {
-                Show-Line "Found $(@($unexpected).Count) high-value Exchange role assignment(s) beyond the roles Exchange ships assigned" -Class Finding
-            } else {
-                Show-Line "The high-value Exchange roles are assigned only to the role groups Exchange ships them on" -Class Hint
+            # Findings first, then the rest - shipped by Exchange, or held by an account that
+            # is already privileged - each under a line that counts what follows it, by role
+            # name so repeated runs against the same organization produce the same order.
+            $unexpected = @($results | Where-Object { $_.ConsoleClass -eq 'Finding' } | Sort-Object -Property RoleName, Assignee)
+            $expected = @($results | Where-Object { $_.ConsoleClass -ne 'Finding' } | Sort-Object -Property RoleName, Assignee)
+            if ($unexpected.Count -gt 0) {
+                Show-Line "Found $($unexpected.Count) high-value Exchange role assignment(s) beyond the roles Exchange ships assigned:" -Class Finding
+                foreach ($result in $unexpected) { Show-Object $result -Class $result.ConsoleClass }
             }
-
-            # Findings first, then the shipped defaults, each group by role name so repeated
-            # runs against the same organization produce the same order.
-            $ordered = @($results | Sort-Object -Property `
-                @{ Expression = { if ($_.ConsoleClass -eq 'Finding') { 0 } else { 1 } } }, `
-                @{ Expression = { $_.RoleName } }, `
-                @{ Expression = { $_.Assignee } })
-
-            foreach ($result in $ordered) {
-                Show-Object $result -Class $result.ConsoleClass
+            if ($expected.Count -gt 0) {
+                $expectedLead = if ($unexpected.Count -gt 0) { "$($expected.Count) further assignment(s)" } else { "Found $($expected.Count) high-value Exchange role assignment(s)" }
+                Show-Line "$expectedLead shipped by Exchange or held by an account that is already privileged:" -Class Hint
+                foreach ($result in $expected) { Show-Object $result -Class $result.ConsoleClass }
             }
         }
         catch {
