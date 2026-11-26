@@ -2022,6 +2022,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether the owner is also the principal that created the account (mS-DS-CreatorSID) - a join leaves the joiner as owner, a later re-assignment does not happen by itself"
             "What kind of principal the owner is: a computer account is how a cluster owns the objects it creates, a group hands ownership to its members, a user account is the case to act on"
             "Disabled accounts as well: ownership survives the disable and the owner can re-enable the account"
+            "Managed service accounts as well (sMSA, gMSA, dMSA): they are computer objects, and their owner can change who may use them"
             "Potential for RBCD-based attacks"
         )
         SecureMessage = "All computer objects have expected default owners. No RBCD attack paths through unexpected object ownership were identified."

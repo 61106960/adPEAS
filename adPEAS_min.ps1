@@ -24606,6 +24606,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether the owner is also the principal that created the account (mS-DS-CreatorSID) - a join leaves the joiner as owner, a later re-assignment does not happen by itself"
             "What kind of principal the owner is: a computer account is how a cluster owns the objects it creates, a group hands ownership to its members, a user account is the case to act on"
             "Disabled accounts as well: ownership survives the disable and the owner can re-enable the account"
+            "Managed service accounts as well (sMSA, gMSA, dMSA): they are computer objects, and their owner can change who may use them"
             "Potential for RBCD-based attacks"
         )
         SecureMessage = "All computer objects have expected default owners. No RBCD attack paths through unexpected object ownership were identified."
@@ -85256,8 +85257,10 @@ function Get-NonDefaultComputerOwners {
                 Show-Line "OPSEC mode: Skipping the owners of computer accounts (reading them takes the security descriptor of every computer)" -Class Note
                 return
             }
-            $computersWithOwner = @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams |
-                Test-AccountActivity -IncludeDetails)
+            $computersWithOwner = @(
+                @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams) +
+                @(Get-DomainUser -GMSA -ShowOwner -Properties $FilterProperties @connectionParams) |
+                Where-Object { $_ } | Test-AccountActivity -IncludeDetails)
             Write-Log "[Get-NonDefaultComputerOwners] Found $($computersWithOwner.Count) computers, filtering non-default owners clientside..."
             $nonDefaultOwners = @()
             $currentIndex = 0
@@ -85333,7 +85336,8 @@ function Get-NonDefaultComputerOwners {
                 if ($dnFilters.Count -gt 1) {
                     Show-Progress -Activity "Loading computer details" -Current $filterIndex -Total $dnFilters.Count
                 }
-                foreach ($fullComputer in @(Get-DomainComputer -LDAPFilter $dnFilter @connectionParams)) {
+                foreach ($fullComputer in @(@(Get-DomainComputer -LDAPFilter $dnFilter @connectionParams) + @(Get-DomainUser -GMSA -LDAPFilter $dnFilter @connectionParams))) {
+                    if (-not $fullComputer) { continue }
                     $key = "$($fullComputer.distinguishedName)".ToLowerInvariant()
                     $finding = $findingByDN[$key]
                     if (-not $finding) { continue }
@@ -106936,7 +106940,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-1307"
+$Script:adPEASVersion = "2.12.0+20261126-1342"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

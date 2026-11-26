@@ -211,8 +211,14 @@ function Get-NonDefaultComputerOwners {
             # -ShowOwner adds nTSecurityDescriptor to the query and extracts Owner/OwnerSID
             # clientside. Disabled accounts are included: ownership survives the disable and
             # the owner can turn the account back on.
-            $computersWithOwner = @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams |
-                Test-AccountActivity -IncludeDetails)
+            #
+            # The managed service accounts as well: sMSA, gMSA and dMSA derive from the
+            # computer class, but Get-DomainComputer selects by objectCategory and leaves
+            # them out. Their owner can rewrite the DACL, and with it who may use them.
+            $computersWithOwner = @(
+                @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams) +
+                @(Get-DomainUser -GMSA -ShowOwner -Properties $FilterProperties @connectionParams) |
+                Where-Object { $_ } | Test-AccountActivity -IncludeDetails)
 
             Write-Log "[Get-NonDefaultComputerOwners] Found $($computersWithOwner.Count) computers, filtering non-default owners clientside..."
 
@@ -334,7 +340,8 @@ function Get-NonDefaultComputerOwners {
                     Show-Progress -Activity "Loading computer details" -Current $filterIndex -Total $dnFilters.Count
                 }
 
-                foreach ($fullComputer in @(Get-DomainComputer -LDAPFilter $dnFilter @connectionParams)) {
+                foreach ($fullComputer in @(@(Get-DomainComputer -LDAPFilter $dnFilter @connectionParams) + @(Get-DomainUser -GMSA -LDAPFilter $dnFilter @connectionParams))) {
+                    if (-not $fullComputer) { continue }
                     $key = "$($fullComputer.distinguishedName)".ToLowerInvariant()
                     $finding = $findingByDN[$key]
                     if (-not $finding) { continue }
