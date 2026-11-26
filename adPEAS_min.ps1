@@ -24427,15 +24427,15 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "Add Computer Right: {Name}"
         Module = "Rights"
         Category = "Rights"
-        SectionTitle = "Add Computer Rights"
-        Summary = "Identifies who can join computers to the domain."
-        WhyItMatters = "Machine accounts can be used in RBCD attacks and relay scenarios. Excessive rights to create computer accounts expand the attack surface."
+        SectionTitle = "Computer Creation in the Computer Container"
+        Summary = "Identifies who may create computer accounts in the default computer container by a delegation on it."
+        WhyItMatters = "Machine accounts can be used in RBCD attacks and relay scenarios. CreateChild for computers on the container creates them without the quota and without SeMachineAccountPrivilege, as many as the holder wants."
         WhatWeCheck = @(
-            "ms-DS-MachineAccountQuota setting"
-            "SeMachineAccountPrivilege assignments via GPO"
-            "Explicit create permissions on computer containers"
+            "The default computer container, read from wellKnownObjects - redircmp can point it at an OU"
+            "GenericAll or CreateChild for all classes or the computer class, inherited grants included"
+            "Not reported: the holders that create computers by design, and privileged ones without -IncludePrivileged"
         )
-        SecureMessage = "Computer creation is properly restricted. ms-DS-MachineAccountQuota is set to 0, preventing regular users from joining computers to the domain."
+        SecureMessage = "No unexpected account may create computers in the computer container."
     }
     'GPOUserRights' = @{
         TitleFormat = "GPO User Right: {UserRightName}"
@@ -24519,12 +24519,14 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Add Computer GPO Settings"
-        Summary = "Identifies GPOs granting SeMachineAccountPrivilege."
-        WhyItMatters = "GPOs can grant the right to add computers to the domain, bypassing the quota setting."
+        Summary = "Identifies GPOs that set SeMachineAccountPrivilege."
+        WhyItMatters = "SeMachineAccountPrivilege on the domain controllers decides who may use ms-DS-MachineAccountQuota. A policy that grants it to a broad group opens the quota to every member; one that restricts it closes the quota whatever its value."
         WhatWeCheck = @(
             "GPOs with SeMachineAccountPrivilege configured"
             "Which principals are granted this right"
+            "Which policy wins on the domain controllers, where the privilege takes effect"
         )
+        SecureMessage = "The policy in force on the domain controllers restricts SeMachineAccountPrivilege."
     }
     'LAPSPermission' = @{
         TitleFormat = "LAPS Permission: {Name}"
@@ -81659,7 +81661,9 @@ function Get-DangerousACLs {
                     $hasGetChangesFiltered = $rights -contains 'DS-Replication-Get-Changes-In-Filtered-Set'
                     $canDCSync = $hasGetChanges -and $hasGetChangesAll
                     if (-not $canDCSync -and ($hasGetChanges -or $hasGetChangesAll -or $hasGetChangesFiltered)) {
-                        $partialText = "$(@($rights | Select-Object -Unique) -join ', ') - inert without DS-Replication-Get-Changes and one ACE short of DCSync"
+                        $missingCount = @(@($hasGetChanges, $hasGetChangesAll) | Where-Object { -not $_ }).Count
+                        $shortText = if ($missingCount -eq 1) { 'one right short of DCSync' } else { 'two rights short of DCSync' }
+                        $partialText = "$(@($rights | Select-Object -Unique) -join ', ') - inert without DS-Replication-Get-Changes and $shortText"
                         if ($hasGetChanges) {
                             $partialText = "$(@($rights | Select-Object -Unique) -join ', ') - replicates the directory except secrets but is one right short of DCSync"
                         }
@@ -81755,59 +81759,42 @@ function Get-DangerousACLs {
                     }
                 }
             }
-            if (@($dcsyncFindings).Count -gt 0) {
-                $countText = if ($IncludePrivileged) { "$(@($dcsyncFindings).Count) account(s)" } else { "$(@($dcsyncFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with DCSync rights" -Class Finding
-                foreach ($finding in $dcsyncFindings) {
-                    $sidHex = ConvertTo-LDAPSIDHex -SID $finding.SID
-                    $adObject = $null
-                    if ($sidHex) {
-                        $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
-                    }
-                    if ($adObject) {
-                        $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $finding.Rights -Force
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $finding.Severity -Force
-                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    } else {
-                        $syntheticObject = [PSCustomObject]@{
-                            sAMAccountName = $finding.Name
-                            objectSid = $finding.SID
-                            objectClass = 'foreignSecurityPrincipal'
-                            dangerousRights = $finding.Rights
-                            dangerousRightsSeverity = $finding.Severity
-                        }
-                        $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+            function New-DangerousACLEntry {
+                param($Finding)
+                $sidHex = ConvertTo-LDAPSIDHex -SID $Finding.SID
+                $adObject = $null
+                if ($sidHex) {
+                    $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
+                }
+                if ($adObject) {
+                    $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $Finding.Rights -Force
+                    $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $Finding.Severity -Force
+                } else {
+                    $adObject = [PSCustomObject]@{
+                        sAMAccountName = $Finding.Name
+                        objectSid = $Finding.SID
+                        objectClass = 'foreignSecurityPrincipal'
+                        dangerousRights = $Finding.Rights
+                        dangerousRightsSeverity = $Finding.Severity
                     }
                 }
+                $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
+                [PSCustomObject]@{
+                    Object = $adObject
+                    Class  = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                }
+            }
+            if (@($dcsyncFindings).Count -gt 0) {
+                $countText = if ($IncludePrivileged) { "$(@($dcsyncFindings).Count) account(s)" } else { "$(@($dcsyncFindings).Count) non-privileged account(s)" }
+                $dcsyncEntries = @(foreach ($finding in $dcsyncFindings) { New-DangerousACLEntry -Finding $finding })
+                Show-Line "Found $countText with DCSync rights:" -Class (Get-ObjectListClass -Entry $dcsyncEntries -Default 'Hint')
+                foreach ($entry in $dcsyncEntries) { Show-Object $entry.Object -Class $entry.Class }
             }
             if (@($dangerousRightsFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($dangerousRightsFindings).Count) account(s)" } else { "$(@($dangerousRightsFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with dangerous rights on domain root" -Class Finding
-                foreach ($finding in $dangerousRightsFindings) {
-                    $sidHex = ConvertTo-LDAPSIDHex -SID $finding.SID
-                    $adObject = $null
-                    if ($sidHex) {
-                        $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
-                    }
-                    if ($adObject) {
-                        $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $finding.Rights -Force
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $finding.Severity -Force
-                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    } else {
-                        $syntheticObject = [PSCustomObject]@{
-                            sAMAccountName = $finding.Name
-                            objectSid = $finding.SID
-                            objectClass = 'foreignSecurityPrincipal'
-                            dangerousRights = $finding.Rights
-                            dangerousRightsSeverity = $finding.Severity
-                        }
-                        $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    }
-                }
+                $rightsEntries = @(foreach ($finding in $dangerousRightsFindings) { New-DangerousACLEntry -Finding $finding })
+                Show-Line "Found $countText with dangerous rights on domain root:" -Class (Get-ObjectListClass -Entry $rightsEntries -Default 'Hint')
+                foreach ($entry in $rightsEntries) { Show-Object $entry.Object -Class $entry.Class }
             }
             if (@($dcsyncFindings).Count -eq 0 -and @($dangerousRightsFindings).Count -eq 0) {
                 Show-Line "No dangerous ACLs detected on domain root" -Class Secure
@@ -81928,7 +81915,8 @@ function Get-CriticalObjectACLs {
                 Show-Line "The sites could not be enumerated - their ACLs were not checked" -Class Note
             }
             if ($findings.Count -gt 0) {
-                Show-Line "Found $($findings.Count) non-Tier-0 principal(s) with control over an object the forest or the domain runs on" -Class Finding
+                $principalCount = @($findings | ForEach-Object { [string]$_.TrusteeSID } | Sort-Object -Unique).Count
+                Show-Line "Found $principalCount non-Tier-0 principal(s) with control over an object the forest or the domain runs on, in $($findings.Count) grant(s):" -Class Finding
                 foreach ($finding in $findings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CriticalObjectACL' -Force
                     Show-Object $finding -Class Finding
@@ -82122,7 +82110,7 @@ function Get-DangerousOUPermissions {
                 $countText = if ($IncludePrivileged) { "$(@($nonExchangeFindings).Count) account(s)" } else { "$(@($nonExchangeFindings).Count) non-privileged account(s)" }
                 $findingOUDNs = @($nonExchangeFindings | ForEach-Object { $_.Group } |
                     ForEach-Object { [string]$_.DistinguishedName } | Select-Object -Unique)
-                Show-Line "Found $countText with dangerous OU permissions in $(Format-OUContainerCount -DistinguishedName $findingOUDNs)" -Class Finding
+                $principalEntries = @()
                 foreach ($principalGroup in $nonExchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
@@ -82147,7 +82135,7 @@ function Get-DangerousOUPermissions {
                         }
                         $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
                         $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $principal }
                         $fallbackObject = [PSCustomObject]@{
@@ -82161,12 +82149,16 @@ function Get-DangerousOUPermissions {
                         }
                         $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
-                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
+                }
+                Show-Line "Found $countText with dangerous OU permissions in $(Format-OUContainerCount -DistinguishedName $findingOUDNs):" -Class (Get-ObjectListClass -Entry $principalEntries -Default 'Hint')
+                foreach ($principalEntry in $principalEntries) {
+                    Show-Object $principalEntry.Object -Class $principalEntry.Class
                 }
             }
             if ($IncludePrivileged -and @($exchangeFindings).Count -gt 0) {
-                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with OU permissions (by-design, cannot be removed)" -Class Hint
+                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with OU permissions (by design, cannot be removed):" -Class Hint
                 foreach ($principalGroup in $exchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
@@ -82365,7 +82357,11 @@ function Get-PasswordResetRights {
             $privilegedOUs = @{}
             $protectedTargetDNs = @{}
             $protectedTargets = 0
-            Show-SubHeader "Analyzing password reset rights on OUs with privileged users..." -ObjectType "PasswordResetRight"
+            if ($IncludeAllOUs) {
+                Show-SubHeader "Analyzing password reset rights on all OUs and containers..." -ObjectType "PasswordResetRight"
+            } else {
+                Show-SubHeader "Analyzing password reset rights on OUs with privileged users..." -ObjectType "PasswordResetRight"
+            }
             if ($IncludeAllOUs) {
                 $allOUs = @(Get-DomainObject -LDAPFilter "(objectClass=organizationalUnit)" @connectionParams) +
                           @(Get-PrincipalContainer @connectionParams)
@@ -82462,7 +82458,7 @@ function Get-PasswordResetRights {
             if ($privilegedOUs.Keys.Count -eq 0) {
                 Write-Log "[Get-PasswordResetRights] No OUs with privileged users found"
                 if ($protectedTargets -gt 0) {
-                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Secure
+                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
                     Show-Line "No other privileged account was found, so no OU or container was analyzed" -Class Note
                 } else {
                     Show-Line "No OUs with privileged users found to analyze" -Class Note
@@ -82515,7 +82511,7 @@ function Get-PasswordResetRights {
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($privilegedOUs.Keys) | Where-Object { $unreadOUs -notcontains $_ })
             if ($protectedTargets -gt 0) {
-                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Secure
+                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
             }
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
@@ -82533,7 +82529,8 @@ function Get-PasswordResetRights {
             $nonExchangeFindings = @($groupedByPrincipal | Where-Object { $_.Group[0].IsExchangeService -ne $true })
             if (@($nonExchangeFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($nonExchangeFindings).Count) account(s)" } else { "$(@($nonExchangeFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with password reset rights on OUs containing privileged users" -Class Finding
+                $scopeText = if ($IncludeAllOUs) { 'on the OUs and containers analyzed' } else { 'on OUs containing privileged users' }
+                $principalEntries = @()
                 foreach ($principalGroup in $nonExchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
@@ -82562,7 +82559,7 @@ function Get-PasswordResetRights {
                         }
                         $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
                         $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $principal }
                         $fallbackObject = [PSCustomObject]@{
@@ -82576,12 +82573,16 @@ function Get-PasswordResetRights {
                         }
                         $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
-                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
+                }
+                Show-Line "Found $countText with password reset rights ${scopeText}:" -Class (Get-ObjectListClass -Entry $principalEntries -Default 'Hint')
+                foreach ($principalEntry in $principalEntries) {
+                    Show-Object $principalEntry.Object -Class $principalEntry.Class
                 }
             }
             if ($IncludePrivileged -and @($exchangeFindings).Count -gt 0) {
-                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with password reset rights (by-design, cannot be removed)" -Class Hint
+                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with password reset rights (by design, cannot be removed):" -Class Hint
                 foreach ($principalGroup in $exchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
@@ -82668,8 +82669,7 @@ function Get-AddComputerRights {
             }
             $domainDN = $Script:LDAPContext.DomainDN
             $domainFQDN = $Script:LDAPContext.Domain
-            Show-SubHeader "Analyzing Add Computer to Domain rights..." -ObjectType "AddComputerRight"
-            $hasFindings = $false
+            Show-SubHeader "Checking ms-DS-MachineAccountQuota and who may use it..." -ObjectType "MachineAccountQuota"
             $quotaValue = 0
             $escapedDomainDN = Escape-LDAPFilterDN -DistinguishedName $domainDN
             $domainResult = @(Get-DomainObject -LDAPFilter "(distinguishedName=$escapedDomainDN)" @connectionParams)[0]
@@ -82755,6 +82755,7 @@ function Get-AddComputerRights {
                 $_._IsEffective -eq $true -and $_._PrecedenceScope -in @('DomainControllers', 'Domain')
             })[0]
             $effectiveIsDangerous = $effectiveGPO -and $effectiveGPO._HasBroadHolder
+            $sysvolPartial = $null
             if ($quotaValue -eq 0) {
                 Show-Line "ms-DS-MachineAccountQuota is 0 - computer creation restricted to explicit permissions" -Class Secure
             } else {
@@ -82772,7 +82773,7 @@ function Get-AddComputerRights {
                     $whoCanAdd = "Any authenticated user by default, up to the quota"
                     $grantedBy = "Unknown - the policies in SYSVOL could not be read"
                     $quotaClass = 'Hint'
-                } elseif (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) {
+                } elseif (($sysvolPartial = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')))) {
                     $whoCanAdd = "Any authenticated user by default, up to the quota"
                     $grantedBy = "Unknown - part of SYSVOL could not be read"
                     $quotaClass = 'Hint'
@@ -82789,11 +82790,10 @@ function Get-AddComputerRights {
                 $quotaObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'MachineAccountQuota' -Force
                 Show-Line "Who can add computers to the domain:" -Class $quotaClass
                 Show-Object $quotaObject -Class $quotaClass
-                $hasFindings = $true
             }
+            Show-SubHeader "Checking who may create computers in the computer container..." -ObjectType "AddComputerRight"
             if (@($createComputerAccounts).Count -gt 0) {
-                Show-Line "Found $(@($createComputerAccounts).Count) account(s) with CreateChild rights in the computer container ($computersContainerDN):" -Class Finding
-                foreach ($account in $createComputerAccounts) {
+                $accountEntries = @(foreach ($account in $createComputerAccounts) {
                     $isWellKnownSID = $account.SID -notmatch '^S-1-5-21-'
                     $adObject = $null
                     if (-not $isWellKnownSID) {
@@ -82813,7 +82813,7 @@ function Get-AddComputerRights {
                             $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
                         }
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AddComputerRight' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
                         $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $account.SID } else { $account.Name }
                         $fallbackObject = [PSCustomObject]@{
@@ -82826,11 +82826,19 @@ function Get-AddComputerRights {
                             $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
                         }
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AddComputerRight' -Force
-                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
+                })
+                Show-Line "Found $(@($createComputerAccounts).Count) account(s) with CreateChild rights in the computer container ($computersContainerDN):" -Class (Get-ObjectListClass -Entry $accountEntries -Default 'Hint')
+                foreach ($accountEntry in $accountEntries) {
+                    Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }
-                $hasFindings = $true
+            } elseif ($containerUnread) {
+                Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
+            } else {
+                Show-Line "No unexpected account holds CreateChild for computers in the computer container ($computersContainerDN)" -Class Secure
             }
+            Show-SubHeader "Checking which policies set SeMachineAccountPrivilege..." -ObjectType "AddComputerGPO"
             if (@($gpoFindings).Count -gt 0) {
                 $inactiveGPOs = @($gpoFindings | Where-Object { $_._ReachInactive })
                 $shownGPOs    = if ($IncludeInactive) { @($gpoFindings) } else { @($gpoFindings | Where-Object { -not $_._ReachInactive }) }
@@ -82867,16 +82875,12 @@ function Get-AddComputerRights {
                     }
                     Show-Object $gpo -Class $objectClass
                 }
-                $hasFindings = $true
-            }
-            if ($containerUnread) {
-                Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
-            }
-            if (-not $hasFindings) {
-                $quotaClass = 'Secure'
-                if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $quotaClass = 'Note' }
-                if ($containerUnread) { $quotaClass = 'Note' }
-                Show-Line "Add Computer to Domain rights properly configured" -Class $quotaClass
+            } elseif (-not $gpoScan['Complete']) {
+                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
+            } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
+                Show-Line "No readable policy sets SeMachineAccountPrivilege" -Class Note
+            } else {
+                Show-Line "No policy sets SeMachineAccountPrivilege - by default Authenticated Users hold it on the domain controllers" -Class Note
             }
         } catch {
             Write-Log "[Get-AddComputerRights] Error: $_" -Level Error
@@ -106914,7 +106918,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-1010"
+$Script:adPEASVersion = "2.12.0+20261126-1116"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

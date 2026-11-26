@@ -194,7 +194,10 @@ function Get-CriticalObjectACLs {
             }
 
             if ($findings.Count -gt 0) {
-                Show-Line "Found $($findings.Count) non-Tier-0 principal(s) with control over an object the forest or the domain runs on" -Class Finding
+                # One object per principal and object: the two counts differ wherever one
+                # principal controls several objects.
+                $principalCount = @($findings | ForEach-Object { [string]$_.TrusteeSID } | Sort-Object -Unique).Count
+                Show-Line "Found $principalCount non-Tier-0 principal(s) with control over an object the forest or the domain runs on, in $($findings.Count) grant(s):" -Class Finding
                 foreach ($finding in $findings) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CriticalObjectACL' -Force
                     Show-Object $finding -Class Finding

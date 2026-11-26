@@ -1824,15 +1824,15 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "Add Computer Right: {Name}"
         Module = "Rights"
         Category = "Rights"
-        SectionTitle = "Add Computer Rights"
-        Summary = "Identifies who can join computers to the domain."
-        WhyItMatters = "Machine accounts can be used in RBCD attacks and relay scenarios. Excessive rights to create computer accounts expand the attack surface."
+        SectionTitle = "Computer Creation in the Computer Container"
+        Summary = "Identifies who may create computer accounts in the default computer container by a delegation on it."
+        WhyItMatters = "Machine accounts can be used in RBCD attacks and relay scenarios. CreateChild for computers on the container creates them without the quota and without SeMachineAccountPrivilege, as many as the holder wants."
         WhatWeCheck = @(
-            "ms-DS-MachineAccountQuota setting"
-            "SeMachineAccountPrivilege assignments via GPO"
-            "Explicit create permissions on computer containers"
+            "The default computer container, read from wellKnownObjects - redircmp can point it at an OU"
+            "GenericAll or CreateChild for all classes or the computer class, inherited grants included"
+            "Not reported: the holders that create computers by design, and privileged ones without -IncludePrivileged"
         )
-        SecureMessage = "Computer creation is properly restricted. ms-DS-MachineAccountQuota is set to 0, preventing regular users from joining computers to the domain."
+        SecureMessage = "No unexpected account may create computers in the computer container."
     }
 
     'GPOUserRights' = @{
@@ -1927,12 +1927,14 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Add Computer GPO Settings"
-        Summary = "Identifies GPOs granting SeMachineAccountPrivilege."
-        WhyItMatters = "GPOs can grant the right to add computers to the domain, bypassing the quota setting."
+        Summary = "Identifies GPOs that set SeMachineAccountPrivilege."
+        WhyItMatters = "SeMachineAccountPrivilege on the domain controllers decides who may use ms-DS-MachineAccountQuota. A policy that grants it to a broad group opens the quota to every member; one that restricts it closes the quota whatever its value."
         WhatWeCheck = @(
             "GPOs with SeMachineAccountPrivilege configured"
             "Which principals are granted this right"
+            "Which policy wins on the domain controllers, where the privilege takes effect"
         )
+        SecureMessage = "The policy in force on the domain controllers restricts SeMachineAccountPrivilege."
     }
 
     'LAPSPermission' = @{

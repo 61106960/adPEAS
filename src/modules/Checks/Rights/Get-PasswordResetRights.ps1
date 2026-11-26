@@ -114,7 +114,12 @@ function Get-PasswordResetRights {
             $protectedTargetDNs = @{}
             $protectedTargets = 0
 
-            Show-SubHeader "Analyzing password reset rights on OUs with privileged users..." -ObjectType "PasswordResetRight"
+            # With -IncludeAllOUs every OU is read, and the header and the headline say so.
+            if ($IncludeAllOUs) {
+                Show-SubHeader "Analyzing password reset rights on all OUs and containers..." -ObjectType "PasswordResetRight"
+            } else {
+                Show-SubHeader "Analyzing password reset rights on OUs with privileged users..." -ObjectType "PasswordResetRight"
+            }
 
             if ($IncludeAllOUs) {
                 # Every organizational unit, and the containers directly under the domain
@@ -285,7 +290,8 @@ function Get-PasswordResetRights {
             if ($privilegedOUs.Keys.Count -eq 0) {
                 Write-Log "[Get-PasswordResetRights] No OUs with privileged users found"
                 if ($protectedTargets -gt 0) {
-                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Secure
+                    # A note: it says why the scope is smaller, and their own DACL is not read.
+                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
                     # Not "no OUs with privileged users": those accounts are in an OU, it is
                     # just not one a delegation could reach them through.
                     Show-Line "No other privileged account was found, so no OU or container was analyzed" -Class Note
@@ -365,10 +371,12 @@ function Get-PasswordResetRights {
             $readOUs = $totalOUs - @($unreadOUs).Count
             $readScope = Format-OUContainerCount -DistinguishedName @(@($privilegedOUs.Keys) | Where-Object { $unreadOUs -notcontains $_ })
 
-            # Secure, and said once for the whole scan: it is the reason the scope is
-            # smaller than the list of privileged accounts, and it is a control working.
+            # Said once for the whole scan: it is the reason the scope is smaller than the
+            # list of privileged accounts. A note, not a verdict - the accounts' own DACL,
+            # into which ADUC copies the delegation when inheritance is turned off, is not
+            # read here.
             if ($protectedTargets -gt 0) {
-                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Secure
+                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
             }
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
@@ -393,8 +401,11 @@ function Get-PasswordResetRights {
             # Display non-Exchange findings as Finding (red)
             if (@($nonExchangeFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($nonExchangeFindings).Count) account(s)" } else { "$(@($nonExchangeFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with password reset rights on OUs containing privileged users" -Class Finding
+                $scopeText = if ($IncludeAllOUs) { 'on the OUs and containers analyzed' } else { 'on OUs containing privileged users' }
 
+                # Collected first: the headline above them is as heavy as the heaviest - with
+                # -IncludePrivileged a privileged holder is a hint.
+                $principalEntries = @()
                 foreach ($principalGroup in $nonExchangeFindings) {
                     $sid = $principalGroup.Name
                     $principal = $principalGroup.Group[0].Principal
@@ -435,7 +446,7 @@ function Get-PasswordResetRights {
                         # without it the row is grey.
                         $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
                         # Fallback for well-known SIDs, foreign/deleted principals
                         $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $sid } else { $principal }
@@ -450,15 +461,21 @@ function Get-PasswordResetRights {
                         }
                         $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
-                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
+                }
+
+                Show-Line "Found $countText with password reset rights ${scopeText}:" -Class (Get-ObjectListClass -Entry $principalEntries -Default 'Hint')
+                foreach ($principalEntry in $principalEntries) {
+                    Show-Object $principalEntry.Object -Class $principalEntry.Class
                 }
             }
 
             # Display Exchange service group findings as Hint (yellow) - by-design permissions
             # Only shown with -IncludePrivileged (Exchange groups are privileged by design)
             if ($IncludePrivileged -and @($exchangeFindings).Count -gt 0) {
-                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with password reset rights (by-design, cannot be removed)" -Class Hint
+                # A group label over its own objects, after the accounts above.
+                Show-Line "Found $(@($exchangeFindings).Count) Exchange service group(s) with password reset rights (by design, cannot be removed):" -Class Hint
 
                 foreach ($principalGroup in $exchangeFindings) {
                     $sid = $principalGroup.Name

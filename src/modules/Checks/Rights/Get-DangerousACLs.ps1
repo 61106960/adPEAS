@@ -281,7 +281,11 @@ function Get-DangerousACLs {
                     # block here: same trustee gate and severity as every other right on
                     # this object, with a text that says what the holder can do.
                     if (-not $canDCSync -and ($hasGetChanges -or $hasGetChangesAll -or $hasGetChangesFiltered)) {
-                        $partialText = "$(@($rights | Select-Object -Unique) -join ', ') - inert without DS-Replication-Get-Changes and one ACE short of DCSync"
+                        # DCSync needs DS-Replication-Get-Changes and -Get-Changes-All;
+                        # In-Filtered-Set is neither, so it alone leaves both missing.
+                        $missingCount = @(@($hasGetChanges, $hasGetChangesAll) | Where-Object { -not $_ }).Count
+                        $shortText = if ($missingCount -eq 1) { 'one right short of DCSync' } else { 'two rights short of DCSync' }
+                        $partialText = "$(@($rights | Select-Object -Unique) -join ', ') - inert without DS-Replication-Get-Changes and $shortText"
                         if ($hasGetChanges) {
                             # Not inert: replicates the whole directory except the secrets,
                             # every security descriptor included.
@@ -409,68 +413,47 @@ function Get-DangerousACLs {
             }
 
             # ===== Step 4: Output findings with full AD objects =====
-            if (@($dcsyncFindings).Count -gt 0) {
-                $countText = if ($IncludePrivileged) { "$(@($dcsyncFindings).Count) account(s)" } else { "$(@($dcsyncFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with DCSync rights" -Class Finding
-
-                foreach ($finding in $dcsyncFindings) {
-                    $sidHex = ConvertTo-LDAPSIDHex -SID $finding.SID
-                    $adObject = $null
-
-                    if ($sidHex) {
-                        $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
-                    }
-
-                    if ($adObject) {
-                        $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $finding.Rights -Force
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $finding.Severity -Force
-                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    } else {
-                        # Unresolvable SID, e.g. a foreign domain principal
-                        $syntheticObject = [PSCustomObject]@{
-                            sAMAccountName = $finding.Name
-                            objectSid = $finding.SID
-                            objectClass = 'foreignSecurityPrincipal'
-                            dangerousRights = $finding.Rights
-                            dangerousRightsSeverity = $finding.Severity
-                        }
-                        $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+            # Each list under a headline as heavy as the heaviest account in it: with
+            # -IncludePrivileged an expected holder is a hint.
+            function New-DangerousACLEntry {
+                param($Finding)
+                $sidHex = ConvertTo-LDAPSIDHex -SID $Finding.SID
+                $adObject = $null
+                if ($sidHex) {
+                    $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
+                }
+                if ($adObject) {
+                    $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $Finding.Rights -Force
+                    $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $Finding.Severity -Force
+                } else {
+                    # Unresolvable SID, e.g. a foreign domain principal
+                    $adObject = [PSCustomObject]@{
+                        sAMAccountName = $Finding.Name
+                        objectSid = $Finding.SID
+                        objectClass = 'foreignSecurityPrincipal'
+                        dangerousRights = $Finding.Rights
+                        dangerousRightsSeverity = $Finding.Severity
                     }
                 }
+                $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
+                [PSCustomObject]@{
+                    Object = $adObject
+                    Class  = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                }
+            }
+
+            if (@($dcsyncFindings).Count -gt 0) {
+                $countText = if ($IncludePrivileged) { "$(@($dcsyncFindings).Count) account(s)" } else { "$(@($dcsyncFindings).Count) non-privileged account(s)" }
+                $dcsyncEntries = @(foreach ($finding in $dcsyncFindings) { New-DangerousACLEntry -Finding $finding })
+                Show-Line "Found $countText with DCSync rights:" -Class (Get-ObjectListClass -Entry $dcsyncEntries -Default 'Hint')
+                foreach ($entry in $dcsyncEntries) { Show-Object $entry.Object -Class $entry.Class }
             }
 
             if (@($dangerousRightsFindings).Count -gt 0) {
                 $countText = if ($IncludePrivileged) { "$(@($dangerousRightsFindings).Count) account(s)" } else { "$(@($dangerousRightsFindings).Count) non-privileged account(s)" }
-                Show-Line "Found $countText with dangerous rights on domain root" -Class Finding
-
-                foreach ($finding in $dangerousRightsFindings) {
-                    $sidHex = ConvertTo-LDAPSIDHex -SID $finding.SID
-                    $adObject = $null
-
-                    if ($sidHex) {
-                        $adObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @connectionParams)[0]
-                    }
-
-                    if ($adObject) {
-                        $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $finding.Rights -Force
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $finding.Severity -Force
-                        $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    } else {
-                        # Unresolvable SID, e.g. a foreign domain principal
-                        $syntheticObject = [PSCustomObject]@{
-                            sAMAccountName = $finding.Name
-                            objectSid = $finding.SID
-                            objectClass = 'foreignSecurityPrincipal'
-                            dangerousRights = $finding.Rights
-                            dangerousRightsSeverity = $finding.Severity
-                        }
-                        $syntheticObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousACL' -Force
-                        Show-Object $syntheticObject -Class $(if ([string]$syntheticObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
-                    }
-                }
+                $rightsEntries = @(foreach ($finding in $dangerousRightsFindings) { New-DangerousACLEntry -Finding $finding })
+                Show-Line "Found $countText with dangerous rights on domain root:" -Class (Get-ObjectListClass -Entry $rightsEntries -Default 'Hint')
+                foreach ($entry in $rightsEntries) { Show-Object $entry.Object -Class $entry.Class }
             }
 
             if (@($dcsyncFindings).Count -eq 0 -and @($dangerousRightsFindings).Count -eq 0) {

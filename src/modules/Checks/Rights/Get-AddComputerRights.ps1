@@ -72,9 +72,10 @@ function Get-AddComputerRights {
             $domainDN = $Script:LDAPContext.DomainDN
             $domainFQDN = $Script:LDAPContext.Domain
 
-            Show-SubHeader "Analyzing Add Computer to Domain rights..." -ObjectType "AddComputerRight"
+            # Three cards: the quota, the delegations on the computer container, and the
+            # policies that set SeMachineAccountPrivilege - each with a type of its own.
+            Show-SubHeader "Checking ms-DS-MachineAccountQuota and who may use it..." -ObjectType "MachineAccountQuota"
 
-            $hasFindings = $false
             $quotaValue = 0
 
             # ===== Step 1: Check ms-DS-MachineAccountQuota =====
@@ -225,6 +226,10 @@ function Get-AddComputerRights {
 
             # ===== Step 4: Output findings as objects =====
 
+            # Asked once per check, by the first card that needs it: the line goes out where
+            # it is asked.
+            $sysvolPartial = $null
+
             # Finding 1: MachineAccountQuota as object
             # A quota > 0 is a Hint at most: it grants nothing without SeMachineAccountPrivilege
             if ($quotaValue -eq 0) {
@@ -251,7 +256,7 @@ function Get-AddComputerRights {
                     $whoCanAdd = "Any authenticated user by default, up to the quota"
                     $grantedBy = "Unknown - the policies in SYSVOL could not be read"
                     $quotaClass = 'Hint'
-                } elseif (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) {
+                } elseif (($sysvolPartial = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')))) {
                     # Read, but not all of it - the note above names what is missing, and
                     # the policy for the domain controllers may be among it.
                     $whoCanAdd = "Any authenticated user by default, up to the quota"
@@ -271,15 +276,13 @@ function Get-AddComputerRights {
                 $quotaObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'MachineAccountQuota' -Force
                 Show-Line "Who can add computers to the domain:" -Class $quotaClass
                 Show-Object $quotaObject -Class $quotaClass
-                $hasFindings = $true
             }
 
             # Finding 2: delegated CreateChild on the computer container, inherited
             # grants included (show full AD objects)
+            Show-SubHeader "Checking who may create computers in the computer container..." -ObjectType "AddComputerRight"
             if (@($createComputerAccounts).Count -gt 0) {
-                Show-Line "Found $(@($createComputerAccounts).Count) account(s) with CreateChild rights in the computer container ($computersContainerDN):" -Class Finding
-
-                foreach ($account in $createComputerAccounts) {
+                $accountEntries = @(foreach ($account in $createComputerAccounts) {
                     # A SID outside S-1-5-21-* (S-1-1-0, S-1-5-11, S-1-5-32-*, S-1-16-*) has no
                     # object in the domain partition, so an objectSid query finds nothing;
                     # ConvertFrom-SID resolves it from $Script:SIDToName.
@@ -308,7 +311,7 @@ function Get-AddComputerRights {
                             $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
                         }
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AddComputerRight' -Force
-                        Show-Object $adObject -Class $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
                         # Well-known SID, or a foreign or deleted principal
                         $resolvedName = if ($isWellKnownSID) { ConvertFrom-SID -SID $account.SID } else { $account.Name }
@@ -322,16 +325,24 @@ function Get-AddComputerRights {
                             $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Hint' -Force
                         }
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'AddComputerRight' -Force
-                        Show-Object $fallbackObject -Class $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' })
+                        [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
+                })
+                Show-Line "Found $(@($createComputerAccounts).Count) account(s) with CreateChild rights in the computer container ($computersContainerDN):" -Class (Get-ObjectListClass -Entry $accountEntries -Default 'Hint')
+                foreach ($accountEntry in $accountEntries) {
+                    Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }
-                $hasFindings = $true
+            } elseif ($containerUnread) {
+                Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
+            } else {
+                Show-Line "No unexpected account holds CreateChild for computers in the computer container ($computersContainerDN)" -Class Secure
             }
 
             # Finding 3: GPO grants SeMachineAccountPrivilege - as enriched native GPO objects
             # Hint at most: the privilege alone creates no computer without quota.
             # Every policy that defines the privilege is shown, a restricting one too: it
             # is the evidence that the quota is unreachable.
+            Show-SubHeader "Checking which policies set SeMachineAccountPrivilege..." -ObjectType "AddComputerGPO"
             if (@($gpoFindings).Count -gt 0) {
 
                 # A policy that is not linked or not enabled grants the privilege to nobody;
@@ -394,21 +405,15 @@ function Get-AddComputerRights {
                     }
                     Show-Object $gpo -Class $objectClass
                 }
-                $hasFindings = $true
-            }
-
-            if ($containerUnread) {
-                Show-Line "The ACL of the computer container ($computersContainerDN) could not be read - CreateChild delegations not checked" -Class Note
-            }
-
-            if (-not $hasFindings) {
-                # The GPO half of this check reads SeMachineAccountPrivilege out of
-                # GptTmpl.inf, and the SYSVOL walk silently skips a Policies folder it may
-                # not read. A green line over those folders claims more than was looked at.
-                $quotaClass = 'Secure'
-                if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $quotaClass = 'Note' }
-                if ($containerUnread) { $quotaClass = 'Note' }
-                Show-Line "Add Computer to Domain rights properly configured" -Class $quotaClass
+            } elseif (-not $gpoScan['Complete']) {
+                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
+            } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
+                # The SYSVOL walk skips a Policies folder it may not read, and the policy
+                # for the domain controllers may be in it.
+                Show-Line "No readable policy sets SeMachineAccountPrivilege" -Class Note
+            } else {
+                # Not a verdict of its own: the quota card says what the default means.
+                Show-Line "No policy sets SeMachineAccountPrivilege - by default Authenticated Users hold it on the domain controllers" -Class Note
             }
 
         } catch {
