@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 15:30:06
-    Version: 2.12.0+20261126-1530
+    Build: 2026-11-26 16:05:44
+    Version: 2.12.0+20261126-1605
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -143645,9 +143645,11 @@ function Get-ADCSVulnerabilities {
     PSCredential object for authentication. If not specified, uses session credentials.
 
     .PARAMETER IncludePrivileged
-    Include privileged accounts (Domain Admin members) in dangerous permissions output.
-    By default, accounts that are members of Domain Admins/Enterprise Admins are not shown in ESC4 findings since they already have admin rights.
-    Use this switch to display them as well (shown in yellow instead of red).
+    Also lists the principals whose write rights on a template (ESC4) or on a PKI container
+    (ESC5) are expected - the privileged groups and the defaults that hold them by design,
+    an owner among them - as hints. A template whose writers are all of that kind is listed
+    for them and is no ESC4. Without it they are left out. Who may enroll and the rights on
+    the CA objects are judged the same either way.
 
     .EXAMPLE
     Get-ADCSVulnerabilities
@@ -143659,7 +143661,7 @@ function Get-ADCSVulnerabilities {
 
     .EXAMPLE
     Get-ADCSVulnerabilities -IncludePrivileged
-    Performs AD CS security analysis and includes privileged accounts in dangerous permissions.
+    Performs AD CS security analysis and also lists the expected writers of templates and PKI containers.
 
     .NOTES
     Category: ADCS
@@ -145011,11 +145013,13 @@ function Get-ADCSVulnerabilities {
             # Step 3: Analyze Templates for Vulnerabilities (only enabled templates)
             $totalTemplates = @($templates).Count
             $currentIndex = 0
+            $privilegedWriterOnlyCount = 0
             foreach ($template in $templates) {
                 $currentIndex++
                 if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing templates for vulnerabilities" -Current $currentIndex -Total $totalTemplates -ObjectName $template.DisplayName }
 
                 $templateVulns = @()
+                $privilegedWriterACEs = @()
 
                 $enrollmentState = $enrollStateCache[[string]$template.DistinguishedName]
 
@@ -145287,10 +145291,17 @@ function Get-ADCSVulnerabilities {
                             }
                         }
 
-                        if (@($dangerousACEs).Count -gt 0) {
+                        # Only a writer the scope does not expect makes ESC4. The expected and
+                        # privileged ones -IncludePrivileged keeps are listed beside them, as
+                        # hints; on their own they are no ESC4, which would lift the template
+                        # to a finding and switch off the damping of its other ESC rows.
+                        $unexpectedACEs = @($dangerousACEs | Where-Object { $_.Severity -notin @('Expected', 'Attention') })
+                        if (@($unexpectedACEs).Count -eq 0) {
+                            $privilegedWriterACEs = @($dangerousACEs)
+                        } else {
                             # Unique: the owner of a template usually holds an ACE on it as
                             # well, and the same name twice in one line reads as a defect.
-                            $identities = ($dangerousACEs | ForEach-Object { $_.Identity } | Select-Object -Unique) -join ', '
+                            $identities = ($unexpectedACEs | ForEach-Object { $_.Identity } | Select-Object -Unique) -join ', '
                             $templateVulns += [PSCustomObject]@{
                                 ESC = "ESC4"
                                 Title = "Dangerous Template Permissions"
@@ -145490,8 +145501,13 @@ function Get-ADCSVulnerabilities {
                 $hasVulnerabilities = @($templateVulns).Count -gt 0
                 # An actual principal, never inferred from an empty list
                 $hasNonPrivilegedEnrollment = ($enrollmentState -eq 'NonPrivileged') -and @($template.EnrollmentPrincipals).Count -gt 0
+                $hasPrivilegedWriters = @($privilegedWriterACEs).Count -gt 0
 
-                if ($hasVulnerabilities -or $hasNonPrivilegedEnrollment) {
+                if ($hasVulnerabilities -or $hasNonPrivilegedEnrollment -or $hasPrivilegedWriters) {
+                    if (-not $hasVulnerabilities -and -not $hasNonPrivilegedEnrollment) { $privilegedWriterOnlyCount++ }
+                    if ($hasPrivilegedWriters) {
+                        $template | Add-Member -NotePropertyName 'DangerousACEs' -NotePropertyValue $privilegedWriterACEs -Force
+                    }
                     if ($hasVulnerabilities) {
                         $totalVulnerabilities++
 
@@ -145560,18 +145576,14 @@ function Get-ADCSVulnerabilities {
                 })
                 $templateListClass = Get-ObjectListClass -Entry $templateEntries
 
-                if ($totalVulnerabilities -gt 0) {
-                    # Counted apart: a template listed for its non-privileged enrollment
-                    # alone is no finding.
-                    $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities
-                    $templateHeadline = "Found $totalVulnerabilities of $($templates.Count) templates with findings"
-                    if ($enrollmentOnlyCount -gt 0) {
-                        $templateHeadline += ", $enrollmentOnlyCount more with non-privileged enrollment"
-                    }
-                    Show-Line $templateHeadline -Class $templateListClass
-                } else {
-                    Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class $templateListClass
-                }
+                # Counted apart: a template listed for its non-privileged enrollment alone, or
+                # with -IncludePrivileged for its privileged writers alone, is no finding.
+                $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities - $privilegedWriterOnlyCount
+                $headlineParts = @()
+                if ($totalVulnerabilities -gt 0) { $headlineParts += "$totalVulnerabilities of $($templates.Count) templates with findings" }
+                if ($enrollmentOnlyCount -gt 0) { $headlineParts += "$enrollmentOnlyCount$(if ($headlineParts) { ' more' } else { " of $($templates.Count) templates" }) with non-privileged enrollment" }
+                if ($privilegedWriterOnlyCount -gt 0) { $headlineParts += "$privilegedWriterOnlyCount$(if ($headlineParts) { ' more' } else { " of $($templates.Count) templates" }) with privileged writers only" }
+                Show-Line "Found $($headlineParts -join ', ')" -Class $templateListClass
 
                 foreach ($templateEntry in $templateEntries) {
                     Show-Object $templateEntry.Object -Class $templateEntry.Class -Damped:$templateEntry.Damped
@@ -167013,7 +167025,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1530"
+$Script:adPEASVersion = "2.12.0+20261126-1605"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

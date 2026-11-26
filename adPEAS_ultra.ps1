@@ -88021,10 +88021,12 @@ function Get-ADCSVulnerabilities {
 	        }
 	        $totalTemplates = @($templates).Count
 	        $currentIndex = 0
+	        $privilegedWriterOnlyCount = 0
 	        foreach ($template in $templates) {
 	            $currentIndex++
 	            if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing templates for vulnerabilities" -Current $currentIndex -Total $totalTemplates -ObjectName $template.DisplayName }
 	            $templateVulns = @()
+	            $privilegedWriterACEs = @()
 	            $enrollmentState = $enrollStateCache[[string]$template.DistinguishedName]
 	            $allEnrollmentPrivileged = ($enrollmentState -eq 'Privileged' -or $enrollmentState -eq 'NotEnrollable')
 	            $enrollmentRightsUnknown = ($enrollmentState -eq 'Unknown')
@@ -88186,8 +88188,11 @@ function Get-ADCSVulnerabilities {
 	                        } else {
 	                        }
 	                    }
-	                    if (@($dangerousACEs).Count -gt 0) {
-	                        $identities = ($dangerousACEs | ForEach-Object { $_.Identity } | Select-Object -Unique) -join ', '
+	                    $unexpectedACEs = @($dangerousACEs | Where-Object { $_.Severity -notin @('Expected', 'Attention') })
+	                    if (@($unexpectedACEs).Count -eq 0) {
+	                        $privilegedWriterACEs = @($dangerousACEs)
+	                    } else {
+	                        $identities = ($unexpectedACEs | ForEach-Object { $_.Identity } | Select-Object -Unique) -join ', '
 	                        $templateVulns += [PSCustomObject]@{
 	                            ESC = "ESC4"
 	                            Title = "Dangerous Template Permissions"
@@ -88318,7 +88323,12 @@ function Get-ADCSVulnerabilities {
 	            }
 	            $hasVulnerabilities = @($templateVulns).Count -gt 0
 	            $hasNonPrivilegedEnrollment = ($enrollmentState -eq 'NonPrivileged') -and @($template.EnrollmentPrincipals).Count -gt 0
-	            if ($hasVulnerabilities -or $hasNonPrivilegedEnrollment) {
+	            $hasPrivilegedWriters = @($privilegedWriterACEs).Count -gt 0
+	            if ($hasVulnerabilities -or $hasNonPrivilegedEnrollment -or $hasPrivilegedWriters) {
+	                if (-not $hasVulnerabilities -and -not $hasNonPrivilegedEnrollment) { $privilegedWriterOnlyCount++ }
+	                if ($hasPrivilegedWriters) {
+	                    $template | Add-Member -NotePropertyName 'DangerousACEs' -NotePropertyValue $privilegedWriterACEs -Force
+	                }
 	                if ($hasVulnerabilities) {
 	                    $totalVulnerabilities++
 	                    $escList = $templateVulns | ForEach-Object { $_.ESC }
@@ -88366,16 +88376,12 @@ function Get-ADCSVulnerabilities {
 	                [PSCustomObject]@{ Object = $tmpl; Class = $templateClass; Damped = $templateDamped }
 	            })
 	            $templateListClass = Get-ObjectListClass -Entry $templateEntries
-	            if ($totalVulnerabilities -gt 0) {
-	                $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities
-	                $templateHeadline = "Found $totalVulnerabilities of $($templates.Count) templates with findings"
-	                if ($enrollmentOnlyCount -gt 0) {
-	                    $templateHeadline += ", $enrollmentOnlyCount more with non-privileged enrollment"
-	                }
-	                Show-Line $templateHeadline -Class $templateListClass
-	            } else {
-	                Show-Line "Found $interestingCount of $($templates.Count) templates with non-privileged enrollment" -Class $templateListClass
-	            }
+	            $enrollmentOnlyCount = $interestingCount - $totalVulnerabilities - $privilegedWriterOnlyCount
+	            $headlineParts = @()
+	            if ($totalVulnerabilities -gt 0) { $headlineParts += "$totalVulnerabilities of $($templates.Count) templates with findings" }
+	            if ($enrollmentOnlyCount -gt 0) { $headlineParts += "$enrollmentOnlyCount$(if ($headlineParts) { ' more' } else { " of $($templates.Count) templates" }) with non-privileged enrollment" }
+	            if ($privilegedWriterOnlyCount -gt 0) { $headlineParts += "$privilegedWriterOnlyCount$(if ($headlineParts) { ' more' } else { " of $($templates.Count) templates" }) with privileged writers only" }
+	            Show-Line "Found $($headlineParts -join ', ')" -Class $templateListClass
 	            foreach ($templateEntry in $templateEntries) {
 	                Show-Object $templateEntry.Object -Class $templateEntry.Class -Damped:$templateEntry.Damped
 	            }
@@ -103760,7 +103766,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261126-1530"
+$Script:adPEASVersion = "2.12.0+20261126-1605"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
