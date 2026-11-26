@@ -107,60 +107,17 @@ function Get-ProtectedUsersStatus {
                 return
             }
 
-            # Who is protected, asked the way the Tier-0 side below asks: recursively, and
-            # over every object class.
-            #
-            # Protected Users takes effect through the token, so a nested group protects its
-            # members exactly as a direct membership does - and filling the group from a role
-            # group is the usual arrangement in a larger environment. Read directly, as this
-            # used to be, such a domain measured 0 of N protected, and the check printed
-            # "Found N unprotected Tier-0 account(s) (0 of N in Protected Users, 0%)" as a
-            # red finding while every one of those accounts was in fact protected. A
-            # percentage is exactly the number a customer quotes.
-            #
-            # Get-DomainObject rather than Get-DomainUser for the same reason: a nested group
-            # is not a user, so the per-member lookup returned nothing and dropped it without
-            # a word.
+            # Every member of Protected Users, as Get-DomainGroup -Recurse resolves it: direct,
+            # through nested groups, and by primary group - of the group or of a group nested
+            # in it - over every object class. Protected Users takes effect through the token,
+            # so each of these paths protects an account, and filling the group from a role
+            # group is the usual arrangement in a larger environment.
             $protectedMemberSIDs = @{}
-            $protectedUsersDN = [string]$protectedUsersGroup.distinguishedName
-            if ($protectedUsersDN) {
-                # Escape-LDAPFilterDN, not a local -replace chain: a group renamed to
-                # something holding a parenthesis or an escaped comma otherwise produces a
-                # filter the server rejects, and the whole measurement with it.
-                $escapedProtectedDN = Escape-LDAPFilterDN -DistinguishedName $protectedUsersDN
-                foreach ($protectedObj in @(Get-DomainObject -LDAPFilter "(memberOf:1.2.840.113556.1.4.1941:=$escapedProtectedDN)" -Properties 'objectSid', 'sAMAccountName', 'distinguishedName' @PSBoundParameters)) {
-                    if (-not $protectedObj.objectSid) { continue }
-                    $protectedName = [string]$protectedObj.sAMAccountName
-                    if (-not $protectedName) { $protectedName = [string]$protectedObj.distinguishedName }
-                    $protectedMemberSIDs[$protectedObj.objectSid] = $protectedName
-                }
-            }
-
-            # The direct members as well. The recursive filter returns them too, so this
-            # normally adds nothing; what it covers is the member object that filter cannot
-            # return, and the case where the group DN could not be read above.
-            if ($protectedUsersGroup.member) {
-                foreach ($memberDN in @($protectedUsersGroup.member)) {
-                    $memberObj = @(Get-DomainObject -Identity $memberDN -Properties 'objectSid', 'sAMAccountName' @PSBoundParameters)[0]
-                    if (-not $memberObj -or -not $memberObj.objectSid) { continue }
-                    if ($protectedMemberSIDs.ContainsKey($memberObj.objectSid)) { continue }
-                    $directName = [string]$memberObj.sAMAccountName
-                    if (-not $directName) { $directName = [string]$memberDN }
-                    $protectedMemberSIDs[$memberObj.objectSid] = $directName
-                }
-            }
-
-            # And the path neither of the two sees. primaryGroupID is a membership that
-            # leaves no trace in member or memberOf, so LDAP_MATCHING_RULE_IN_CHAIN cannot
-            # find it - the same gap Get-PrivilegedGroupMembers and
-            # Get-PrivilegedAccountFilter already close for the privileged groups. Unusual
-            # for Protected Users, and it costs one query.
-            foreach ($primaryObj in @(Get-DomainObject -LDAPFilter '(primaryGroupID=525)' -Properties 'objectSid', 'sAMAccountName', 'distinguishedName' @PSBoundParameters)) {
-                if (-not $primaryObj.objectSid) { continue }
-                if ($protectedMemberSIDs.ContainsKey($primaryObj.objectSid)) { continue }
-                $primaryName = [string]$primaryObj.sAMAccountName
-                if (-not $primaryName) { $primaryName = [string]$primaryObj.distinguishedName }
-                $protectedMemberSIDs[$primaryObj.objectSid] = $primaryName
+            foreach ($protectedEntry in @(Get-DomainGroup -Identity $protectedUsersSID -Recurse @PSBoundParameters)) {
+                if (-not $protectedEntry -or -not $protectedEntry.SID) { continue }
+                $protectedName = [string]$protectedEntry.Name
+                if (-not $protectedName) { $protectedName = [string]$protectedEntry.DistinguishedName }
+                $protectedMemberSIDs[[string]$protectedEntry.SID] = $protectedName
             }
 
             Write-Log "[Get-ProtectedUsersStatus] Found $($protectedMemberSIDs.Count) members in Protected Users group"
@@ -203,87 +160,26 @@ function Get-ProtectedUsersStatus {
                 $groupName = $groupObj.sAMAccountName
                 Write-Log "[Get-ProtectedUsersStatus] Processing Tier-0 group: $groupName ($groupSID)"
 
-                # Get recursive members using LDAP_MATCHING_RULE_IN_CHAIN
-                $groupDN = $groupObj.distinguishedName
-                # The central escaper rather than a local -replace chain: the two are meant
-                # to do the same thing, and only one of them is tested.
-                $escapedDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
+                # Every member, as Get-DomainGroup -Recurse resolves it: direct, through nested
+                # groups, and by primary group - of the group or of a group nested in it. Over
+                # every object class: a computer or a gMSA in Domain Admins is Tier-0 as well,
+                # and the exclusions below say why it cannot be protected.
+                foreach ($memberEntry in @(Get-DomainGroup -Identity $groupSID -Recurse @PSBoundParameters)) {
+                    if (-not $memberEntry -or -not $memberEntry.SID -or -not $memberEntry.DistinguishedName) { continue }
+                    # A nested group is the path, not an account. A member of another domain
+                    # is an account of that domain, which this one cannot read in full.
+                    if ([string]$memberEntry.ObjectClass -eq 'group' -or $memberEntry.Domain) { continue }
 
-                # Query all users who are (recursively) members of this group
-                $members = @(Get-DomainUser -LDAPFilter "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)" @PSBoundParameters)
-
-                # And the members that filter cannot see. primaryGroupID puts the group's
-                # RID in the account's token without appearing in member or memberOf, so a
-                # Domain Admin held that way was not Tier-0 to this check and could never
-                # show up as unprotected. Only for a group in this domain: a primaryGroupID
-                # is a RID relative to the account's own domain, so a BUILTIN SID cannot be
-                # one.
-                if ($groupSID -like "$domainSID-*") {
-                    $groupRID = $groupSID.Substring($domainSID.Length + 1)
-                    if ($groupRID -match '^\d+$') {
-                        $members += @(Get-DomainObject -LDAPFilter "(primaryGroupID=$groupRID)" @PSBoundParameters)
-                    }
-                }
-
-                foreach ($member in $members) {
-                    if (-not $member.objectSid) { continue }
-
-                    $memberSID = $member.objectSid
-
-                    # Add to deduplicated list
+                    $memberSID = [string]$memberEntry.SID
                     if (-not $tier0Accounts.ContainsKey($memberSID)) {
+                        # The whole object: it is shown, and Show-Object decides the rows.
+                        $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @PSBoundParameters)[0]
+                        if (-not $member -or -not $member.objectSid) { continue }
                         $tier0Accounts[$memberSID] = $member
                         $tier0AccountGroups[$memberSID] = @()
                     }
-
-                    # Track which groups this account belongs to. The primaryGroupID query
-                    # above can return an account the recursive filter already returned, so
-                    # the group name must not be appended twice.
                     if ($groupName -notin $tier0AccountGroups[$memberSID]) {
                         $tier0AccountGroups[$memberSID] += $groupName
-                    }
-                }
-
-                # Also add direct group members (Get-DomainGroup returns member DNs).
-                #
-                # The query above uses LDAP_MATCHING_RULE_IN_CHAIN, which returns every user
-                # whose membership chain includes this group - direct members among them. So
-                # a DN already accounted for needs no lookup of its own, and in a normal
-                # domain that is all of them: this loop used to spend one LDAP round trip
-                # per member of every Tier-0 group to re-read accounts it already had.
-                # What is left is the case the recursive filter misses, such as a member
-                # object that is not a user.
-                if ($groupObj.member) {
-                    $knownDNs = @{}
-                    foreach ($knownAccount in $tier0Accounts.Values) {
-                        if ($knownAccount.distinguishedName) {
-                            $knownDNs[[string]$knownAccount.distinguishedName] = $true
-                        }
-                    }
-
-                    foreach ($memberDN in @($groupObj.member)) {
-                        if ($knownDNs.ContainsKey([string]$memberDN)) {
-                            # Already collected by the recursive query; make sure the group
-                            # is recorded against it and move on without asking again.
-                            $knownAccount = $tier0Accounts.Values | Where-Object { $_.distinguishedName -eq $memberDN } | Select-Object -First 1
-                            if ($knownAccount -and $knownAccount.objectSid -and
-                                $groupName -notin $tier0AccountGroups[$knownAccount.objectSid]) {
-                                $tier0AccountGroups[$knownAccount.objectSid] += $groupName
-                            }
-                            continue
-                        }
-
-                        $memberObj = @(Get-DomainUser -Identity $memberDN @PSBoundParameters)[0]
-                        if ($memberObj -and $memberObj.objectSid) {
-                            $memberSID = $memberObj.objectSid
-                            if (-not $tier0Accounts.ContainsKey($memberSID)) {
-                                $tier0Accounts[$memberSID] = $memberObj
-                                $tier0AccountGroups[$memberSID] = @()
-                            }
-                            if ($groupName -notin $tier0AccountGroups[$memberSID]) {
-                                $tier0AccountGroups[$memberSID] += $groupName
-                            }
-                        }
                     }
                 }
             }
