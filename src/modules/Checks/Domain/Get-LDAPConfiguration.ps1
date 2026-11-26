@@ -82,6 +82,9 @@ function Show-DCPolicySettingSection {
     One scriptblock per setting property, mapping a value in force to its class; the
     posture takes the worst of them.
 
+    .PARAMETER PostureHeader
+    Shows the sub-header of the posture's card, with the posture's object type.
+
     .OUTPUTS
     None. Writes the section through Show-Line and Show-Object.
     #>
@@ -120,7 +123,10 @@ function Show-DCPolicySettingSection {
         [string]$NoneClass,
 
         [Parameter(Mandatory=$true)]
-        [hashtable]$ValueClass
+        [hashtable]$ValueClass,
+
+        [Parameter(Mandatory=$true)]
+        [scriptblock]$PostureHeader
     )
 
     $findings = @($Finding | Where-Object { $_ })
@@ -234,6 +240,8 @@ function Show-DCPolicySettingSection {
             if ($postureClasses -contains $candidate) { $postureClass = $candidate; break }
         }
 
+        # A card of its own, so its type's title and help are the ones shown.
+        & $PostureHeader
         Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
         Show-Object $posture -Class $postureClass
     }
@@ -394,9 +402,15 @@ function Get-LDAPConfiguration {
             $domainFQDN = $Script:LDAPContext.Domain
             $dcServer = $Script:LDAPContext.Server
 
+            # The null session section reads the same GPOs, so where they are not read its
+            # card says so too.
+            $showNullSessionHeader = { Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO" }
+
             $allGPOs = Get-DomainGPO @connectionParams
 
             if (-not $allGPOs) {
+                Show-Line "No GPOs found" -Class Hint
+                & $showNullSessionHeader
                 Show-Line "No GPOs found" -Class Hint
                 return
             }
@@ -757,8 +771,12 @@ function Get-LDAPConfiguration {
             if (-not $sysvolAccessible) {
                 if ((Test-SysvolAccessible) -eq $false) {
                     Show-Line "Skipped - SYSVOL not accessible" -Class Hint
+                    & $showNullSessionHeader
+                    Show-Line "Skipped - SYSVOL not accessible" -Class Hint
                 } else {
                     Show-Line "SYSVOL access failed - the GPO configuration for LDAP Security was not analyzed" -Class Finding
+                    & $showNullSessionHeader
+                    Show-Line "SYSVOL access failed - the null session settings in the GPOs were not analyzed" -Class Note
                 }
                 return
             }
@@ -781,13 +799,14 @@ function Get-LDAPConfiguration {
                     LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                     ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
                 }
+                PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
             }
             Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 
             # The two null session settings, from the same scan, in a section of their own:
             # they are SMB and RPC controls, not LDAP. Unset, each leaves the domain
             # controllers on the OS default, which this check does not judge.
-            Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO"
+            & $showNullSessionHeader
             $nullSessionClass = { param($Value) switch ($Value) { 'Allowed' { 'Hint' } 'Restricted' { 'Secure' } default { 'Note' } } }
             $nullSessionSection = @{
                 Setting           = @(
@@ -804,6 +823,7 @@ function Get-LDAPConfiguration {
                     anonymousSamEnumeration     = $nullSessionClass
                     anonymousSidNameTranslation = $nullSessionClass
                 }
+                PostureHeader     = { Show-SubHeader "Checking which null session values are in force on the domain controllers..." -ObjectType "EffectiveNullSession" }
             }
             Show-DCPolicySettingSection -Finding $nullSessionFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @nullSessionSection
 

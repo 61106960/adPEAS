@@ -196,12 +196,6 @@ function Get-DomainInformation {
                 }
                 $KrbtgtAccount = @(Get-DomainObject -LDAPFilter $krbtgtFilter @PSBoundParameters)[0]
 
-                if (-not $KrbtgtAccount) {
-                    # Said rather than skipped: the krbtgt password age is the Golden Ticket
-                    # window, and silence here reads as "in order".
-                    Show-Line "The krbtgt account could not be read - its password age is unknown" -Class Note
-                }
-
                 if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet) {
                     # pwdLastSet is already converted to DateTime by Get-DomainObject
                     $PwdLastSet = $KrbtgtAccount.pwdLastSet
@@ -231,6 +225,7 @@ function Get-DomainInformation {
                 }
             } catch {
                 Write-Log "[Get-DomainInformation] Error retrieving krbtgt account: $_"
+                $KrbtgtAccount = $null
             }
 
             # Guest Account Status Check
@@ -638,6 +633,11 @@ function Get-DomainInformation {
                 } elseif ($KrbtgtPasswordAge -gt 180) {
                     $kerberosSeverity = "Hint"
                 }
+            } else {
+                # Said rather than skipped: the krbtgt password age is the Golden Ticket
+                # window, and silence here reads as "in order".
+                $unknownAge = if ($KrbtgtAccount) { 'Unknown - pwdLastSet of the krbtgt account could not be read' } else { 'Unknown - the krbtgt account could not be read' }
+                $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
             }
 
             # Output Kerberos policy object

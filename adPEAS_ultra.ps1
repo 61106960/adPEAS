@@ -23037,7 +23037,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "In force on the domain controllers"
 	    Module = "Domain"
 	    Category = "Domain"
-	    SectionTitle = "LDAP Signing Configuration"
+	    SectionTitle = "LDAP Signing in Force on the Domain Controllers"
 	    Summary = "The LDAP security values in force on the domain controllers, each taken from the highest-ranked policy that sets it."
 	    WhyItMatters = "Group Policy precedence is per setting: a policy that leaves a value unset does not override another policy's value for it. What the domain controllers enforce is therefore assembled from several policies, and reading one policy alone gives the wrong answer."
 	    WhatWeCheck = @(
@@ -23052,7 +23052,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "In force on the domain controllers"
 	    Module = "Domain"
 	    Category = "Domain"
-	    SectionTitle = "Null Session Configuration"
+	    SectionTitle = "Null Sessions in Force on the Domain Controllers"
 	    Summary = "The two null session values in force on the domain controllers, each taken from the highest-ranked policy that sets it."
 	    WhyItMatters = "Group Policy precedence is per setting: a policy that leaves a value unset does not override another policy's value for it. What the domain controllers enforce is therefore assembled from several policies, and reading one policy alone gives the wrong answer."
 	    WhatWeCheck = @(
@@ -23068,7 +23068,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "In force on the domain controllers"
 	    Module = "Domain"
 	    Category = "Domain"
-	    SectionTitle = "SMB Signing Configuration"
+	    SectionTitle = "SMB Signing in Force on the Domain Controllers"
 	    Summary = "The SMB signing values in force on the domain controllers, each taken from the highest-ranked policy that sets it."
 	    WhyItMatters = "Group Policy precedence is per setting: a policy that leaves a value unset does not override another policy's value for it. What the domain controllers enforce is therefore assembled from several policies, and reading one policy alone gives the wrong answer."
 	    WhatWeCheck = @(
@@ -23083,7 +23083,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "In force on member servers and clients"
 	    Module = "Domain"
 	    Category = "Domain"
-	    SectionTitle = "SMB Signing Configuration"
+	    SectionTitle = "SMB Signing in Force on Member Computers"
 	    Summary = "The SMB signing values in force on member servers and clients when no policy that reaches them requires server signing."
 	    WhyItMatters = "A policy that requires signing on the domain controllers protects connections to the domain controllers. Member servers and clients then sign as their Windows version does by default: before Windows Server 2025 a server enables signing without requiring it, which is the state an SMB relay needs."
 	    WhatWeCheck = @(
@@ -23099,7 +23099,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    TitleFormat = "SMB Signing Weakened: {Name}"
 	    Module = "Domain"
 	    Category = "Domain"
-	    SectionTitle = "SMB Signing Configuration"
+	    SectionTitle = "Policies Weakening SMB Signing"
 	    Summary = "A linked and enabled policy that sets SMB server signing to Disabled or Optional, or client signing to Disabled."
 	    WhyItMatters = "A policy linked to an OU applies to the computers in it ahead of a domain-wide policy, unless the domain-wide link is enforced. Server signing that is not required on those computers lets an attacker relay an NTLM authentication to their SMB service - whatever the domain-wide policy and the domain controllers require."
 	    WhatWeCheck = @(
@@ -72307,9 +72307,6 @@ function Get-DomainInformation {
 	                "(sAMAccountName=krbtgt)"
 	            }
 	            $KrbtgtAccount = @(Get-DomainObject -LDAPFilter $krbtgtFilter @PSBoundParameters)[0]
-	            if (-not $KrbtgtAccount) {
-	                Show-Line "The krbtgt account could not be read - its password age is unknown" -Class Note
-	            }
 	            if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet) {
 	                $PwdLastSet = $KrbtgtAccount.pwdLastSet
 	                $PasswordAge = (Get-Date) - $PwdLastSet
@@ -72330,6 +72327,7 @@ function Get-DomainInformation {
 	                }
 	            }
 	        } catch {
+	            $KrbtgtAccount = $null
 	        }
 	        $GuestInfo = $null
 	        $GuestEnabled = $false
@@ -72593,6 +72591,9 @@ function Get-DomainInformation {
 	            } elseif ($KrbtgtPasswordAge -gt 180) {
 	                $kerberosSeverity = "Hint"
 	            }
+	        } else {
+	            $unknownAge = if ($KrbtgtAccount) { 'Unknown - pwdLastSet of the krbtgt account could not be read' } else { 'Unknown - the krbtgt account could not be read' }
+	            $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
 	        }
 	        Show-Line "Found Kerberos policy:" -Class $kerberosSeverity
 	        $kerberosObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'KerberosPolicy' -Force
@@ -72975,141 +72976,141 @@ function Get-DomainPasswordPolicy {
 	        $domainDN = $Script:LDAPContext.DomainDN
 	        $domainPolicyResults = Get-DomainObject -Identity $domainDN @PSBoundParameters
 	        if (-not $domainPolicyResults) {
-	            Write-Warning "[Get-DomainPasswordPolicy] Could not retrieve domain password policy from $domainDN"
-	            return
-	        }
-	        $domainPolicy = if ($domainPolicyResults -is [array]) { $domainPolicyResults[0] } else { $domainPolicyResults }
-	        $rawMinPwdLength = $domainPolicy.minPwdLength
-	        $hasMinPwdLength = ($null -ne $rawMinPwdLength) -and
-	                           (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdLength))
-	        $minPwdLength = 0
-	        if ($hasMinPwdLength) {
-	            try { $minPwdLength = [int]$rawMinPwdLength } catch { $hasMinPwdLength = $false }
-	        }
-	        $rawMinPwdAge = $domainPolicy.minPwdAge
-	        $hasMinPwdAge = ($null -ne $rawMinPwdAge) -and
-	                        (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdAge))
-	        $minPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMinPwdAge
-	        $minPwdAge = if ($minPwdAgeSpan) { $minPwdAgeSpan.TotalDays } else { 0 }
-	        $rawMaxPwdAge = $domainPolicy.maxPwdAge
-	        $hasMaxPwdAge = ($null -ne $rawMaxPwdAge) -and
-	                        (-not [string]::IsNullOrWhiteSpace([string]$rawMaxPwdAge))
-	        $maxPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMaxPwdAge
-	        $maxPwdAge = if ($maxPwdAgeSpan) { $maxPwdAgeSpan.TotalDays } else { 0 }
-	        $rawLockoutThreshold = $domainPolicy.lockoutThreshold
-	        $hasLockoutThreshold = ($null -ne $rawLockoutThreshold) -and
-	                               (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutThreshold))
-	        $lockoutThreshold = 0
-	        if ($hasLockoutThreshold -and [string]$rawLockoutThreshold -notmatch 'Not set') {
-	            try { $lockoutThreshold = [int]$rawLockoutThreshold } catch { $hasLockoutThreshold = $false }
-	        }
-	        $rawLockoutDuration = $domainPolicy.lockoutDuration
-	        $hasLockoutDuration = ($null -ne $rawLockoutDuration) -and
-	                              (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutDuration))
-	        $lockoutDurationSpan = ConvertFrom-ADInterval -Value $rawLockoutDuration
-	        $lockoutDuration = if ($lockoutDurationSpan) { $lockoutDurationSpan.TotalMinutes } else { 0 }
-	        $lockoutDurationText = 'Unknown - the value could not be read'
-	        if ($hasLockoutDuration) {
-	            if ($lockoutDuration -gt 0) {
-	                $lockoutDurationText = "$lockoutDuration minutes"
-	            } elseif (-not $hasLockoutThreshold) {
-	                $lockoutDurationText = 'Until manually unlocked - the lockout threshold could not be read'
-	            } elseif ($lockoutThreshold -eq 0) {
-	                $lockoutDurationText = 'N/A - no lockout is configured'
-	            } else {
-	                $lockoutDurationText = 'Forever (manual unlock)'
+	            Show-Line "The domain object could not be read - the domain password policy is unknown" -Class Note
+	        } else {
+	            $domainPolicy = if ($domainPolicyResults -is [array]) { $domainPolicyResults[0] } else { $domainPolicyResults }
+	            $rawMinPwdLength = $domainPolicy.minPwdLength
+	            $hasMinPwdLength = ($null -ne $rawMinPwdLength) -and
+	                               (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdLength))
+	            $minPwdLength = 0
+	            if ($hasMinPwdLength) {
+	                try { $minPwdLength = [int]$rawMinPwdLength } catch { $hasMinPwdLength = $false }
 	            }
-	        }
-	        $lockoutWindowSpan = ConvertFrom-ADInterval -Value $domainPolicy.lockOutObservationWindow
-	        $lockoutWindow = if ($lockoutWindowSpan) { $lockoutWindowSpan.TotalMinutes } else { 0 }
-	        $rawPwdHistoryLength = $domainPolicy.pwdHistoryLength
-	        $hasPwdHistoryLength = ($null -ne $rawPwdHistoryLength) -and
-	                               (-not [string]::IsNullOrWhiteSpace([string]$rawPwdHistoryLength))
-	        $pwdHistoryLength = 0
-	        if ($hasPwdHistoryLength) {
-	            try { $pwdHistoryLength = [int]$rawPwdHistoryLength } catch { $hasPwdHistoryLength = $false }
-	        }
-	        $pwdPropertyFlags = @(
-	            @{ Name = 'DOMAIN_PASSWORD_COMPLEX';         Bit = 1;  Text = 'complexity required' }
-	            @{ Name = 'DOMAIN_PASSWORD_NO_ANON_CHANGE';  Bit = 2;  Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
-	            @{ Name = 'DOMAIN_PASSWORD_NO_CLEAR_CHANGE'; Bit = 4;  Text = 'password change methods that hand the DC the cleartext password are refused' }
-	            @{ Name = 'DOMAIN_LOCKOUT_ADMINS';           Bit = 8;  Text = 'the built-in Administrator can be locked out from network logons' }
-	            @{ Name = 'DOMAIN_PASSWORD_STORE_CLEARTEXT'; Bit = 16; Text = 'passwords are stored with reversible encryption' }
-	            @{ Name = 'DOMAIN_REFUSE_PASSWORD_CHANGE';   Bit = 32; Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
-	        )
-	        $pwdPropsValue = $domainPolicy.pwdProperties
-	        $hasPwdProperties = ($null -ne $pwdPropsValue) -and
-	                            (-not [string]::IsNullOrWhiteSpace([string]$pwdPropsValue))
-	        $pwdPropsSet = @()
-	        if ($hasPwdProperties) {
-	            if ($pwdPropsValue -is [array] -or ($pwdPropsValue -is [string] -and $pwdPropsValue -match 'DOMAIN_|^NONE$')) {
-	                $pwdPropsArray = @($pwdPropsValue)
-	                $pwdPropsSet = @($pwdPropertyFlags | Where-Object { $pwdPropsArray -contains $_.Name })
-	            } else {
-	                try {
-	                    $pwdPropsInt = [int]$pwdPropsValue
-	                    $pwdPropsSet = @($pwdPropertyFlags | Where-Object { ($pwdPropsInt -band $_.Bit) -ne 0 })
-	                } catch {
-	                    $hasPwdProperties = $false
+	            $rawMinPwdAge = $domainPolicy.minPwdAge
+	            $hasMinPwdAge = ($null -ne $rawMinPwdAge) -and
+	                            (-not [string]::IsNullOrWhiteSpace([string]$rawMinPwdAge))
+	            $minPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMinPwdAge
+	            $minPwdAge = if ($minPwdAgeSpan) { $minPwdAgeSpan.TotalDays } else { 0 }
+	            $rawMaxPwdAge = $domainPolicy.maxPwdAge
+	            $hasMaxPwdAge = ($null -ne $rawMaxPwdAge) -and
+	                            (-not [string]::IsNullOrWhiteSpace([string]$rawMaxPwdAge))
+	            $maxPwdAgeSpan = ConvertFrom-ADInterval -Value $rawMaxPwdAge
+	            $maxPwdAge = if ($maxPwdAgeSpan) { $maxPwdAgeSpan.TotalDays } else { 0 }
+	            $rawLockoutThreshold = $domainPolicy.lockoutThreshold
+	            $hasLockoutThreshold = ($null -ne $rawLockoutThreshold) -and
+	                                   (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutThreshold))
+	            $lockoutThreshold = 0
+	            if ($hasLockoutThreshold -and [string]$rawLockoutThreshold -notmatch 'Not set') {
+	                try { $lockoutThreshold = [int]$rawLockoutThreshold } catch { $hasLockoutThreshold = $false }
+	            }
+	            $rawLockoutDuration = $domainPolicy.lockoutDuration
+	            $hasLockoutDuration = ($null -ne $rawLockoutDuration) -and
+	                                  (-not [string]::IsNullOrWhiteSpace([string]$rawLockoutDuration))
+	            $lockoutDurationSpan = ConvertFrom-ADInterval -Value $rawLockoutDuration
+	            $lockoutDuration = if ($lockoutDurationSpan) { $lockoutDurationSpan.TotalMinutes } else { 0 }
+	            $lockoutDurationText = 'Unknown - the value could not be read'
+	            if ($hasLockoutDuration) {
+	                if ($lockoutDuration -gt 0) {
+	                    $lockoutDurationText = "$lockoutDuration minutes"
+	                } elseif (-not $hasLockoutThreshold) {
+	                    $lockoutDurationText = 'Until manually unlocked - the lockout threshold could not be read'
+	                } elseif ($lockoutThreshold -eq 0) {
+	                    $lockoutDurationText = 'N/A - no lockout is configured'
+	                } else {
+	                    $lockoutDurationText = 'Forever (manual unlock)'
 	                }
 	            }
-	        }
-	        $pwdPropsNames        = @($pwdPropsSet | ForEach-Object { $_.Name })
-	        $complexityEnabled    = $pwdPropsNames -contains 'DOMAIN_PASSWORD_COMPLEX'
-	        $reversibleEncryption = $pwdPropsNames -contains 'DOMAIN_PASSWORD_STORE_CLEARTEXT'
-	        $passwordPolicyObj = [PSCustomObject]@{
-	            minPwdLength = if (-not $hasMinPwdLength) { "Unknown - the value could not be read" }
-	                           elseif ($minPwdLength -eq 0) { "Disabled" } else { "$minPwdLength characters" }
-	            minPwdAge = if (-not $hasMinPwdAge) { "Unknown - the value could not be read" }
-	                        else { Format-PasswordAge -Span $minPwdAgeSpan -ZeroText 'Disabled' }
-	            maxPwdAge = if (-not $hasMaxPwdAge) { "Unknown - the value could not be read" }
-	                        else { Format-PasswordAge -Span $maxPwdAgeSpan -ZeroText 'Disabled (Never expires)' }
-	            passwordComplexity = if (-not $hasPwdProperties) { "Unknown - the value could not be read" }
-	                                 elseif ($complexityEnabled) { "Enabled" } else { "Disabled" }
-	            reversibleEncryption = if (-not $hasPwdProperties) { "Unknown - the value could not be read" }
-	                                   elseif ($reversibleEncryption) { "Enabled" } else { "Disabled" }
-	            lockoutThreshold = if (-not $hasLockoutThreshold) { "Unknown - the value could not be read" }
-	                               elseif ($lockoutThreshold -eq 0) { "Disabled" } else { "After $lockoutThreshold failed attempts" }
-	            lockoutDuration = $lockoutDurationText
-	            lockoutObservationWindow = if ($lockoutWindow -gt 0) { "$lockoutWindow minutes" } else { "N/A" }
-	            pwdHistoryLength = Format-PasswordHistoryLength -Value $(if ($hasPwdHistoryLength) { $pwdHistoryLength } else { $null })
-	        }
-	        if ($hasPwdProperties) {
-	            $pwdPropsOwnRow = @('DOMAIN_PASSWORD_COMPLEX', 'DOMAIN_PASSWORD_STORE_CLEARTEXT')
-	            $pwdPropsDisplay = @($pwdPropsSet | Where-Object { $pwdPropsOwnRow -notcontains $_.Name } |
-	                ForEach-Object { "$($_.Name) - $($_.Text)" })
-	            if ($pwdPropsDisplay.Count -gt 0) {
-	                $passwordPolicyObj | Add-Member -NotePropertyName 'passwordProperties' -NotePropertyValue $pwdPropsDisplay -Force
+	            $lockoutWindowSpan = ConvertFrom-ADInterval -Value $domainPolicy.lockOutObservationWindow
+	            $lockoutWindow = if ($lockoutWindowSpan) { $lockoutWindowSpan.TotalMinutes } else { 0 }
+	            $rawPwdHistoryLength = $domainPolicy.pwdHistoryLength
+	            $hasPwdHistoryLength = ($null -ne $rawPwdHistoryLength) -and
+	                                   (-not [string]::IsNullOrWhiteSpace([string]$rawPwdHistoryLength))
+	            $pwdHistoryLength = 0
+	            if ($hasPwdHistoryLength) {
+	                try { $pwdHistoryLength = [int]$rawPwdHistoryLength } catch { $hasPwdHistoryLength = $false }
 	            }
+	            $pwdPropertyFlags = @(
+	                @{ Name = 'DOMAIN_PASSWORD_COMPLEX';         Bit = 1;  Text = 'complexity required' }
+	                @{ Name = 'DOMAIN_PASSWORD_NO_ANON_CHANGE';  Bit = 2;  Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
+	                @{ Name = 'DOMAIN_PASSWORD_NO_CLEAR_CHANGE'; Bit = 4;  Text = 'password change methods that hand the DC the cleartext password are refused' }
+	                @{ Name = 'DOMAIN_LOCKOUT_ADMINS';           Bit = 8;  Text = 'the built-in Administrator can be locked out from network logons' }
+	                @{ Name = 'DOMAIN_PASSWORD_STORE_CLEARTEXT'; Bit = 16; Text = 'passwords are stored with reversible encryption' }
+	                @{ Name = 'DOMAIN_REFUSE_PASSWORD_CHANGE';   Bit = 32; Text = 'reserved - MS-SAMR gives it no effect on the password policy' }
+	            )
+	            $pwdPropsValue = $domainPolicy.pwdProperties
+	            $hasPwdProperties = ($null -ne $pwdPropsValue) -and
+	                                (-not [string]::IsNullOrWhiteSpace([string]$pwdPropsValue))
+	            $pwdPropsSet = @()
+	            if ($hasPwdProperties) {
+	                if ($pwdPropsValue -is [array] -or ($pwdPropsValue -is [string] -and $pwdPropsValue -match 'DOMAIN_|^NONE$')) {
+	                    $pwdPropsArray = @($pwdPropsValue)
+	                    $pwdPropsSet = @($pwdPropertyFlags | Where-Object { $pwdPropsArray -contains $_.Name })
+	                } else {
+	                    try {
+	                        $pwdPropsInt = [int]$pwdPropsValue
+	                        $pwdPropsSet = @($pwdPropertyFlags | Where-Object { ($pwdPropsInt -band $_.Bit) -ne 0 })
+	                    } catch {
+	                        $hasPwdProperties = $false
+	                    }
+	                }
+	            }
+	            $pwdPropsNames        = @($pwdPropsSet | ForEach-Object { $_.Name })
+	            $complexityEnabled    = $pwdPropsNames -contains 'DOMAIN_PASSWORD_COMPLEX'
+	            $reversibleEncryption = $pwdPropsNames -contains 'DOMAIN_PASSWORD_STORE_CLEARTEXT'
+	            $passwordPolicyObj = [PSCustomObject]@{
+	                minPwdLength = if (-not $hasMinPwdLength) { "Unknown - the value could not be read" }
+	                               elseif ($minPwdLength -eq 0) { "Disabled" } else { "$minPwdLength characters" }
+	                minPwdAge = if (-not $hasMinPwdAge) { "Unknown - the value could not be read" }
+	                            else { Format-PasswordAge -Span $minPwdAgeSpan -ZeroText 'Disabled' }
+	                maxPwdAge = if (-not $hasMaxPwdAge) { "Unknown - the value could not be read" }
+	                            else { Format-PasswordAge -Span $maxPwdAgeSpan -ZeroText 'Disabled (Never expires)' }
+	                passwordComplexity = if (-not $hasPwdProperties) { "Unknown - the value could not be read" }
+	                                     elseif ($complexityEnabled) { "Enabled" } else { "Disabled" }
+	                reversibleEncryption = if (-not $hasPwdProperties) { "Unknown - the value could not be read" }
+	                                       elseif ($reversibleEncryption) { "Enabled" } else { "Disabled" }
+	                lockoutThreshold = if (-not $hasLockoutThreshold) { "Unknown - the value could not be read" }
+	                                   elseif ($lockoutThreshold -eq 0) { "Disabled" } else { "After $lockoutThreshold failed attempts" }
+	                lockoutDuration = $lockoutDurationText
+	                lockoutObservationWindow = if ($lockoutWindow -gt 0) { "$lockoutWindow minutes" } else { "N/A" }
+	                pwdHistoryLength = Format-PasswordHistoryLength -Value $(if ($hasPwdHistoryLength) { $pwdHistoryLength } else { $null })
+	            }
+	            if ($hasPwdProperties) {
+	                $pwdPropsOwnRow = @('DOMAIN_PASSWORD_COMPLEX', 'DOMAIN_PASSWORD_STORE_CLEARTEXT')
+	                $pwdPropsDisplay = @($pwdPropsSet | Where-Object { $pwdPropsOwnRow -notcontains $_.Name } |
+	                    ForEach-Object { "$($_.Name) - $($_.Text)" })
+	                if ($pwdPropsDisplay.Count -gt 0) {
+	                    $passwordPolicyObj | Add-Member -NotePropertyName 'passwordProperties' -NotePropertyValue $pwdPropsDisplay -Force
+	                }
+	            }
+	            $policyWeaknesses = @()
+	            if ($hasMinPwdLength -and $minPwdLength -lt 8) { $policyWeaknesses += "short_password" }
+	            if ($hasPwdProperties -and -not $complexityEnabled) { $policyWeaknesses += "no_complexity" }
+	            if ($reversibleEncryption) { $policyWeaknesses += "reversible_encryption" }
+	            if ($hasLockoutThreshold -and $lockoutThreshold -eq 0) { $policyWeaknesses += "no_lockout" }
+	            $moderateWeaknesses = @()
+	            if ($hasMinPwdLength -and $minPwdLength -ge 8 -and $minPwdLength -lt 14) { $moderateWeaknesses += "moderate_password_length" }
+	            if ($lockoutThreshold -gt 10) { $moderateWeaknesses += "high_lockout_threshold" }
+	            if ($hasMaxPwdAge -and $maxPwdAge -eq 0) { $moderateWeaknesses += "password_never_expires" }
+	            if ($hasPwdHistoryLength -and $pwdHistoryLength -eq 0) { $moderateWeaknesses += "password_history_disabled" }
+	            $unreadVerdictValues = @()
+	            if (-not $hasMinPwdLength)     { $unreadVerdictValues += 'minPwdLength' }
+	            if (-not $hasMaxPwdAge)        { $unreadVerdictValues += 'maxPwdAge' }
+	            if (-not $hasPwdProperties)    { $unreadVerdictValues += 'pwdProperties' }
+	            if (-not $hasLockoutThreshold) { $unreadVerdictValues += 'lockoutThreshold' }
+	            if (-not $hasPwdHistoryLength) { $unreadVerdictValues += 'pwdHistoryLength' }
+	            $policySeverity = if (@($policyWeaknesses).Count -gt 0) {
+	                "Finding"
+	            } elseif (@($moderateWeaknesses).Count -gt 0) {
+	                "Hint"
+	            } elseif (@($unreadVerdictValues).Count -gt 0) {
+	                "Note"
+	            } else {
+	                "Secure"
+	            }
+	            Show-Line "Found password policy:" -Class $policySeverity
+	            $passwordPolicyObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainPasswordPolicy' -Force
+	            Show-Object $passwordPolicyObj -Class $policySeverity
 	        }
-	        $policyWeaknesses = @()
-	        if ($hasMinPwdLength -and $minPwdLength -lt 8) { $policyWeaknesses += "short_password" }
-	        if ($hasPwdProperties -and -not $complexityEnabled) { $policyWeaknesses += "no_complexity" }
-	        if ($reversibleEncryption) { $policyWeaknesses += "reversible_encryption" }
-	        if ($hasLockoutThreshold -and $lockoutThreshold -eq 0) { $policyWeaknesses += "no_lockout" }
-	        $moderateWeaknesses = @()
-	        if ($hasMinPwdLength -and $minPwdLength -ge 8 -and $minPwdLength -lt 14) { $moderateWeaknesses += "moderate_password_length" }
-	        if ($lockoutThreshold -gt 10) { $moderateWeaknesses += "high_lockout_threshold" }
-	        if ($hasMaxPwdAge -and $maxPwdAge -eq 0) { $moderateWeaknesses += "password_never_expires" }
-	        if ($hasPwdHistoryLength -and $pwdHistoryLength -eq 0) { $moderateWeaknesses += "password_history_disabled" }
-	        $unreadVerdictValues = @()
-	        if (-not $hasMinPwdLength)     { $unreadVerdictValues += 'minPwdLength' }
-	        if (-not $hasMaxPwdAge)        { $unreadVerdictValues += 'maxPwdAge' }
-	        if (-not $hasPwdProperties)    { $unreadVerdictValues += 'pwdProperties' }
-	        if (-not $hasLockoutThreshold) { $unreadVerdictValues += 'lockoutThreshold' }
-	        if (-not $hasPwdHistoryLength) { $unreadVerdictValues += 'pwdHistoryLength' }
-	        $policySeverity = if (@($policyWeaknesses).Count -gt 0) {
-	            "Finding"
-	        } elseif (@($moderateWeaknesses).Count -gt 0) {
-	            "Hint"
-	        } elseif (@($unreadVerdictValues).Count -gt 0) {
-	            "Note"
-	        } else {
-	            "Secure"
-	        }
-	        Show-Line "Found password policy:" -Class $policySeverity
-	        $passwordPolicyObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainPasswordPolicy' -Force
-	        Show-Object $passwordPolicyObj -Class $policySeverity
 	        Show-SubHeader "Checking for Fine-Grained Password Policies (FGPP)..." -ObjectType "FineGrainedPasswordPolicy"
 	        $domainFunctionalLevel = 0
 	        if ($Script:LDAPContext.DomainFunctionality) {
@@ -73140,8 +73141,6 @@ function Get-DomainPasswordPolicy {
 	                try {
 	                    $psos = Get-DomainObject -LDAPFilter "(objectClass=msDS-PasswordSettings)" -SearchBase $psoContainerDN @PSBoundParameters
 	                if (@($psos).Count -gt 0) {
-	                    $psosListed = $true
-	                    Show-Line "Found $(@($psos).Count) Fine-Grained Password Polic$(if(@($psos).Count -eq 1){'y'}else{'ies'}):" -Class Hint
 	                    function Read-PSOSetting {
 	                        param($Value, [switch]$Boolean)
 	                        if ($Boolean) {
@@ -73164,6 +73163,7 @@ function Get-DomainPasswordPolicy {
 	                    }
 	                    $unknownValue = 'Unknown - the value could not be read'
 	                    $psoReadings = @()
+	                    $psoObjects = @()
 	                    foreach ($pso in $psos) {
 	                        $psoName = $pso.name
 	                        $precedence           = Read-PSOSetting $pso.'msDS-PasswordSettingsPrecedence'
@@ -73202,8 +73202,8 @@ function Get-DomainPasswordPolicy {
 	                        $appliesToNames = @()
 	                        $appliesToPrivileged = @()
 	                        foreach ($targetDN in $appliesTo) {
-	                            $targetName = (("$targetDN" -split ',')[0]) -replace '^CN=', ''
-	                            if (-not $targetName) { $targetName = "$targetDN" }
+	                            $parsedTarget = Split-LDAPDN -DistinguishedName "$targetDN"
+	                            $targetName = if ($parsedTarget -and $parsedTarget.RDNValue) { $parsedTarget.RDNValue } else { "$targetDN" }
 	                            $appliesToNames += $targetName
 	                            $psoTargetPriv = Test-IsPrivileged -Identity "$targetDN" -IncludeOperators
 	                            if ($psoTargetPriv.IsPrivileged) { $appliesToPrivileged += $targetName }
@@ -73248,28 +73248,33 @@ function Get-DomainPasswordPolicy {
 	                            $psoObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
 	                        }
 	                        $psoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'FineGrainedPasswordPolicy' -Force
-	                        Show-Object $psoObj -Class Hint
+	                        $psoObjects += $psoObj
 	                    }
 	                    $weakPSONames       = @($psoReadings | Where-Object { $_.State -eq 'Weak' } | ForEach-Object { $_.Name })
 	                    $cleanPSONames      = @($psoReadings | Where-Object { $_.State -eq 'Clean' } | ForEach-Object { $_.Name })
 	                    $unreadPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Unread' } | ForEach-Object { $_.Name })
 	                    $unassignedPSONames = @($psoReadings | Where-Object { $_.State -eq 'Unassigned' } | ForEach-Object { $_.Name })
-	                    if ($weakPSONames.Count -gt 0) {
-	                        Show-Line "$($weakPSONames.Count) Fine-Grained Password Polic$(if($weakPSONames.Count -eq 1){'y'}else{'ies'}) with a weakness: $($weakPSONames -join ', ')" -Class Finding -FindingId 'WEAK_FGPP'
-	                    } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
-	                        Show-Line "Fine-Grained Password Policies are properly configured" -Class Secure
-	                    } elseif ($cleanPSONames.Count -gt 0) {
-	                        Show-Line "No weakness in the Fine-Grained Password Policies that could be read" -Class Note
-	                    }
 	                    if ($unreadPSONames.Count -gt 0) {
 	                        Show-Line "Could not be read in full, and therefore not assessed: $($unreadPSONames -join ', ')" -Class Note
 	                    }
 	                    if ($unassignedPSONames.Count -gt 0) {
 	                        Show-Line "Assigned to no user and no group, and therefore not assessed: $($unassignedPSONames -join ', ')" -Class Note
 	                    }
+	                    $psoCountText = "Found $($psoObjects.Count) Fine-Grained Password Polic$(if($psoObjects.Count -eq 1){'y'}else{'ies'})"
+	                    if ($weakPSONames.Count -gt 0) {
+	                        Show-Line "$psoCountText, $($weakPSONames.Count) with a weakness ($($weakPSONames -join ', ')):" -Class Finding -FindingId 'WEAK_FGPP'
+	                    } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
+	                        Show-Line "$psoCountText, properly configured:" -Class Secure
+	                    } elseif ($cleanPSONames.Count -gt 0) {
+	                        Show-Line "$psoCountText, no weakness in those that could be read:" -Class Note
+	                    } else {
+	                        Show-Line "${psoCountText}:" -Class Hint
+	                    }
+	                    foreach ($psoObj in $psoObjects) { Show-Object $psoObj -Class Hint }
+	                    $psosListed = $true
 	                }
 	                } catch {
-	                    Write-Warning "[Get-DomainPasswordPolicy] Failed to query Fine-Grained Password Policies: $_"
+	                    Show-Line "The Fine-Grained Password Policies could not be read: $(Format-adPEASError $_)" -Class Note
 	                }
 	            }
 	            if (-not $psosListed) {
@@ -73281,7 +73286,7 @@ function Get-DomainPasswordPolicy {
 	                try {
 	                    $assignedPSOs = @(Get-PSOAssignment -DomainDN $domainDN -ThisAccountDN ([string]$Script:LDAPContext.AuthenticatedUserDN) -ConnectionParams $connectionParams)
 	                } catch {
-	                    Write-Warning "[Get-DomainPasswordPolicy] Failed to look up Fine-Grained Password Policy assignments: $_"
+	                    Show-Line "The Fine-Grained Password Policies could not be looked up by assignment - not checked: $(Format-adPEASError $_)" -Class Note
 	                }
 	                if ($null -ne $assignedPSOs -and $assignedPSOs.Count -gt 0) {
 	                    $foundBy = if (@($assignedPSOs | Where-Object { $_.Listed }).Count -gt 0) { 'by name and assignment' } else { 'by assignment' }
@@ -73315,7 +73320,7 @@ function Get-DomainPasswordPolicy {
 	                }
 	            }
 	        } else {
-	            Show-Line "Fine-Grained Password Policies not available (requires Domain Functional Level 2008+)" -Raw
+	            Show-Line "Fine-Grained Password Policies not available (requires Domain Functional Level 2008+)" -Class Note
 	        }
 	    } catch {
 	        Show-Line "Error during check - the password policy could not be evaluated: $(Format-adPEASError $_)" -Class Finding
@@ -73566,7 +73571,9 @@ function Show-DCPolicySettingSection {
 	    [Parameter(Mandatory=$true)]
 	    [string]$NoneClass,
 	    [Parameter(Mandatory=$true)]
-	    [hashtable]$ValueClass
+	    [hashtable]$ValueClass,
+	    [Parameter(Mandatory=$true)]
+	    [scriptblock]$PostureHeader
 	)
 	$findings = @($Finding | Where-Object { $_ })
 	if ($findings.Count -eq 0) {
@@ -73637,6 +73644,7 @@ function Show-DCPolicySettingSection {
 	    foreach ($candidate in @('Finding', 'Hint', 'Note')) {
 	        if ($postureClasses -contains $candidate) { $postureClass = $candidate; break }
 	    }
+	    & $PostureHeader
 	    Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
 	    Show-Object $posture -Class $postureClass
 	}
@@ -73712,8 +73720,11 @@ function Get-LDAPConfiguration {
 	        Show-SubHeader "Analyzing LDAP Signing/Channel Binding via GPO (SYSVOL)..." -ObjectType "LDAPConfigGPO"
 	        $domainFQDN = $Script:LDAPContext.Domain
 	        $dcServer = $Script:LDAPContext.Server
+	        $showNullSessionHeader = { Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO" }
 	        $allGPOs = Get-DomainGPO @connectionParams
 	        if (-not $allGPOs) {
+	            Show-Line "No GPOs found" -Class Hint
+	            & $showNullSessionHeader
 	            Show-Line "No GPOs found" -Class Hint
 	            return
 	        }
@@ -73934,8 +73945,12 @@ function Get-LDAPConfiguration {
 	        if (-not $sysvolAccessible) {
 	            if ((Test-SysvolAccessible) -eq $false) {
 	                Show-Line "Skipped - SYSVOL not accessible" -Class Hint
+	                & $showNullSessionHeader
+	                Show-Line "Skipped - SYSVOL not accessible" -Class Hint
 	            } else {
 	                Show-Line "SYSVOL access failed - the GPO configuration for LDAP Security was not analyzed" -Class Finding
+	                & $showNullSessionHeader
+	                Show-Line "SYSVOL access failed - the null session settings in the GPOs were not analyzed" -Class Note
 	            }
 	            return
 	        }
@@ -73954,9 +73969,10 @@ function Get-LDAPConfiguration {
 	                LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
 	                ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
 	            }
+	            PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
 	        }
 	        Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
-	        Show-SubHeader "Analyzing null session settings via GPO (SYSVOL)..." -ObjectType "NullSessionGPO"
+	        & $showNullSessionHeader
 	        $nullSessionClass = { param($Value) switch ($Value) { 'Allowed' { 'Hint' } 'Restricted' { 'Secure' } default { 'Note' } } }
 	        $nullSessionSection = @{
 	            Setting           = @(
@@ -73973,6 +73989,7 @@ function Get-LDAPConfiguration {
 	                anonymousSamEnumeration     = $nullSessionClass
 	                anonymousSidNameTranslation = $nullSessionClass
 	            }
+	            PostureHeader     = { Show-SubHeader "Checking which null session values are in force on the domain controllers..." -ObjectType "EffectiveNullSession" }
 	        }
 	        Show-DCPolicySettingSection -Finding $nullSessionFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @nullSessionSection
 	    } catch {
@@ -74252,6 +74269,7 @@ function Get-SMBSigningStatus {
 	                    }
 	                )
 	                $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
+	                Show-SubHeader "Checking which SMB signing values are in force on the domain controllers..." -ObjectType "EffectiveSMBSigning"
 	                Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
 	                Show-Object $posture -Class $postureClass
 	            }
@@ -74289,6 +74307,7 @@ function Get-SMBSigningStatus {
 	                        decidedBy     = $memberSource
 	                    }
 	                    $memberPosture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigningMembers' -Force
+	                    Show-SubHeader "Checking which SMB signing values are in force on member servers and clients..." -ObjectType "EffectiveSMBSigningMembers"
 	                    Show-Line "In force on member servers and clients:" -Class Finding
 	                    Show-Object $memberPosture -Class Finding
 	                }
@@ -74297,7 +74316,8 @@ function Get-SMBSigningStatus {
 	                $_.ServerSigning -in @('Disabled', 'Optional') -or $_.ClientSigning -eq 'Disabled'
 	            })
 	            if ($weakeningGPOs.Count -gt 0) {
-	                Show-Line "SMB signing is weakened by:" -Class Finding
+	                Show-SubHeader "Checking for policies that weaken SMB signing..." -ObjectType "SMBSigningWeakened"
+	                Show-Line "Found $($weakeningGPOs.Count) GPO(s) that weaken SMB signing:" -Class Finding
 	                foreach ($gpoFinding in $weakeningGPOs) {
 	                    $weakening = [PSCustomObject]@{
 	                        displayName   = $gpoFinding.DisplayName
@@ -103621,7 +103641,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261126-0759"
+$Script:adPEASVersion = "2.12.0+20261126-0920"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

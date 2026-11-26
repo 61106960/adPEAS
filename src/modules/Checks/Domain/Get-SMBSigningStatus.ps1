@@ -400,8 +400,7 @@ function Get-SMBSigningStatus {
 
                 # Precedence is per setting, not per policy: each value comes from the
                 # highest-ranked policy that sets it, and a policy that leaves one unset
-                # does not override another policy's value for it. The contest used to elect
-                # one policy and call every other one overridden. Unset server values carry
+                # does not override another policy's value for it. Unset server values carry
                 # the role qualifier from above and still count as unset.
                 $smbSettings = @(
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
@@ -485,6 +484,8 @@ function Get-SMBSigningStatus {
                     )
                     $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
 
+                    # A card of its own, so its type's title and help are the ones shown.
+                    Show-SubHeader "Checking which SMB signing values are in force on the domain controllers..." -ObjectType "EffectiveSMBSigning"
                     Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
                     Show-Object $posture -Class $postureClass
                 }
@@ -494,14 +495,8 @@ function Get-SMBSigningStatus {
                 # site or on another OU. When none of those requires server-side signing, a
                 # member server signs as its Windows version does by default, or as a
                 # weakening policy sets it: not required either way, which is the state an
-                # SMB relay needs - a finding, whatever the domain controllers require.
-                #
-                # This used to be decided only when every policy was linked to the Domain
-                # Controllers OU, and filed as a hint once the domain controllers required
-                # signing. Two things followed. A domain-wide policy that set client signing
-                # alone made the object disappear, although no member server was better off.
-                # And the section's card took the domain controllers' Secure - Secure
-                # outranks Hint - and showed blue over member servers open to a relay.
+                # SMB relay needs - a finding, whatever the domain controllers require. A
+                # domain-wide policy that sets client signing alone leaves them as exposed.
                 #
                 # Not without the linkage, and not when no policy reaches a machine at all:
                 # the headline above already says every machine is left on the default.
@@ -551,6 +546,7 @@ function Get-SMBSigningStatus {
                             decidedBy     = $memberSource
                         }
                         $memberPosture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigningMembers' -Force
+                        Show-SubHeader "Checking which SMB signing values are in force on member servers and clients..." -ObjectType "EffectiveSMBSigningMembers"
                         Show-Line "In force on member servers and clients:" -Class Finding
                         Show-Object $memberPosture -Class Finding
                     }
@@ -558,15 +554,14 @@ function Get-SMBSigningStatus {
 
                 # The policies that weaken signing where they reach: server signing Disabled
                 # or Optional (allows relay attacks), client signing only where explicitly
-                # Disabled. One object each, like the postures above - the line named the
-                # policies and nothing else, so the reader went back up through the objects
-                # for what each one sets and on which OUs.
+                # Disabled. One object each, with what it sets and on which OUs.
                 $weakeningGPOs = @($reaching | Where-Object {
                     $_.ServerSigning -in @('Disabled', 'Optional') -or $_.ClientSigning -eq 'Disabled'
                 })
 
                 if ($weakeningGPOs.Count -gt 0) {
-                    Show-Line "SMB signing is weakened by:" -Class Finding
+                    Show-SubHeader "Checking for policies that weaken SMB signing..." -ObjectType "SMBSigningWeakened"
+                    Show-Line "Found $($weakeningGPOs.Count) GPO(s) that weaken SMB signing:" -Class Finding
                     foreach ($gpoFinding in $weakeningGPOs) {
                         $weakening = [PSCustomObject]@{
                             displayName   = $gpoFinding.DisplayName
