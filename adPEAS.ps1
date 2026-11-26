@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 16:39:39
-    Version: 2.12.0+20261126-1639
+    Build: 2026-11-26 17:35:32
+    Version: 2.12.0+20261126-1735
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -31474,10 +31474,24 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Privileged accounts with no recent logon activity (-InactiveDays: 90 days in a full scan, 180 on its own)"
             "Last logon timestamp for each account"
             "Group memberships of inactive accounts"
-            "Orphaned admin accounts (AdminCount but no privileges)"
         )
         SecureMessage = "No inactive privileged accounts were found. All administrative accounts show recent activity, indicating proper account lifecycle management."
         PrimaryFindingId = 'INACTIVE_PRIVILEGED_ACCOUNT'
+    }
+
+    'OrphanedAdminCount' = @{
+        TitleFormat = "Orphaned adminCount: {Name}"
+        Module = "Accounts"
+        Category = "Accounts"
+        SectionTitle = "Orphaned adminCount Accounts"
+        Summary = "Finds enabled accounts that keep adminCount=1 after leaving every privileged group."
+        WhyItMatters = "SDProp marks the members of the protected groups with adminCount=1 and stamps the AdminSDHolder ACL on them with inheritance disabled. Nothing undoes either when the membership ends: permissions delegated on the account's OU do not reach it, and the mark makes it look protected while SDProp no longer maintains it."
+        WhatWeCheck = @(
+            "Enabled accounts with adminCount=1, active or not"
+            "Whether a privileged or operator group explains the mark - directly, nested, or as the primary group"
+        )
+        SecureMessage = "Every enabled account with adminCount=1 is a member of a privileged or operator group."
+        PrimaryFindingId = 'ORPHANED_ADMIN_ACCOUNT'
     }
 
     'gMSA' = @{
@@ -125126,11 +125140,18 @@ function Get-RODCManagedByWriter {
 function Get-InactiveAdminAccounts {
     <#
     .SYNOPSIS
-    Detects inactive privileged user accounts (adminCount=1).
+    Detects inactive privileged user accounts, and accounts that keep adminCount=1 without a
+    privileged group.
 
     .DESCRIPTION
-    Identifies privileged user accounts (adminCount=1) that have been inactive for an extended period based on lastLogonTimestamp.
-    Also detects orphaned admin accounts: accounts with adminCount=1 but no current privileged group memberships (former admins with AdminSDHolder protection).
+    Reads the enabled accounts that are a member of a privileged or operator group, or carry
+    adminCount=1, and reports two things on two cards:
+
+    - Privileged accounts without a logon within -InactiveDays (lastLogonTimestamp), and
+      those that never logged on.
+    - Accounts whose adminCount=1 no privileged or operator group explains - former admins
+      that keep the AdminSDHolder ACL with inheritance disabled. Active or not: such an
+      account is no privileged account, and its stale mark is the same either way.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -125199,71 +125220,41 @@ function Get-InactiveAdminAccounts {
             # Who can re-enable one is a question of rights on the object, which
             # Get-NonDefaultUserOwners answers - it reads disabled accounts for that reason.
             $privilegedFilter = Get-PrivilegedAccountFilter -IncludeOperators @connectionParams
-            $adminAccounts = Get-DomainUser -Enabled -LDAPFilter $privilegedFilter @connectionParams
+            $adminAccounts = @(Get-DomainUser -Enabled -LDAPFilter $privilegedFilter @connectionParams)
+
+            # A candidate that only adminCount brought in is no privileged account, active or
+            # not: it goes to a card of its own instead of being counted as an inactive admin.
+            $privilegedAccounts = @()
+            $orphanedAccounts = @()
+            foreach ($account in $adminAccounts) {
+                if (Test-OrphanedAdminCount -Account $account) { $orphanedAccounts += $account }
+                else { $privilegedAccounts += $account }
+            }
 
             $inactiveAccounts = @()
+            $totalInactive = 0
 
-            if ($adminAccounts) {
+            if ($privilegedAccounts.Count -gt 0) {
                 # Two passes: Test-AccountActivity leaves a never-logged-on account out of
                 # -IsInactive and reports it under -NeverLoggedIn. A privileged account that
                 # was created and never used is the extreme case of inactive.
-                $inactiveAdmins = @($adminAccounts | Test-AccountActivity -IsInactive -InactiveDays $InactiveDays -IncludeDetails)
-                $inactiveAdmins += @($adminAccounts | Test-AccountActivity -NeverLoggedIn -IncludeDetails)
+                $inactiveAdmins = @($privilegedAccounts | Test-AccountActivity -IsInactive -InactiveDays $InactiveDays -IncludeDetails)
+                $inactiveAdmins += @($privilegedAccounts | Test-AccountActivity -NeverLoggedIn -IncludeDetails)
                 # No dedupe: both passes decide by the same timestamp, so no account is in both.
-                $inactiveAdmins = @($inactiveAdmins)
                 $totalInactive = $inactiveAdmins.Count
                 $currentIndex = 0
 
                 foreach ($account in $inactiveAdmins) {
                     $currentIndex++
-                    if ($totalInactive -gt $Script:ProgressThreshold) { 
+                    if ($totalInactive -gt $Script:ProgressThreshold) {
                         Show-Progress -Activity "Processing inactive admin accounts" -Current $currentIndex -Total $totalInactive -ObjectName $account.sAMAccountName
                     }
-                    $daysSinceLogon = $account.ActivityDetails.DaysSinceActivity
-
-                    # Orphaned = a left-over adminCount without any privileged membership.
-                    # SID-based through Test-IsPrivileged, so independent of the directory language.
-                    $isOrphaned = $true
-
-                    # The primary group first: primaryGroupID puts the group's RID in the token
-                    # but appears in no memberOf attribute, so a Domain Admin by primary group
-                    # would otherwise look orphaned.
-                    # Read by name: under Set-StrictMode -Version Latest (Pester) a missing
-                    # property is an error, and a missing attribute means no primary-group privilege.
-                    $primaryRID = $null
-                    if ($account.PSObject.Properties['primaryGroupID']) {
-                        $primaryRID = [string]$account.primaryGroupID
-                    }
-                    if ($primaryRID -and $Script:LDAPContext.DomainSID) {
-                        $primarySID = "$($Script:LDAPContext.DomainSID)-$primaryRID"
-                        $primaryCheck = Test-IsPrivileged -Identity $primarySID -IncludeOperators
-                        if ($primaryCheck.Category -in @('Privileged', 'Operator')) {
-                            $isOrphaned = $false
-                        }
-                    }
-
-                    if ($account.memberOf) {
-                        foreach ($groupDN in $account.memberOf) {
-                            # Test-IsPrivileged accepts DN and resolves to SID internally
-                            $category = (Test-IsPrivileged -Identity $groupDN -IncludeOperators).Category
-                            # 'Operator' counts: the candidate filter includes operators, and
-                            # Test-IsPrivileged answers the four operator groups with
-                            # IsPrivileged = $false, so IsPrivileged alone would call them orphaned.
-                            if ($category -in @('Privileged', 'Operator')) {
-                                $isOrphaned = $false
-                            }
-                        }
-                    }
-
-                    $account | Add-Member -NotePropertyName 'daysSinceLastLogon' -NotePropertyValue $daysSinceLogon -Force
-                    $account | Add-Member -NotePropertyName 'isOrphaned' -NotePropertyValue $isOrphaned -Force
+                    $account | Add-Member -NotePropertyName 'daysSinceLastLogon' -NotePropertyValue $account.ActivityDetails.DaysSinceActivity -Force
 
                     # Said rather than implied: a never-logged-on account has no "days since".
-                    if ($null -eq $daysSinceLogon) {
+                    if ($null -eq $account.ActivityDetails.DaysSinceActivity) {
                         $account | Add-Member -NotePropertyName 'neverLoggedOn' -NotePropertyValue 'The account has never logged on - it was created and not used' -Force
                     }
-
-
                     $inactiveAccounts += $account
                 }
             }
@@ -125273,9 +125264,7 @@ function Get-InactiveAdminAccounts {
             }
 
             if (@($inactiveAccounts).Count -gt 0) {
-                $orphanedCount = @($inactiveAccounts | Where-Object { $_.isOrphaned }).Count
-                $orphanedInfo = if ($orphanedCount -gt 0) { ", $orphanedCount orphaned (adminCount=1 but no privileged groups)" } else { "" }
-                Show-Line "Found $(@($inactiveAccounts).Count) inactive privileged account(s) (>$InactiveDays days$orphanedInfo):" -Class Finding
+                Show-Line "Found $(@($inactiveAccounts).Count) inactive privileged account(s) (>$InactiveDays days):" -Class Finding
 
                 foreach ($account in $inactiveAccounts) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'InactiveAdmin' -Force
@@ -125283,6 +125272,18 @@ function Get-InactiveAdminAccounts {
                 }
             } else {
                 Show-Line "No inactive privileged accounts found" -Class Secure
+            }
+
+            Show-SubHeader "Searching for accounts that keep adminCount=1 without a privileged group..." -ObjectType "OrphanedAdminCount"
+            if ($orphanedAccounts.Count -gt 0) {
+                Show-Line "Found $($orphanedAccounts.Count) enabled account(s) with adminCount=1 and no privileged group:" -Class Hint
+                foreach ($account in $orphanedAccounts) {
+                    $account | Add-Member -NotePropertyName 'isOrphaned' -NotePropertyValue $true -Force
+                    $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'OrphanedAdminCount' -Force
+                    Show-Object $account -Class Hint
+                }
+            } else {
+                Show-Line "No enabled account keeps adminCount=1 without a privileged group" -Class Secure
             }
 
         } catch {
@@ -125294,6 +125295,43 @@ function Get-InactiveAdminAccounts {
     end {
         Write-Log "[Get-InactiveAdminAccounts] Check completed"
     }
+}
+
+<#
+.SYNOPSIS
+    Whether an account's adminCount=1 is left over: no privileged or operator group
+    explains it.
+
+.DESCRIPTION
+    SID-based through Test-IsPrivileged, so independent of the directory language. The
+    primary group counts: primaryGroupID puts the group's RID in the token but appears in
+    no memberOf attribute, so a Domain Admin by primary group would otherwise look
+    orphaned. An account without adminCount=1 is never orphaned: the candidate filter
+    brought it in by a membership the directory resolved, nested or not.
+#>
+function Test-OrphanedAdminCount {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)] $Account)
+
+    # Read by name: under Set-StrictMode -Version Latest (Pester) a missing property is an
+    # error, and a missing attribute means no adminCount and no primary-group privilege.
+    $adminCount = if ($Account.PSObject.Properties['adminCount']) { [string]$Account.adminCount } else { '' }
+    if ($adminCount -ne '1') { return $false }
+
+    $primaryRID = if ($Account.PSObject.Properties['primaryGroupID']) { [string]$Account.primaryGroupID } else { '' }
+    if ($primaryRID -and $Script:LDAPContext.DomainSID) {
+        $primaryCheck = Test-IsPrivileged -Identity "$($Script:LDAPContext.DomainSID)-$primaryRID" -IncludeOperators
+        if ($primaryCheck.Category -in @('Privileged', 'Operator')) { return $false }
+    }
+
+    $memberOf = if ($Account.PSObject.Properties['memberOf']) { @($Account.memberOf) } else { @() }
+    foreach ($groupDN in $memberOf) {
+        # 'Operator' counts: the candidate filter includes operators, and Test-IsPrivileged
+        # answers the four operator groups with IsPrivileged = $false.
+        $category = (Test-IsPrivileged -Identity $groupDN -IncludeOperators).Category
+        if ($category -in @('Privileged', 'Operator')) { return $false }
+    }
+    return $true
 }
 
 
@@ -167025,7 +167063,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1639"
+$Script:adPEASVersion = "2.12.0+20261126-1735"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

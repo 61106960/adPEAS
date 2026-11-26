@@ -75,7 +75,7 @@ Some checks look only at privileged accounts. The candidate set is built by `Get
 
 | Check | Scope | Notes |
 |-------|-------|-------|
-| **Get-InactiveAdminAccounts** | privileged candidates, enabled only | `Test-AccountActivity` for inactivity; orphaned `adminCount` accounts are reported as such |
+| **Get-InactiveAdminAccounts** | privileged candidates, enabled only | `Test-AccountActivity` for inactivity; orphaned `adminCount` accounts, active or not, on a card of their own |
 | **Get-AdminPasswordNeverExpires** | privileged candidates with password never expires | orphaned `adminCount` accounts are dropped (logged, not shown) |
 | **Get-AdminReversibleEncryption** | **every** account with the reversible-encryption flag | `Test-IsPrivileged` marks the privileged ones; not scoped to `adminCount` |
 
@@ -1093,12 +1093,11 @@ Get-RODCPasswordReplication
 
 ### Get-InactiveAdminAccounts
 
-**Purpose**: Finds privileged accounts that haven't been used.
+**Purpose**: Finds privileged accounts that haven't been used, and accounts that keep `adminCount=1` without a privileged group.
 
 **What it checks**:
-- Enabled privileged accounts without a logon within the window - `-InactiveDays`: 90 days in a full scan (`Invoke-adPEAS -InactiveDays`), 180 when the check runs on its own
-- Accounts that have never logged on
-- Orphaned `adminCount=1` accounts among them - in no privileged group any more
+- Enabled privileged accounts without a logon within the window - `-InactiveDays`: 90 days in a full scan (`Invoke-adPEAS -InactiveDays`), 180 when the check runs on its own - and those that never logged on (*Finding*)
+- Enabled accounts whose `adminCount=1` no privileged or operator group explains - directly, nested or as the primary group - active or not, on a card of their own (*Hint*): they keep the AdminSDHolder ACL with inheritance disabled, so permissions delegated on their OU do not reach them
 
 **Security Impact**: Inactive admin accounts are forgotten attack vectors. They may have weak/known passwords and can be compromised without detection.
 

@@ -1154,10 +1154,24 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Privileged accounts with no recent logon activity (-InactiveDays: 90 days in a full scan, 180 on its own)"
             "Last logon timestamp for each account"
             "Group memberships of inactive accounts"
-            "Orphaned admin accounts (AdminCount but no privileges)"
         )
         SecureMessage = "No inactive privileged accounts were found. All administrative accounts show recent activity, indicating proper account lifecycle management."
         PrimaryFindingId = 'INACTIVE_PRIVILEGED_ACCOUNT'
+    }
+
+    'OrphanedAdminCount' = @{
+        TitleFormat = "Orphaned adminCount: {Name}"
+        Module = "Accounts"
+        Category = "Accounts"
+        SectionTitle = "Orphaned adminCount Accounts"
+        Summary = "Finds enabled accounts that keep adminCount=1 after leaving every privileged group."
+        WhyItMatters = "SDProp marks the members of the protected groups with adminCount=1 and stamps the AdminSDHolder ACL on them with inheritance disabled. Nothing undoes either when the membership ends: permissions delegated on the account's OU do not reach it, and the mark makes it look protected while SDProp no longer maintains it."
+        WhatWeCheck = @(
+            "Enabled accounts with adminCount=1, active or not"
+            "Whether a privileged or operator group explains the mark - directly, nested, or as the primary group"
+        )
+        SecureMessage = "Every enabled account with adminCount=1 is a member of a privileged or operator group."
+        PrimaryFindingId = 'ORPHANED_ADMIN_ACCOUNT'
     }
 
     'gMSA' = @{
