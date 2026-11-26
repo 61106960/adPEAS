@@ -115,25 +115,27 @@ function ConvertTo-SID {
             return $sid
         }
 
-        # Try Windows API for localized account names (NT AUTHORITY, BUILTIN, etc.)
-        # This handles ANY Windows language (e.g. the German or French spelling of "NT AUTHORITY")
-        # without requiring translation tables.
-        # Skip Windows API for Distinguished Names - they need LDAP resolution
+        # The Windows API for localized account names (NT AUTHORITY, BUILTIN, etc.) in any
+        # Windows language, without translation tables. Not for a Distinguished Name.
+        #
+        # It answers from the scan host, and the host looks a name up in its own accounts
+        # first: a bare "Administrator" became the host's local -500, and a domain SID for a
+        # bare name may be the host's domain rather than the one scanned. A well-known or
+        # BUILTIN SID is the same everywhere and is taken. A domain or machine SID only for
+        # a name that names its domain - not the host itself; the directory answers the rest.
         if ($Identity -notmatch '^CN=') {
-            try {
-                $ntAccount = New-Object System.Security.Principal.NTAccount($Identity)
-                $sidObj = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier])
-                if ($sidObj) {
-                    $sid = $sidObj.Value
-                    Write-Log "[ConvertTo-SID] Windows API resolved: $Identity -> $sid"
-                    # Cache for future lookups
-                    $Script:NameToSIDCache[$Identity] = $sid
-                    return $sid
+            $hostSID = Resolve-HostAccountName -Name $Identity
+            if ($hostSID) {
+                $namesThisHost = ($Identity -match '^([^\\]+)\\') -and ($Matches[1] -ieq [string]$env:COMPUTERNAME)
+                $namesItsDomain = (($Identity -match '\\') -or ($Identity -match '@')) -and -not $namesThisHost
+                if ($hostSID -notmatch '^S-1-5-21-' -or $namesItsDomain) {
+                    Write-Log "[ConvertTo-SID] Windows API resolved: $Identity -> $hostSID"
+                    $Script:NameToSIDCache[$Identity] = $hostSID
+                    return $hostSID
                 }
-            }
-            catch {
-                # NTAccount.Translate() failed - this is expected for AD objects
-                # that don't exist locally (domain users/groups), continue to LDAP
+                Write-Log "[ConvertTo-SID] The scan host answered '$Identity' with its own $hostSID - resolving in the directory"
+            } else {
+                # Expected for a directory object the host does not know.
                 Write-Log "[ConvertTo-SID] Windows API failed for '$Identity', trying LDAP"
             }
         }
@@ -330,4 +332,33 @@ function ConvertTo-SID {
     end {
         # Cache statistics available via: $Script:NameToSIDCache.Count
     }
+}
+
+<#
+.SYNOPSIS
+    The SID the scan host's account lookup gives a name, or $null.
+
+.DESCRIPTION
+    NTAccount.Translate, which resolves against the machine the scan runs from. Its own
+    function so that ConvertTo-SID can be tested without the host deciding the answer.
+
+.PARAMETER Name
+    The account name, in any form the Windows API accepts.
+#>
+function Resolve-HostAccountName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    try {
+        $account = New-Object System.Security.Principal.NTAccount($Name)
+        $sid = $account.Translate([System.Security.Principal.SecurityIdentifier])
+        if ($sid) { return $sid.Value }
+    } catch {
+        Write-Log "[Resolve-HostAccountName] '$Name' is not an account the scan host knows"
+    }
+    return $null
 }

@@ -2613,10 +2613,12 @@ function Add-GPOConditionRow {
 .DESCRIPTION
     The Default Domain Controllers Policy is recognised by its well-known GUID, and an
     active link at or below the Domain Controllers OU reaches a domain controller. A
-    domain-wide link reaches both kinds of machine. Any other link reaches member
-    computers. A policy without an active link is counted as reaching member computers:
-    for a user right that is the stricter set of defaults, and it is what a policy linked
-    tomorrow would most likely reach.
+    domain-wide link reaches both kinds of machine. A site link reaches the computers in
+    the site, and the domain controllers among them where one sits there - read per
+    domain controller by Get-GPODomainControllerReachDetail, an unknown site counting as
+    reaching one. Any other link reaches member computers. A policy without an active
+    link is counted as reaching member computers: for a user right that is the stricter
+    set of defaults, and it is what a policy linked tomorrow would most likely reach.
 
     Shared by Get-GPOUserRightsAssignment and Get-GPOLogonRestrictions, so that both read
     "where does this apply" the same way.
@@ -2656,10 +2658,20 @@ function Get-GPOMachineScope {
 
     $links = @($ActiveLink | Where-Object { $_ })
     $isDomainWide = @($links | Where-Object { $_.Scope -eq 'Domain' }).Count -gt 0
-    $linkedOUs = @($links | ForEach-Object { $_.DistinguishedName })
+    $isSiteLink = { param($l) ([string]$l.Scope -eq 'Site') -or ("$($l.DistinguishedName)" -match '(?i),CN=Sites,CN=Configuration,') }
+    $siteLinks = @($links | Where-Object { & $isSiteLink $_ })
+    $linkedOUs = @($links | Where-Object { -not (& $isSiteLink $_) } | ForEach-Object { $_.DistinguishedName })
 
     $reachesDC = (([string]$GPOGUID).ToUpper() -eq '{6AC1786C-016F-11D2-945F-00C04FB984F9}') -or $isDomainWide
-    $reachesMember = $isDomainWide -or ($linkedOUs.Count -eq 0)
+    $reachesMember = $isDomainWide -or ($links.Count -eq 0)
+    if ($siteLinks.Count -gt 0) {
+        # A site holds member computers, and domain controllers where one sits there.
+        $reachesMember = $true
+        if (-not $reachesDC) {
+            $siteReach = Get-GPODomainControllerReachDetail -Link $siteLinks -GPOGUID $GPOGUID
+            if ([string]$siteReach.Text -notlike 'No*') { $reachesDC = $true }
+        }
+    }
     foreach ($linkDN in $linkedOUs) {
         if ($DomainControllersOU -and "$linkDN".EndsWith($DomainControllersOU, [System.StringComparison]::OrdinalIgnoreCase)) {
             $reachesDC = $true

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 13:42:33
-    Version: 2.12.0+20261126-1342
+    Build: 2026-11-26 14:34:55
+    Version: 2.12.0+20261126-1434
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -63816,25 +63816,27 @@ function ConvertTo-SID {
             return $sid
         }
 
-        # Try Windows API for localized account names (NT AUTHORITY, BUILTIN, etc.)
-        # This handles ANY Windows language (e.g. the German or French spelling of "NT AUTHORITY")
-        # without requiring translation tables.
-        # Skip Windows API for Distinguished Names - they need LDAP resolution
+        # The Windows API for localized account names (NT AUTHORITY, BUILTIN, etc.) in any
+        # Windows language, without translation tables. Not for a Distinguished Name.
+        #
+        # It answers from the scan host, and the host looks a name up in its own accounts
+        # first: a bare "Administrator" became the host's local -500, and a domain SID for a
+        # bare name may be the host's domain rather than the one scanned. A well-known or
+        # BUILTIN SID is the same everywhere and is taken. A domain or machine SID only for
+        # a name that names its domain - not the host itself; the directory answers the rest.
         if ($Identity -notmatch '^CN=') {
-            try {
-                $ntAccount = New-Object System.Security.Principal.NTAccount($Identity)
-                $sidObj = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier])
-                if ($sidObj) {
-                    $sid = $sidObj.Value
-                    Write-Log "[ConvertTo-SID] Windows API resolved: $Identity -> $sid"
-                    # Cache for future lookups
-                    $Script:NameToSIDCache[$Identity] = $sid
-                    return $sid
+            $hostSID = Resolve-HostAccountName -Name $Identity
+            if ($hostSID) {
+                $namesThisHost = ($Identity -match '^([^\\]+)\\') -and ($Matches[1] -ieq [string]$env:COMPUTERNAME)
+                $namesItsDomain = (($Identity -match '\\') -or ($Identity -match '@')) -and -not $namesThisHost
+                if ($hostSID -notmatch '^S-1-5-21-' -or $namesItsDomain) {
+                    Write-Log "[ConvertTo-SID] Windows API resolved: $Identity -> $hostSID"
+                    $Script:NameToSIDCache[$Identity] = $hostSID
+                    return $hostSID
                 }
-            }
-            catch {
-                # NTAccount.Translate() failed - this is expected for AD objects
-                # that don't exist locally (domain users/groups), continue to LDAP
+                Write-Log "[ConvertTo-SID] The scan host answered '$Identity' with its own $hostSID - resolving in the directory"
+            } else {
+                # Expected for a directory object the host does not know.
                 Write-Log "[ConvertTo-SID] Windows API failed for '$Identity', trying LDAP"
             }
         }
@@ -64031,6 +64033,35 @@ function ConvertTo-SID {
     end {
         # Cache statistics available via: $Script:NameToSIDCache.Count
     }
+}
+
+<#
+.SYNOPSIS
+    The SID the scan host's account lookup gives a name, or $null.
+
+.DESCRIPTION
+    NTAccount.Translate, which resolves against the machine the scan runs from. Its own
+    function so that ConvertTo-SID can be tested without the host deciding the answer.
+
+.PARAMETER Name
+    The account name, in any form the Windows API accepts.
+#>
+function Resolve-HostAccountName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name
+    )
+
+    try {
+        $account = New-Object System.Security.Principal.NTAccount($Name)
+        $sid = $account.Translate([System.Security.Principal.SecurityIdentifier])
+        if ($sid) { return $sid.Value }
+    } catch {
+        Write-Log "[Resolve-HostAccountName] '$Name' is not an account the scan host knows"
+    }
+    return $null
 }
 
 
@@ -94681,10 +94712,12 @@ function Add-GPOConditionRow {
 .DESCRIPTION
     The Default Domain Controllers Policy is recognised by its well-known GUID, and an
     active link at or below the Domain Controllers OU reaches a domain controller. A
-    domain-wide link reaches both kinds of machine. Any other link reaches member
-    computers. A policy without an active link is counted as reaching member computers:
-    for a user right that is the stricter set of defaults, and it is what a policy linked
-    tomorrow would most likely reach.
+    domain-wide link reaches both kinds of machine. A site link reaches the computers in
+    the site, and the domain controllers among them where one sits there - read per
+    domain controller by Get-GPODomainControllerReachDetail, an unknown site counting as
+    reaching one. Any other link reaches member computers. A policy without an active
+    link is counted as reaching member computers: for a user right that is the stricter
+    set of defaults, and it is what a policy linked tomorrow would most likely reach.
 
     Shared by Get-GPOUserRightsAssignment and Get-GPOLogonRestrictions, so that both read
     "where does this apply" the same way.
@@ -94724,10 +94757,20 @@ function Get-GPOMachineScope {
 
     $links = @($ActiveLink | Where-Object { $_ })
     $isDomainWide = @($links | Where-Object { $_.Scope -eq 'Domain' }).Count -gt 0
-    $linkedOUs = @($links | ForEach-Object { $_.DistinguishedName })
+    $isSiteLink = { param($l) ([string]$l.Scope -eq 'Site') -or ("$($l.DistinguishedName)" -match '(?i),CN=Sites,CN=Configuration,') }
+    $siteLinks = @($links | Where-Object { & $isSiteLink $_ })
+    $linkedOUs = @($links | Where-Object { -not (& $isSiteLink $_) } | ForEach-Object { $_.DistinguishedName })
 
     $reachesDC = (([string]$GPOGUID).ToUpper() -eq '{6AC1786C-016F-11D2-945F-00C04FB984F9}') -or $isDomainWide
-    $reachesMember = $isDomainWide -or ($linkedOUs.Count -eq 0)
+    $reachesMember = $isDomainWide -or ($links.Count -eq 0)
+    if ($siteLinks.Count -gt 0) {
+        # A site holds member computers, and domain controllers where one sits there.
+        $reachesMember = $true
+        if (-not $reachesDC) {
+            $siteReach = Get-GPODomainControllerReachDetail -Link $siteLinks -GPOGUID $GPOGUID
+            if ([string]$siteReach.Text -notlike 'No*') { $reachesDC = $true }
+        }
+    }
     foreach ($linkDN in $linkedOUs) {
         if ($DomainControllersOU -and "$linkDN".EndsWith($DomainControllersOU, [System.StringComparison]::OrdinalIgnoreCase)) {
             $reachesDC = $true
@@ -166902,7 +166945,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-1342"
+$Script:adPEASVersion = "2.12.0+20261126-1434"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

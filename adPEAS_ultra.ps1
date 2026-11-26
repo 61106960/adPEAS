@@ -42268,16 +42268,15 @@ function ConvertTo-SID {
 	        return $sid
 	    }
 	    if ($Identity -notmatch '^CN=') {
-	        try {
-	            $ntAccount = New-Object System.Security.Principal.NTAccount($Identity)
-	            $sidObj = $ntAccount.Translate([System.Security.Principal.SecurityIdentifier])
-	            if ($sidObj) {
-	                $sid = $sidObj.Value
-	                $Script:NameToSIDCache[$Identity] = $sid
-	                return $sid
+	        $hostSID = Resolve-HostAccountName -Name $Identity
+	        if ($hostSID) {
+	            $namesThisHost = ($Identity -match '^([^\\]+)\\') -and ($Matches[1] -ieq [string]$env:COMPUTERNAME)
+	            $namesItsDomain = (($Identity -match '\\') -or ($Identity -match '@')) -and -not $namesThisHost
+	            if ($hostSID -notmatch '^S-1-5-21-' -or $namesItsDomain) {
+	                $Script:NameToSIDCache[$Identity] = $hostSID
+	                return $hostSID
 	            }
-	        }
-	        catch {
+	        } else {
 	        }
 	    }
 	    try {
@@ -42376,6 +42375,21 @@ function ConvertTo-SID {
 	        return $null
 	    }
 	}
+}
+function Resolve-HostAccountName {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Name
+	)
+	try {
+	    $account = New-Object System.Security.Principal.NTAccount($Name)
+	    $sid = $account.Translate([System.Security.Principal.SecurityIdentifier])
+	    if ($sid) { return $sid.Value }
+	} catch {
+	}
+	return $null
 }
 if (-not $Script:PrivilegedCheckCache) {
 	$Script:PrivilegedCheckCache = @{}
@@ -59102,9 +59116,18 @@ function Get-GPOMachineScope {
 	)
 	$links = @($ActiveLink | Where-Object { $_ })
 	$isDomainWide = @($links | Where-Object { $_.Scope -eq 'Domain' }).Count -gt 0
-	$linkedOUs = @($links | ForEach-Object { $_.DistinguishedName })
+	$isSiteLink = { param($l) ([string]$l.Scope -eq 'Site') -or ("$($l.DistinguishedName)" -match '(?i),CN=Sites,CN=Configuration,') }
+	$siteLinks = @($links | Where-Object { & $isSiteLink $_ })
+	$linkedOUs = @($links | Where-Object { -not (& $isSiteLink $_) } | ForEach-Object { $_.DistinguishedName })
 	$reachesDC = (([string]$GPOGUID).ToUpper() -eq '{6AC1786C-016F-11D2-945F-00C04FB984F9}') -or $isDomainWide
-	$reachesMember = $isDomainWide -or ($linkedOUs.Count -eq 0)
+	$reachesMember = $isDomainWide -or ($links.Count -eq 0)
+	if ($siteLinks.Count -gt 0) {
+	    $reachesMember = $true
+	    if (-not $reachesDC) {
+	        $siteReach = Get-GPODomainControllerReachDetail -Link $siteLinks -GPOGUID $GPOGUID
+	        if ([string]$siteReach.Text -notlike 'No*') { $reachesDC = $true }
+	    }
+	}
 	foreach ($linkDN in $linkedOUs) {
 	    if ($DomainControllersOU -and "$linkDN".EndsWith($DomainControllersOU, [System.StringComparison]::OrdinalIgnoreCase)) {
 	        $reachesDC = $true
@@ -103735,7 +103758,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261126-1342"
+$Script:adPEASVersion = "2.12.0+20261126-1434"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
