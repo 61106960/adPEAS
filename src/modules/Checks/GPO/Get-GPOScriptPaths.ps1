@@ -253,31 +253,26 @@ function Get-GPOScriptPaths {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                # In the class of the heaviest row it heads, as in the other GPO checks. A
-                # dormant script is printed grey, so its verdict does not count.
-                $hasFinding = @($shown | Where-Object {
-                    @($split.Inactive) -notcontains $_ -and "$($_._Severity)" -eq 'Finding'
-                }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+                $scriptEntries = @(foreach ($finding in $shown) {
+                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
+
+                    # The computed verdict decides the colour: a SYSTEM startup script pulled
+                    # off a file share must not look like a logon script in SYSVOL. A dormant
+                    # script is grey whatever its verdict, and does not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $scriptClass = if ($isInactive) { 'Note' } elseif ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
+                    [PSCustomObject]@{ Object = $finding; Class = $scriptClass; Damped = $isInactive }
+                })
 
                 if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class $headerClass
+                    # In the class of the heaviest script it heads, a note included.
+                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO:" -Class (Get-ObjectListClass -Entry $scriptEntries -Default 'Note')
                 } else {
                     Show-Line "No script is distributed by a policy that is linked and enabled" -Class Note
                 }
 
-                foreach ($finding in $shown) {
-                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
-
-                    # A dormant script is grey whatever its verdict.
-                    if (@($split.Inactive) -contains $finding) {
-                        Show-Object $finding -Class Note
-                    } else {
-                        # The computed verdict decides the colour: a SYSTEM startup script
-                        # pulled off a file share must not look like a logon script in SYSVOL.
-                        $scriptClass = if ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
-                        Show-Object $finding -Class $scriptClass
-                    }
+                foreach ($scriptEntry in $scriptEntries) {
+                    Show-Object $scriptEntry.Object -Class $scriptEntry.Class
                 }
             } else {
                 # Logon scripts live in the GPO folders; an unreadable folder hides them

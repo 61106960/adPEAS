@@ -836,55 +836,11 @@ function Get-GPOPermissions {
                 $sysvolCoverageIncomplete = $true
             }
             elseif (@($Script:_gpoSysvolUnread).Count -gt 0) {
-                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown" -Class Finding
-                foreach ($unreadFolder in (@($Script:_gpoSysvolUnread) | Select-Object -First 10)) {
-                    Show-Line "  not read: $unreadFolder" -Class Hint
-                }
-                if (@($Script:_gpoSysvolUnread).Count -gt 10) {
-                    Show-Line "  ... and $(@($Script:_gpoSysvolUnread).Count - 10) more" -Class Hint
-                }
+                $unreadNames = @(@($Script:_gpoSysvolUnread) | Select-Object -First 10)
+                $unreadMore = @($Script:_gpoSysvolUnread).Count - $unreadNames.Count
+                $unreadList = ($unreadNames -join ', ') + $(if ($unreadMore -gt 0) { " and $unreadMore more" } else { '' })
+                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: $unreadList" -Class Finding
                 $sysvolCoverageIncomplete = $true
-            }
-
-            # A client that cannot open the gpt.ini of a policy in its scope stops - Event
-            # 1058 reads "Group Policy processing aborted". Whether that reaches anybody is a
-            # question of the links, and links that could not be resolved are said to be so
-            # rather than taken for none.
-            if (@($Script:_gpoSysvolMissing).Count -gt 0) {
-                $missingLines = @()
-                $missingReachesAnybody = $false
-                foreach ($missing in @($Script:_gpoSysvolMissing)) {
-                    $missingGUID = [string]$missing.GPO.Name
-                    $linkState = 'links unknown'
-                    if ($null -ne $gpoLinkage) {
-                        $linkState = 'not linked'
-                        if ($gpoLinkage.ContainsKey($missingGUID) -and
-                            @($gpoLinkage[$missingGUID] | Where-Object { $_.LinkStatus -ne 'Disabled' }).Count -gt 0) {
-                            $linkState = 'linked'
-                        }
-                    }
-                    if ($linkState -ne 'not linked') { $missingReachesAnybody = $true }
-                    $missingLines += "  $($missing.GPO.DisplayName) $missingGUID - $($missing.What), $linkState"
-                }
-                $missingClass = 'Note'
-                if ($missingReachesAnybody) { $missingClass = 'Hint' }
-                Show-Line "$(@($missingLines).Count) GPO(s) have no folder or no gpt.ini in SYSVOL on $($Script:LDAPContext.Server) - Group Policy processing aborts where they are linked" -Class $missingClass -FindingId 'GPO_SYSVOL_GPT_MISSING'
-                foreach ($missingLine in (@($missingLines) | Select-Object -First 10)) {
-                    Show-Line $missingLine -Class $missingClass
-                }
-                if (@($missingLines).Count -gt 10) {
-                    Show-Line "  ... and $(@($missingLines).Count - 10) more" -Class $missingClass
-                }
-            }
-
-            if (@($Script:_gpoSysvolOrphans).Count -gt 0) {
-                Show-Line "$(@($Script:_gpoSysvolOrphans).Count) folder(s) in SYSVOL\Policies on $($Script:LDAPContext.Server) belong to no GPO this account can read - deleted, or hidden from it" -Class Note -FindingId 'GPO_SYSVOL_FOLDER_ORPHANED'
-                foreach ($orphanFolder in (@($Script:_gpoSysvolOrphans) | Select-Object -First 10)) {
-                    Show-Line "  $orphanFolder" -Class Note
-                }
-                if (@($Script:_gpoSysvolOrphans).Count -gt 10) {
-                    Show-Line "  ... and $(@($Script:_gpoSysvolOrphans).Count - 10) more" -Class Note
-                }
             }
 
             if (@($vulnerableGPOs).Count -gt 0) {
@@ -925,6 +881,49 @@ function Get-GPOPermissions {
                 $conclusionClass = 'Secure'
                 if ($coverageIncomplete -or $sysvolCoverageIncomplete) { $conclusionClass = 'Note' }
                 Show-Line "No dangerous permissions, no non-default owner and no unexpected SYSVOL write access on $readCount of $(@($allGPOs).Count) GPO(s)" -Class $conclusionClass
+            }
+
+            # A client that cannot open the gpt.ini of a policy in its scope stops - Event
+            # 1058 reads "Group Policy processing aborted". Whether that reaches anybody is a
+            # question of the links, and links that could not be resolved count as reaching
+            # somebody. A card of its own: it is about the policy, not about who may write it.
+            if (@($Script:_gpoSysvolMissing).Count -gt 0) {
+                Show-SubHeader "Comparing the GPOs with their folders in SYSVOL..." -ObjectType "GPOSysvolMissing"
+                $missingEntries = @(foreach ($missing in @($Script:_gpoSysvolMissing)) {
+                    $missingGUID = [string]$missing.GPO.Name
+                    $linkState = 'Unknown - linkage could not be resolved'
+                    if ($null -ne $gpoLinkage) {
+                        $linkState = 'Not linked'
+                        if ($gpoLinkage.ContainsKey($missingGUID) -and
+                            @($gpoLinkage[$missingGUID] | Where-Object { $_.LinkStatus -ne 'Disabled' }).Count -gt 0) {
+                            $linkState = 'Linked'
+                        }
+                    }
+                    $missingObj = [PSCustomObject]@{
+                        displayName   = [string]$missing.GPO.DisplayName
+                        Name          = $missingGUID
+                        sysvolContent = $(if ($missing.What -eq 'no folder') { 'No policy folder' } else { 'No gpt.ini in the policy folder' })
+                        linkState     = $linkState
+                    }
+                    $missingObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSysvolMissing' -Force
+                    [PSCustomObject]@{ Object = $missingObj; Class = $(if ($linkState -eq 'Not linked') { 'Note' } else { 'Hint' }) }
+                })
+                Show-Line "$($missingEntries.Count) GPO(s) have no folder or no gpt.ini in SYSVOL on $($Script:LDAPContext.Server) - Group Policy processing aborts where they are linked:" `
+                    -Class (Get-ObjectListClass -Entry $missingEntries -Default 'Note') -FindingId 'GPO_SYSVOL_GPT_MISSING'
+                foreach ($missingEntry in $missingEntries) { Show-Object $missingEntry.Object -Class $missingEntry.Class }
+            }
+
+            if (@($Script:_gpoSysvolOrphans).Count -gt 0) {
+                Show-SubHeader "Searching SYSVOL for policy folders without a GPO..." -ObjectType "GPOSysvolOrphan"
+                Show-Line "$(@($Script:_gpoSysvolOrphans).Count) folder(s) in SYSVOL\Policies on $($Script:LDAPContext.Server) belong to no GPO this account can read - deleted, or hidden from it:" -Class Note -FindingId 'GPO_SYSVOL_FOLDER_ORPHANED'
+                foreach ($orphanFolder in @($Script:_gpoSysvolOrphans)) {
+                    $orphanObj = [PSCustomObject]@{
+                        Name = [string]$orphanFolder
+                        path = "\\$($Script:LDAPContext.Server)\SYSVOL\$($Script:LDAPContext.Domain)\Policies\$orphanFolder"
+                    }
+                    $orphanObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSysvolOrphan' -Force
+                    Show-Object $orphanObj -Class Note
+                }
             }
 
         } catch {

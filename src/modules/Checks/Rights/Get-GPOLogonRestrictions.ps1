@@ -91,9 +91,15 @@ function Get-GPOLogonRestrictions {
 
             Show-SubHeader "Checking which logons Group Policy denies..." -ObjectType "GPOLogonRestriction"
 
+            # The verdict on the domain is a card of its own, after the policies it is drawn
+            # from - above their headline it was the fine print of the list.
+            $showTieringHeader = { Show-SubHeader "Checking whether Domain Admins and local administrators are kept off member computers..." -ObjectType "GPOLogonTiering" }
+
             $gpos = @(Get-DomainGPO @CredParams)
             if ($gpos.Count -eq 0) {
                 Show-Line "No GPOs found" -Class "Note"
+                & $showTieringHeader
+                Show-Line "Not evaluated - no GPO was found" -Class Note
                 return
             }
 
@@ -216,10 +222,14 @@ function Get-GPOLogonRestrictions {
 
             if (-not $scanned) {
                 if ((Test-SysvolAccessible) -eq $false) {
-                    Show-Line "SYSVOL is not accessible - GPO logon restrictions could not be evaluated" -Class "Note"
+                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Note' }
                 } else {
-                    Show-Line "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)" -Class "Finding"
+                    $blindLine = @{ Text = "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)"; Class = 'Finding' }
                 }
+                Show-Line $blindLine.Text -Class $blindLine.Class
+                # A note: the failure is counted once, on the card above.
+                & $showTieringHeader
+                Show-Line "Not evaluated - the policies in SYSVOL could not be read" -Class Note
                 return
             }
 
@@ -234,6 +244,33 @@ function Get-GPOLogonRestrictions {
             # What was read decides what may be claimed: an absence over folders the account
             # could not read is not an absence.
             $partial = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf'))
+
+            $shown = if ($IncludeInactive) { @($restrictions) } else { $active }
+            if (@($shown).Count -gt 0) {
+                $ordered = @($shown | Sort-Object @{ Expression = {
+                    switch ($_._severity) { 'Hint' { 0 } 'Secure' { 1 } default { 2 } }
+                } }, GPOName)
+                $restrictionEntries = @(foreach ($restriction in $ordered) {
+                    $restriction | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLogonRestriction' -Force
+                    # One that reaches no machine is printed as a note whatever it denies, and
+                    # does not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $restriction
+                    $class = if ($isInactive) { 'Note' } else { $restriction._severity }
+                    [PSCustomObject]@{ Object = $restriction; Class = $class; Damped = $isInactive }
+                })
+                Show-Line "Found $(@($shown).Count) policy(s) that deny a logon:" -Class (Get-ObjectListClass -Entry $restrictionEntries -Default 'Note')
+                foreach ($restrictionEntry in $restrictionEntries) {
+                    Show-Object $restrictionEntry.Object -Class $restrictionEntry.Class
+                }
+            } elseif (@($restrictions).Count -gt 0) {
+                Show-Line "No logon is denied by a policy that is linked and enabled" -Class Note
+            } elseif ($partial) {
+                Show-Line "No readable policy denies a logon" -Class Note
+            } else {
+                Show-Line "No policy denies a logon" -Class Note
+            }
+
+            & $showTieringHeader
 
             # Domain Admins on member computers - the logons that leave credentials behind.
             $tier0Policies = @($active | Where-Object { @($_._tier0Logons | Where-Object { @('local', 'remote desktop') -contains $_ }).Count -gt 0 })
@@ -255,21 +292,6 @@ function Get-GPOLogonRestrictions {
                 Show-Line "No readable policy denies local administrator accounts the network logon on member computers" -Class Note
             } else {
                 Show-Line "No policy denies local administrator accounts the network logon on member computers" -Class Hint -FindingId 'GPO_LOCAL_ADMIN_NETWORK_NOT_DENIED'
-            }
-
-            $shown = if ($IncludeInactive) { @($restrictions) } else { $active }
-            if (@($shown).Count -eq 0) { return }
-
-            $hasHint = @($shown | Where-Object { $_._severity -eq 'Hint' }).Count -gt 0
-            Show-Line "Found $(@($shown).Count) policy(s) that deny a logon:" -Class $(if ($hasHint) { 'Hint' } else { 'Note' })
-            $ordered = @($shown | Sort-Object @{ Expression = {
-                switch ($_._severity) { 'Hint' { 0 } 'Secure' { 1 } default { 2 } }
-            } }, GPOName)
-            foreach ($restriction in $ordered) {
-                $restriction | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLogonRestriction' -Force
-                # One that reaches no machine is printed as a note whatever it denies.
-                $class = if (@($split.Inactive) -contains $restriction) { 'Note' } else { $restriction._severity }
-                Show-Object $restriction -Class $class
             }
 
         } catch {

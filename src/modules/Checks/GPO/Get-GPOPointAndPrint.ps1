@@ -339,8 +339,38 @@ function Get-GPOPointAndPrint {
             Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                 -Dormant $split.Dormant -Listed:$IncludeInactive
 
+            # The verdict is Exploitability; the prompt and restriction rows are coloured by
+            # their value. A configuration that is not exploitable is damped to its class, and
+            # one Windows ignores (User Configuration) is not assessed at all. Neither, nor a
+            # dormant one, lifts the headline.
+            $configEntries = @(foreach ($object in $listed) {
+                if (@($split.Inactive) -contains $object) {
+                    [PSCustomObject]@{ Object = $object; Class = 'Note'; Damped = $false; Lifts = $false }
+                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
+                    if (-not $object.PSObject.Properties['_adPEASContext']) {
+                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+                    }
+                    [PSCustomObject]@{ Object = $object; Class = 'Note'; Damped = $false; Lifts = $false }
+                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
+                    [PSCustomObject]@{ Object = $object; Class = 'Finding'; Damped = $false; Lifts = $true }
+                } else {
+                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    [PSCustomObject]@{ Object = $object; Class = $objectClass; Damped = ($objectClass -eq 'Hint'); Lifts = $true }
+                }
+            })
+
             if (@($listed).Count -gt 0) {
-                Show-Line "Found $(@($listed).Count) GPO configuration(s) with Point and Print or printer driver settings" -Class Hint
+                # One headline, directly above the configurations: the count of the exploitable
+                # ones is part of it, not a second line that the HTML report would take as
+                # the headline instead.
+                $listedText = "Found $(@($listed).Count) GPO configuration(s) with Point and Print or printer driver settings"
+                if ($exploitable.Count -gt 0) {
+                    $listedText = "$listedText, $($exploitable.Count) of them letting non-administrators install printer drivers without an elevation prompt"
+                }
+                $headlineEntries = @($configEntries | ForEach-Object {
+                    [PSCustomObject]@{ Object = $_.Object; Class = $_.Class; Damped = ($_.Damped -or -not $_.Lifts) }
+                })
+                Show-Line "${listedText}:" -Class (Get-ObjectListClass -Entry $headlineEntries -Default 'Note')
             } elseif ($settled.Count -gt 0) {
                 # Not the "nothing is deployed" line below: something is deployed, and it is
                 # the hardened kind. Saying nothing is deployed would be false, and saying
@@ -350,27 +380,8 @@ function Get-GPOPointAndPrint {
                 Show-Line "No Point and Print configuration is deployed by a policy that is linked and enabled" -Class Note
             }
 
-            if ($exploitable.Count -gt 0) {
-                Show-Line "$($exploitable.Count) GPO configuration(s) let non-administrators install printer drivers without an elevation prompt" -Class Finding
-            }
-
-            # The verdict is Exploitability; the prompt and restriction rows are coloured by
-            # their value. A configuration that is not exploitable is damped to its class, and
-            # one Windows ignores (User Configuration) is not assessed at all.
-            foreach ($object in $listed) {
-                if (@($split.Inactive) -contains $object) {
-                    Show-Object $object -Class Note
-                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
-                    if (-not $object.PSObject.Properties['_adPEASContext']) {
-                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
-                    }
-                    Show-Object $object -Class Note
-                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
-                    Show-Object $object -Class Finding
-                } else {
-                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
-                    Show-Object $object -Class $objectClass -Damped:($objectClass -eq 'Hint')
-                }
+            foreach ($configEntry in $configEntries) {
+                Show-Object $configEntry.Object -Class $configEntry.Class -Damped:$configEntry.Damped
             }
 
         } catch {
@@ -817,12 +828,24 @@ function New-PointAndPrintObject {
 
     $assessment = Get-PointAndPrintAssessment -Values $values -Hive $hive
 
+    # The half of the GPO that has to be switched on is the half the file came out of, which
+    # is not the same question as which hive the value lands in: a Group Policy Preference
+    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
+    # The Scope row, the GPOStatus row and the hold-back of a dormant policy all read it.
+    $sourceFile = (@($Config['Sources'].Keys | Sort-Object) -join ', ')
+    $gpoHalf = Get-GPOHalfFromSource -SourceFile $sourceFile -RegistryKey $hive
+    $scopeText = if ($gpoHalf -eq 'Machine') { 'Computer Configuration' } else { 'User Configuration' }
+    $hiveHalf = if ($hive -eq 'HKLM') { 'Machine' } else { 'User' }
+    if ($hiveHalf -ne $gpoHalf) {
+        $scopeText += $(if ($hive -eq 'HKLM') { ' (writes HKEY_LOCAL_MACHINE)' } else { ' (writes HKEY_CURRENT_USER)' })
+    }
+
     $obj = [PSCustomObject][ordered]@{
         GPOName    = $Config['GPOName']
         GPOGUID    = $Config['GPOGUID']
         GPOPath    = $Config['GPOPath']
-        Scope      = $(if ($hive -eq 'HKLM') { 'Computer Configuration' } else { 'User Configuration' })
-        SourceFile = (@($Config['Sources'].Keys | Sort-Object) -join ', ')
+        Scope      = $scopeText
+        SourceFile = $sourceFile
     }
 
     $obj | Add-Member -NotePropertyName 'Exploitability' -NotePropertyValue $assessment.Exploitability -Force
@@ -969,11 +992,6 @@ function New-PointAndPrintObject {
     Add-GPODomainControllerReach -Object $obj -Reach (Get-GPODomainControllerReachDetail -Link $dcReachLinks -GPOGUID $gpoGuid)
     Add-GPOConditionRow -Object $obj -GPOGUID $gpoGuid
 
-    # The half of the GPO that has to be switched on is the half the file came out of, which
-    # is not the same question as which hive the value lands in: a Group Policy Preference
-    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
-    # The GPOStatus row and the hold-back of a dormant policy both read it.
-    $gpoHalf = Get-GPOHalfFromSource -SourceFile $obj.SourceFile -RegistryKey $hive
     $obj | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue $gpoHalf -Force
 
     # $null for the links when the linkage could not be resolved at all.

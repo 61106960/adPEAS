@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-26 09:20:28
-    Version: 2.12.0+20261126-0920
+    Build: 2026-11-26 10:10:42
+    Version: 2.12.0+20261126-1010
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32182,17 +32182,31 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Logons Denied via GPO"
-        Summary = "Reports which logons Group Policy denies, to whom and on which machines, and whether any policy keeps Domain Admins and local administrator accounts off member computers."
+        Summary = "Reports which logons Group Policy denies, to whom and on which machines."
         WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
             "Domain Admins - or a group Domain Admins is a member of - denied a logon on member computers"
             "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
             "A broad group denied, and Domain Admins denied on domain controllers - a lockout"
-            "Whether any policy that applies denies Domain Admins the local or Remote Desktop logon, and local administrator accounts the network logon, on member computers"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
-        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers, and none locks out a broad group."
+        SecureMessage = "The policies that deny a logon keep Domain Admins or local administrator accounts off member computers, and none locks out a broad group."
+    }
+
+    'GPOLogonTiering' = @{
+        TitleFormat = "Privileged Logons on Member Computers"
+        Module = "Rights"
+        Category = "Rights"
+        SectionTitle = "Privileged Logons on Member Computers"
+        Summary = "Whether any policy that applies keeps Domain Admins and local administrator accounts off member computers."
+        WhyItMatters = "Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
+        WhatWeCheck = @(
+            "Whether a linked and enabled policy denies Domain Admins - or a group Domain Admins is a member of - the local or Remote Desktop logon on member computers"
+            "Whether a linked and enabled policy denies local administrator accounts the network logon on member computers"
+            "Not evaluated: which machines a policy linked to an OU reaches, which of several policies setting the same right wins, and a machine's local policy"
+        )
+        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers."
         PrimaryFindingId = 'GPO_TIER0_LOGON_NOT_DENIED'
     }
 
@@ -32200,7 +32214,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "GPO User Rights Not Judged: {GPOName}"
         Module = "Rights"
         Category = "Rights"
-        SectionTitle = "User Rights via GPO That Depart From the Windows Default"
+        SectionTitle = "User Rights via GPO Not Judged"
         Summary = "Lists the user rights a policy file assigns that Get-GPOUserRightsAssignment does not judge (-IncludeUnknown)."
         WhyItMatters = "The comparison against the Windows defaults covers the rights that are a step to escalation or lateral movement. Rights outside that table - Access this computer from the network, Increase scheduling priority and the like - are assigned by policies as well. Listed here as they are, so that what the table does not cover can still be read."
         WhatWeCheck = @(
@@ -32383,6 +32397,34 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     # GPO
     # ============================================================================
 
+    'GPOSysvolMissing' = @{
+        TitleFormat = "GPO Without Its SYSVOL Content: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "GPOs Without Their Folder in SYSVOL"
+        Summary = "Policies whose folder, or the gpt.ini in it, is missing from SYSVOL on the domain controller this scan read."
+        WhyItMatters = "A client opens the gpt.ini of every policy in its scope before it applies any. Where it cannot, Group Policy processing aborts (Event 1058), and security baselines, audit and firewall settings stay as they were or never arrive."
+        WhatWeCheck = @(
+            "Every GPO this account can read whose gPCFileSysPath names a folder in SYSVOL\Policies, or names none"
+            "sysvolContent: whether the folder exists, and whether it holds a gpt.ini"
+            "linkState: whether an enabled link applies the policy anywhere - an unknown linkage counts as applying it"
+            "Not tested: the other domain controllers, which SYSVOL replication can leave in another state"
+        )
+    }
+
+    'GPOSysvolOrphan' = @{
+        TitleFormat = "Folder Without a GPO: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "SYSVOL Folders Without a GPO"
+        Summary = "Folders in SYSVOL\Policies named like a policy GUID that belong to no GPO this account can read."
+        WhyItMatters = "Nothing applies an orphaned folder, but its content - scripts, Registry.pol, Groups.xml - stays readable by every domain user and may still carry credentials or internal paths. A restored policy object uses the folder again, with whatever it holds by then."
+        WhatWeCheck = @(
+            "Every folder in SYSVOL\Policies on the domain controller this scan read, against the GPOs this account can read"
+            "Not tested: whether a GPO this account may not read owns the folder - security filtering can hide one, and it looks the same from here"
+        )
+    }
+
     'GPOPermission' = @{
         TitleFormat = "GPO Permission: {Name}"
         Module = "GPO"
@@ -32501,7 +32543,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "GPO Registry Values: {Name}"
         Module = "GPO"
         Category = "GPO"
-        SectionTitle = "GPO Registry Settings"
+        SectionTitle = "GPO Registry Values Not Judged"
         Summary = "Lists the registry values a policy file deploys that no rule of Get-GPORegistrySettings judges (-IncludeUnknown)."
         WhyItMatters = "The list of dangerous registry settings covers known Windows attack paths. An application's settings - macro security, remote access tools, update channels - and Windows settings without a rule are not on it. Listed here so that someone who knows the applications can read them."
         WhatWeCheck = @(
@@ -131815,8 +131857,6 @@ function Get-GPOUserRightsAssignment {
                 # Counted over what is actually printed. Counting all of them would promise
                 # a number the body does not deliver.
                 $deviations = @($shown | Where-Object { $_._severity -ne 'Note' })
-                $hasFinding = @($shown | Where-Object { $_._severity -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { "Finding" } else { "Hint" }
 
                 # Held back first, then the headline, then the deviations. Three kinds of
                 # held-back material sit above the "Found ..." line: the assignments that only
@@ -131832,7 +131872,14 @@ function Get-GPOUserRightsAssignment {
                 # nothing to act on, and nine of those as full blocks bury the two that matter.
                 # Counted AND named, the same treatment the dormant policies get - a count alone
                 # leaves a reader guessing which policies, which the dormant list does not.
-                $removalsOnly = @($shown | Where-Object { $_._severity -eq 'Note' })
+                # Severity Note covers both kinds; only a removal takes a holder away. The
+                # exact matches are only here with -IncludeDefaults, and are not removals.
+                $noteAssignments = @($shown | Where-Object { $_._severity -eq 'Note' })
+                $removalsOnly = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -gt 0 })
+                $defaultMatches = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -eq 0 })
+                if ($defaultMatches.Count -gt 0) {
+                    Show-Line "$($defaultMatches.Count) assignment(s) match the Windows default exactly" -Class "Note"
+                }
                 if ($removalsOnly.Count -gt 0) {
                     $removalPolicies = @(Get-GPOPolicySummary -Finding $removalsOnly)
 
@@ -131865,17 +131912,6 @@ function Get-GPOUserRightsAssignment {
                 $rightsClass = 'Secure'
                 if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $rightsClass = 'Note' }
 
-                if ($deviations.Count -gt 0) {
-                    Show-Line "Found $($deviations.Count) user right assignment(s) that depart from the Windows default:" -Class $headerClass
-                } elseif ($inactiveCount -gt 0) {
-                    # Not Secure. Every departure sits on a policy that reaches nothing, which is
-                    # a different statement from having none, and the dampening line above
-                    # carries the count.
-                    Show-Line "No user right is granted beyond the Windows default by a policy that reaches a machine" -Class $rightsClass
-                } else {
-                    Show-Line "No user right is granted beyond the Windows default" -Class $rightsClass
-                }
-
                 # Findings first, then hints, then the removals.
                 #
                 # The removals are only in this list with -IncludeDefaults. Filtered on
@@ -131887,15 +131923,32 @@ function Get-GPOUserRightsAssignment {
                 $ordered = @($listed | Sort-Object @{Expression={
                     switch ($_._severity) { 'Finding' { 0 } 'Hint' { 1 } default { 2 } }
                 }}, GPOName, UserRight)
-                foreach ($finding in $ordered) {
+                $rightEntries = @(foreach ($finding in $ordered) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOUserRights' -Force
 
                     # An inactive one is printed in the colour of a note whatever its own
                     # severity says. The severity describes the setting; the colour has to
                     # describe the risk, and a setting that applies nowhere carries none
-                    # today. LinkedOUs and GPOStatus on the row say why.
-                    $class = if (@($split.Inactive) -contains $finding) { 'Note' } else { $finding._severity }
-                    Show-Object $finding -Class $class
+                    # today. LinkedOUs and GPOStatus on the row say why. It does not lift
+                    # the headline either.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $class = if ($isInactive) { 'Note' } else { $finding._severity }
+                    [PSCustomObject]@{ Object = $finding; Class = $class; Damped = $isInactive }
+                })
+
+                if ($deviations.Count -gt 0) {
+                    Show-Line "Found $($deviations.Count) user right assignment(s) that depart from the Windows default:" -Class (Get-ObjectListClass -Entry $rightEntries -Default 'Note')
+                } elseif ($inactiveCount -gt 0) {
+                    # Not Secure. Every departure sits on a policy that reaches nothing, which is
+                    # a different statement from having none, and the dampening line above
+                    # carries the count.
+                    Show-Line "No user right is granted beyond the Windows default by a policy that reaches a machine" -Class $rightsClass
+                } else {
+                    Show-Line "No user right is granted beyond the Windows default" -Class $rightsClass
+                }
+
+                foreach ($rightEntry in $rightEntries) {
+                    Show-Object $rightEntry.Object -Class $rightEntry.Class
                 }
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
@@ -131913,11 +131966,14 @@ function Get-GPOUserRightsAssignment {
                 Show-Line "Every user right assigned via GPO matches the Windows default" -Class $emptyClass
             }
 
-            # The assignments the count above stands for, with -IncludeUnknown: one object
-            # per policy file, a row per right. No colour - nothing here is judged.
+            # The assignments the count above stands for, with -IncludeUnknown: on a card of
+            # their own, one object per policy file, a row per right. No colour - nothing
+            # here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
                     Sort-Object -Property @{ Expression = { [string]$_.Group[0].GPOName } })
+                Show-SubHeader "Listing the user right assignments no rule of this check judges..." -ObjectType "GPOUserRightValue"
+                Show-Line "Found $($unjudgedShown.Count) user right assignment(s) in $($unjudgedGroups.Count) policy file(s) that no rule judges:" -Class Note
                 foreach ($group in $unjudgedGroups) {
                     $first = $group.Group[0]
                     $inventory = [PSCustomObject][ordered]@{
@@ -132046,9 +132102,15 @@ function Get-GPOLogonRestrictions {
 
             Show-SubHeader "Checking which logons Group Policy denies..." -ObjectType "GPOLogonRestriction"
 
+            # The verdict on the domain is a card of its own, after the policies it is drawn
+            # from - above their headline it was the fine print of the list.
+            $showTieringHeader = { Show-SubHeader "Checking whether Domain Admins and local administrators are kept off member computers..." -ObjectType "GPOLogonTiering" }
+
             $gpos = @(Get-DomainGPO @CredParams)
             if ($gpos.Count -eq 0) {
                 Show-Line "No GPOs found" -Class "Note"
+                & $showTieringHeader
+                Show-Line "Not evaluated - no GPO was found" -Class Note
                 return
             }
 
@@ -132171,10 +132233,14 @@ function Get-GPOLogonRestrictions {
 
             if (-not $scanned) {
                 if ((Test-SysvolAccessible) -eq $false) {
-                    Show-Line "SYSVOL is not accessible - GPO logon restrictions could not be evaluated" -Class "Note"
+                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Note' }
                 } else {
-                    Show-Line "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)" -Class "Finding"
+                    $blindLine = @{ Text = "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)"; Class = 'Finding' }
                 }
+                Show-Line $blindLine.Text -Class $blindLine.Class
+                # A note: the failure is counted once, on the card above.
+                & $showTieringHeader
+                Show-Line "Not evaluated - the policies in SYSVOL could not be read" -Class Note
                 return
             }
 
@@ -132189,6 +132255,33 @@ function Get-GPOLogonRestrictions {
             # What was read decides what may be claimed: an absence over folders the account
             # could not read is not an absence.
             $partial = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf'))
+
+            $shown = if ($IncludeInactive) { @($restrictions) } else { $active }
+            if (@($shown).Count -gt 0) {
+                $ordered = @($shown | Sort-Object @{ Expression = {
+                    switch ($_._severity) { 'Hint' { 0 } 'Secure' { 1 } default { 2 } }
+                } }, GPOName)
+                $restrictionEntries = @(foreach ($restriction in $ordered) {
+                    $restriction | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLogonRestriction' -Force
+                    # One that reaches no machine is printed as a note whatever it denies, and
+                    # does not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $restriction
+                    $class = if ($isInactive) { 'Note' } else { $restriction._severity }
+                    [PSCustomObject]@{ Object = $restriction; Class = $class; Damped = $isInactive }
+                })
+                Show-Line "Found $(@($shown).Count) policy(s) that deny a logon:" -Class (Get-ObjectListClass -Entry $restrictionEntries -Default 'Note')
+                foreach ($restrictionEntry in $restrictionEntries) {
+                    Show-Object $restrictionEntry.Object -Class $restrictionEntry.Class
+                }
+            } elseif (@($restrictions).Count -gt 0) {
+                Show-Line "No logon is denied by a policy that is linked and enabled" -Class Note
+            } elseif ($partial) {
+                Show-Line "No readable policy denies a logon" -Class Note
+            } else {
+                Show-Line "No policy denies a logon" -Class Note
+            }
+
+            & $showTieringHeader
 
             # Domain Admins on member computers - the logons that leave credentials behind.
             $tier0Policies = @($active | Where-Object { @($_._tier0Logons | Where-Object { @('local', 'remote desktop') -contains $_ }).Count -gt 0 })
@@ -132210,21 +132303,6 @@ function Get-GPOLogonRestrictions {
                 Show-Line "No readable policy denies local administrator accounts the network logon on member computers" -Class Note
             } else {
                 Show-Line "No policy denies local administrator accounts the network logon on member computers" -Class Hint -FindingId 'GPO_LOCAL_ADMIN_NETWORK_NOT_DENIED'
-            }
-
-            $shown = if ($IncludeInactive) { @($restrictions) } else { $active }
-            if (@($shown).Count -eq 0) { return }
-
-            $hasHint = @($shown | Where-Object { $_._severity -eq 'Hint' }).Count -gt 0
-            Show-Line "Found $(@($shown).Count) policy(s) that deny a logon:" -Class $(if ($hasHint) { 'Hint' } else { 'Note' })
-            $ordered = @($shown | Sort-Object @{ Expression = {
-                switch ($_._severity) { 'Hint' { 0 } 'Secure' { 1 } default { 2 } }
-            } }, GPOName)
-            foreach ($restriction in $ordered) {
-                $restriction | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLogonRestriction' -Force
-                # One that reaches no machine is printed as a note whatever it denies.
-                $class = if (@($split.Inactive) -contains $restriction) { 'Note' } else { $restriction._severity }
-                Show-Object $restriction -Class $class
             }
 
         } catch {
@@ -138112,55 +138190,11 @@ function Get-GPOPermissions {
                 $sysvolCoverageIncomplete = $true
             }
             elseif (@($Script:_gpoSysvolUnread).Count -gt 0) {
-                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown" -Class Finding
-                foreach ($unreadFolder in (@($Script:_gpoSysvolUnread) | Select-Object -First 10)) {
-                    Show-Line "  not read: $unreadFolder" -Class Hint
-                }
-                if (@($Script:_gpoSysvolUnread).Count -gt 10) {
-                    Show-Line "  ... and $(@($Script:_gpoSysvolUnread).Count - 10) more" -Class Hint
-                }
+                $unreadNames = @(@($Script:_gpoSysvolUnread) | Select-Object -First 10)
+                $unreadMore = @($Script:_gpoSysvolUnread).Count - $unreadNames.Count
+                $unreadList = ($unreadNames -join ', ') + $(if ($unreadMore -gt 0) { " and $unreadMore more" } else { '' })
+                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: $unreadList" -Class Finding
                 $sysvolCoverageIncomplete = $true
-            }
-
-            # A client that cannot open the gpt.ini of a policy in its scope stops - Event
-            # 1058 reads "Group Policy processing aborted". Whether that reaches anybody is a
-            # question of the links, and links that could not be resolved are said to be so
-            # rather than taken for none.
-            if (@($Script:_gpoSysvolMissing).Count -gt 0) {
-                $missingLines = @()
-                $missingReachesAnybody = $false
-                foreach ($missing in @($Script:_gpoSysvolMissing)) {
-                    $missingGUID = [string]$missing.GPO.Name
-                    $linkState = 'links unknown'
-                    if ($null -ne $gpoLinkage) {
-                        $linkState = 'not linked'
-                        if ($gpoLinkage.ContainsKey($missingGUID) -and
-                            @($gpoLinkage[$missingGUID] | Where-Object { $_.LinkStatus -ne 'Disabled' }).Count -gt 0) {
-                            $linkState = 'linked'
-                        }
-                    }
-                    if ($linkState -ne 'not linked') { $missingReachesAnybody = $true }
-                    $missingLines += "  $($missing.GPO.DisplayName) $missingGUID - $($missing.What), $linkState"
-                }
-                $missingClass = 'Note'
-                if ($missingReachesAnybody) { $missingClass = 'Hint' }
-                Show-Line "$(@($missingLines).Count) GPO(s) have no folder or no gpt.ini in SYSVOL on $($Script:LDAPContext.Server) - Group Policy processing aborts where they are linked" -Class $missingClass -FindingId 'GPO_SYSVOL_GPT_MISSING'
-                foreach ($missingLine in (@($missingLines) | Select-Object -First 10)) {
-                    Show-Line $missingLine -Class $missingClass
-                }
-                if (@($missingLines).Count -gt 10) {
-                    Show-Line "  ... and $(@($missingLines).Count - 10) more" -Class $missingClass
-                }
-            }
-
-            if (@($Script:_gpoSysvolOrphans).Count -gt 0) {
-                Show-Line "$(@($Script:_gpoSysvolOrphans).Count) folder(s) in SYSVOL\Policies on $($Script:LDAPContext.Server) belong to no GPO this account can read - deleted, or hidden from it" -Class Note -FindingId 'GPO_SYSVOL_FOLDER_ORPHANED'
-                foreach ($orphanFolder in (@($Script:_gpoSysvolOrphans) | Select-Object -First 10)) {
-                    Show-Line "  $orphanFolder" -Class Note
-                }
-                if (@($Script:_gpoSysvolOrphans).Count -gt 10) {
-                    Show-Line "  ... and $(@($Script:_gpoSysvolOrphans).Count - 10) more" -Class Note
-                }
             }
 
             if (@($vulnerableGPOs).Count -gt 0) {
@@ -138201,6 +138235,49 @@ function Get-GPOPermissions {
                 $conclusionClass = 'Secure'
                 if ($coverageIncomplete -or $sysvolCoverageIncomplete) { $conclusionClass = 'Note' }
                 Show-Line "No dangerous permissions, no non-default owner and no unexpected SYSVOL write access on $readCount of $(@($allGPOs).Count) GPO(s)" -Class $conclusionClass
+            }
+
+            # A client that cannot open the gpt.ini of a policy in its scope stops - Event
+            # 1058 reads "Group Policy processing aborted". Whether that reaches anybody is a
+            # question of the links, and links that could not be resolved count as reaching
+            # somebody. A card of its own: it is about the policy, not about who may write it.
+            if (@($Script:_gpoSysvolMissing).Count -gt 0) {
+                Show-SubHeader "Comparing the GPOs with their folders in SYSVOL..." -ObjectType "GPOSysvolMissing"
+                $missingEntries = @(foreach ($missing in @($Script:_gpoSysvolMissing)) {
+                    $missingGUID = [string]$missing.GPO.Name
+                    $linkState = 'Unknown - linkage could not be resolved'
+                    if ($null -ne $gpoLinkage) {
+                        $linkState = 'Not linked'
+                        if ($gpoLinkage.ContainsKey($missingGUID) -and
+                            @($gpoLinkage[$missingGUID] | Where-Object { $_.LinkStatus -ne 'Disabled' }).Count -gt 0) {
+                            $linkState = 'Linked'
+                        }
+                    }
+                    $missingObj = [PSCustomObject]@{
+                        displayName   = [string]$missing.GPO.DisplayName
+                        Name          = $missingGUID
+                        sysvolContent = $(if ($missing.What -eq 'no folder') { 'No policy folder' } else { 'No gpt.ini in the policy folder' })
+                        linkState     = $linkState
+                    }
+                    $missingObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSysvolMissing' -Force
+                    [PSCustomObject]@{ Object = $missingObj; Class = $(if ($linkState -eq 'Not linked') { 'Note' } else { 'Hint' }) }
+                })
+                Show-Line "$($missingEntries.Count) GPO(s) have no folder or no gpt.ini in SYSVOL on $($Script:LDAPContext.Server) - Group Policy processing aborts where they are linked:" `
+                    -Class (Get-ObjectListClass -Entry $missingEntries -Default 'Note') -FindingId 'GPO_SYSVOL_GPT_MISSING'
+                foreach ($missingEntry in $missingEntries) { Show-Object $missingEntry.Object -Class $missingEntry.Class }
+            }
+
+            if (@($Script:_gpoSysvolOrphans).Count -gt 0) {
+                Show-SubHeader "Searching SYSVOL for policy folders without a GPO..." -ObjectType "GPOSysvolOrphan"
+                Show-Line "$(@($Script:_gpoSysvolOrphans).Count) folder(s) in SYSVOL\Policies on $($Script:LDAPContext.Server) belong to no GPO this account can read - deleted, or hidden from it:" -Class Note -FindingId 'GPO_SYSVOL_FOLDER_ORPHANED'
+                foreach ($orphanFolder in @($Script:_gpoSysvolOrphans)) {
+                    $orphanObj = [PSCustomObject]@{
+                        Name = [string]$orphanFolder
+                        path = "\\$($Script:LDAPContext.Server)\SYSVOL\$($Script:LDAPContext.Domain)\Policies\$orphanFolder"
+                    }
+                    $orphanObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOSysvolOrphan' -Force
+                    Show-Object $orphanObj -Class Note
+                }
             }
 
         } catch {
@@ -138561,31 +138638,8 @@ function Get-GPOLocalGroupMembership {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                # The headline takes the most severe assignment that applies, not Finding
-                # whatever the rows say: the HTML card takes its colour from that line.
                 $severityRank = @{ 'Note' = 1; 'Hint' = 2; 'Finding' = 3 }
-                $headlineClass = 'Note'
-                foreach ($candidate in @($shown | Where-Object { @($split.Inactive) -notcontains $_ })) {
-                    $candidateSeverity = [string]$candidate.Severity
-                    if ($severityRank.ContainsKey($candidateSeverity) -and
-                        $severityRank[$candidateSeverity] -gt $severityRank[$headlineClass]) {
-                        $headlineClass = $candidateSeverity
-                    }
-                }
-
-                if (@($shown).Count -gt 0) {
-                    if ($headlineClass -eq 'Finding') {
-                        Show-Line "Found $(@($shown).Count) vulnerable GPO local group assignment(s)" -Class Finding
-                    } else {
-                        Show-Line "Found $(@($shown).Count) GPO local group assignment(s)" -Class $headlineClass
-                    }
-                } else {
-                    # Not Secure: the assignments exist, they just apply nowhere. Calling
-                    # the domain clean here would be a different statement.
-                    Show-Line "No local group assignment is made by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($finding in $shown) {
+                $assignmentEntries = @(foreach ($finding in $shown) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLocalGroup' -Force
 
                     # The reason the row is there, on the row: Risk is in
@@ -138595,15 +138649,30 @@ function Get-GPOLocalGroupMembership {
                         $finding | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue ([string]$finding.Risk) -Force
                     }
 
-                    if (@($split.Inactive) -contains $finding) {
-                        Show-Object $finding -Class Note
-                    } else {
-                        # The computed severity decides the class; Show-Object would
-                        # default to Standard.
-                        $assignmentClass = [string]$finding.Severity
-                        if (-not $severityRank.ContainsKey($assignmentClass)) { $assignmentClass = 'Hint' }
-                        Show-Object $finding -Class $assignmentClass
-                    }
+                    # The computed severity decides the class; Show-Object would default to
+                    # Standard. An assignment that applies nowhere is a note, and its rows
+                    # do not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $assignmentClass = [string]$finding.Severity
+                    if (-not $severityRank.ContainsKey($assignmentClass)) { $assignmentClass = 'Hint' }
+                    if ($isInactive) { $assignmentClass = 'Note' }
+                    [PSCustomObject]@{ Object = $finding; Class = $assignmentClass; Damped = $isInactive }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    # Counts what applies and is rated a finding, not every row below.
+                    $vulnerableCount = @($assignmentEntries | Where-Object { -not $_.Damped -and $_.Class -eq 'Finding' }).Count
+                    $countText = "Found $(@($shown).Count) GPO local group assignment(s)"
+                    if ($vulnerableCount -gt 0) { $countText = "$countText, $vulnerableCount of them vulnerable" }
+                    Show-Line "${countText}:" -Class (Get-ObjectListClass -Entry $assignmentEntries -Default 'Note')
+                } else {
+                    # Not Secure: the assignments exist, they just apply nowhere. Calling
+                    # the domain clean here would be a different statement.
+                    Show-Line "No local group assignment is made by a policy that is linked and enabled" -Class Note
+                }
+
+                foreach ($assignmentEntry in $assignmentEntries) {
+                    Show-Object $assignmentEntry.Object -Class $assignmentEntry.Class
                 }
             } else {
                 # The count says how many GPOs were looked at, not how many were readable.
@@ -140814,31 +140883,26 @@ function Get-GPOScriptPaths {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                # In the class of the heaviest row it heads, as in the other GPO checks. A
-                # dormant script is printed grey, so its verdict does not count.
-                $hasFinding = @($shown | Where-Object {
-                    @($split.Inactive) -notcontains $_ -and "$($_._Severity)" -eq 'Finding'
-                }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
+                $scriptEntries = @(foreach ($finding in $shown) {
+                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
+
+                    # The computed verdict decides the colour: a SYSTEM startup script pulled
+                    # off a file share must not look like a logon script in SYSVOL. A dormant
+                    # script is grey whatever its verdict, and does not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $scriptClass = if ($isInactive) { 'Note' } elseif ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
+                    [PSCustomObject]@{ Object = $finding; Class = $scriptClass; Damped = $isInactive }
+                })
 
                 if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO" -Class $headerClass
+                    # In the class of the heaviest script it heads, a note included.
+                    Show-Line "Found $(@($shown).Count) script(s) distributed via GPO:" -Class (Get-ObjectListClass -Entry $scriptEntries -Default 'Note')
                 } else {
                     Show-Line "No script is distributed by a policy that is linked and enabled" -Class Note
                 }
 
-                foreach ($finding in $shown) {
-                    $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOScriptPath' -Force
-
-                    # A dormant script is grey whatever its verdict.
-                    if (@($split.Inactive) -contains $finding) {
-                        Show-Object $finding -Class Note
-                    } else {
-                        # The computed verdict decides the colour: a SYSTEM startup script
-                        # pulled off a file share must not look like a logon script in SYSVOL.
-                        $scriptClass = if ($finding._Severity) { [string]$finding._Severity } else { 'Note' }
-                        Show-Object $finding -Class $scriptClass
-                    }
+                foreach ($scriptEntry in $scriptEntries) {
+                    Show-Object $scriptEntry.Object -Class $scriptEntry.Class
                 }
             } else {
                 # Logon scripts live in the GPO folders; an unreadable folder hides them
@@ -141478,11 +141542,6 @@ function Get-GPORegistrySettings {
 
                 $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-                # Counted over what is printed, or the number promises more than the body
-                # delivers.
-                $hasFinding = @($shown | Where-Object { $_.ConsoleClass -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
-
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
@@ -141493,19 +141552,10 @@ function Get-GPORegistrySettings {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) vulnerable registry setting(s) deployed via GPO" -Class $headerClass
-                } else {
-                    # Not "none deployed". Every one of them is deployed by a policy that
-                    # does not apply, which is a different statement.
-                    Show-Line "No known vulnerable registry setting is deployed by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($finding in $shown) {
+                $settingEntries = @(foreach ($finding in $shown) {
                     # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
                     # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
-                    # throws, and in this display loop the check-wide catch would leave the
-                    # "Found ..." header without a single row.
+                    # throws, and the check-wide catch would then drop every row.
                     $linkedOUs = $null
                     if ($null -ne $gpoLinkage) {
                         $linkedOUs = @()
@@ -141549,14 +141599,29 @@ function Get-GPORegistrySettings {
                     # A dormant one is printed as a note whatever the table says: the class
                     # describes the setting, the colour has to describe today's risk, and
                     # LinkedOUs and GPOStatus on the row say why it is grey.
-                    $rowClass = if (@($split.Inactive) -contains $finding) {
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $rowClass = if ($isInactive) {
                         'Note'
                     } elseif ($finding.ConsoleClass) {
                         [string]$finding.ConsoleClass
                     } else {
                         'Standard'
                     }
-                    Show-Object $finding -Class $rowClass
+                    [PSCustomObject]@{ Object = $finding; Class = $rowClass; Damped = $isInactive }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    # As heavy as the heaviest setting that applies; a dormant one does not
+                    # lift it.
+                    Show-Line "Found $(@($shown).Count) vulnerable registry setting(s) deployed via GPO:" -Class (Get-ObjectListClass -Entry $settingEntries -Default 'Note')
+                } else {
+                    # Not "none deployed". Every one of them is deployed by a policy that
+                    # does not apply, which is a different statement.
+                    Show-Line "No known vulnerable registry setting is deployed by a policy that is linked and enabled" -Class Note
+                }
+
+                foreach ($settingEntry in $settingEntries) {
+                    Show-Object $settingEntry.Object -Class $settingEntry.Class
                 }
             } else {
                 # Names the GPO folders that could not be read, and the policy files that
@@ -141567,14 +141632,16 @@ function Get-GPORegistrySettings {
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
             }
 
-            # The values the count at the top stands for, with -IncludeUnknown: after the
-            # findings, which are what the check reports. One object per policy file, its
-            # values a row each - a domain's Administrative Templates run to hundreds of
-            # values, and an object per value would bury the few that matter. No colour -
-            # nothing here is judged.
+            # The values the count at the top stands for, with -IncludeUnknown: on a card
+            # of their own after the findings, which are what the check reports. One object
+            # per policy file, its values a row each - a domain's Administrative Templates
+            # run to hundreds of values, and an object per value would bury the few that
+            # matter. No colour - nothing here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
                     Sort-Object -Property @{ Expression = { [string]$_.Group[0].GPOName } }, @{ Expression = { [string]$_.Group[0].SourceFile } })
+                Show-SubHeader "Listing the registry values no rule of this check judges..." -ObjectType "GPORegistryValue"
+                Show-Line "Found $($unjudgedShown.Count) registry value(s) in $($unjudgedGroups.Count) policy file(s) that no rule judges:" -Class Note
                 foreach ($group in $unjudgedGroups) {
                     $first = $group.Group[0]
                     $inventory = [PSCustomObject][ordered]@{
@@ -142269,8 +142336,38 @@ function Get-GPOPointAndPrint {
             Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                 -Dormant $split.Dormant -Listed:$IncludeInactive
 
+            # The verdict is Exploitability; the prompt and restriction rows are coloured by
+            # their value. A configuration that is not exploitable is damped to its class, and
+            # one Windows ignores (User Configuration) is not assessed at all. Neither, nor a
+            # dormant one, lifts the headline.
+            $configEntries = @(foreach ($object in $listed) {
+                if (@($split.Inactive) -contains $object) {
+                    [PSCustomObject]@{ Object = $object; Class = 'Note'; Damped = $false; Lifts = $false }
+                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
+                    if (-not $object.PSObject.Properties['_adPEASContext']) {
+                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
+                    }
+                    [PSCustomObject]@{ Object = $object; Class = 'Note'; Damped = $false; Lifts = $false }
+                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
+                    [PSCustomObject]@{ Object = $object; Class = 'Finding'; Damped = $false; Lifts = $true }
+                } else {
+                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
+                    [PSCustomObject]@{ Object = $object; Class = $objectClass; Damped = ($objectClass -eq 'Hint'); Lifts = $true }
+                }
+            })
+
             if (@($listed).Count -gt 0) {
-                Show-Line "Found $(@($listed).Count) GPO configuration(s) with Point and Print or printer driver settings" -Class Hint
+                # One headline, directly above the configurations: the count of the exploitable
+                # ones is part of it, not a second line that the HTML report would take as
+                # the headline instead.
+                $listedText = "Found $(@($listed).Count) GPO configuration(s) with Point and Print or printer driver settings"
+                if ($exploitable.Count -gt 0) {
+                    $listedText = "$listedText, $($exploitable.Count) of them letting non-administrators install printer drivers without an elevation prompt"
+                }
+                $headlineEntries = @($configEntries | ForEach-Object {
+                    [PSCustomObject]@{ Object = $_.Object; Class = $_.Class; Damped = ($_.Damped -or -not $_.Lifts) }
+                })
+                Show-Line "${listedText}:" -Class (Get-ObjectListClass -Entry $headlineEntries -Default 'Note')
             } elseif ($settled.Count -gt 0) {
                 # Not the "nothing is deployed" line below: something is deployed, and it is
                 # the hardened kind. Saying nothing is deployed would be false, and saying
@@ -142280,27 +142377,8 @@ function Get-GPOPointAndPrint {
                 Show-Line "No Point and Print configuration is deployed by a policy that is linked and enabled" -Class Note
             }
 
-            if ($exploitable.Count -gt 0) {
-                Show-Line "$($exploitable.Count) GPO configuration(s) let non-administrators install printer drivers without an elevation prompt" -Class Finding
-            }
-
-            # The verdict is Exploitability; the prompt and restriction rows are coloured by
-            # their value. A configuration that is not exploitable is damped to its class, and
-            # one Windows ignores (User Configuration) is not assessed at all.
-            foreach ($object in $listed) {
-                if (@($split.Inactive) -contains $object) {
-                    Show-Object $object -Class Note
-                } elseif ([string]$object.Exploitability -like 'Not assessed*') {
-                    if (-not $object.PSObject.Properties['_adPEASContext']) {
-                        $object | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
-                    }
-                    Show-Object $object -Class Note
-                } elseif ([string]$object.Exploitability -like 'Exploitable*') {
-                    Show-Object $object -Class Finding
-                } else {
-                    $objectClass = $(if ($object.Severity -eq 'Info') { 'Note' } else { 'Hint' })
-                    Show-Object $object -Class $objectClass -Damped:($objectClass -eq 'Hint')
-                }
+            foreach ($configEntry in $configEntries) {
+                Show-Object $configEntry.Object -Class $configEntry.Class -Damped:$configEntry.Damped
             }
 
         } catch {
@@ -142747,12 +142825,24 @@ function New-PointAndPrintObject {
 
     $assessment = Get-PointAndPrintAssessment -Values $values -Hive $hive
 
+    # The half of the GPO that has to be switched on is the half the file came out of, which
+    # is not the same question as which hive the value lands in: a Group Policy Preference
+    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
+    # The Scope row, the GPOStatus row and the hold-back of a dormant policy all read it.
+    $sourceFile = (@($Config['Sources'].Keys | Sort-Object) -join ', ')
+    $gpoHalf = Get-GPOHalfFromSource -SourceFile $sourceFile -RegistryKey $hive
+    $scopeText = if ($gpoHalf -eq 'Machine') { 'Computer Configuration' } else { 'User Configuration' }
+    $hiveHalf = if ($hive -eq 'HKLM') { 'Machine' } else { 'User' }
+    if ($hiveHalf -ne $gpoHalf) {
+        $scopeText += $(if ($hive -eq 'HKLM') { ' (writes HKEY_LOCAL_MACHINE)' } else { ' (writes HKEY_CURRENT_USER)' })
+    }
+
     $obj = [PSCustomObject][ordered]@{
         GPOName    = $Config['GPOName']
         GPOGUID    = $Config['GPOGUID']
         GPOPath    = $Config['GPOPath']
-        Scope      = $(if ($hive -eq 'HKLM') { 'Computer Configuration' } else { 'User Configuration' })
-        SourceFile = (@($Config['Sources'].Keys | Sort-Object) -join ', ')
+        Scope      = $scopeText
+        SourceFile = $sourceFile
     }
 
     $obj | Add-Member -NotePropertyName 'Exploitability' -NotePropertyValue $assessment.Exploitability -Force
@@ -142899,11 +142989,6 @@ function New-PointAndPrintObject {
     Add-GPODomainControllerReach -Object $obj -Reach (Get-GPODomainControllerReachDetail -Link $dcReachLinks -GPOGUID $gpoGuid)
     Add-GPOConditionRow -Object $obj -GPOGUID $gpoGuid
 
-    # The half of the GPO that has to be switched on is the half the file came out of, which
-    # is not the same question as which hive the value lands in: a Group Policy Preference
-    # item under User\Preferences\Registry may write HKLM, and that item needs the user half.
-    # The GPOStatus row and the hold-back of a dormant policy both read it.
-    $gpoHalf = Get-GPOHalfFromSource -SourceFile $obj.SourceFile -RegistryKey $hive
     $obj | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue $gpoHalf -Force
 
     # $null for the links when the linkage could not be resolved at all.
@@ -166791,7 +166876,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261126-0920"
+$Script:adPEASVersion = "2.12.0+20261126-1010"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

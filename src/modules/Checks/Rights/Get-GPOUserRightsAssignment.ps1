@@ -468,8 +468,6 @@ function Get-GPOUserRightsAssignment {
                 # Counted over what is actually printed. Counting all of them would promise
                 # a number the body does not deliver.
                 $deviations = @($shown | Where-Object { $_._severity -ne 'Note' })
-                $hasFinding = @($shown | Where-Object { $_._severity -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { "Finding" } else { "Hint" }
 
                 # Held back first, then the headline, then the deviations. Three kinds of
                 # held-back material sit above the "Found ..." line: the assignments that only
@@ -485,7 +483,14 @@ function Get-GPOUserRightsAssignment {
                 # nothing to act on, and nine of those as full blocks bury the two that matter.
                 # Counted AND named, the same treatment the dormant policies get - a count alone
                 # leaves a reader guessing which policies, which the dormant list does not.
-                $removalsOnly = @($shown | Where-Object { $_._severity -eq 'Note' })
+                # Severity Note covers both kinds; only a removal takes a holder away. The
+                # exact matches are only here with -IncludeDefaults, and are not removals.
+                $noteAssignments = @($shown | Where-Object { $_._severity -eq 'Note' })
+                $removalsOnly = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -gt 0 })
+                $defaultMatches = @($noteAssignments | Where-Object { @($_.RemovedFromDefault).Count -eq 0 })
+                if ($defaultMatches.Count -gt 0) {
+                    Show-Line "$($defaultMatches.Count) assignment(s) match the Windows default exactly" -Class "Note"
+                }
                 if ($removalsOnly.Count -gt 0) {
                     $removalPolicies = @(Get-GPOPolicySummary -Finding $removalsOnly)
 
@@ -518,17 +523,6 @@ function Get-GPOUserRightsAssignment {
                 $rightsClass = 'Secure'
                 if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $rightsClass = 'Note' }
 
-                if ($deviations.Count -gt 0) {
-                    Show-Line "Found $($deviations.Count) user right assignment(s) that depart from the Windows default:" -Class $headerClass
-                } elseif ($inactiveCount -gt 0) {
-                    # Not Secure. Every departure sits on a policy that reaches nothing, which is
-                    # a different statement from having none, and the dampening line above
-                    # carries the count.
-                    Show-Line "No user right is granted beyond the Windows default by a policy that reaches a machine" -Class $rightsClass
-                } else {
-                    Show-Line "No user right is granted beyond the Windows default" -Class $rightsClass
-                }
-
                 # Findings first, then hints, then the removals.
                 #
                 # The removals are only in this list with -IncludeDefaults. Filtered on
@@ -540,15 +534,32 @@ function Get-GPOUserRightsAssignment {
                 $ordered = @($listed | Sort-Object @{Expression={
                     switch ($_._severity) { 'Finding' { 0 } 'Hint' { 1 } default { 2 } }
                 }}, GPOName, UserRight)
-                foreach ($finding in $ordered) {
+                $rightEntries = @(foreach ($finding in $ordered) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOUserRights' -Force
 
                     # An inactive one is printed in the colour of a note whatever its own
                     # severity says. The severity describes the setting; the colour has to
                     # describe the risk, and a setting that applies nowhere carries none
-                    # today. LinkedOUs and GPOStatus on the row say why.
-                    $class = if (@($split.Inactive) -contains $finding) { 'Note' } else { $finding._severity }
-                    Show-Object $finding -Class $class
+                    # today. LinkedOUs and GPOStatus on the row say why. It does not lift
+                    # the headline either.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $class = if ($isInactive) { 'Note' } else { $finding._severity }
+                    [PSCustomObject]@{ Object = $finding; Class = $class; Damped = $isInactive }
+                })
+
+                if ($deviations.Count -gt 0) {
+                    Show-Line "Found $($deviations.Count) user right assignment(s) that depart from the Windows default:" -Class (Get-ObjectListClass -Entry $rightEntries -Default 'Note')
+                } elseif ($inactiveCount -gt 0) {
+                    # Not Secure. Every departure sits on a policy that reaches nothing, which is
+                    # a different statement from having none, and the dampening line above
+                    # carries the count.
+                    Show-Line "No user right is granted beyond the Windows default by a policy that reaches a machine" -Class $rightsClass
+                } else {
+                    Show-Line "No user right is granted beyond the Windows default" -Class $rightsClass
+                }
+
+                foreach ($rightEntry in $rightEntries) {
+                    Show-Object $rightEntry.Object -Class $rightEntry.Class
                 }
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
@@ -566,11 +577,14 @@ function Get-GPOUserRightsAssignment {
                 Show-Line "Every user right assigned via GPO matches the Windows default" -Class $emptyClass
             }
 
-            # The assignments the count above stands for, with -IncludeUnknown: one object
-            # per policy file, a row per right. No colour - nothing here is judged.
+            # The assignments the count above stands for, with -IncludeUnknown: on a card of
+            # their own, one object per policy file, a row per right. No colour - nothing
+            # here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
                     Sort-Object -Property @{ Expression = { [string]$_.Group[0].GPOName } })
+                Show-SubHeader "Listing the user right assignments no rule of this check judges..." -ObjectType "GPOUserRightValue"
+                Show-Line "Found $($unjudgedShown.Count) user right assignment(s) in $($unjudgedGroups.Count) policy file(s) that no rule judges:" -Class Note
                 foreach ($group in $unjudgedGroups) {
                     $first = $group.Group[0]
                     $inventory = [PSCustomObject][ordered]@{

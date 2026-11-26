@@ -295,11 +295,6 @@ function Get-GPORegistrySettings {
 
                 $shown = if ($IncludeInactive) { @($findings) } else { @($split.Active) }
 
-                # Counted over what is printed, or the number promises more than the body
-                # delivers.
-                $hasFinding = @($shown | Where-Object { $_.ConsoleClass -eq 'Finding' }).Count -gt 0
-                $headerClass = if ($hasFinding) { 'Finding' } else { 'Hint' }
-
                 # Held-back policies first, then the headline for the active ones, then the
                 # active ones - the "Found ..." line heads the finding objects, not the
                 # dampening block.
@@ -310,19 +305,10 @@ function Get-GPORegistrySettings {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                if (@($shown).Count -gt 0) {
-                    Show-Line "Found $(@($shown).Count) vulnerable registry setting(s) deployed via GPO" -Class $headerClass
-                } else {
-                    # Not "none deployed". Every one of them is deployed by a policy that
-                    # does not apply, which is a different statement.
-                    Show-Line "No known vulnerable registry setting is deployed by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($finding in $shown) {
+                $settingEntries = @(foreach ($finding in $shown) {
                     # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
                     # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
-                    # throws, and in this display loop the check-wide catch would leave the
-                    # "Found ..." header without a single row.
+                    # throws, and the check-wide catch would then drop every row.
                     $linkedOUs = $null
                     if ($null -ne $gpoLinkage) {
                         $linkedOUs = @()
@@ -366,14 +352,29 @@ function Get-GPORegistrySettings {
                     # A dormant one is printed as a note whatever the table says: the class
                     # describes the setting, the colour has to describe today's risk, and
                     # LinkedOUs and GPOStatus on the row say why it is grey.
-                    $rowClass = if (@($split.Inactive) -contains $finding) {
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $rowClass = if ($isInactive) {
                         'Note'
                     } elseif ($finding.ConsoleClass) {
                         [string]$finding.ConsoleClass
                     } else {
                         'Standard'
                     }
-                    Show-Object $finding -Class $rowClass
+                    [PSCustomObject]@{ Object = $finding; Class = $rowClass; Damped = $isInactive }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    # As heavy as the heaviest setting that applies; a dormant one does not
+                    # lift it.
+                    Show-Line "Found $(@($shown).Count) vulnerable registry setting(s) deployed via GPO:" -Class (Get-ObjectListClass -Entry $settingEntries -Default 'Note')
+                } else {
+                    # Not "none deployed". Every one of them is deployed by a policy that
+                    # does not apply, which is a different statement.
+                    Show-Line "No known vulnerable registry setting is deployed by a policy that is linked and enabled" -Class Note
+                }
+
+                foreach ($settingEntry in $settingEntries) {
+                    Show-Object $settingEntry.Object -Class $settingEntry.Class
                 }
             } else {
                 # Names the GPO folders that could not be read, and the policy files that
@@ -384,14 +385,16 @@ function Get-GPORegistrySettings {
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
             }
 
-            # The values the count at the top stands for, with -IncludeUnknown: after the
-            # findings, which are what the check reports. One object per policy file, its
-            # values a row each - a domain's Administrative Templates run to hundreds of
-            # values, and an object per value would bury the few that matter. No colour -
-            # nothing here is judged.
+            # The values the count at the top stands for, with -IncludeUnknown: on a card
+            # of their own after the findings, which are what the check reports. One object
+            # per policy file, its values a row each - a domain's Administrative Templates
+            # run to hundreds of values, and an object per value would bury the few that
+            # matter. No colour - nothing here is judged.
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
                     Sort-Object -Property @{ Expression = { [string]$_.Group[0].GPOName } }, @{ Expression = { [string]$_.Group[0].SourceFile } })
+                Show-SubHeader "Listing the registry values no rule of this check judges..." -ObjectType "GPORegistryValue"
+                Show-Line "Found $($unjudgedShown.Count) registry value(s) in $($unjudgedGroups.Count) policy file(s) that no rule judges:" -Class Note
                 foreach ($group in $unjudgedGroups) {
                     $first = $group.Group[0]
                     $inventory = [PSCustomObject][ordered]@{

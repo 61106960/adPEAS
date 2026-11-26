@@ -1864,17 +1864,31 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Logons Denied via GPO"
-        Summary = "Reports which logons Group Policy denies, to whom and on which machines, and whether any policy keeps Domain Admins and local administrator accounts off member computers."
+        Summary = "Reports which logons Group Policy denies, to whom and on which machines."
         WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
             "Domain Admins - or a group Domain Admins is a member of - denied a logon on member computers"
             "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
             "A broad group denied, and Domain Admins denied on domain controllers - a lockout"
-            "Whether any policy that applies denies Domain Admins the local or Remote Desktop logon, and local administrator accounts the network logon, on member computers"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
-        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers, and none locks out a broad group."
+        SecureMessage = "The policies that deny a logon keep Domain Admins or local administrator accounts off member computers, and none locks out a broad group."
+    }
+
+    'GPOLogonTiering' = @{
+        TitleFormat = "Privileged Logons on Member Computers"
+        Module = "Rights"
+        Category = "Rights"
+        SectionTitle = "Privileged Logons on Member Computers"
+        Summary = "Whether any policy that applies keeps Domain Admins and local administrator accounts off member computers."
+        WhyItMatters = "Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
+        WhatWeCheck = @(
+            "Whether a linked and enabled policy denies Domain Admins - or a group Domain Admins is a member of - the local or Remote Desktop logon on member computers"
+            "Whether a linked and enabled policy denies local administrator accounts the network logon on member computers"
+            "Not evaluated: which machines a policy linked to an OU reaches, which of several policies setting the same right wins, and a machine's local policy"
+        )
+        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers."
         PrimaryFindingId = 'GPO_TIER0_LOGON_NOT_DENIED'
     }
 
@@ -1882,7 +1896,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "GPO User Rights Not Judged: {GPOName}"
         Module = "Rights"
         Category = "Rights"
-        SectionTitle = "User Rights via GPO That Depart From the Windows Default"
+        SectionTitle = "User Rights via GPO Not Judged"
         Summary = "Lists the user rights a policy file assigns that Get-GPOUserRightsAssignment does not judge (-IncludeUnknown)."
         WhyItMatters = "The comparison against the Windows defaults covers the rights that are a step to escalation or lateral movement. Rights outside that table - Access this computer from the network, Increase scheduling priority and the like - are assigned by policies as well. Listed here as they are, so that what the table does not cover can still be read."
         WhatWeCheck = @(
@@ -2065,6 +2079,34 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     # GPO
     # ============================================================================
 
+    'GPOSysvolMissing' = @{
+        TitleFormat = "GPO Without Its SYSVOL Content: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "GPOs Without Their Folder in SYSVOL"
+        Summary = "Policies whose folder, or the gpt.ini in it, is missing from SYSVOL on the domain controller this scan read."
+        WhyItMatters = "A client opens the gpt.ini of every policy in its scope before it applies any. Where it cannot, Group Policy processing aborts (Event 1058), and security baselines, audit and firewall settings stay as they were or never arrive."
+        WhatWeCheck = @(
+            "Every GPO this account can read whose gPCFileSysPath names a folder in SYSVOL\Policies, or names none"
+            "sysvolContent: whether the folder exists, and whether it holds a gpt.ini"
+            "linkState: whether an enabled link applies the policy anywhere - an unknown linkage counts as applying it"
+            "Not tested: the other domain controllers, which SYSVOL replication can leave in another state"
+        )
+    }
+
+    'GPOSysvolOrphan' = @{
+        TitleFormat = "Folder Without a GPO: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "SYSVOL Folders Without a GPO"
+        Summary = "Folders in SYSVOL\Policies named like a policy GUID that belong to no GPO this account can read."
+        WhyItMatters = "Nothing applies an orphaned folder, but its content - scripts, Registry.pol, Groups.xml - stays readable by every domain user and may still carry credentials or internal paths. A restored policy object uses the folder again, with whatever it holds by then."
+        WhatWeCheck = @(
+            "Every folder in SYSVOL\Policies on the domain controller this scan read, against the GPOs this account can read"
+            "Not tested: whether a GPO this account may not read owns the folder - security filtering can hide one, and it looks the same from here"
+        )
+    }
+
     'GPOPermission' = @{
         TitleFormat = "GPO Permission: {Name}"
         Module = "GPO"
@@ -2183,7 +2225,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         TitleFormat = "GPO Registry Values: {Name}"
         Module = "GPO"
         Category = "GPO"
-        SectionTitle = "GPO Registry Settings"
+        SectionTitle = "GPO Registry Values Not Judged"
         Summary = "Lists the registry values a policy file deploys that no rule of Get-GPORegistrySettings judges (-IncludeUnknown)."
         WhyItMatters = "The list of dangerous registry settings covers known Windows attack paths. An application's settings - macro security, remote access tools, update channels - and Windows settings without a rule are not on it. Listed here so that someone who knows the applications can read them."
         WhatWeCheck = @(

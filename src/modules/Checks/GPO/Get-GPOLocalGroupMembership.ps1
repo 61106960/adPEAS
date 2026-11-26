@@ -341,31 +341,8 @@ function Get-GPOLocalGroupMembership {
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
-                # The headline takes the most severe assignment that applies, not Finding
-                # whatever the rows say: the HTML card takes its colour from that line.
                 $severityRank = @{ 'Note' = 1; 'Hint' = 2; 'Finding' = 3 }
-                $headlineClass = 'Note'
-                foreach ($candidate in @($shown | Where-Object { @($split.Inactive) -notcontains $_ })) {
-                    $candidateSeverity = [string]$candidate.Severity
-                    if ($severityRank.ContainsKey($candidateSeverity) -and
-                        $severityRank[$candidateSeverity] -gt $severityRank[$headlineClass]) {
-                        $headlineClass = $candidateSeverity
-                    }
-                }
-
-                if (@($shown).Count -gt 0) {
-                    if ($headlineClass -eq 'Finding') {
-                        Show-Line "Found $(@($shown).Count) vulnerable GPO local group assignment(s)" -Class Finding
-                    } else {
-                        Show-Line "Found $(@($shown).Count) GPO local group assignment(s)" -Class $headlineClass
-                    }
-                } else {
-                    # Not Secure: the assignments exist, they just apply nowhere. Calling
-                    # the domain clean here would be a different statement.
-                    Show-Line "No local group assignment is made by a policy that is linked and enabled" -Class Note
-                }
-
-                foreach ($finding in $shown) {
+                $assignmentEntries = @(foreach ($finding in $shown) {
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOLocalGroup' -Force
 
                     # The reason the row is there, on the row: Risk is in
@@ -375,15 +352,30 @@ function Get-GPOLocalGroupMembership {
                         $finding | Add-Member -NotePropertyName 'RiskReason' -NotePropertyValue ([string]$finding.Risk) -Force
                     }
 
-                    if (@($split.Inactive) -contains $finding) {
-                        Show-Object $finding -Class Note
-                    } else {
-                        # The computed severity decides the class; Show-Object would
-                        # default to Standard.
-                        $assignmentClass = [string]$finding.Severity
-                        if (-not $severityRank.ContainsKey($assignmentClass)) { $assignmentClass = 'Hint' }
-                        Show-Object $finding -Class $assignmentClass
-                    }
+                    # The computed severity decides the class; Show-Object would default to
+                    # Standard. An assignment that applies nowhere is a note, and its rows
+                    # do not lift the headline.
+                    $isInactive = @($split.Inactive) -contains $finding
+                    $assignmentClass = [string]$finding.Severity
+                    if (-not $severityRank.ContainsKey($assignmentClass)) { $assignmentClass = 'Hint' }
+                    if ($isInactive) { $assignmentClass = 'Note' }
+                    [PSCustomObject]@{ Object = $finding; Class = $assignmentClass; Damped = $isInactive }
+                })
+
+                if (@($shown).Count -gt 0) {
+                    # Counts what applies and is rated a finding, not every row below.
+                    $vulnerableCount = @($assignmentEntries | Where-Object { -not $_.Damped -and $_.Class -eq 'Finding' }).Count
+                    $countText = "Found $(@($shown).Count) GPO local group assignment(s)"
+                    if ($vulnerableCount -gt 0) { $countText = "$countText, $vulnerableCount of them vulnerable" }
+                    Show-Line "${countText}:" -Class (Get-ObjectListClass -Entry $assignmentEntries -Default 'Note')
+                } else {
+                    # Not Secure: the assignments exist, they just apply nowhere. Calling
+                    # the domain clean here would be a different statement.
+                    Show-Line "No local group assignment is made by a policy that is linked and enabled" -Class Note
+                }
+
+                foreach ($assignmentEntry in $assignmentEntries) {
+                    Show-Object $assignmentEntry.Object -Class $assignmentEntry.Class
                 }
             } else {
                 # The count says how many GPOs were looked at, not how many were readable.
