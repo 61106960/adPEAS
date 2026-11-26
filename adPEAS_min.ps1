@@ -76908,6 +76908,7 @@ function Get-PrivilegedGroupMembers {
                 $Visited[$GroupDN] = $true
                 $DirectMembers = @()
                 $NestedGroups = @()
+                $Unread = @()
                 try {
                     $Group = $GroupObject
                     if (-not $Group) {
@@ -76918,7 +76919,7 @@ function Get-PrivilegedGroupMembers {
                     }
                     if (-not $Group) {
                         Write-Log "[Get-PrivilegedGroupMembers] WARNING: Group not found by DN: $GroupDN"
-                        return @{ DirectMembers = @(); NestedGroups = @() }
+                        return @{ DirectMembers = @(); NestedGroups = @(); Unread = @($GroupDN) }
                     }
                     $memberAttr = $Group.member
                     $memberCount = if ($memberAttr) { @($memberAttr).Count } else { 0 }
@@ -76928,7 +76929,12 @@ function Get-PrivilegedGroupMembers {
                         Write-Log "[Get-PrivilegedGroupMembers] Group '$GroupName' has $($MemberDNs.Count) direct members (Nesting Level: $NestingLevel)"
                         foreach ($MemberDN in $MemberDNs) {
                             if ([string]::IsNullOrWhiteSpace($MemberDN)) { continue }
-                            $Member = @(Get-DomainObject -Identity $MemberDN @CredentialParams)[0]
+                            $Member = $null
+                            try {
+                                $Member = @(Get-DomainObject -Identity $MemberDN @CredentialParams)[0]
+                            } catch {
+                                Write-Log "[Get-PrivilegedGroupMembers] Member $MemberDN of $GroupName could not be read: $_"
+                            }
                             if (-not $Member -and $domainDN -and -not $MemberDN.EndsWith(",$domainDN")) {
                                 Write-Log "[Get-PrivilegedGroupMembers] Cross-domain member detected: $MemberDN - trying GC lookup"
                                 try {
@@ -76963,6 +76969,7 @@ function Get-PrivilegedGroupMembers {
                                         -CredentialParams $CredentialParams `
                                         -MembershipPath $NewPath `
                                         -GroupObject $nestedGroupObj
+                                    if ($NestedResult.Unread) { $Unread += @($NestedResult.Unread) }
                                     $NestedTotalCount = $NestedResult.DirectMembers.Count +
                                                         ($NestedResult.NestedGroups | Measure-Object -Property TotalMembers -Sum).Sum
                                     $NestedGroups += [PSCustomObject]@{
@@ -77039,6 +77046,8 @@ function Get-PrivilegedGroupMembers {
                                         }
                                     }
                                 }
+                            } else {
+                                $Unread += [string]$MemberDN
                             }
                         }
                     }
@@ -77056,12 +77065,14 @@ function Get-PrivilegedGroupMembers {
                     }
                 } catch {
                     Write-Log "[Get-PrivilegedGroupMembers] Error resolving members for $GroupDN : $_"
+                    $Unread += [string]$GroupDN
                 } finally {
                     [void]$Visited.Remove($GroupDN)
                 }
                 return @{
                     DirectMembers = $DirectMembers
                     NestedGroups = $NestedGroups
+                    Unread = @($Unread)
                 }
             }
             function Get-AllMembersFromResult {
@@ -77117,6 +77128,9 @@ function Get-PrivilegedGroupMembers {
             }
             $accountOperatorMembers = $null
             Show-SubHeader "Searching for privileged group members..." -ObjectType "PrivilegedGroupMember"
+            $unreadGroupNames = @()
+            $unreadMemberDNs = @()
+            $primaryGroupsRead = $true
             $CredParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain')) { $CredParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server')) { $CredParams['Server'] = $Server }
@@ -77185,6 +77199,7 @@ function Get-PrivilegedGroupMembers {
                 Write-Log "[Get-PrivilegedGroupMembers] $primaryTotal account(s) hold a privileged group as their primary group"
             } catch {
                 Write-Log "[Get-PrivilegedGroupMembers] Primary group query failed: $($_.Exception.Message)" -Level Warning
+                $primaryGroupsRead = $false
             }
             foreach ($RID in $Script:PrivilegedGroupRIDs.Keys) {
                 try {
@@ -77196,6 +77211,7 @@ function Get-PrivilegedGroupMembers {
                         $GroupName = $Group.sAMAccountName
                         Write-Log "[Get-PrivilegedGroupMembers] Found group: $GroupName ($($Group.distinguishedName))"
                         $Result = Get-GroupMembersRecursive -GroupDN $Group.distinguishedName -GroupName $GroupName -CredentialParams $CredParams -Visited @{} -GroupObject $Group
+                        $unreadMemberDNs += @($Result.Unread)
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -RootSID $GroupSID `
                             -Weight (Get-GroupTakeoverWeight -GroupSID $GroupSID)
                         Add-PrimaryGroupMember -Result $Result -Account @($PrimaryGroupMembers["$RID"]) `
@@ -77232,7 +77248,8 @@ function Get-PrivilegedGroupMembers {
                         Write-Log "[Get-PrivilegedGroupMembers] Group not found: $GroupNameEN (SID: $GroupSID)"
                     }
                 } catch {
-                    Write-Warning "[Get-PrivilegedGroupMembers] Error checking group $GroupNameEN : $_"
+                    Write-Log "[Get-PrivilegedGroupMembers] Error checking group $GroupNameEN : $_" -Level Warning
+                    $unreadGroupNames += $GroupNameEN
                 }
             }
             foreach ($SID in $Script:PrivilegedGroupSIDs.Keys) {
@@ -77244,6 +77261,7 @@ function Get-PrivilegedGroupMembers {
                         $GroupName = $Group.sAMAccountName
                         Write-Log "[Get-PrivilegedGroupMembers] Found built-in group: $GroupName ($($Group.distinguishedName))"
                         $Result = Get-GroupMembersRecursive -GroupDN $Group.distinguishedName -GroupName $GroupName -CredentialParams $CredParams -Visited @{} -GroupObject $Group
+                        $unreadMemberDNs += @($Result.Unread)
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -RootSID $SID `
                             -Weight (Get-GroupTakeoverWeight -GroupSID $SID)
                         $DirectMemberCount = @($Result.DirectMembers).Count
@@ -77279,7 +77297,8 @@ function Get-PrivilegedGroupMembers {
                         Write-Log "[Get-PrivilegedGroupMembers] Built-in group not found: $GroupNameEN (SID: $SID)"
                     }
                 } catch {
-                    Write-Warning "[Get-PrivilegedGroupMembers] Error checking built-in group $GroupNameEN : $_"
+                    Write-Log "[Get-PrivilegedGroupMembers] Error checking built-in group $GroupNameEN : $_" -Level Warning
+                    $unreadGroupNames += $GroupNameEN
                 }
             }
             $domainDN = $Script:LDAPContext.DomainDN
@@ -77291,6 +77310,7 @@ function Get-PrivilegedGroupMembers {
                         $GroupName = $Group.sAMAccountName
                         Write-Log "[Get-PrivilegedGroupMembers] Found dynamic group: $GroupName ($($Group.distinguishedName))"
                         $Result = Get-GroupMembersRecursive -GroupDN $Group.distinguishedName -GroupName $GroupName -CredentialParams $CredParams -Visited @{} -GroupObject $Group
+                        $unreadMemberDNs += @($Result.Unread)
                         Add-GroupForACLReview -DistinguishedName $Group.distinguishedName -Name $GroupName -Source 'privileged group' -NestedGroups $Result.NestedGroups -Weight 'Finding'
                         $dynamicRID = $null
                         if ("$($Group.objectSid)" -match '-(\d+)$') { $dynamicRID = $Matches[1] }
@@ -77335,7 +77355,8 @@ function Get-PrivilegedGroupMembers {
                         Write-Log "[Get-PrivilegedGroupMembers] Dynamic group not found: $GroupNameDynamic"
                     }
                 } catch {
-                    Write-Warning "[Get-PrivilegedGroupMembers] Error checking dynamic group $GroupNameDynamic : $_"
+                    Write-Log "[Get-PrivilegedGroupMembers] Error checking dynamic group $GroupNameDynamic : $_" -Level Warning
+                    $unreadGroupNames += $GroupNameDynamic
                 }
             }
             foreach ($exchangeGroupName in @('Organization Management', 'Exchange Trusted Subsystem', 'Exchange Windows Permissions')) {
@@ -77535,6 +77556,18 @@ function Get-PrivilegedGroupMembers {
             }
             if (-not $dcPrimaryRead) {
                 Show-Line "Accounts with a domain controller group as primary group could not be read - not checked" -Class Note
+            }
+            $unreadGroups = @($unreadGroupNames | Where-Object { $_ } | Select-Object -Unique)
+            if ($unreadGroups.Count -gt 0) {
+                Show-Line "$($unreadGroups.Count) privileged group(s) could not be read - members not listed: $($unreadGroups -join ', ')" -Class Note
+            }
+            $unreadMembers = @($unreadMemberDNs | Where-Object { $_ } | Select-Object -Unique)
+            if ($unreadMembers.Count -gt 0) {
+                $unreadNames = @($unreadMembers | ForEach-Object { if ($_ -match '^CN=((?:[^,\\]|\\.)+),') { $Matches[1] -replace '\\(.)', '$1' } else { $_ } })
+                Show-Line "$($unreadMembers.Count) member(s) or nested group(s) could not be read - not listed: $($unreadNames -join ', ')" -Class Note
+            }
+            if (-not $primaryGroupsRead) {
+                Show-Line "Accounts with a privileged group as primary group could not be read - not listed" -Class Note
             }
             if ($TotalMembers -gt 0) {
                 $summaryParts = @()
@@ -107001,7 +107034,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261126-1812"
+$Script:adPEASVersion = "2.12.0+20261126-2342"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
