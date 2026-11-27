@@ -279,7 +279,8 @@ function Get-GPOUserRightsAssignment {
                             if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
                         }
 
-                        $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes
+                        $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes `
+                            -DomainSID $Script:LDAPContext.DomainSID
                         if (-not $comparison) { continue }
 
                         # A right with no documented default falls back to the identity

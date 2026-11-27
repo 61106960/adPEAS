@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 07:56:44
-    Version: 2.12.0+20261127-0756
+    Build: 2026-11-27 08:44:34
+    Version: 2.12.0+20261127-0844
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -3737,6 +3737,10 @@ $Script:UserRightsBaseline = [ordered]@{
     Which default sets apply: Member, DC, or both when the GPO reaches both kinds of
     machine. A holder that is default in any scope the policy reaches is not a deviation.
 
+.PARAMETER DomainSID
+    The SID of the domain the policy belongs to. Its Domain Users group is a default member
+    of BUILTIN\Users; without it only the well-known members of Users count as covered.
+
 .OUTPUTS
     Hashtable with Added, Removed, HasBaseline, Tier, Name and Why - or $null for a right
     outside the table.
@@ -3754,7 +3758,10 @@ function Compare-UserRightAssignment {
 
         [Parameter(Mandatory=$false)]
         [ValidateSet('Member', 'DC')]
-        [string[]]$Scope = @('Member')
+        [string[]]$Scope = @('Member'),
+
+        [Parameter(Mandatory=$false)]
+        [string]$DomainSID
     )
 
     $entry = $Script:UserRightsBaseline[$Right]
@@ -3785,6 +3792,14 @@ function Compare-UserRightAssignment {
     # the policy dropped would come out twice in RemovedFromDefault.
     $baseline = @($baseline | Select-Object -Unique)
 
+    # BUILTIN\Users holds INTERACTIVE, Authenticated Users and the domain's Domain Users by
+    # default. Where the default names Users, a policy naming one of them grants the right to
+    # nobody beyond it - not a holder added. The Domain Users of another domain is one.
+    if ($baseline -contains 'S-1-5-32-545') {
+        $optional += @('S-1-5-4', 'S-1-5-11')
+        if ($DomainSID) { $optional += "$DomainSID-513" }
+    }
+
     $holders = @($HolderSID | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 
     if (-not $hasBaseline) {
@@ -3801,8 +3816,8 @@ function Compare-UserRightAssignment {
         }
     }
 
-    # Compare-Object is avoided on purpose: it unrolls a single-element side and returns
-    # nothing for two empty ones, both of which have bitten this codebase before.
+    # Compare-Object is avoided: it unrolls a single-element side and returns nothing for
+    # two empty ones.
     $added = @($holders | Where-Object { ($baseline -notcontains $_) -and ($optional -notcontains $_) })
     $removed = @($baseline | Where-Object { $holders -notcontains $_ })
 
@@ -131810,7 +131825,8 @@ function Get-GPOUserRightsAssignment {
                             if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
                         }
 
-                        $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes
+                        $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes `
+                            -DomainSID $Script:LDAPContext.DomainSID
                         if (-not $comparison) { continue }
 
                         # A right with no documented default falls back to the identity
@@ -167098,7 +167114,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-0756"
+$Script:adPEASVersion = "2.12.0+20261127-0844"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

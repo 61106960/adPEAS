@@ -1629,7 +1629,9 @@ function Compare-UserRightAssignment {
 	    [string[]]$HolderSID,
 	    [Parameter(Mandatory=$false)]
 	    [ValidateSet('Member', 'DC')]
-	    [string[]]$Scope = @('Member')
+	    [string[]]$Scope = @('Member'),
+	    [Parameter(Mandatory=$false)]
+	    [string]$DomainSID
 	)
 	$entry = $Script:UserRightsBaseline[$Right]
 	if (-not $entry) { return $null }
@@ -1648,6 +1650,10 @@ function Compare-UserRightAssignment {
 	    }
 	}
 	$baseline = @($baseline | Select-Object -Unique)
+	if ($baseline -contains 'S-1-5-32-545') {
+	    $optional += @('S-1-5-4', 'S-1-5-11')
+	    if ($DomainSID) { $optional += "$DomainSID-513" }
+	}
 	$holders = @($HolderSID | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 	if (-not $hasBaseline) {
 	    return @{
@@ -80563,7 +80569,8 @@ function Get-GPOUserRightsAssignment {
 	                        try { $resolved = ConvertTo-SID -Identity $raw } catch { }
 	                        if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
 	                    }
-	                    $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes
+	                    $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes `
+	                        -DomainSID $Script:LDAPContext.DomainSID
 	                    if (-not $comparison) { continue }
 	                    $added = @($comparison.Added)
 	                    if (-not $comparison.HasBaseline) {
@@ -103809,7 +103816,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261127-0756"
+$Script:adPEASVersion = "2.12.0+20261127-0844"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
