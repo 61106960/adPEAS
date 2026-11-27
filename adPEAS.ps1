@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 11:22:40
-    Version: 2.12.0+20261127-1122
+    Build: 2026-11-27 11:52:31
+    Version: 2.12.0+20261127-1152
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -151865,7 +151865,9 @@ function Get-LAPSCredentialAccess {
             }
 
             $readableComputers = @()
-            $withheldCount = 0
+            # By distinguished name: a computer can withhold its password in more than one
+            # generation, and the line below counts computers.
+            $withheldDNs = @{}
             # Computers whose blob names a group the bound account is in and still did not
             # open. Not withheld: the directory handed the password over to an account that
             # may open it, and what failed is the decryption on this machine.
@@ -151961,7 +151963,7 @@ function Get-LAPSCredentialAccess {
                     if (& $hasValue $comp 'ms-Mcs-AdmPwd') {
                         $readableComputers += $comp
                     } else {
-                        $withheldCount++
+                        $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
                         Write-Log "[Get-LAPSCredentialAccess] Legacy LAPS attribute withheld for '$($comp.distinguishedName)'"
                     }
                 }
@@ -151975,7 +151977,7 @@ function Get-LAPSCredentialAccess {
                     if (& $hasValue $comp 'msLAPS-Password') {
                         $readableComputers += $comp
                     } else {
-                        $withheldCount++
+                        $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
                         Write-Log "[Get-LAPSCredentialAccess] Windows LAPS attribute withheld for '$($comp.distinguishedName)'"
                     }
                 }
@@ -152081,7 +152083,7 @@ function Get-LAPSCredentialAccess {
                             # domain on encrypted LAPS where nothing decrypts would end on "No
                             # readable LAPS passwords found" with no word that passwords exist.
                             if (-not $readable -and -not $authorizedUnread) {
-                                $withheldCount++
+                                $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
                                 if ($decryptorName) { $withheldDecryptors += $decryptorName }
                                 Write-Log "[Get-LAPSCredentialAccess] Encrypted LAPS password not readable for '$($comp.distinguishedName)'"
                             }
@@ -152105,6 +152107,20 @@ function Get-LAPSCredentialAccess {
                     $untestedEncryptedCount += @(& $getLAPSComputers -Filter $encryptedFilter).Count
                 }
             }
+
+            # One card per computer. A computer can hand out its password through more than one
+            # generation - during a migration from legacy LAPS, or with both Windows LAPS
+            # attributes set - and every query returns the whole object. The later one is
+            # kept: a decrypted object carries what the earlier queries returned, and the
+            # password it opened.
+            $readableByDN = [ordered]@{}
+            foreach ($comp in $readableComputers) {
+                $readableKey = & $dnKey ([string]$comp.distinguishedName)
+                if (-not $readableKey) { $readableKey = "#$($readableByDN.Count)" }
+                $readableByDN[$readableKey] = $comp
+            }
+            $readableComputers = @($readableByDN.Values)
+            $withheldCount = $withheldDNs.Count
 
             # Whose read access this is: the verdict hangs on the principal, not on the read
             # succeeding. An audit with an administrative account - the normal case - reads
@@ -167109,7 +167125,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1122"
+$Script:adPEASVersion = "2.12.0+20261127-1152"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

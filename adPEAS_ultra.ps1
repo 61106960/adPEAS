@@ -91851,7 +91851,7 @@ function Get-LAPSCredentialAccess {
 	            return
 	        }
 	        $readableComputers = @()
-	        $withheldCount = 0
+	        $withheldDNs = @{}
 	        $decryptFailures = @()
 	        $untestedEncryptedCount = 0
 	        $offDomainCount = 0
@@ -91916,7 +91916,7 @@ function Get-LAPSCredentialAccess {
 	                if (& $hasValue $comp 'ms-Mcs-AdmPwd') {
 	                    $readableComputers += $comp
 	                } else {
-	                    $withheldCount++
+	                    $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
 	                }
 	            }
 	        }
@@ -91926,7 +91926,7 @@ function Get-LAPSCredentialAccess {
 	                if (& $hasValue $comp 'msLAPS-Password') {
 	                    $readableComputers += $comp
 	                } else {
-	                    $withheldCount++
+	                    $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
 	                }
 	            }
 	        }
@@ -91988,7 +91988,7 @@ function Get-LAPSCredentialAccess {
 	                            }
 	                        }
 	                        if (-not $readable -and -not $authorizedUnread) {
-	                            $withheldCount++
+	                            $withheldDNs[(& $dnKey ([string]$comp.distinguishedName))] = $true
 	                            if ($decryptorName) { $withheldDecryptors += $decryptorName }
 	                        }
 	                    }
@@ -91997,6 +91997,14 @@ function Get-LAPSCredentialAccess {
 	                $untestedEncryptedCount += @(& $getLAPSComputers -Filter $encryptedFilter).Count
 	            }
 	        }
+	        $readableByDN = [ordered]@{}
+	        foreach ($comp in $readableComputers) {
+	            $readableKey = & $dnKey ([string]$comp.distinguishedName)
+	            if (-not $readableKey) { $readableKey = "#$($readableByDN.Count)" }
+	            $readableByDN[$readableKey] = $comp
+	        }
+	        $readableComputers = @($readableByDN.Values)
+	        $withheldCount = $withheldDNs.Count
 	        $readerIsPrivileged = $false
 	        $readerName = $null
 	        if ($Script:LDAPContext.AuthenticatedUserSAM) { $readerName = [string]$Script:LDAPContext.AuthenticatedUserSAM }
@@ -103810,7 +103818,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261127-1122"
+$Script:adPEASVersion = "2.12.0+20261127-1152"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
