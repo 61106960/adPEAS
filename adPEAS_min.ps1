@@ -24638,7 +24638,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Analyzes LAPS deployment and coverage across the domain."
         WhyItMatters = "Computers without LAPS likely share local admin passwords. Compromising one system enables lateral movement to all systems with the same password."
         WhatWeCheck = @(
-            "Presence of LAPS schema attributes (Legacy and Windows LAPS)"
+            "Presence of LAPS schema attributes (Legacy and Windows LAPS), and whether a LAPS policy that backs the password up to Active Directory finds them"
             "Computers with LAPS password attributes populated"
             "Computers missing LAPS protection"
             "Coverage percentage across the domain, with domain controllers left out - a DC has no local Administrator for LAPS to manage"
@@ -84546,6 +84546,7 @@ function Get-LAPSConfiguration {
             $lapsGPOHasLegacy = $lapsGPOSettings -is [hashtable] -and $lapsGPOSettings.Legacy -and $lapsGPOSettings.Legacy.Count -gt 0
             $lapsGPOHasNative = $lapsGPOSettings -is [hashtable] -and $lapsGPOSettings.Native -and $lapsGPOSettings.Native.Count -gt 0
             $lapsEntraPolicies = @()
+            $lapsOutsideADGuids = @{}
             if ($lapsGPOHasNative) {
                 foreach ($nativeEntry in $lapsGPOSettings.Native.GetEnumerator()) {
                     if ($nativeEntry.Value -isnot [hashtable]) { continue }
@@ -84553,6 +84554,7 @@ function Get-LAPSConfiguration {
                     $backupTarget = 0
                     if (-not [int]::TryParse([string]$nativeEntry.Value['BackupDirectory'], [ref]$backupTarget)) { continue }
                     if ($backupTarget -eq 2) { continue }
+                    $lapsOutsideADGuids[[string]$nativeEntry.Key] = $true
                     $entryName = if ($nativeEntry.Value.ContainsKey('GPOName') -and $nativeEntry.Value['GPOName']) {
                         [string]$nativeEntry.Value['GPOName']
                     } else {
@@ -84586,9 +84588,22 @@ function Get-LAPSConfiguration {
             }
             if (-not $lapsLegacySchemaPresent -and -not $windowsLAPSSchemaPresent) {
                 if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
-                    Show-Line "LAPS GPO settings found, but the LAPS schema is NOT present in AD - LAPS is configured but completely non-functional!" -Class "Finding"
-                    foreach ($gpoConfigObject in @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)) {
-                        Show-Object $gpoConfigObject -Class Finding
+                    $gpoEntries = @(foreach ($gpoConfigObject in @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)) {
+                        $needsSchema = $gpoConfigObject.LAPSVersion -ne 'Windows LAPS' -or -not $gpoConfigObject.GPOGUID -or
+                            -not $lapsOutsideADGuids.ContainsKey([string]$gpoConfigObject.GPOGUID)
+                        [PSCustomObject]@{ Object = $gpoConfigObject; Class = $(if ($needsSchema) { 'Finding' } else { 'Hint' }) }
+                    })
+                    $brokenCount = @($gpoEntries | Where-Object { $_.Class -eq 'Finding' }).Count
+                    $schemaText = if ($brokenCount -eq $gpoEntries.Count) {
+                        'LAPS GPO settings found, but the LAPS schema is NOT present in AD - LAPS is configured but completely non-functional!'
+                    } elseif ($brokenCount -eq 0) {
+                        'No LAPS schema in AD - the Windows LAPS GPOs back the password up outside Active Directory'
+                    } else {
+                        'LAPS GPO settings found, but the LAPS schema is NOT present in AD - the policies backing up to AD are non-functional'
+                    }
+                    Show-Line $schemaText -Class (Get-ObjectListClass -Entry $gpoEntries)
+                    foreach ($gpoEntry in $gpoEntries) {
+                        Show-Object $gpoEntry.Object -Class $gpoEntry.Class
                     }
                 } else {
                     Show-Line "No LAPS schema found - LAPS is not deployed" -Class "Finding"
@@ -107072,7 +107087,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-2122"
+$Script:adPEASVersion = "2.12.0+20261127-2331"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

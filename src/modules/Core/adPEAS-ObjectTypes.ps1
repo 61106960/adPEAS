@@ -2052,7 +2052,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Analyzes LAPS deployment and coverage across the domain."
         WhyItMatters = "Computers without LAPS likely share local admin passwords. Compromising one system enables lateral movement to all systems with the same password."
         WhatWeCheck = @(
-            "Presence of LAPS schema attributes (Legacy and Windows LAPS)"
+            "Presence of LAPS schema attributes (Legacy and Windows LAPS), and whether a LAPS policy that backs the password up to Active Directory finds them"
             "Computers with LAPS password attributes populated"
             "Computers missing LAPS protection"
             "Coverage percentage across the domain, with domain controllers left out - a DC has no local Administrator for LAPS to manage"

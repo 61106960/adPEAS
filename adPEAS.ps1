@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 21:22:31
-    Version: 2.12.0+20261127-2122
+    Build: 2026-11-27 23:31:54
+    Version: 2.12.0+20261127-2331
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32387,7 +32387,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Analyzes LAPS deployment and coverage across the domain."
         WhyItMatters = "Computers without LAPS likely share local admin passwords. Compromising one system enables lateral movement to all systems with the same password."
         WhatWeCheck = @(
-            "Presence of LAPS schema attributes (Legacy and Windows LAPS)"
+            "Presence of LAPS schema attributes (Legacy and Windows LAPS), and whether a LAPS policy that backs the password up to Active Directory finds them"
             "Computers with LAPS password attributes populated"
             "Computers missing LAPS protection"
             "Coverage percentage across the domain, with domain controllers left out - a DC has no local Administrator for LAPS to manage"
@@ -134099,10 +134099,9 @@ function Get-LAPSConfiguration {
             Write-Log "[Get-LAPSConfiguration] Detection result: Legacy=$lapsLegacySchemaPresent, Native=$windowsLAPSSchemaPresent"
 
             # ===== GPO Configuration (LAPS managed account name) =====
-            # Fetched here (before the schema branch) because a GPO can configure the LAPS
-            # AdminAccountName/AdministratorAccountName setting even when the schema was never
-            # extended - that is itself a critical misconfiguration (LAPS "deployed" via GPO but
-            # completely non-functional) and needs the same GPO/SYSVOL scan either way.
+            # Fetched here (before the schema branch) because a GPO can deploy LAPS even when
+            # the schema was never extended - a policy that backs the password up to Active
+            # Directory then stores nothing - and that needs the same GPO/SYSVOL scan.
             $lapsGPOSettings = $null
             try {
                 $lapsGPOSettings = Get-LAPSGPOConfig
@@ -134122,6 +134121,8 @@ function Get-LAPSConfiguration {
             # saying the local administrator passwords are unmanaged, and a remediation
             # ("deploy LAPS") that is already done.
             $lapsEntraPolicies = @()
+            # The same policies by GPO GUID: they need no LAPS attribute in this directory.
+            $lapsOutsideADGuids = @{}
             if ($lapsGPOHasNative) {
                 foreach ($nativeEntry in $lapsGPOSettings.Native.GetEnumerator()) {
                     if ($nativeEntry.Value -isnot [hashtable]) { continue }
@@ -134129,6 +134130,7 @@ function Get-LAPSConfiguration {
                     $backupTarget = 0
                     if (-not [int]::TryParse([string]$nativeEntry.Value['BackupDirectory'], [ref]$backupTarget)) { continue }
                     if ($backupTarget -eq 2) { continue }
+                    $lapsOutsideADGuids[[string]$nativeEntry.Key] = $true
                     # The table is keyed by GPO GUID, so the display name travels in the
                     # record. Reading the key here would put a GUID in the sentence.
                     $entryName = if ($nativeEntry.Value.ContainsKey('GPOName') -and $nativeEntry.Value['GPOName']) {
@@ -134183,10 +134185,26 @@ function Get-LAPSConfiguration {
             # ===== No LAPS Schema Found =====
             if (-not $lapsLegacySchemaPresent -and -not $windowsLAPSSchemaPresent) {
                 if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
-                    Show-Line "LAPS GPO settings found, but the LAPS schema is NOT present in AD - LAPS is configured but completely non-functional!" -Class "Finding"
-
-                    foreach ($gpoConfigObject in @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)) {
-                        Show-Object $gpoConfigObject -Class Finding
+                    # Without the schema a policy that backs the password up to Active Directory
+                    # stores nothing, and Legacy LAPS always does. A Windows LAPS policy that
+                    # escrows to Microsoft Entra ID writes no attribute here and loses nothing
+                    # by its absence; its BackupDirectory row says what it does instead.
+                    $gpoEntries = @(foreach ($gpoConfigObject in @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)) {
+                        $needsSchema = $gpoConfigObject.LAPSVersion -ne 'Windows LAPS' -or -not $gpoConfigObject.GPOGUID -or
+                            -not $lapsOutsideADGuids.ContainsKey([string]$gpoConfigObject.GPOGUID)
+                        [PSCustomObject]@{ Object = $gpoConfigObject; Class = $(if ($needsSchema) { 'Finding' } else { 'Hint' }) }
+                    })
+                    $brokenCount = @($gpoEntries | Where-Object { $_.Class -eq 'Finding' }).Count
+                    $schemaText = if ($brokenCount -eq $gpoEntries.Count) {
+                        'LAPS GPO settings found, but the LAPS schema is NOT present in AD - LAPS is configured but completely non-functional!'
+                    } elseif ($brokenCount -eq 0) {
+                        'No LAPS schema in AD - the Windows LAPS GPOs back the password up outside Active Directory'
+                    } else {
+                        'LAPS GPO settings found, but the LAPS schema is NOT present in AD - the policies backing up to AD are non-functional'
+                    }
+                    Show-Line $schemaText -Class (Get-ObjectListClass -Entry $gpoEntries)
+                    foreach ($gpoEntry in $gpoEntries) {
+                        Show-Object $gpoEntry.Object -Class $gpoEntry.Class
                     }
                 } else {
                     Show-Line "No LAPS schema found - LAPS is not deployed" -Class "Finding"
@@ -167192,7 +167210,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-2122"
+$Script:adPEASVersion = "2.12.0+20261127-2331"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
