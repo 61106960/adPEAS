@@ -24730,7 +24730,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Scope of these configurations"
             "Every member added, by SID: a broad group is marked in the colour of the assignment, any other principal that is not Tier 0 in the colour of the target group, a Tier 0 principal not at all - it holds these rights already"
         )
-        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first. The target group is coloured only where a member that is not Tier 0 is added."
+        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first; so is a Preferences item that only removes members. The target group is coloured only where a member that is not Tier 0 is added."
         SecureMessage = "No vulnerable GPO local group assignments found. Local administrator configurations through GPO are properly scoped and controlled."
     }
     'GPOSuppressedGroup' = @{
@@ -87635,8 +87635,12 @@ function Parse-GPPGroups {
                 Write-Log "[Parse-GPPGroups] Item for '$canonicalGroupName' names no BUILTIN group and no broad principal - not reported"
                 continue
             }
-            $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            if (@($members).Count -eq 0 -and -not $clearsGroup) {
+                $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
+            } else {
+                $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
+                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            }
             $finding = [PSCustomObject]@{
                 GPOName = $GPOName
                 GPOGUID = $GPOGUID
@@ -107047,7 +107051,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-1401"
+$Script:adPEASVersion = "2.12.0+20261127-1431"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

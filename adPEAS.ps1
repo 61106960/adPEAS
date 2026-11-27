@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 14:01:03
-    Version: 2.12.0+20261127-1401
+    Build: 2026-11-27 14:31:29
+    Version: 2.12.0+20261127-1431
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32486,7 +32486,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Scope of these configurations"
             "Every member added, by SID: a broad group is marked in the colour of the assignment, any other principal that is not Tier 0 in the colour of the target group, a Tier 0 principal not at all - it holds these rights already"
         )
-        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first. The target group is coloured only where a member that is not Tier 0 is added."
+        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first; so is a Preferences item that only removes members. The target group is coloured only where a member that is not Tier 0 is added."
         SecureMessage = "No vulnerable GPO local group assignments found. Local administrator configurations through GPO are properly scoped and controlled."
     }
 
@@ -139471,9 +139471,14 @@ function Parse-GPPGroups {
             }
 
             # Get severity from centralized configuration. An item that clears the group
-            # first removes everybody else, whatever it adds.
-            $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            # first removes everybody else, whatever it adds. One that adds nobody and clears
+            # nothing grants nobody the group's rights: a removal is hardening, or a lockout.
+            if (@($members).Count -eq 0 -and -not $clearsGroup) {
+                $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
+            } else {
+                $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
+                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            }
 
             $finding = [PSCustomObject]@{
                 GPOName = $GPOName
@@ -167142,7 +167147,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1401"
+$Script:adPEASVersion = "2.12.0+20261127-1431"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

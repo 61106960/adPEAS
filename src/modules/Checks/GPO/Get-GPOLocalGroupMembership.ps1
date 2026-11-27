@@ -979,9 +979,14 @@ function Parse-GPPGroups {
             }
 
             # Get severity from centralized configuration. An item that clears the group
-            # first removes everybody else, whatever it adds.
-            $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            # first removes everybody else, whatever it adds. One that adds nobody and clears
+            # nothing grants nobody the group's rights: a removal is hardening, or a lockout.
+            if (@($members).Count -eq 0 -and -not $clearsGroup) {
+                $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
+            } else {
+                $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
+                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+            }
 
             $finding = [PSCustomObject]@{
                 GPOName = $GPOName
