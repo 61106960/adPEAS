@@ -72366,20 +72366,19 @@ function Get-DomainInformation {
 	        $ParentDomain = $null
 	        $ChildDomains = @()
 	        try {
-	            if ($DomainDN -ne $ForestDN) {
-	                $ParentDomain = $ForestRootName
-	            }
 	            $PartitionsSearchBase = "CN=Partitions,$ConfigDN"
 	            $AllDomainsFilter = "(&(objectClass=crossRef)(systemFlags:1.2.840.113556.1.4.803:=2))"
-	            $AllDomains = Get-DomainObject -LDAPFilter $AllDomainsFilter -SearchBase $PartitionsSearchBase @PSBoundParameters
-	            if ($AllDomains) {
-	                $AllDomainsArray = @($AllDomains)
-	                foreach ($CrossRefEntry in $AllDomainsArray) {
-	                    $DomainNCName = $CrossRefEntry.nCName
-	                    $DomainDnsRoot = $CrossRefEntry.dnsRoot
-	                    if ($DomainNCName -ne $DomainDN -and $DomainNCName -like "*,$DomainDN") {
-	                        $ChildDomains += $DomainDnsRoot
-	                    }
+	            $AllDomains = @(Get-DomainObject -LDAPFilter $AllDomainsFilter -SearchBase $PartitionsSearchBase @PSBoundParameters)
+	            $upOneLabel = { param([string]$NC) $NC -replace '^[^,]+,', '' }
+	            $ownParentNC = & $upOneLabel $DomainDN
+	            foreach ($CrossRefEntry in $AllDomains) {
+	                if (-not $CrossRefEntry) { continue }
+	                $DomainNCName = [string]$CrossRefEntry.nCName
+	                if (-not $DomainNCName -or $DomainNCName -eq $DomainDN) { continue }
+	                if ($DomainNCName -eq $ownParentNC) {
+	                    $ParentDomain = [string]$CrossRefEntry.dnsRoot
+	                } elseif ((& $upOneLabel $DomainNCName) -eq $DomainDN) {
+	                    $ChildDomains += [string]$CrossRefEntry.dnsRoot
 	                }
 	            }
 	        } catch {
@@ -103838,7 +103837,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261127-1247"
+$Script:adPEASVersion = "2.12.0+20261127-1401"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

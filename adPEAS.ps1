@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 12:47:18
-    Version: 2.12.0+20261127-1247
+    Build: 2026-11-27 14:01:03
+    Version: 2.12.0+20261127-1401
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -117238,10 +117238,8 @@ function Get-DomainInformation {
             $PdcFSMO = $null
 
             # Resolved from the crossRef at connect time and therefore already known,
-            # whatever the domain object query below does. It used to be read inside that
-            # query's success branch, so an unreadable domain object - a permissions
-            # problem, a timeout - reported the NetBIOS name as "(not found)" even though
-            # the session had it in hand.
+            # whatever the domain object query below does: an unreadable domain object - a
+            # permissions problem, a timeout - leaves it in hand.
             if ($Script:LDAPContext.DomainNetBIOS) {
                 $NetBIOSName = $Script:LDAPContext.DomainNetBIOS
                 Write-Log "[Get-DomainInformation] NetBIOS name (from crossRef): $NetBIOSName"
@@ -117280,34 +117278,31 @@ function Get-DomainInformation {
                 Write-Log "[Get-DomainInformation] Error retrieving domain object: $_"
             }
 
-            # Parent/Child Domain Detection
+            # Parent and child domains, from the crossRefs of the forest's domains. A child's
+            # name extends its parent's by one label, so the parent is the domain one label
+            # up. The root of a second tree extends no domain of the forest and has no parent,
+            # although it is not the forest root; a grandchild is a child of a child.
             $ParentDomain = $null
             $ChildDomains = @()
 
             try {
                 Write-Log "[Get-DomainInformation] Checking for parent/child domains"
 
-                # Check if current domain is NOT the forest root (= has parent)
-                if ($DomainDN -ne $ForestDN) {
-                    $ParentDomain = $ForestRootName
-                }
-
-                # Query all domains in forest for child domains
                 $PartitionsSearchBase = "CN=Partitions,$ConfigDN"
                 $AllDomainsFilter = "(&(objectClass=crossRef)(systemFlags:1.2.840.113556.1.4.803:=2))"
-                $AllDomains = Get-DomainObject -LDAPFilter $AllDomainsFilter -SearchBase $PartitionsSearchBase @PSBoundParameters
+                $AllDomains = @(Get-DomainObject -LDAPFilter $AllDomainsFilter -SearchBase $PartitionsSearchBase @PSBoundParameters)
 
-                if ($AllDomains) {
-                    # Ensure $AllDomains is always an array
-                    $AllDomainsArray = @($AllDomains)
-                    foreach ($CrossRefEntry in $AllDomainsArray) {
-                        $DomainNCName = $CrossRefEntry.nCName
-                        $DomainDnsRoot = $CrossRefEntry.dnsRoot
-
-                        # Check if this domain is a child of current domain
-                        if ($DomainNCName -ne $DomainDN -and $DomainNCName -like "*,$DomainDN") {
-                            $ChildDomains += $DomainDnsRoot
-                        }
+                # The naming context one label up: DC=eu,DC=contoso,DC=com -> DC=contoso,DC=com.
+                $upOneLabel = { param([string]$NC) $NC -replace '^[^,]+,', '' }
+                $ownParentNC = & $upOneLabel $DomainDN
+                foreach ($CrossRefEntry in $AllDomains) {
+                    if (-not $CrossRefEntry) { continue }
+                    $DomainNCName = [string]$CrossRefEntry.nCName
+                    if (-not $DomainNCName -or $DomainNCName -eq $DomainDN) { continue }
+                    if ($DomainNCName -eq $ownParentNC) {
+                        $ParentDomain = [string]$CrossRefEntry.dnsRoot
+                    } elseif ((& $upOneLabel $DomainNCName) -eq $DomainDN) {
+                        $ChildDomains += [string]$CrossRefEntry.dnsRoot
                     }
                 }
             } catch {
@@ -167147,7 +167142,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1247"
+$Script:adPEASVersion = "2.12.0+20261127-1401"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
