@@ -34385,7 +34385,7 @@ function Get-CertificateTemplate {
 	                        $enrollmentGrants = @()
 	                        if ($descriptor -and $descriptor.ACEs) {
 	                            $enrollmentGrants = @($descriptor.ACEs | Where-Object {
-	                                $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_).Count -gt 0
+	                                $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_) -contains 'Certificate-Enrollment'
 	                            })
 	                        }
 	                        $enrollmentGrants.Count -gt 0
@@ -87085,9 +87085,8 @@ function Get-ADCSTemplate {
 	            $aceName = [string]$ace.Name
 	            if ($aceSID -and $decidedSIDs.ContainsKey($aceSID)) { continue }
 	            if ($aceName -and $decidedNames.ContainsKey($aceName)) { continue }
-	            if ($ace.Type -eq 'Deny') {
-	                if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
-	            } elseif ($aceName -and $enrollmentPrincipals -notcontains $aceName) {
+	            if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
+	            if ($ace.Type -ne 'Deny' -and $aceName -and $enrollmentPrincipals -notcontains $aceName) {
 	                $enrollmentPrincipals += $aceName
 	                $enrollmentPrincipalSIDs += $ace.SID
 	            }
@@ -103810,7 +103809,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261127-0104"
+$Script:adPEASVersion = "2.12.0+20261127-0756"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

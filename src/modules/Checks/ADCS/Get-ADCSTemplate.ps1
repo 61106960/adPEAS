@@ -369,10 +369,12 @@ function Get-ADCSTemplate {
                 if ($aceSID -and $decidedSIDs.ContainsKey($aceSID)) { continue }
                 if ($aceName -and $decidedNames.ContainsKey($aceName)) { continue }
 
-                if ($ace.Type -eq 'Deny') {
-                    # A Deny of autoenrollment alone decides nothing about a manual request.
-                    if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
-                } elseif ($aceName -and $enrollmentPrincipals -notcontains $aceName) {
+                # Autoenrollment alone decides nothing about enrollment, either way: a Deny of
+                # it leaves a manual request allowed, and an Allow of it lets nobody enrol -
+                # autoenrollment needs Certificate-Enrollment as well.
+                if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
+
+                if ($ace.Type -ne 'Deny' -and $aceName -and $enrollmentPrincipals -notcontains $aceName) {
                     $enrollmentPrincipals += $aceName
                     # Appended even without a SID: the consumer pairs the two lists by
                     # index, and a gap would judge every later principal against another

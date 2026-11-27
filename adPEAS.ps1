@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 01:04:13
-    Version: 2.12.0+20261127-0104
+    Build: 2026-11-27 07:56:44
+    Version: 2.12.0+20261127-0756
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -50039,22 +50039,13 @@ function Get-CertificateTemplate {
                     }
 
                     # Filter: Enrollment Allowed - an Allow on the template itself that
-                    # grants an enrollment right.
-                    #
-                    # The test read two shapes the descriptor does not arrive in as such. It
-                    # comes as the object ConvertFrom-SecurityDescriptor builds - bytes only
-                    # under -Raw - not as text lines, so the text branch ran on every
-                    # template, and its answer was ($a -or $b).Count: 1 for $true and for
-                    # $false alike, so every template passed. The byte branch would have
-                    # passed them as well: it took the empty GUID for All-Extended-Rights,
-                    # and an ACE without an object type carries the empty GUID - every
-                    # template's DACL has one.
-                    #
-                    # Read the way Get-ADCSTemplate reads enrollment, through
-                    # Get-TemplateEnrollmentRight: the ACE applies to the template and grants
-                    # Certificate-Enrollment, Certificate-AutoEnrollment, all extended rights
-                    # or full control in its scope. A Deny is not netted against it here;
-                    # Get-ADCSTemplate resolves that per trustee.
+                    # grants Certificate-Enrollment, read the way Get-ADCSTemplate reads it
+                    # (Get-TemplateEnrollmentRight): the extended right, all extended rights
+                    # or full control in its scope. Certificate-AutoEnrollment alone lets
+                    # nobody enrol - autoenrollment needs Certificate-Enrollment as well. A
+                    # Deny is not netted against it here; Get-ADCSTemplate resolves that per
+                    # trustee. The descriptor arrives as the object
+                    # ConvertFrom-SecurityDescriptor builds, or as bytes under -Raw.
                     if ($EnrollmentAllowed) {
                         Write-Log "[Get-CertificateTemplate] Filtering for templates with enrollment permissions"
                         $FilteredTemplates = $FilteredTemplates | Where-Object {
@@ -50071,7 +50062,7 @@ function Get-CertificateTemplate {
                             $enrollmentGrants = @()
                             if ($descriptor -and $descriptor.ACEs) {
                                 $enrollmentGrants = @($descriptor.ACEs | Where-Object {
-                                    $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_).Count -gt 0
+                                    $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_) -contains 'Certificate-Enrollment'
                                 })
                             }
                             $enrollmentGrants.Count -gt 0
@@ -143577,10 +143568,12 @@ function Get-ADCSTemplate {
                 if ($aceSID -and $decidedSIDs.ContainsKey($aceSID)) { continue }
                 if ($aceName -and $decidedNames.ContainsKey($aceName)) { continue }
 
-                if ($ace.Type -eq 'Deny') {
-                    # A Deny of autoenrollment alone decides nothing about a manual request.
-                    if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
-                } elseif ($aceName -and $enrollmentPrincipals -notcontains $aceName) {
+                # Autoenrollment alone decides nothing about enrollment, either way: a Deny of
+                # it leaves a manual request allowed, and an Allow of it lets nobody enrol -
+                # autoenrollment needs Certificate-Enrollment as well.
+                if ($entry.Rights -notcontains 'Certificate-Enrollment') { continue }
+
+                if ($ace.Type -ne 'Deny' -and $aceName -and $enrollmentPrincipals -notcontains $aceName) {
                     $enrollmentPrincipals += $aceName
                     # Appended even without a SID: the consumer pairs the two lists by
                     # index, and a gap would judge every later principal against another
@@ -167105,7 +167098,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-0104"
+$Script:adPEASVersion = "2.12.0+20261127-0756"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

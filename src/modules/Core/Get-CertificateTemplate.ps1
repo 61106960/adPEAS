@@ -503,22 +503,13 @@ function Get-CertificateTemplate {
                     }
 
                     # Filter: Enrollment Allowed - an Allow on the template itself that
-                    # grants an enrollment right.
-                    #
-                    # The test read two shapes the descriptor does not arrive in as such. It
-                    # comes as the object ConvertFrom-SecurityDescriptor builds - bytes only
-                    # under -Raw - not as text lines, so the text branch ran on every
-                    # template, and its answer was ($a -or $b).Count: 1 for $true and for
-                    # $false alike, so every template passed. The byte branch would have
-                    # passed them as well: it took the empty GUID for All-Extended-Rights,
-                    # and an ACE without an object type carries the empty GUID - every
-                    # template's DACL has one.
-                    #
-                    # Read the way Get-ADCSTemplate reads enrollment, through
-                    # Get-TemplateEnrollmentRight: the ACE applies to the template and grants
-                    # Certificate-Enrollment, Certificate-AutoEnrollment, all extended rights
-                    # or full control in its scope. A Deny is not netted against it here;
-                    # Get-ADCSTemplate resolves that per trustee.
+                    # grants Certificate-Enrollment, read the way Get-ADCSTemplate reads it
+                    # (Get-TemplateEnrollmentRight): the extended right, all extended rights
+                    # or full control in its scope. Certificate-AutoEnrollment alone lets
+                    # nobody enrol - autoenrollment needs Certificate-Enrollment as well. A
+                    # Deny is not netted against it here; Get-ADCSTemplate resolves that per
+                    # trustee. The descriptor arrives as the object
+                    # ConvertFrom-SecurityDescriptor builds, or as bytes under -Raw.
                     if ($EnrollmentAllowed) {
                         Write-Log "[Get-CertificateTemplate] Filtering for templates with enrollment permissions"
                         $FilteredTemplates = $FilteredTemplates | Where-Object {
@@ -535,7 +526,7 @@ function Get-CertificateTemplate {
                             $enrollmentGrants = @()
                             if ($descriptor -and $descriptor.ACEs) {
                                 $enrollmentGrants = @($descriptor.ACEs | Where-Object {
-                                    $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_).Count -gt 0
+                                    $_.Type -eq 'Allow' -and @(Get-TemplateEnrollmentRight -ACE $_) -contains 'Certificate-Enrollment'
                                 })
                             }
                             $enrollmentGrants.Count -gt 0
