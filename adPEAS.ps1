@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 11:52:31
-    Version: 2.12.0+20261127-1152
+    Build: 2026-11-27 12:47:18
+    Version: 2.12.0+20261127-1247
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -30724,12 +30724,13 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Policies Weakening SMB Signing"
-        Summary = "A linked and enabled policy that sets SMB server signing to Disabled or Optional, or client signing to Disabled."
+        Summary = "A linked and enabled policy that sets SMB server signing to Disabled or Optional, or client signing to Disabled, where that value is in force."
         WhyItMatters = "A policy linked to an OU applies to the computers in it ahead of a domain-wide policy, unless the domain-wide link is enforced. Server signing that is not required on those computers lets an attacker relay an NTLM authentication to their SMB service - whatever the domain-wide policy and the domain controllers require."
         WhatWeCheck = @(
             "ServerSigning: Disabled or Optional - the server does not require signing"
             "ClientSigning: Disabled - the client does not sign"
             "LinkedOUs: where the policy is linked, and so which computers it reaches"
+            "Precedence: on the domain controllers, and on member computers from the domain root and the sites, a value counts only where no policy ahead of it sets the same value; on an OU link it counts"
             "Not tested: whether an enforced domain-wide link overrides the policy on those OUs, and the computers themselves - a value set locally is not visible here"
         )
         SecureMessage = "No linked and enabled policy weakens SMB signing."
@@ -120335,8 +120336,7 @@ function Get-SMBSigningStatus {
     fail.
 
     It asks no computer object anything, and there is no coverage figure here. Which machines
-    a policy covers is answered from the links. The .DESCRIPTION used to claim it was
-    "calculating coverage across all computer accounts", which nothing in the module did.
+    a policy covers is answered from the links.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -120383,9 +120383,8 @@ function Get-SMBSigningStatus {
 
     process {
         try {
-            # Connection parameters only. -IncludeInactive belongs to this check and
-            # neither callee has a parameter by that name, so splatting $PSBoundParameters
-            # failed to bind - a terminating error before any output.
+            # Connection parameters only: -IncludeInactive belongs to this check, and a
+            # callee without a parameter by that name fails to bind it.
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
             if ($Server)     { $connectionParams['Server']     = $Server }
@@ -120449,11 +120448,9 @@ function Get-SMBSigningStatus {
                 #
                 # SMB signing has Security Options, so the Group Policy editor writes it
                 # into GptTmpl.inf and the parser below finds it. A hardening baseline from
-                # a third-party tool sets the registry values directly instead, which is an
-                # ordinary way to deploy them - and then this check found nothing at all
-                # and said "No SMB Signing configuration found in any GPO" as a Finding.
-                # The same false alarm that was fixed for LDAP channel binding, aimed again
-                # at the domains that had hardened.
+                # a third-party tool sets the registry values directly instead, an ordinary
+                # way to deploy them; read from GptTmpl.inf alone, such a domain would look
+                # as if no policy configured signing.
                 $smbRegPolValueNames = @('RequireSecuritySignature', 'EnableSecuritySignature')
                 $smbRegPolByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
@@ -120518,13 +120515,11 @@ function Get-SMBSigningStatus {
                     # Either source is enough to reach the construction below: a GPO that
                     # sets these values as a registry policy has no GptTmpl.inf at all.
                     if ($content -or $smbRegPolByGpo.ContainsKey($gpoGUID)) {
-                        # Look for SMB Signing settings in [Registry Values] section.
-                        # Get-GptTmplRegistrySection ends the section at the next line
-                        # beginning with '[' rather than at the next '[' character. The
-                        # pattern here was '(?s)\[Registry Values\](.*?)(\[|$)', and the
-                        # section is sorted by key: a logon banner containing a bracket
-                        # sits under MACHINE\Software\... and truncated the section before
-                        # the four MACHINE\System\...\Lanman* values read below.
+                        # Get-GptTmplRegistrySection ends the [Registry Values] section at
+                        # the next line beginning with '[', not at the next '[' character:
+                        # the section is sorted by key, and a logon banner containing a
+                        # bracket sits under MACHINE\Software\..., before the four
+                        # MACHINE\System\...\Lanman* values read below.
                         $registrySection = $null
                         if ($content) {
                             $registrySection = Get-GptTmplRegistrySection -Content $content
@@ -120704,11 +120699,10 @@ function Get-SMBSigningStatus {
                     $gpoFinding | Add-Member -NotePropertyName '_IsEffective' -NotePropertyValue $false -Force
 
                     # A server-side value nobody set does not mean the same thing on a
-                    # domain controller as on a member server, and the row said "Not
-                    # configured" for both - the same yellow hint for a state that is
-                    # required anyway and one that is what a relay needs. The Default
-                    # Domain Controllers Policy requires server-side signing; a member
-                    # server before Windows Server 2025 has it enabled but not required.
+                    # domain controller as on a member server: the Default Domain
+                    # Controllers Policy requires server-side signing; a member server
+                    # before Windows Server 2025 has it enabled but not required - the
+                    # state a relay needs.
                     #
                     # Only the server side is qualified. The client default is "not
                     # required" on every role up to Windows 11 24H2 - SYSVOL and NETLOGON
@@ -120841,6 +120835,7 @@ function Get-SMBSigningStatus {
                 # unlinked GPO is not an insecure configuration, and it is not a covering one.
                 $reaching = @($split.Active)
                 $gpoLinkage = Get-GPOLinkage
+                $memberWinners = @{}
                 if ($null -ne $gpoLinkage -and $reaching.Count -gt 0) {
                     $memberReaching = @($reaching | Where-Object {
                         $memberLinks = $null
@@ -120850,9 +120845,10 @@ function Get-SMBSigningStatus {
                         }).Count -gt 0
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
+                    # Also for the policies that weaken signing below, card or not.
+                    $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
 
                     if ($memberRequired.Count -eq 0) {
-                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                         # The winner can only weaken: a policy reaching members that
                         # requires server signing keeps this block from running.
                         $memberServer = 'Not required (Windows default before Server 2025)'
@@ -120883,12 +120879,38 @@ function Get-SMBSigningStatus {
                     }
                 }
 
-                # The policies that weaken signing where they reach: server signing Disabled
-                # or Optional (allows relay attacks), client signing only where explicitly
-                # Disabled. One object each, with what it sets and on which OUs.
-                $weakeningGPOs = @($reaching | Where-Object {
-                    $_.ServerSigning -in @('Disabled', 'Optional') -or $_.ClientSigning -eq 'Disabled'
-                })
+                # The policies that weaken signing: server signing Disabled or Optional
+                # (allows relay attacks), client signing only where explicitly Disabled. One
+                # object each, with what it sets and on which OUs.
+                #
+                # A weak value counts where it is in force: on the domain controllers when it
+                # wins their contest, on member computers when it wins at the domain root and
+                # the sites, and on an OU the policy is linked to - precedence among OU links
+                # is not decided, so such a link counts. A value that loses everywhere it
+                # reaches weakens nothing. Without the linkage nothing is decided, and every
+                # weak value counts.
+                $weakeningGPOs = @(
+                    foreach ($policy in $reaching) {
+                        $weakProperties = @()
+                        if ($policy.ServerSigning -in @('Disabled', 'Optional')) { $weakProperties += 'ServerSigning' }
+                        if ($policy.ClientSigning -eq 'Disabled') { $weakProperties += 'ClientSigning' }
+                        if ($weakProperties.Count -eq 0) { continue }
+
+                        $inForce = ($null -eq $gpoLinkage)
+                        if (-not $inForce) {
+                            $memberOULinks = @(@($gpoLinkage[([string]$policy.Name).ToUpper()]) | Where-Object {
+                                $_ -and $_.LinkStatus -ne 'Disabled' -and $_.Scope -eq 'OU' -and
+                                "$($_.DistinguishedName)" -notmatch 'OU=Domain Controllers'
+                            })
+                            $winsWeakValue = @($weakProperties | Where-Object {
+                                [object]::ReferenceEquals($settingWinners[$_], $policy) -or
+                                [object]::ReferenceEquals($memberWinners[$_], $policy)
+                            }).Count -gt 0
+                            $inForce = ($memberOULinks.Count -gt 0 -or $winsWeakValue)
+                        }
+                        if ($inForce) { $policy }
+                    }
+                )
 
                 if ($weakeningGPOs.Count -gt 0) {
                     Show-SubHeader "Checking for policies that weaken SMB signing..." -ObjectType "SMBSigningWeakened"
@@ -167125,7 +167147,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1152"
+$Script:adPEASVersion = "2.12.0+20261127-1247"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

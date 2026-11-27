@@ -23123,12 +23123,13 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Policies Weakening SMB Signing"
-        Summary = "A linked and enabled policy that sets SMB server signing to Disabled or Optional, or client signing to Disabled."
+        Summary = "A linked and enabled policy that sets SMB server signing to Disabled or Optional, or client signing to Disabled, where that value is in force."
         WhyItMatters = "A policy linked to an OU applies to the computers in it ahead of a domain-wide policy, unless the domain-wide link is enforced. Server signing that is not required on those computers lets an attacker relay an NTLM authentication to their SMB service - whatever the domain-wide policy and the domain controllers require."
         WhatWeCheck = @(
             "ServerSigning: Disabled or Optional - the server does not require signing"
             "ClientSigning: Disabled - the client does not sign"
             "LinkedOUs: where the policy is linked, and so which computers it reaches"
+            "Precedence: on the domain controllers, and on member computers from the domain root and the sites, a value counts only where no policy ahead of it sets the same value; on an OU link it counts"
             "Not tested: whether an enforced domain-wide link overrides the policy on those OUs, and the computers themselves - a value set locally is not visible here"
         )
         SecureMessage = "No linked and enabled policy weakens SMB signing."
@@ -76751,6 +76752,7 @@ function Get-SMBSigningStatus {
                 }
                 $reaching = @($split.Active)
                 $gpoLinkage = Get-GPOLinkage
+                $memberWinners = @{}
                 if ($null -ne $gpoLinkage -and $reaching.Count -gt 0) {
                     $memberReaching = @($reaching | Where-Object {
                         $memberLinks = $null
@@ -76760,8 +76762,8 @@ function Get-SMBSigningStatus {
                         }).Count -gt 0
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
+                    $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                     if ($memberRequired.Count -eq 0) {
-                        $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                         $memberServer = 'Not required (Windows default before Server 2025)'
                         if ($memberWinners['ServerSigning']) {
                             $memberServer = "Not required ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
@@ -76788,9 +76790,27 @@ function Get-SMBSigningStatus {
                         Show-Object $memberPosture -Class Finding
                     }
                 }
-                $weakeningGPOs = @($reaching | Where-Object {
-                    $_.ServerSigning -in @('Disabled', 'Optional') -or $_.ClientSigning -eq 'Disabled'
-                })
+                $weakeningGPOs = @(
+                    foreach ($policy in $reaching) {
+                        $weakProperties = @()
+                        if ($policy.ServerSigning -in @('Disabled', 'Optional')) { $weakProperties += 'ServerSigning' }
+                        if ($policy.ClientSigning -eq 'Disabled') { $weakProperties += 'ClientSigning' }
+                        if ($weakProperties.Count -eq 0) { continue }
+                        $inForce = ($null -eq $gpoLinkage)
+                        if (-not $inForce) {
+                            $memberOULinks = @(@($gpoLinkage[([string]$policy.Name).ToUpper()]) | Where-Object {
+                                $_ -and $_.LinkStatus -ne 'Disabled' -and $_.Scope -eq 'OU' -and
+                                "$($_.DistinguishedName)" -notmatch 'OU=Domain Controllers'
+                            })
+                            $winsWeakValue = @($weakProperties | Where-Object {
+                                [object]::ReferenceEquals($settingWinners[$_], $policy) -or
+                                [object]::ReferenceEquals($memberWinners[$_], $policy)
+                            }).Count -gt 0
+                            $inForce = ($memberOULinks.Count -gt 0 -or $winsWeakValue)
+                        }
+                        if ($inForce) { $policy }
+                    }
+                )
                 if ($weakeningGPOs.Count -gt 0) {
                     Show-SubHeader "Checking for policies that weaken SMB signing..." -ObjectType "SMBSigningWeakened"
                     Show-Line "Found $($weakeningGPOs.Count) GPO(s) that weaken SMB signing:" -Class Finding
@@ -107028,7 +107048,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-1152"
+$Script:adPEASVersion = "2.12.0+20261127-1247"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
