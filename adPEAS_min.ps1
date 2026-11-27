@@ -88101,6 +88101,11 @@ function Parse-ScheduledTasksXML {
                 $severity = "Hint"
                 $risk = "Task runs as SYSTEM"
             }
+            $taskDisabled = Test-GPOTaskDisabled -TaskNode $taskNode
+            if ($taskDisabled) {
+                $severity = 'Note'
+                $risk = if ($risk) { "Disabled - none of its triggers fire. Once enabled: $risk" } else { 'Disabled - none of its triggers fire' }
+            }
             $trigger = @(ConvertTo-GPOTaskTriggerText -TaskNode $taskNode)
             $taskProps = [ordered]@{
                 GPOName    = $GPOName
@@ -88116,6 +88121,7 @@ function Parse-ScheduledTasksXML {
                 _Severity  = $severity
                 _Risk      = $risk
             }
+            if ($taskDisabled) { $taskProps['_adPEASContext'] = 'NotAssessed' }
             $taskDescriptionText = ''
             if ($taskNode.Properties -and $taskNode.Properties.Task -and $taskNode.Properties.Task.RegistrationInfo) {
                 $taskDescriptionText = [string]$taskNode.Properties.Task.RegistrationInfo.Description
@@ -88423,6 +88429,21 @@ function ConvertFrom-GPOTaskTriggerV1 {
     }
     return $text
 }
+function Test-GPOTaskDisabled {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)] $TaskNode
+    )
+    $kind = [string]$TaskNode.LocalName
+    $properties = @(Get-GPOTaskXmlChild -Node $TaskNode -Name 'Properties')[0]
+    if ($kind -eq 'Task') {
+        return [bool]($properties -and [string]$properties.GetAttribute('enabled') -eq '0')
+    }
+    if ($kind -eq 'ImmediateTask') { return $false }
+    $taskXml = @(Get-GPOTaskXmlChild -Node $properties -Name 'Task')[0]
+    return ((Get-GPOTaskXmlText -Node @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Settings')[0] -Name 'Enabled') -eq 'false')
+}
 function ConvertTo-GPOTaskTriggerText {
     [CmdletBinding()]
     param(
@@ -88433,9 +88454,7 @@ function ConvertTo-GPOTaskTriggerText {
     $runOnce = @(Get-GPOTaskXmlChild -Node @(Get-GPOTaskXmlChild -Node $TaskNode -Name 'Filters')[0] -Name 'FilterRunOnce').Count -gt 0
     $reapply = if ($runOnce) { 'once only (Apply once and do not reapply)' } else { 'again at every Group Policy refresh' }
     $texts = @()
-    $disabled = $false
     if ($kind -eq 'Task') {
-        if ($properties -and [string]$properties.GetAttribute('enabled') -eq '0') { $disabled = $true }
         foreach ($trigger in @(Get-GPOTaskXmlChild -Node @(Get-GPOTaskXmlChild -Node $properties -Name 'Triggers')[0] -Name 'Trigger')) {
             $texts += ConvertFrom-GPOTaskTriggerV1 -Trigger $trigger
         }
@@ -88443,7 +88462,6 @@ function ConvertTo-GPOTaskTriggerText {
         $texts += "When the policy applies, $reapply"
     } else {
         $taskXml = @(Get-GPOTaskXmlChild -Node $properties -Name 'Task')[0]
-        if ((Get-GPOTaskXmlText -Node @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Settings')[0] -Name 'Enabled') -eq 'false') { $disabled = $true }
         $triggersNode = @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Triggers')[0]
         foreach ($trigger in @(if ($triggersNode) { $triggersNode.ChildNodes | Where-Object { $_ -is [System.Xml.XmlElement] } })) {
             $texts += ConvertFrom-GPOTaskTriggerV2 -Trigger $trigger -Reapply $reapply
@@ -88451,7 +88469,7 @@ function ConvertTo-GPOTaskTriggerText {
         if ($texts.Count -eq 0 -and $kind -eq 'ImmediateTaskV2') { $texts += "When the policy applies, $reapply" }
     }
     if ($texts.Count -eq 0) { $texts += 'No trigger - runs only when someone starts it' }
-    if ($disabled) { $texts = @('Task disabled - none of its triggers fire') + $texts }
+    if (Test-GPOTaskDisabled -TaskNode $TaskNode) { $texts = @('Task disabled - none of its triggers fire') + $texts }
     return $texts
 }
 function Get-GPOScriptPaths {
@@ -107054,7 +107072,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-1525"
+$Script:adPEASVersion = "2.12.0+20261127-2122"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

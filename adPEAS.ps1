@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 15:25:47
-    Version: 2.12.0+20261127-1525
+    Build: 2026-11-27 21:22:31
+    Version: 2.12.0+20261127-2122
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -140247,6 +140247,15 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task runs as SYSTEM"
             }
 
+            # A task registered disabled runs nothing until somebody enables it: the analysis
+            # above says what it would do, not what it does. A note, its rows without a
+            # verdict, as those of a policy that reaches no computer.
+            $taskDisabled = Test-GPOTaskDisabled -TaskNode $taskNode
+            if ($taskDisabled) {
+                $severity = 'Note'
+                $risk = if ($risk) { "Disabled - none of its triggers fire. Once enabled: $risk" } else { 'Disabled - none of its triggers fire' }
+            }
+
             # When the task runs, one line per trigger: time, interval, days, repetition and
             # end - see ConvertTo-GPOTaskTriggerText.
             $trigger = @(ConvertTo-GPOTaskTriggerText -TaskNode $taskNode)
@@ -140269,6 +140278,7 @@ function Parse-ScheduledTasksXML {
                 _Severity  = $severity
                 _Risk      = $risk
             }
+            if ($taskDisabled) { $taskProps['_adPEASContext'] = 'NotAssessed' }
 
             # What the task is for, in the words of whoever set it up: the description of the
             # task itself - the General tab, RegistrationInfo/Description in a v2 task and the
@@ -140789,6 +140799,38 @@ function ConvertFrom-GPOTaskTriggerV1 {
 
 <#
 .SYNOPSIS
+    Whether a Scheduled Tasks preference item registers its task disabled.
+
+.DESCRIPTION
+    A Task carries enabled="0" on its Properties, a TaskV2 or ImmediateTaskV2 Enabled false
+    in the Settings of the task XML it embeds. The task is registered, and none of its
+    triggers fire until somebody enables it. An ImmediateTask has no such switch.
+
+.OUTPUTS
+    [bool]
+
+.NOTES
+    Internal helper function
+#>
+function Test-GPOTaskDisabled {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)] $TaskNode
+    )
+
+    $kind = [string]$TaskNode.LocalName
+    $properties = @(Get-GPOTaskXmlChild -Node $TaskNode -Name 'Properties')[0]
+    if ($kind -eq 'Task') {
+        return [bool]($properties -and [string]$properties.GetAttribute('enabled') -eq '0')
+    }
+    if ($kind -eq 'ImmediateTask') { return $false }
+    $taskXml = @(Get-GPOTaskXmlChild -Node $properties -Name 'Task')[0]
+    return ((Get-GPOTaskXmlText -Node @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Settings')[0] -Name 'Enabled') -eq 'false')
+}
+
+<#
+.SYNOPSIS
     When a Scheduled Tasks preference item runs its task: one line per trigger.
 
 .DESCRIPTION
@@ -140817,9 +140859,7 @@ function ConvertTo-GPOTaskTriggerText {
     $reapply = if ($runOnce) { 'once only (Apply once and do not reapply)' } else { 'again at every Group Policy refresh' }
 
     $texts = @()
-    $disabled = $false
     if ($kind -eq 'Task') {
-        if ($properties -and [string]$properties.GetAttribute('enabled') -eq '0') { $disabled = $true }
         foreach ($trigger in @(Get-GPOTaskXmlChild -Node @(Get-GPOTaskXmlChild -Node $properties -Name 'Triggers')[0] -Name 'Trigger')) {
             $texts += ConvertFrom-GPOTaskTriggerV1 -Trigger $trigger
         }
@@ -140827,7 +140867,6 @@ function ConvertTo-GPOTaskTriggerText {
         $texts += "When the policy applies, $reapply"
     } else {
         $taskXml = @(Get-GPOTaskXmlChild -Node $properties -Name 'Task')[0]
-        if ((Get-GPOTaskXmlText -Node @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Settings')[0] -Name 'Enabled') -eq 'false') { $disabled = $true }
         $triggersNode = @(Get-GPOTaskXmlChild -Node $taskXml -Name 'Triggers')[0]
         foreach ($trigger in @(if ($triggersNode) { $triggersNode.ChildNodes | Where-Object { $_ -is [System.Xml.XmlElement] } })) {
             $texts += ConvertFrom-GPOTaskTriggerV2 -Trigger $trigger -Reapply $reapply
@@ -140836,7 +140875,7 @@ function ConvertTo-GPOTaskTriggerText {
     }
 
     if ($texts.Count -eq 0) { $texts += 'No trigger - runs only when someone starts it' }
-    if ($disabled) { $texts = @('Task disabled - none of its triggers fire') + $texts }
+    if (Test-GPOTaskDisabled -TaskNode $TaskNode) { $texts = @('Task disabled - none of its triggers fire') + $texts }
     return $texts
 }
 
@@ -167153,7 +167192,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1525"
+$Script:adPEASVersion = "2.12.0+20261127-2122"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
