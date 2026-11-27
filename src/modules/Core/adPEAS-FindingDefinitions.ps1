@@ -10202,7 +10202,11 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("NetExec", "Spray", "DomainPasswordSpray")
         MITRE = "T1110.003"
         Triggers = @(
-            @{ Attribute = 'minPwdLength'; Custom = 'lt_12'; Severity = 'Finding' }
+            # The ladder of Get-DomainPasswordPolicy: below 8 a weakness of the domain policy
+            # and of a Fine-Grained Password Policy alike, 8 to 13 a moderate one of the
+            # domain policy only - a PSO of that length is clean there.
+            @{ Attribute = 'minPwdLength'; Custom = 'lt_8'; Severity = 'Finding' }
+            @{ Attribute = 'minPwdLength'; Custom = 'domain_pwd_length_8_to_13'; Severity = 'Hint' }
             @{ Attribute = 'passwordComplexity'; Pattern = 'Disabled'; Severity = 'Finding' }
         )
     }
@@ -18659,25 +18663,15 @@ function Test-CustomTrigger {
             }
             return $false
         }
-        'lt_12' {
-            # Integer value < 12 (for password length)
-            $strValue = [string]$Value
-
-            # "Disabled" is how the password policy renders a minimum length of 0, and it
-            # is the worst state the setting has. Without this line it would be the only
-            # value that produces no finding at all - a neutral row with no impact, no
-            # remediation and no score, while "7 characters" is a finding. The lt_8
-            # predicate directly above carries the same line.
-            if ($strValue -match 'Disabled') { return $true }
-
-            $intValue = 0
-            if ([int]::TryParse($strValue, [ref]$intValue)) {
-                return ($intValue -lt 12)
-            }
-            if ($strValue -match '^(\d+)') {
-                if ([int]::TryParse($Matches[1], [ref]$intValue)) {
-                    return ($intValue -lt 12)
-                }
+        'domain_pwd_length_8_to_13' {
+            # A minimum length of 8 to 13 on the domain policy, where Get-DomainPasswordPolicy
+            # calls it a moderate weakness. Not on a Fine-Grained Password Policy: the check
+            # calls one of that length clean, and its row must not say otherwise. Exclusive
+            # with lt_8, which takes "Disabled" and everything below 8.
+            if (-not $SourceObject -or [string]$SourceObject._adPEASObjectType -ne 'DomainPasswordPolicy') { return $false }
+            $lengthValue = 0
+            if ([string]$Value -match '^(\d+)' -and [int]::TryParse($Matches[1], [ref]$lengthValue)) {
+                return ($lengthValue -ge 8 -and $lengthValue -lt 14)
             }
             return $false
         }

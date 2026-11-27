@@ -14063,7 +14063,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("NetExec", "Spray", "DomainPasswordSpray")
         MITRE = "T1110.003"
         Triggers = @(
-            @{ Attribute = 'minPwdLength'; Custom = 'lt_12'; Severity = 'Finding' }
+            @{ Attribute = 'minPwdLength'; Custom = 'lt_8'; Severity = 'Finding' }
+            @{ Attribute = 'minPwdLength'; Custom = 'domain_pwd_length_8_to_13'; Severity = 'Hint' }
             @{ Attribute = 'passwordComplexity'; Pattern = 'Disabled'; Severity = 'Finding' }
         )
     }
@@ -21182,17 +21183,11 @@ function Test-CustomTrigger {
             }
             return $false
         }
-        'lt_12' {
-            $strValue = [string]$Value
-            if ($strValue -match 'Disabled') { return $true }
-            $intValue = 0
-            if ([int]::TryParse($strValue, [ref]$intValue)) {
-                return ($intValue -lt 12)
-            }
-            if ($strValue -match '^(\d+)') {
-                if ([int]::TryParse($Matches[1], [ref]$intValue)) {
-                    return ($intValue -lt 12)
-                }
+        'domain_pwd_length_8_to_13' {
+            if (-not $SourceObject -or [string]$SourceObject._adPEASObjectType -ne 'DomainPasswordPolicy') { return $false }
+            $lengthValue = 0
+            if ([string]$Value -match '^(\d+)' -and [int]::TryParse($Matches[1], [ref]$lengthValue)) {
+                return ($lengthValue -ge 8 -and $lengthValue -lt 14)
             }
             return $false
         }
@@ -107026,7 +107021,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-0039"
+$Script:adPEASVersion = "2.12.0+20261127-0104"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

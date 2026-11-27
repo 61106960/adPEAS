@@ -262,7 +262,7 @@ function Get-DomainPasswordPolicy {
                 # - pwdProperties: flag array (e.g., @("DOMAIN_PASSWORD_COMPLEX", ...))
 
                 # Whether the attribute arrived at all, kept apart from its value: as 0 an
-                # unreadable minPwdLength would render "Disabled", which the lt_12 predicate
+                # unreadable minPwdLength would render "Disabled", which the lt_8 predicate
                 # reads as the worst possible policy.
                 $rawMinPwdLength = $domainPolicy.minPwdLength
                 $hasMinPwdLength = ($null -ne $rawMinPwdLength) -and
