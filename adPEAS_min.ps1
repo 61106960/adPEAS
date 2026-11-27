@@ -12724,7 +12724,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("netdom", "Get-ADTrust", "Mimikatz")
         MITRE = "T1134.005"
         Triggers = @(
-            @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Finding' }
+            @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'weakens_sid_filtering_here'; Severity = 'Finding' }
             @{ Attribute = 'sidFiltering'; Pattern = '^Weakened'; Severity = 'Finding' }
         )
     }
@@ -20947,6 +20947,9 @@ function Test-CustomTrigger {
                 return $false
             }
             return $true
+        }
+        'weakens_sid_filtering_here' {
+            return ($SourceObject -and ([string]$SourceObject.sidFiltering -match '^Weakened'))
         }
         'is_gpo_finding_object' {
             if (-not $SourceObject) { return $false }
@@ -107051,7 +107054,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-1431"
+$Script:adPEASVersion = "2.12.0+20261127-1525"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

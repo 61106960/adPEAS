@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 14:31:29
-    Version: 2.12.0+20261127-1431
+    Build: 2026-11-27 15:25:47
+    Version: 2.12.0+20261127-1525
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -17887,12 +17887,12 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Tools = @("netdom", "Get-ADTrust", "Mimikatz")
         MITRE = "T1134.005"
         Triggers = @(
-            # Only outside one forest. Within a single forest the flag is meaningless -
-            # one forest is one security boundary - and a neutral line there is right.
-            #
-            # The flag is no hardening measure but the opposite: the module's own
-            # sidFiltering row on the same trust says "Weakened - TREAT_AS_EXTERNAL".
-            @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Finding' }
+            # Only where the flag relaxes anything for this domain: on a forest trust this
+            # domain extends, the trust whose sidFiltering row says "Weakened". Within one
+            # forest it is meaningless - one forest is one security boundary; on a trust
+            # only the partner extends the exposure is the partner's; an external trust is
+            # filtered as external whatever the flag says.
+            @{ Attribute = 'isTreatAsExternal'; Pattern = '^True$'; Custom = 'weakens_sid_filtering_here'; Severity = 'Finding' }
 
             # And the verdict line, so the row naming the regime carries this card instead
             # of the external-trust one, whose remediation - netdom /quarantine:yes - is
@@ -27443,6 +27443,13 @@ function Test-CustomTrigger {
             return $true
         }
 
+        'weakens_sid_filtering_here' {
+            # The trust whose sidFiltering row Get-TrustSIDFilteringVerdict writes as
+            # "Weakened": a forest trust this domain extends, carrying TREAT_AS_EXTERNAL.
+            # No row, no verdict - and no finding drawn from the flag alone.
+            return ($SourceObject -and ([string]$SourceObject.sidFiltering -match '^Weakened'))
+        }
+
         'is_gpo_finding_object' {
             # Returns true if the GPO object has DangerousPermissions or DangerousSettings
             # Keeps LinkedOUs severity coloring off informational GPO displays
@@ -27456,9 +27463,9 @@ function Test-CustomTrigger {
         'operator_group_has_members' {
             # The operator-group rows of Get-ProtectedUsersStatus only. The SCCM and SCOM
             # group rows carry a MemberCount too, and the trigger index is keyed by the
-            # attribute name alone - so every SCCM or SCOM group with a member collected
-            # the card about Account, Backup, Print and Server Operators. Without the row
-            # there is no telling whose count it is, so that answers no as well.
+            # attribute name alone - without this test every SCCM or SCOM group with a member
+            # would get the card about Account, Backup, Print and Server Operators. Without
+            # the row there is no telling whose count it is, so that answers no as well.
             if (-not $SourceObject -or "$($SourceObject._adPEASObjectType)" -ne 'OperatorGroup') { return $false }
             $memberTotal = 0
             if ([int]::TryParse([string]$Value, [ref]$memberTotal)) {
@@ -27470,10 +27477,9 @@ function Test-CustomTrigger {
         'is_hardcoded_path' {
             # User accounts only. The attribute is called scriptPath on a user object and
             # ScriptPath on the rows Get-GPOScriptPaths produces, and the trigger index is
-            # keyed by the lowercased name - so every GPO script with a UNC or absolute
-            # path collected this card, whose text explains that "this user account has a
-            # scriptPath attribute" pointing somewhere unusual. The GPO rows have a card of
-            # their own now: GPO_SCRIPT_OUTSIDE_POLICY_STORE.
+            # keyed by the lowercased name - without this test every GPO script with a UNC
+            # or absolute path would get this card, which speaks of "this user account". The
+            # GPO rows have a card of their own: GPO_SCRIPT_OUTSIDE_POLICY_STORE.
             if ($SourceObject -and "$($SourceObject._adPEASObjectType)" -eq 'GPOScriptPath') { return $false }
             # Returns true if scriptPath is a UNC path (\\server\share) or absolute local path (C:\...)
             $strVal = [string]$Value
@@ -167147,7 +167153,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-1431"
+$Script:adPEASVersion = "2.12.0+20261127-1525"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
