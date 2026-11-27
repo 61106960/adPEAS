@@ -80833,13 +80833,6 @@ function Get-NonDefaultUserOwners {
                 }
                 $fullUser = @(Get-DomainUser -Identity $finding.DN @connectionParams)[0]
                 if ($fullUser) {
-                    if (-not $IncludeHealthMailboxes) {
-                        if ($fullUser.sAMAccountName -like 'HealthMailbox*') {
-                            $filteredHealthMailboxes++
-                            Write-Log "[Get-NonDefaultUserOwners] Filtered Exchange Health Mailbox: $($fullUser.sAMAccountName)"
-                            continue
-                        }
-                    }
                     $fullUser | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $finding.Owner -Force
                     $fullUser | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $finding.OwnerSID -Force
                     $creatorSID = [string]$fullUser.'mS-DS-CreatorSID'
@@ -107027,7 +107020,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-0844"
+$Script:adPEASVersion = "2.12.0+20261127-1122"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

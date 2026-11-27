@@ -1178,7 +1178,7 @@ Get-PasswordNotRequired
 | Regular user | Medium (privilege escalation risk) |
 | Service account | Medium |
 
-**Noise Reduction**: Exchange Health Mailboxes (`HealthMailbox*` in `CN=Monitoring Mailboxes,CN=Microsoft Exchange System Objects`) are filtered by default as they are expected to be owned by the Exchange server that created them.
+**Noise Reduction**: Exchange Health Mailboxes - the accounts in `CN=Monitoring Mailboxes,CN=Microsoft Exchange System Objects`, where Exchange creates them - are filtered by default as they are expected to be owned by the Exchange server that created them. An account elsewhere is reported whatever its name.
 
 **Usage**:
 ```powershell

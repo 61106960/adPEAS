@@ -24,8 +24,10 @@ function Get-NonDefaultUserOwners {
     Skips the check: reading the owners takes the security descriptor of every user account.
 
     .PARAMETER IncludeHealthMailboxes
-    Include Exchange Health Mailboxes in output. By default, these are filtered out as they are
-    expected to be owned by the Exchange server that created them.
+    Include Exchange Health Mailboxes in output. By default, the accounts in CN=Monitoring
+    Mailboxes,CN=Microsoft Exchange System Objects are filtered out: Exchange creates its health
+    mailboxes there, owned by the server that created them. An account elsewhere is reported
+    whatever its name.
 
     .EXAMPLE
     Get-NonDefaultUserOwners
@@ -123,7 +125,9 @@ function Get-NonDefaultUserOwners {
                 if (-not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
                     $dn = if ($user.distinguishedName -is [array]) { $user.distinguishedName[0] } else { $user.distinguishedName }
 
-                    # Filter Exchange Health Mailboxes by default (check DN pattern early to avoid unnecessary full-load)
+                    # Exchange creates its health mailboxes in this container, so the container
+                    # identifies one, before the full object is loaded. The name does not: any
+                    # account can be called HealthMailbox..., and one elsewhere is reported.
                     if (-not $IncludeHealthMailboxes) {
                         if ($dn -like '*,CN=Monitoring Mailboxes,CN=Microsoft Exchange System Objects,*') {
                             $filteredHealthMailboxes++
@@ -159,15 +163,6 @@ function Get-NonDefaultUserOwners {
                 $fullUser = @(Get-DomainUser -Identity $finding.DN @connectionParams)[0]
 
                 if ($fullUser) {
-                    # HealthMailbox sAMAccountName check (DN pattern already filtered above)
-                    if (-not $IncludeHealthMailboxes) {
-                        if ($fullUser.sAMAccountName -like 'HealthMailbox*') {
-                            $filteredHealthMailboxes++
-                            Write-Log "[Get-NonDefaultUserOwners] Filtered Exchange Health Mailbox: $($fullUser.sAMAccountName)"
-                            continue
-                        }
-                    }
-
                     # Add owner info to user object for display
                     $fullUser | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $finding.Owner -Force
                     $fullUser | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $finding.OwnerSID -Force
