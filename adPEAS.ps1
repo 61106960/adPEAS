@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 16:16:18
-    Version: 2.12.0+20261128-1616
+    Build: 2026-11-28 16:54:35
+    Version: 2.12.0+20261128-1654
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -15380,7 +15380,9 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
             # three patterns belong to the Credential Roaming card, and two definitions
             # matching one value pick their card by score, not by check.
             @{ Attribute = 'ReadableToday'; Pattern = '^Yes'; Severity = 'Finding' }
-            @{ Attribute = 'ReadableToday'; Pattern = '^No'; Severity = 'Secure' }
+            # Blocked by the confidential flag: dormant, live the moment the flag is cleared -
+            # a warning, as the check rates it, not a safe state.
+            @{ Attribute = 'ReadableToday'; Pattern = '^No'; Severity = 'Hint' }
             @{ Attribute = 'ReadableToday'; Pattern = '^Unknown'; Severity = 'Hint' }
         )
     }
@@ -127823,9 +127825,9 @@ function Get-PasswordNotRequired {
 
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNotRequired' -Force
 
-                    # pwdLastSet = 0 is where "may be empty" becomes "is empty": the flag
-                    # permits an empty password and none has ever been set on this account -
-                    # a finding rather than a hygiene note.
+                    # pwdLastSet = 0: no password was ever set, or one was reset to "must change
+                    # at next logon" - the attribute does not tell them apart. With the flag the
+                    # password may be empty either way, a finding rather than a hygiene note.
                     $neverSet = $false
                     if ($user.PSObject.Properties['ActivityDetails'] -and $user.ActivityDetails) {
                         $neverSet = [bool]$user.ActivityDetails.PasswordNeverSet
@@ -127881,7 +127883,7 @@ function Get-PasswordNotRequired {
                 Show-Line "Trust account(s) carrying the flag by design, not assessed: $(($trustAccounts | ForEach-Object { $_.sAMAccountName }) -join ', ')" -Class Note
             }
             $groups = @(
-                @{ Rows = $emptyPassword; Class = 'Finding'; Text = "$(@($emptyPassword).Count) account(s) carry the flag and have never had a password set:" }
+                @{ Rows = $emptyPassword; Class = 'Finding'; Text = "$(@($emptyPassword).Count) account(s) carry the flag with pwdLastSet 0 - never set, or reset to change at next logon:" }
                 @{ Rows = $privilegedAccounts; Class = 'Finding'; Text = "$(@($privilegedAccounts).Count) privileged account(s) are exempt from the password policy:" }
                 @{ Rows = $ordinaryAccounts; Class = 'Hint'; Text = "$(@($ordinaryAccounts).Count) further enabled account(s) carry the 'Password Not Required' flag:" }
                 @{ Rows = $unusedComputers; Class = 'Finding'; Text = "$(@($unusedComputers).Count) computer account(s) carry the flag and have never logged on - the password may be empty or the computer name:" }
@@ -133299,7 +133301,12 @@ function Get-LAPSPermissions {
                         }
                     }
 
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access:" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    # Counted apart: a reader the confidential flag blocks, or one that gets the
+                    # encrypted password only, holds the right but reads no password in clear.
+                    $limitedReaders = @($readerEntries | Where-Object { $_.Class -eq 'Hint' }).Count
+                    $readerText = "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access"
+                    if ($limitedReaders -gt 0) { $readerText = "$readerText, $limitedReaders of them unable to read the password in clear" }
+                    Show-Line "${readerText}:" -Class (Get-ObjectListClass -Entry $readerEntries)
                     foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 
@@ -148182,10 +148189,12 @@ function Get-ExchangeInfrastructure {
                         continue
                     }
 
-                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class Hint
-
                     $groupObject | Add-Member -NotePropertyName '_isExchangeGroup' -NotePropertyValue $true -Force
                     $groupObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue $serviceGroup.ObjectType -Force
+                    # The headline as heavy as the card: a member row can be red
+                    # (EXCHANGE_GROUP_LOW_PRIV_MEMBER) under the Hint object.
+                    $groupEntry = @([PSCustomObject]@{ Object = $groupObject; Class = 'Hint' })
+                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class (Get-ObjectListClass -Entry $groupEntry)
                     Show-Object $groupObject -Class Hint
                 }
                 catch {
@@ -150236,10 +150245,14 @@ $Script:CredentialScanSkippedFiles = @('GptTmpl.inf')
 #
 # Tier 1 is an assignment with a value and a finding; the first pattern that matches
 # names it. Tier 2 is a mention and a hint for review.
+#
+# A value that is a variable, a subexpression or a prompt is no credential written into the
+# file: "-Password $securePw", "$password = Read-Host". The mention beside it stays a hint.
+$Script:CredentialScanNoValue = '(?!\$[\w{(]|\(|Read-Host\b|Get-Credential\b)'
 $Script:CredentialTier1Patterns = @(
     @{ Pattern = 'passw(or)?d\s*[=:]\s*["''][^"'']{3,}["'']'; Description = "Password assignment (quoted)" },
-    @{ Pattern = 'passw(or)?d\s*[=:]\s*(?!["''])\S{3,}'; Description = "Password assignment (unquoted)" },
-    @{ Pattern = '[-/]passw(or)?d\s+\S{3,}'; Description = "Password parameter" },
+    @{ Pattern = 'passw(or)?d\s*[=:]\s*(?!["''])' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Password assignment (unquoted)" },
+    @{ Pattern = '[-/]passw(or)?d\s+' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Password parameter" },
     @{ Pattern = 'psexec.{0,100}\s-p\s+\S+'; Description = "PSExec with password" },
     @{ Pattern = 'schtasks.{0,300}/rp\s+\S+'; Description = "Schtasks with password" },
     @{ Pattern = 'net\s+user\s+\S+\s+\S+\s+/add'; Description = "Net user creation" },
@@ -150255,14 +150268,14 @@ $Script:CredentialTier1Patterns = @(
     # Last in the list on purpose: the loop takes the first pattern that matches
     # and names the finding after it, and "/pass:Hunter2" is part of a cmdkey
     # line that has a pattern of its own with a better name.
-    @{ Pattern = 'pwd\s*[=:]\s*\S{3,}'; Description = "Pwd assignment" },
-    @{ Pattern = 'pw\s*[=:]\s*\S{3,}'; Description = "PW assignment" },
-    @{ Pattern = '\bpass\s*[=:]\s*\S{3,}'; Description = "Pass assignment" },
-    @{ Pattern = 'kennwort\s*[=:]\s*\S{3,}'; Description = "Kennwort assignment (German)" },
+    @{ Pattern = 'pwd\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Pwd assignment" },
+    @{ Pattern = 'pw\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "PW assignment" },
+    @{ Pattern = '\bpass\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Pass assignment" },
+    @{ Pattern = 'kennwort\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Kennwort assignment (German)" },
     # The other German word, and the more common one. passw(or)?d above stops at the d,
     # so it does not match "Passwort: Winter2024", as an assignment or a mention.
-    @{ Pattern = 'passwort\s*[=:]\s*\S{3,}'; Description = "Passwort assignment (German)" },
-    @{ Pattern = 'passord\s*[=:]\s*\S{3,}'; Description = "Passord assignment (Norwegian)" }
+    @{ Pattern = 'passwort\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Passwort assignment (German)" },
+    @{ Pattern = 'passord\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Passord assignment (Norwegian)" }
 )
 
 $Script:CredentialTier2Patterns = @(
@@ -167466,7 +167479,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1616"
+$Script:adPEASVersion = "2.12.0+20261128-1654"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

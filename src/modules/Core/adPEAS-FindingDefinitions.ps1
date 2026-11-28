@@ -6229,7 +6229,9 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
             # three patterns belong to the Credential Roaming card, and two definitions
             # matching one value pick their card by score, not by check.
             @{ Attribute = 'ReadableToday'; Pattern = '^Yes'; Severity = 'Finding' }
-            @{ Attribute = 'ReadableToday'; Pattern = '^No'; Severity = 'Secure' }
+            # Blocked by the confidential flag: dormant, live the moment the flag is cleared -
+            # a warning, as the check rates it, not a safe state.
+            @{ Attribute = 'ReadableToday'; Pattern = '^No'; Severity = 'Hint' }
             @{ Attribute = 'ReadableToday'; Pattern = '^Unknown'; Severity = 'Hint' }
         )
     }

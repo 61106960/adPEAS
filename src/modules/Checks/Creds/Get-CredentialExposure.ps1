@@ -33,10 +33,14 @@ $Script:CredentialScanSkippedFiles = @('GptTmpl.inf')
 #
 # Tier 1 is an assignment with a value and a finding; the first pattern that matches
 # names it. Tier 2 is a mention and a hint for review.
+#
+# A value that is a variable, a subexpression or a prompt is no credential written into the
+# file: "-Password $securePw", "$password = Read-Host". The mention beside it stays a hint.
+$Script:CredentialScanNoValue = '(?!\$[\w{(]|\(|Read-Host\b|Get-Credential\b)'
 $Script:CredentialTier1Patterns = @(
     @{ Pattern = 'passw(or)?d\s*[=:]\s*["''][^"'']{3,}["'']'; Description = "Password assignment (quoted)" },
-    @{ Pattern = 'passw(or)?d\s*[=:]\s*(?!["''])\S{3,}'; Description = "Password assignment (unquoted)" },
-    @{ Pattern = '[-/]passw(or)?d\s+\S{3,}'; Description = "Password parameter" },
+    @{ Pattern = 'passw(or)?d\s*[=:]\s*(?!["''])' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Password assignment (unquoted)" },
+    @{ Pattern = '[-/]passw(or)?d\s+' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Password parameter" },
     @{ Pattern = 'psexec.{0,100}\s-p\s+\S+'; Description = "PSExec with password" },
     @{ Pattern = 'schtasks.{0,300}/rp\s+\S+'; Description = "Schtasks with password" },
     @{ Pattern = 'net\s+user\s+\S+\s+\S+\s+/add'; Description = "Net user creation" },
@@ -52,14 +56,14 @@ $Script:CredentialTier1Patterns = @(
     # Last in the list on purpose: the loop takes the first pattern that matches
     # and names the finding after it, and "/pass:Hunter2" is part of a cmdkey
     # line that has a pattern of its own with a better name.
-    @{ Pattern = 'pwd\s*[=:]\s*\S{3,}'; Description = "Pwd assignment" },
-    @{ Pattern = 'pw\s*[=:]\s*\S{3,}'; Description = "PW assignment" },
-    @{ Pattern = '\bpass\s*[=:]\s*\S{3,}'; Description = "Pass assignment" },
-    @{ Pattern = 'kennwort\s*[=:]\s*\S{3,}'; Description = "Kennwort assignment (German)" },
+    @{ Pattern = 'pwd\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Pwd assignment" },
+    @{ Pattern = 'pw\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "PW assignment" },
+    @{ Pattern = '\bpass\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Pass assignment" },
+    @{ Pattern = 'kennwort\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Kennwort assignment (German)" },
     # The other German word, and the more common one. passw(or)?d above stops at the d,
     # so it does not match "Passwort: Winter2024", as an assignment or a mention.
-    @{ Pattern = 'passwort\s*[=:]\s*\S{3,}'; Description = "Passwort assignment (German)" },
-    @{ Pattern = 'passord\s*[=:]\s*\S{3,}'; Description = "Passord assignment (Norwegian)" }
+    @{ Pattern = 'passwort\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Passwort assignment (German)" },
+    @{ Pattern = 'passord\s*[=:]\s*' + $Script:CredentialScanNoValue + '\S{3,}'; Description = "Passord assignment (Norwegian)" }
 )
 
 $Script:CredentialTier2Patterns = @(

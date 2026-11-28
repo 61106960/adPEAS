@@ -546,7 +546,12 @@ function Get-LAPSPermissions {
                         }
                     }
 
-                    Show-Line "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access:" -Class (Get-ObjectListClass -Entry $readerEntries)
+                    # Counted apart: a reader the confidential flag blocks, or one that gets the
+                    # encrypted password only, holds the right but reads no password in clear.
+                    $limitedReaders = @($readerEntries | Where-Object { $_.Class -eq 'Hint' }).Count
+                    $readerText = "Found $($allReaderSIDs.Keys.Count) non-privileged account(s) with LAPS read access"
+                    if ($limitedReaders -gt 0) { $readerText = "$readerText, $limitedReaders of them unable to read the password in clear" }
+                    Show-Line "${readerText}:" -Class (Get-ObjectListClass -Entry $readerEntries)
                     foreach ($readerEntry in $readerEntries) { Show-Object $readerEntry.Object -Class $readerEntry.Class }
                 }
 

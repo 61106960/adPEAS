@@ -100,9 +100,9 @@ function Get-PasswordNotRequired {
 
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNotRequired' -Force
 
-                    # pwdLastSet = 0 is where "may be empty" becomes "is empty": the flag
-                    # permits an empty password and none has ever been set on this account -
-                    # a finding rather than a hygiene note.
+                    # pwdLastSet = 0: no password was ever set, or one was reset to "must change
+                    # at next logon" - the attribute does not tell them apart. With the flag the
+                    # password may be empty either way, a finding rather than a hygiene note.
                     $neverSet = $false
                     if ($user.PSObject.Properties['ActivityDetails'] -and $user.ActivityDetails) {
                         $neverSet = [bool]$user.ActivityDetails.PasswordNeverSet
@@ -158,7 +158,7 @@ function Get-PasswordNotRequired {
                 Show-Line "Trust account(s) carrying the flag by design, not assessed: $(($trustAccounts | ForEach-Object { $_.sAMAccountName }) -join ', ')" -Class Note
             }
             $groups = @(
-                @{ Rows = $emptyPassword; Class = 'Finding'; Text = "$(@($emptyPassword).Count) account(s) carry the flag and have never had a password set:" }
+                @{ Rows = $emptyPassword; Class = 'Finding'; Text = "$(@($emptyPassword).Count) account(s) carry the flag with pwdLastSet 0 - never set, or reset to change at next logon:" }
                 @{ Rows = $privilegedAccounts; Class = 'Finding'; Text = "$(@($privilegedAccounts).Count) privileged account(s) are exempt from the password policy:" }
                 @{ Rows = $ordinaryAccounts; Class = 'Hint'; Text = "$(@($ordinaryAccounts).Count) further enabled account(s) carry the 'Password Not Required' flag:" }
                 @{ Rows = $unusedComputers; Class = 'Finding'; Text = "$(@($unusedComputers).Count) computer account(s) carry the flag and have never logged on - the password may be empty or the computer name:" }

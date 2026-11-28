@@ -1432,10 +1432,12 @@ function Get-ExchangeInfrastructure {
                         continue
                     }
 
-                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class Hint
-
                     $groupObject | Add-Member -NotePropertyName '_isExchangeGroup' -NotePropertyValue $true -Force
                     $groupObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue $serviceGroup.ObjectType -Force
+                    # The headline as heavy as the card: a member row can be red
+                    # (EXCHANGE_GROUP_LOW_PRIV_MEMBER) under the Hint object.
+                    $groupEntry = @([PSCustomObject]@{ Object = $groupObject; Class = 'Hint' })
+                    Show-Line "Found $(@($groupMembers).Count + $primaryMembers.Count) member(s) in $($serviceGroup.Name):" -Class (Get-ObjectListClass -Entry $groupEntry)
                     Show-Object $groupObject -Class Hint
                 }
                 catch {
