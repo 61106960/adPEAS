@@ -213,6 +213,7 @@ Get-DomainTrusts
   the value of an untouched Default Domain Controllers Policy - and counts as not required,
   like 0; only 2 requires signing
 - LDAP channel binding enforcement
+- A setting no policy sets on the domain controllers - no GPO at all, or one only on other OUs - leaves them on the OS default, which before Windows Server 2025 requires neither signing nor channel binding: a finding, as an explicit None or Never is. A value set in the registry of a domain controller rather than by a policy is not read
 - `dsHeuristics` on `CN=Directory Service` - one string for the whole forest, which no GPO
   governs. Four of its characters switch a protection off on every domain controller:
   - character 7: anonymous LDAP operations beyond rootDSE
@@ -561,6 +562,7 @@ Get-CriticalObjectACLs
 - Group membership modification rights
 - Object creation rights
 - Not the rights on the LAPS, credential roaming and BitLocker recovery attributes: Get-LAPSPermissions, Get-CredentialRoaming and Get-BitLockerRecoveryKeyAccess report them
+- Write access to `msDS-AllowedToDelegateTo` is a hint on its own: the domain controller accepts the write only from a principal that also holds SeEnableDelegationPrivilege, which Windows grants Administrators alone. Beside another dangerous right the principal stays a finding
 
 **Security Impact**: Dangerous OU permissions enable attackers to reset passwords, modify group memberships, or create new privileged accounts within the OU.
 
@@ -679,8 +681,9 @@ Get-GPOUserRightsAssignment -IncludeDefaults
 - **Lockouts** — a broad group denied (Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK, INTERACTIVE), or Domain Admins denied a logon on domain controllers. Hint
 - **Across the policies that apply**: a Hint when none denies Domain Admins the local or Remote Desktop logon on member computers, and one when none denies local administrator accounts the network logon there. Neither is the Windows default, which denies the Guest account alone. Where part of SYSVOL could not be read, the absence is reported as a Note instead
 - Policies that are not linked or disabled are named, and do not count towards the conclusions
+- **How many member computers a conclusion holds for**: the enabled computers that are no domain controller, counted below the links of the policies - a domain link reaches all of them, an OU that blocks inheritance stops a link that is not enforced. Secure only where every member computer is reached; otherwise a Hint with the count (`on 40 of 52 member computers`) and a Note on the rest. A link on a site is not counted - which site a computer sits in is not in the directory
 
-**Not evaluated**: which of several policies setting the same right wins on a machine, and a machine's own local policy.
+**Not evaluated**: which of several policies setting the same right wins on a machine, a machine's own local policy, and the security filtering and WMI filter of a policy when the member computers are counted.
 
 **Security Impact**: A Domain Admin who may sign in to every workstation leaves credentials wherever a support call takes them, and one compromised workstation is then one call away from the domain. A local administrator password shared across machines opens every one of them over the network once it is taken from one.
 
@@ -1776,7 +1779,7 @@ Analyzes enterprise application infrastructure.
 - Exchange servers, their roles, version and lifecycle state - from LDAP attributes and HTTP endpoint probing
 - Virtual directories, external host names and SMTP listening ports, from the Configuration partition
 - Hybrid deployment with Exchange Online (CVE-2025-53786)
-- SMTP receive connectors that grant relay or sender rights to unauthenticated senders
+- SMTP receive connectors that grant relay or sender rights to unauthenticated senders, and relay to every domain principal (a hint). On the three connectors Exchange setup creates on each server - Default, Client Frontend and Client Proxy - relay for Authenticated Users is how mail clients submit, and a note
 - Whether Exchange holds WriteDacl on the domain object (the PrivExchange path)
 - Extended Protection for Authentication (EPA) status on Exchange web endpoints (EWS, MRSProxy, API, Autodiscover, OAB, MAPI, RPC), see [How the EPA probe works](#how-the-epa-probe-works)
 - Exchange Trusted Subsystem group membership (high-privilege service accounts)

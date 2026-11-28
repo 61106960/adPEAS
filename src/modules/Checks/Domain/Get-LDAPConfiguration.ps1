@@ -85,6 +85,10 @@ function Show-DCPolicySettingSection {
     .PARAMETER PostureHeader
     Shows the sub-header of the posture's card, with the posture's object type.
 
+    .PARAMETER NotConfiguredNote
+    A note above the posture, shown when one of its values is Not Configured: what the domain
+    controllers do then.
+
     .OUTPUTS
     None. Writes the section through Show-Line and Show-Object.
     #>
@@ -126,7 +130,10 @@ function Show-DCPolicySettingSection {
         [hashtable]$ValueClass,
 
         [Parameter(Mandatory=$true)]
-        [scriptblock]$PostureHeader
+        [scriptblock]$PostureHeader,
+
+        [Parameter(Mandatory=$false)]
+        [string]$NotConfiguredNote
     )
 
     $findings = @($Finding | Where-Object { $_ })
@@ -242,6 +249,9 @@ function Show-DCPolicySettingSection {
 
         # A card of its own, so its type's title and help are the ones shown.
         & $PostureHeader
+        if ($NotConfiguredNote -and @($Setting | Where-Object { [string]$posture.($_.Property) -eq 'Not Configured' }).Count -gt 0) {
+            Show-Line $NotConfiguredNote -Class Note
+        }
         Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
         Show-Object $posture -Class $postureClass
     }
@@ -785,9 +795,11 @@ function Get-LDAPConfiguration {
                 return
             }
 
-            # LDAP signing and channel binding. A setting nobody deploys leaves the domain
-            # controllers on the OS default, which the section rates as potentially
-            # vulnerable.
+            # LDAP signing and channel binding. A setting no policy sets leaves the domain
+            # controllers on the OS default, which before Windows Server 2025 requires
+            # neither: a finding, as an explicit None or Never is - whether or not another
+            # policy sets it on other OUs (user decision). The registry of the domain
+            # controllers is not read.
             $ldapSection = @{
                 Setting           = @(
                     @{ Property = 'LDAPSigning';    Label = 'LDAP signing' }
@@ -796,12 +808,13 @@ function Get-LDAPConfiguration {
                 ObjectType        = 'LDAPConfigGPO'
                 PostureObjectType = 'EffectiveLDAPConfig'
                 FoundText         = 'LDAP security configuration'
-                NoneActiveText    = "No LDAP security configuration is deployed by a policy that is linked and enabled - all $dcCount DC(s) potentially vulnerable"
-                NoneFoundText     = "No LDAP Security configuration found in any GPO - all $dcCount DC(s) potentially vulnerable"
+                NoneActiveText    = "No GPO in force sets LDAP signing or channel binding - the $dcCount DC(s) keep the OS default (before Server 2025: not required)"
+                NoneFoundText     = "No GPO sets LDAP signing or channel binding - the $dcCount DC(s) keep the OS default (before Server 2025: not required)"
+                NotConfiguredNote = "Not Configured: no policy sets it, so the DCs keep the OS default - before Server 2025 not required, unless in their registry"
                 NoneClass         = 'Finding'
                 ValueClass        = @{
-                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
-                    ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
+                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } default { 'Finding' } } }
+                    ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } default { 'Finding' } } }
                 }
                 PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
             }

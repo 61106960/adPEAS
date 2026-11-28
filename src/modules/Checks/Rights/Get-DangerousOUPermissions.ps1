@@ -208,7 +208,8 @@ function Get-DangerousOUPermissions {
                 # Get-BitLockerRecoveryKeyAccess - which reports them with the context this
                 # one cannot give, above all whether the confidential flag lets the right
                 # work at all.
-                $allowedSeverities = if ($IncludePrivileged) { @('Critical', 'High', 'Medium', 'Info') } else { @('Critical', 'High', 'Medium') }
+                # Low is the write on msDS-AllowedToDelegateTo: a hint on its own, see below.
+                $allowedSeverities = if ($IncludePrivileged) { @('Critical', 'High', 'Medium', 'Low', 'Info') } else { @('Critical', 'High', 'Medium', 'Low') }
                 $ownModuleCheckTypes = @('LAPS', 'CredentialRoaming', 'BitLocker')
 
                 # Account Operators hold CreateChild and DeleteChild on user, group and
@@ -361,6 +362,9 @@ function Get-DangerousOUPermissions {
                     $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                     $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
                     $isPriv = $ouFindings[0].IsPrivilegedAccount
+                    # A principal whose only right is the write on msDS-AllowedToDelegateTo
+                    # needs SeEnableDelegationPrivilege besides: a hint, like a privileged one.
+                    $hintOnly = $isPriv -or @($ouFindings | Where-Object { [string]$_.Severity -ne 'Low' }).Count -eq 0
 
                     if ($adObject) {
                         $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $dangerousRightsList -Force
@@ -370,7 +374,7 @@ function Get-DangerousOUPermissions {
                         }
                         # The colour of the dangerousRights row comes from this property alone;
                         # without it the row is grey.
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($hintOnly) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
@@ -384,7 +388,7 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($hintOnly) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }

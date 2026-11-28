@@ -4423,9 +4423,9 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
 
     'OU_PERM_CONSTRAINED_DELEGATION' = @{
         Title = "WriteProperty (msDS-AllowedToDelegateTo) on OU"
-        Risk = "Finding"
-        BaseScore = 55
-        Description = "A principal can modify the msDS-AllowedToDelegateTo attribute on accounts in this OU. This attribute configures Constrained Delegation, allowing the account to impersonate users to specific services."
+        Risk = "Hint"
+        BaseScore = 30
+        Description = "A principal can modify the msDS-AllowedToDelegateTo attribute on accounts in this OU. This attribute configures Constrained Delegation, allowing the account to impersonate users to specific services. The domain controller accepts the write only from a principal that also holds SeEnableDelegationPrivilege ('Enable computer and user accounts to be trusted for delegation'), which Windows grants Administrators alone - the permission becomes a delegation once that right is granted as well. A Group Policy that grants it is reported by Get-GPOUserRightsAssignment."
         Impact = @(
             "Can configure Constrained Delegation on any account in the OU"
             "Allows impersonation of users to specified services"
@@ -4472,7 +4472,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         Tools = @("Rubeus", "Impacket", "PowerView")
         MITRE = "T1558"
         Triggers = @(
-            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(msDS-AllowedToDelegateTo\)'; Severity = 'Finding' }
+            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(msDS-AllowedToDelegateTo\)'; Severity = 'Hint' }
         )
     }
 
@@ -5285,7 +5285,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "LDAP Signing Not Required"
         Risk = "Finding"
         BaseScore = 25
-        Description = "The GPO does not configure LDAP signing requirements. Note: 'Not Configured' in GPO does not necessarily mean the setting is insecure - it may be configured locally on the Domain Controller or enforced by OS defaults (Windows Server 2025+ requires signing by default). However, best practice is to enforce security settings via GPO for consistent configuration across all systems."
+        Description = "The domain controllers do not require LDAP signing: a policy sets 'None', or no policy sets the value and they keep the OS default, which before Windows Server 2025 does not require it. A simple or NTLM bind without signing is then accepted, and an NTLM authentication relayed from another protocol can bind to LDAP. A value set directly in the registry of a domain controller is not read; on the row of a single policy, 'Not Configured' only says that this policy does not set it."
         Impact = @(
             "LDAP traffic can be intercepted and modified"
             "NTLM relay attacks can target LDAP services"
@@ -5334,6 +5334,10 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'LDAPSigning'; Pattern = '^(None|Disabled|Not Required|Unknown)$'; Severity = 'Finding' }
+            # Not Configured in force on the domain controllers is the OS default, which
+            # does not require signing (user decision); on the row of a policy it only says
+            # that this policy does not set it.
+            @{ Attribute = 'LDAPSigning'; Custom = 'ldap_not_configured_in_force'; Severity = 'Finding'; SeverityOnly = $true }
             @{ Attribute = 'LDAPSigning'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }
@@ -5342,7 +5346,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "LDAP Channel Binding Not Enforced"
         Risk = "Finding"
         BaseScore = 25
-        Description = "The GPO does not configure LDAP channel binding. Note: 'Not Configured' in GPO does not necessarily mean the setting is insecure - it may be configured locally on the Domain Controller via registry or enforced by OS defaults (Windows Server 2025+ enforces channel binding by default). However, best practice is to enforce security settings via GPO for consistent configuration across all DCs."
+        Description = "The domain controllers do not enforce LDAP channel binding: a policy sets 'Never', or no policy sets the value and they keep the OS default, which before Windows Server 2025 does not enforce it. An NTLM authentication relayed to LDAPS is then accepted without proof that it belongs to the TLS session. A value set directly in the registry of a domain controller is not read; on the row of a single policy, 'Not Configured' only says that this policy does not set it."
         Impact = @(
             "LDAPS connections can be relayed"
             "Provides additional attack surface for NTLM relay"
@@ -5389,6 +5393,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Triggers = @(
             @{ Attribute = 'ChannelBinding'; Pattern = '^(Never|Disabled|Not Required)$'; Severity = 'Finding' }
             @{ Attribute = 'ChannelBinding'; Pattern = '^When Supported$'; Severity = 'Hint' }
+            @{ Attribute = 'ChannelBinding'; Custom = 'ldap_not_configured_in_force'; Severity = 'Finding'; SeverityOnly = $true }
             @{ Attribute = 'ChannelBinding'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }
@@ -18367,6 +18372,14 @@ function Test-CustomTrigger {
                 return $true
             }
             return $false
+        }
+
+        'ldap_not_configured_in_force' {
+            # Get-LDAPConfiguration: the values in force on the domain controllers, where Not
+            # Configured is the OS default, against the row of a policy that does not set it.
+            if (-not $SourceObject) { return $false }
+            if ([string]$SourceObject._adPEASObjectType -ne 'EffectiveLDAPConfig') { return $false }
+            return ([string]$Value -eq 'Not Configured')
         }
 
         'smb_server_not_required_in_force' {

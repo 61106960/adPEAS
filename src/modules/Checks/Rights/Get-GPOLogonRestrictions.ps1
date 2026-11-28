@@ -273,11 +273,54 @@ function Get-GPOLogonRestrictions {
 
             & $showTieringHeader
 
+            # "On member computers" holds where the policies reach every one of them: a
+            # policy on one OU leaves the others as they were (user decision). Enabled
+            # computers that are no domain controller, writable or read-only.
+            $memberComputers = $null
+            $blockingOUs = @()
+            if (@($active | Where-Object { @($_._tier0Logons).Count -gt 0 -or @($_._localAdminLogons).Count -gt 0 }).Count -gt 0) {
+                try {
+                    $memberComputers = @(Get-DomainComputer -Enabled @CredParams -Properties distinguishedName `
+                        -LDAPFilter '(&(!(userAccountControl:1.2.840.113556.1.4.803:=8192))(!(userAccountControl:1.2.840.113556.1.4.803:=67108864)))' |
+                        ForEach-Object { [string]$_.distinguishedName } | Where-Object { $_ })
+                    $blockingOUs = @(Get-DomainObject @CredParams -Properties distinguishedName `
+                        -LDAPFilter '(&(objectClass=organizationalUnit)(gPOptions:1.2.840.113556.1.4.803:=1))' |
+                        ForEach-Object { [string]$_.distinguishedName } | Where-Object { $_ })
+                } catch {
+                    Write-Log "[Get-GPOLogonRestrictions] Member computers not counted: $_" -Level Warning
+                    $memberComputers = $null
+                }
+            }
+
+            # One conclusion per protection: Secure where every member computer is reached,
+            # a hint with the count where some are not, a note where they could not be
+            # counted.
+            $showCoverage = {
+                param([string]$Subject, [string]$Logons, [object[]]$Policies)
+                $count = @($Policies).Count
+                if ($null -eq $memberComputers -or $null -eq $gpoLinkage) {
+                    Show-Line "$Subject are denied the $Logons logon by $count policy(s) - the member computers they reach could not be counted" -Class Note
+                    return
+                }
+                $coverage = Get-GPOMemberCoverage -Policy $Policies -GPOLinkage $gpoLinkage -Computer $memberComputers -BlockingOU $blockingOUs
+                if ($coverage.Covered -ge $coverage.Total) {
+                    Show-Line "$Subject are denied the $Logons logon on member computers by $count policy(s)" -Class Secure
+                    return
+                }
+                Show-Line "$Subject are denied the $Logons logon on $($coverage.Covered) of $($coverage.Total) member computers by $count policy(s)" -Class Hint
+                $outside = $coverage.Total - $coverage.Covered
+                if ($coverage.SiteLinked) {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to - a link on a site is not counted" -Class Note
+                } else {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to, or below an OU that blocks inheritance" -Class Note
+                }
+            }
+
             # Domain Admins on member computers - the logons that leave credentials behind.
             $tier0Policies = @($active | Where-Object { @($_._tier0Logons | Where-Object { @('local', 'remote desktop') -contains $_ }).Count -gt 0 })
             if ($tier0Policies.Count -gt 0) {
                 $logons = @($tier0Policies | ForEach-Object { $_._tier0Logons } | Select-Object -Unique)
-                Show-Line "Domain Admins are denied the $($logons -join ', ') logon on member computers by $($tier0Policies.Count) policy(s)" -Class Secure
+                & $showCoverage 'Domain Admins' ($logons -join ', ') $tier0Policies
             } elseif ($partial) {
                 Show-Line "No readable policy denies Domain Admins the local or Remote Desktop logon on member computers" -Class Note
             } else {
@@ -288,7 +331,7 @@ function Get-GPOLogonRestrictions {
             # local administrator on the next.
             $localPolicies = @($active | Where-Object { @($_._localAdminLogons) -contains 'network' })
             if ($localPolicies.Count -gt 0) {
-                Show-Line "Local administrator accounts are denied the network logon on member computers by $($localPolicies.Count) policy(s)" -Class Secure
+                & $showCoverage 'Local administrator accounts' 'network' $localPolicies
             } elseif ($partial) {
                 Show-Line "No readable policy denies local administrator accounts the network logon on member computers" -Class Note
             } else {
@@ -307,6 +350,84 @@ function Get-GPOLogonRestrictions {
     end {
         Write-Log "[Get-GPOLogonRestrictions] Check completed"
     }
+}
+
+<#
+.SYNOPSIS
+    Counts the member computers a set of policies reaches through its links.
+
+.DESCRIPTION
+    A computer below an enabled link of one of the policies is reached - a link on the
+    domain reaches all of them - unless an OU between the link and the computer blocks
+    inheritance and the link is not enforced. A link on a site is not counted: which site a
+    computer sits in is not in the directory. Security filtering and WMI filters are not
+    read here.
+
+.PARAMETER Policy
+    The policies, each with its GPOGUID.
+
+.PARAMETER GPOLinkage
+    The linkage, as Get-GPOLinkage returns it.
+
+.PARAMETER Computer
+    The distinguished names of the member computers.
+
+.PARAMETER BlockingOU
+    The distinguished names of the OUs that block inheritance.
+
+.OUTPUTS
+    PSCustomObject: Covered, Total, SiteLinked.
+
+.NOTES
+    Internal helper function
+#>
+function Get-GPOMemberCoverage {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        [object[]]$Policy,
+
+        [Parameter(Mandatory=$true)]
+        [hashtable]$GPOLinkage,
+
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$Computer = @(),
+
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$BlockingOU = @()
+    )
+
+    $links = @(foreach ($p in @($Policy | Where-Object { $_ })) {
+        $key = ([string]$p.GPOGUID).ToUpper()
+        if ($GPOLinkage.ContainsKey($key)) {
+            @($GPOLinkage[$key]) | Where-Object { $_ -and [string]$_.LinkStatus -ne 'Disabled' }
+        }
+    })
+    $siteLinked = @($links | Where-Object { [string]$_.Scope -eq 'Site' }).Count -gt 0
+    $containerLinks = @($links | Where-Object { [string]$_.Scope -in @('Domain', 'OU') })
+
+    $covered = 0
+    foreach ($dn in @($Computer)) {
+        foreach ($link in $containerLinks) {
+            $linkDN = [string]$link.DistinguishedName
+            if (-not $dn.EndsWith(",$linkDN", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (-not $link.IsEnforced) {
+                $blocked = @($BlockingOU | Where-Object {
+                    $dn.EndsWith(",$_", [StringComparison]::OrdinalIgnoreCase) -and
+                    ([string]$_).EndsWith(",$linkDN", [StringComparison]::OrdinalIgnoreCase)
+                }).Count -gt 0
+                if ($blocked) { continue }
+            }
+            $covered++
+            break
+        }
+    }
+
+    [PSCustomObject]@{ Covered = $covered; Total = @($Computer).Count; SiteLinked = $siteLinked }
 }
 
 <#

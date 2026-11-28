@@ -8719,9 +8719,9 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
     }
     'OU_PERM_CONSTRAINED_DELEGATION' = @{
         Title = "WriteProperty (msDS-AllowedToDelegateTo) on OU"
-        Risk = "Finding"
-        BaseScore = 55
-        Description = "A principal can modify the msDS-AllowedToDelegateTo attribute on accounts in this OU. This attribute configures Constrained Delegation, allowing the account to impersonate users to specific services."
+        Risk = "Hint"
+        BaseScore = 30
+        Description = "A principal can modify the msDS-AllowedToDelegateTo attribute on accounts in this OU. This attribute configures Constrained Delegation, allowing the account to impersonate users to specific services. The domain controller accepts the write only from a principal that also holds SeEnableDelegationPrivilege ('Enable computer and user accounts to be trusted for delegation'), which Windows grants Administrators alone - the permission becomes a delegation once that right is granted as well. A Group Policy that grants it is reported by Get-GPOUserRightsAssignment."
         Impact = @(
             "Can configure Constrained Delegation on any account in the OU"
             "Allows impersonation of users to specified services"
@@ -8768,7 +8768,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         Tools = @("Rubeus", "Impacket", "PowerView")
         MITRE = "T1558"
         Triggers = @(
-            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(msDS-AllowedToDelegateTo\)'; Severity = 'Finding' }
+            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(msDS-AllowedToDelegateTo\)'; Severity = 'Hint' }
         )
     }
     'OU_PERM_RBCD' = @{
@@ -9536,7 +9536,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "LDAP Signing Not Required"
         Risk = "Finding"
         BaseScore = 25
-        Description = "The GPO does not configure LDAP signing requirements. Note: 'Not Configured' in GPO does not necessarily mean the setting is insecure - it may be configured locally on the Domain Controller or enforced by OS defaults (Windows Server 2025+ requires signing by default). However, best practice is to enforce security settings via GPO for consistent configuration across all systems."
+        Description = "The domain controllers do not require LDAP signing: a policy sets 'None', or no policy sets the value and they keep the OS default, which before Windows Server 2025 does not require it. A simple or NTLM bind without signing is then accepted, and an NTLM authentication relayed from another protocol can bind to LDAP. A value set directly in the registry of a domain controller is not read; on the row of a single policy, 'Not Configured' only says that this policy does not set it."
         Impact = @(
             "LDAP traffic can be intercepted and modified"
             "NTLM relay attacks can target LDAP services"
@@ -9585,6 +9585,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'LDAPSigning'; Pattern = '^(None|Disabled|Not Required|Unknown)$'; Severity = 'Finding' }
+            @{ Attribute = 'LDAPSigning'; Custom = 'ldap_not_configured_in_force'; Severity = 'Finding'; SeverityOnly = $true }
             @{ Attribute = 'LDAPSigning'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }
@@ -9592,7 +9593,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "LDAP Channel Binding Not Enforced"
         Risk = "Finding"
         BaseScore = 25
-        Description = "The GPO does not configure LDAP channel binding. Note: 'Not Configured' in GPO does not necessarily mean the setting is insecure - it may be configured locally on the Domain Controller via registry or enforced by OS defaults (Windows Server 2025+ enforces channel binding by default). However, best practice is to enforce security settings via GPO for consistent configuration across all DCs."
+        Description = "The domain controllers do not enforce LDAP channel binding: a policy sets 'Never', or no policy sets the value and they keep the OS default, which before Windows Server 2025 does not enforce it. An NTLM authentication relayed to LDAPS is then accepted without proof that it belongs to the TLS session. A value set directly in the registry of a domain controller is not read; on the row of a single policy, 'Not Configured' only says that this policy does not set it."
         Impact = @(
             "LDAPS connections can be relayed"
             "Provides additional attack surface for NTLM relay"
@@ -9639,6 +9640,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Triggers = @(
             @{ Attribute = 'ChannelBinding'; Pattern = '^(Never|Disabled|Not Required)$'; Severity = 'Finding' }
             @{ Attribute = 'ChannelBinding'; Pattern = '^When Supported$'; Severity = 'Hint' }
+            @{ Attribute = 'ChannelBinding'; Custom = 'ldap_not_configured_in_force'; Severity = 'Finding'; SeverityOnly = $true }
             @{ Attribute = 'ChannelBinding'; Pattern = '^Not Configured$'; Severity = 'Hint' }
         )
     }
@@ -20967,6 +20969,11 @@ function Test-CustomTrigger {
                 return $true
             }
             return $false
+        }
+        'ldap_not_configured_in_force' {
+            if (-not $SourceObject) { return $false }
+            if ([string]$SourceObject._adPEASObjectType -ne 'EffectiveLDAPConfig') { return $false }
+            return ([string]$Value -eq 'Not Configured')
         }
         'smb_server_not_required_in_force' {
             if (-not $SourceObject) { return $false }
@@ -61867,7 +61874,7 @@ function Get-OUPermissions {
                 if ($CheckType -contains 'Delegation') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['msDS-AllowedToDelegateTo']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
+                            $Severity = if ($IsPrivileged) { "Info" } else { "Low" }
                             $Findings += [PSCustomObject]@{
                                 CheckType     = "Delegation"
                                 Right         = "WriteProperty (msDS-AllowedToDelegateTo)$childReachNote"
@@ -76060,7 +76067,9 @@ function Show-DCPolicySettingSection {
         [Parameter(Mandatory=$true)]
         [hashtable]$ValueClass,
         [Parameter(Mandatory=$true)]
-        [scriptblock]$PostureHeader
+        [scriptblock]$PostureHeader,
+        [Parameter(Mandatory=$false)]
+        [string]$NotConfiguredNote
     )
     $findings = @($Finding | Where-Object { $_ })
     if ($findings.Count -eq 0) {
@@ -76133,6 +76142,9 @@ function Show-DCPolicySettingSection {
             if ($postureClasses -contains $candidate) { $postureClass = $candidate; break }
         }
         & $PostureHeader
+        if ($NotConfiguredNote -and @($Setting | Where-Object { [string]$posture.($_.Property) -eq 'Not Configured' }).Count -gt 0) {
+            Show-Line $NotConfiguredNote -Class Note
+        }
         Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
         Show-Object $posture -Class $postureClass
     }
@@ -76457,12 +76469,13 @@ function Get-LDAPConfiguration {
                 ObjectType        = 'LDAPConfigGPO'
                 PostureObjectType = 'EffectiveLDAPConfig'
                 FoundText         = 'LDAP security configuration'
-                NoneActiveText    = "No LDAP security configuration is deployed by a policy that is linked and enabled - all $dcCount DC(s) potentially vulnerable"
-                NoneFoundText     = "No LDAP Security configuration found in any GPO - all $dcCount DC(s) potentially vulnerable"
+                NoneActiveText    = "No GPO in force sets LDAP signing or channel binding - the $dcCount DC(s) keep the OS default (before Server 2025: not required)"
+                NoneFoundText     = "No GPO sets LDAP signing or channel binding - the $dcCount DC(s) keep the OS default (before Server 2025: not required)"
+                NotConfiguredNote = "Not Configured: no policy sets it, so the DCs keep the OS default - before Server 2025 not required, unless in their registry"
                 NoneClass         = 'Finding'
                 ValueClass        = @{
-                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
-                    ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } 'Not Configured' { 'Hint' } default { 'Finding' } } }
+                    LDAPSigning    = { param($Value) switch ($Value) { 'Required' { 'Secure' } default { 'Finding' } } }
+                    ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } default { 'Finding' } } }
                 }
                 PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
             }
@@ -82176,7 +82189,7 @@ function Get-DangerousOUPermissions {
                 if (-not $ouPermissions -or -not $ouPermissions.Findings) {
                     continue
                 }
-                $allowedSeverities = if ($IncludePrivileged) { @('Critical', 'High', 'Medium', 'Info') } else { @('Critical', 'High', 'Medium') }
+                $allowedSeverities = if ($IncludePrivileged) { @('Critical', 'High', 'Medium', 'Low', 'Info') } else { @('Critical', 'High', 'Medium', 'Low') }
                 $ownModuleCheckTypes = @('LAPS', 'CredentialRoaming', 'BitLocker')
                 $dangerousFindings = $ouPermissions.Findings | Where-Object {
                     $_.Severity -in $allowedSeverities -and
@@ -82278,13 +82291,14 @@ function Get-DangerousOUPermissions {
                     $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                     $adObject = if ($sidObjectMap.ContainsKey($sid)) { $sidObjectMap[$sid] } else { $null }
                     $isPriv = $ouFindings[0].IsPrivilegedAccount
+                    $hintOnly = $isPriv -or @($ouFindings | Where-Object { [string]$_.Severity -ne 'Low' }).Count -eq 0
                     if ($adObject) {
                         $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $dangerousRightsList -Force
                         $adObject | Add-Member -NotePropertyName 'affectedOUs' -NotePropertyValue $affectedOUs -Force
                         if (@($inheritanceSources).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($hintOnly) { 'Hint' } else { 'Finding' }) -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
@@ -82298,7 +82312,7 @@ function Get-DangerousOUPermissions {
                         if (@($inheritanceSources).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'inheritedFrom' -NotePropertyValue $inheritanceSources -Force
                         }
-                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($hintOnly) { 'Hint' } else { 'Finding' }) -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DangerousOUPermission' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
@@ -83708,10 +83722,45 @@ function Get-GPOLogonRestrictions {
                 Show-Line "No policy denies a logon" -Class Note
             }
             & $showTieringHeader
+            $memberComputers = $null
+            $blockingOUs = @()
+            if (@($active | Where-Object { @($_._tier0Logons).Count -gt 0 -or @($_._localAdminLogons).Count -gt 0 }).Count -gt 0) {
+                try {
+                    $memberComputers = @(Get-DomainComputer -Enabled @CredParams -Properties distinguishedName `
+                        -LDAPFilter '(&(!(userAccountControl:1.2.840.113556.1.4.803:=8192))(!(userAccountControl:1.2.840.113556.1.4.803:=67108864)))' |
+                        ForEach-Object { [string]$_.distinguishedName } | Where-Object { $_ })
+                    $blockingOUs = @(Get-DomainObject @CredParams -Properties distinguishedName `
+                        -LDAPFilter '(&(objectClass=organizationalUnit)(gPOptions:1.2.840.113556.1.4.803:=1))' |
+                        ForEach-Object { [string]$_.distinguishedName } | Where-Object { $_ })
+                } catch {
+                    Write-Log "[Get-GPOLogonRestrictions] Member computers not counted: $_" -Level Warning
+                    $memberComputers = $null
+                }
+            }
+            $showCoverage = {
+                param([string]$Subject, [string]$Logons, [object[]]$Policies)
+                $count = @($Policies).Count
+                if ($null -eq $memberComputers -or $null -eq $gpoLinkage) {
+                    Show-Line "$Subject are denied the $Logons logon by $count policy(s) - the member computers they reach could not be counted" -Class Note
+                    return
+                }
+                $coverage = Get-GPOMemberCoverage -Policy $Policies -GPOLinkage $gpoLinkage -Computer $memberComputers -BlockingOU $blockingOUs
+                if ($coverage.Covered -ge $coverage.Total) {
+                    Show-Line "$Subject are denied the $Logons logon on member computers by $count policy(s)" -Class Secure
+                    return
+                }
+                Show-Line "$Subject are denied the $Logons logon on $($coverage.Covered) of $($coverage.Total) member computers by $count policy(s)" -Class Hint
+                $outside = $coverage.Total - $coverage.Covered
+                if ($coverage.SiteLinked) {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to - a link on a site is not counted" -Class Note
+                } else {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to, or below an OU that blocks inheritance" -Class Note
+                }
+            }
             $tier0Policies = @($active | Where-Object { @($_._tier0Logons | Where-Object { @('local', 'remote desktop') -contains $_ }).Count -gt 0 })
             if ($tier0Policies.Count -gt 0) {
                 $logons = @($tier0Policies | ForEach-Object { $_._tier0Logons } | Select-Object -Unique)
-                Show-Line "Domain Admins are denied the $($logons -join ', ') logon on member computers by $($tier0Policies.Count) policy(s)" -Class Secure
+                & $showCoverage 'Domain Admins' ($logons -join ', ') $tier0Policies
             } elseif ($partial) {
                 Show-Line "No readable policy denies Domain Admins the local or Remote Desktop logon on member computers" -Class Note
             } else {
@@ -83719,7 +83768,7 @@ function Get-GPOLogonRestrictions {
             }
             $localPolicies = @($active | Where-Object { @($_._localAdminLogons) -contains 'network' })
             if ($localPolicies.Count -gt 0) {
-                Show-Line "Local administrator accounts are denied the network logon on member computers by $($localPolicies.Count) policy(s)" -Class Secure
+                & $showCoverage 'Local administrator accounts' 'network' $localPolicies
             } elseif ($partial) {
                 Show-Line "No readable policy denies local administrator accounts the network logon on member computers" -Class Note
             } else {
@@ -83736,6 +83785,48 @@ function Get-GPOLogonRestrictions {
     end {
         Write-Log "[Get-GPOLogonRestrictions] Check completed"
     }
+}
+function Get-GPOMemberCoverage {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        [object[]]$Policy,
+        [Parameter(Mandatory=$true)]
+        [hashtable]$GPOLinkage,
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$Computer = @(),
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$BlockingOU = @()
+    )
+    $links = @(foreach ($p in @($Policy | Where-Object { $_ })) {
+        $key = ([string]$p.GPOGUID).ToUpper()
+        if ($GPOLinkage.ContainsKey($key)) {
+            @($GPOLinkage[$key]) | Where-Object { $_ -and [string]$_.LinkStatus -ne 'Disabled' }
+        }
+    })
+    $siteLinked = @($links | Where-Object { [string]$_.Scope -eq 'Site' }).Count -gt 0
+    $containerLinks = @($links | Where-Object { [string]$_.Scope -in @('Domain', 'OU') })
+    $covered = 0
+    foreach ($dn in @($Computer)) {
+        foreach ($link in $containerLinks) {
+            $linkDN = [string]$link.DistinguishedName
+            if (-not $dn.EndsWith(",$linkDN", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (-not $link.IsEnforced) {
+                $blocked = @($BlockingOU | Where-Object {
+                    $dn.EndsWith(",$_", [StringComparison]::OrdinalIgnoreCase) -and
+                    ([string]$_).EndsWith(",$linkDN", [StringComparison]::OrdinalIgnoreCase)
+                }).Count -gt 0
+                if ($blocked) { continue }
+            }
+            $covered++
+            break
+        }
+    }
+    [PSCustomObject]@{ Covered = $covered; Total = @($Computer).Count; SiteLinked = $siteLinked }
 }
 function ConvertFrom-GPOLogonDenyValue {
     [CmdletBinding()]
@@ -92630,7 +92721,7 @@ function Get-ExchangeInfrastructure {
                                             $anonymousGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant }
                                         }
                                         elseif (Test-IsBroadTrustee -SID ([string]$ace.TrusteeSID)) {
-                                            $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant }
+                                            $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant; SID = [string]$ace.TrusteeSID }
                                         }
                                     }
                                 }
@@ -92662,8 +92753,17 @@ function Get-ExchangeInfrastructure {
                         $consoleClass = 'Finding'
                     }
                     elseif ($broadRights -contains 'ms-exch-smtp-accept-any-recipient') {
-                        $verdict = 'Broad relay - every authenticated domain principal can relay to any recipient domain'
-                        $consoleClass = 'Hint'
+                        $relaySIDs = @($broadGrants | Where-Object { $_.Right -eq 'ms-exch-smtp-accept-any-recipient' } |
+                            ForEach-Object { $_.SID } | Select-Object -Unique)
+                        $isDefaultClientConnector = ([string]$connectorDN -match '^CN=(Default|Client Frontend|Client Proxy) ([^,]+),CN=SMTP Receive Connectors,CN=Protocols,CN=([^,]+),') -and
+                            ($Matches[2] -ieq $Matches[3])
+                        if ($isDefaultClientConnector -and @($relaySIDs | Where-Object { $_ -ne 'S-1-5-11' }).Count -eq 0) {
+                            $verdict = 'Client submission - every authenticated domain principal can relay, as on every Exchange server by default'
+                            $consoleClass = 'Note'
+                        } else {
+                            $verdict = 'Broad relay - every authenticated domain principal can relay to any recipient domain'
+                            $consoleClass = 'Hint'
+                        }
                     }
                     elseif (($broadRights -contains 'ms-exch-smtp-accept-authoritative-domain-sender') -or
                             ($broadRights -contains 'ms-exch-smtp-accept-any-sender')) {
@@ -107315,7 +107415,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1906"
+$Script:adPEASVersion = "2.12.0+20261128-1944"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

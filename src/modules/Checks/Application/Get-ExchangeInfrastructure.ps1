@@ -938,7 +938,7 @@ function Get-ExchangeInfrastructure {
                                             # $Script:BroadGroupSIDs: that list holds the
                                             # static SIDs only, and Domain Users is domain
                                             # relative (RID 513).
-                                            $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant }
+                                            $broadGrants += [PSCustomObject]@{ Right = $rightName; Display = $grant; SID = [string]$ace.TrusteeSID }
                                         }
                                     }
                                 }
@@ -981,8 +981,21 @@ function Get-ExchangeInfrastructure {
                         $consoleClass = 'Finding'
                     }
                     elseif ($broadRights -contains 'ms-exch-smtp-accept-any-recipient') {
-                        $verdict = 'Broad relay - every authenticated domain principal can relay to any recipient domain'
-                        $consoleClass = 'Hint'
+                        # Exchange setup grants it to ExchangeUsers - Authenticated Users - on
+                        # three connectors per server: Default, Client Frontend and Client
+                        # Proxy. It is how a mail client submits. On another connector, or to
+                        # another principal, somebody chose it (user decision).
+                        $relaySIDs = @($broadGrants | Where-Object { $_.Right -eq 'ms-exch-smtp-accept-any-recipient' } |
+                            ForEach-Object { $_.SID } | Select-Object -Unique)
+                        $isDefaultClientConnector = ([string]$connectorDN -match '^CN=(Default|Client Frontend|Client Proxy) ([^,]+),CN=SMTP Receive Connectors,CN=Protocols,CN=([^,]+),') -and
+                            ($Matches[2] -ieq $Matches[3])
+                        if ($isDefaultClientConnector -and @($relaySIDs | Where-Object { $_ -ne 'S-1-5-11' }).Count -eq 0) {
+                            $verdict = 'Client submission - every authenticated domain principal can relay, as on every Exchange server by default'
+                            $consoleClass = 'Note'
+                        } else {
+                            $verdict = 'Broad relay - every authenticated domain principal can relay to any recipient domain'
+                            $consoleClass = 'Hint'
+                        }
                     }
                     elseif (($broadRights -contains 'ms-exch-smtp-accept-authoritative-domain-sender') -or
                             ($broadRights -contains 'ms-exch-smtp-accept-any-sender')) {

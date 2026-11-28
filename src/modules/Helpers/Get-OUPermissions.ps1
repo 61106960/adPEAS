@@ -1044,7 +1044,10 @@ function Get-OUPermissions {
                     if ($HasWriteProperty -and -not $IsAllProperties -and ($AppliesToUsers -or $AppliesToComputers) -and $AppliesToChildren) {
                         # msDS-AllowedToDelegateTo (Constrained Delegation)
                         if ($ACE.ObjectType -eq $PropertyGUIDs['msDS-AllowedToDelegateTo']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
+                            # Low: the domain controller accepts the write only from a holder of
+                            # SeEnableDelegationPrivilege, which Windows gives Administrators
+                            # alone (user decision).
+                            $Severity = if ($IsPrivileged) { "Info" } else { "Low" }
                             $Findings += [PSCustomObject]@{
                                 CheckType     = "Delegation"
                                 Right         = "WriteProperty (msDS-AllowedToDelegateTo)$childReachNote"
