@@ -476,10 +476,11 @@ function Get-SMBSigningStatus {
 
                     # The class of the worst value in force, on the scale the value
                     # triggers use.
+                    # Server signing Optional is not required either, the same for SMB2 and SMB3
+                    # as Disabled.
                     $postureClasses = @(
-                        foreach ($postureValue in @($posture.ServerSigning, $posture.ClientSigning)) {
-                            switch ($postureValue) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
-                        }
+                        switch ($posture.ServerSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } 'Optional' { 'Finding' } default { 'Hint' } }
+                        switch ($posture.ClientSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
                     )
                     $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
 

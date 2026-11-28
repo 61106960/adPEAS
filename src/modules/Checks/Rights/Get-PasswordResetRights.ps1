@@ -45,7 +45,9 @@
     rights are by design, as hints. Without it only the non-privileged ones are listed.
 
 .PARAMETER IncludeAllOUs
-    Analyze all OUs (not just those containing privileged users).
+    Analyze all OUs (not just those containing privileged users). The privileged accounts
+    are read all the same: a delegation that reaches one is a finding, one on an OU of
+    ordinary accounts a hint.
 
 .EXAMPLE
     Get-PasswordResetRights
@@ -147,165 +149,167 @@ function Get-PasswordResetRights {
                     }
                 }
                 Write-Log "[Get-PasswordResetRights] Analyzing all $($privilegedOUs.Keys.Count) OUs"
-            } else {
-                # Find OUs containing members of privileged groups (SID-based)
-                # Combine domain-relative RIDs and well-known SIDs into unified list
-                $privilegedGroups = @(
-                    # Domain-relative groups (RID combined with domain SID)
-                    @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
-                    @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
-                    @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
-                    @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
-                    @{ SID = "$domainSID-526"; Name = 'Key Admins' },
-                    @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
-                    @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
-                    # Well-known built-in groups (fixed SIDs)
-                    @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
-                    @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
-                    @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
-                    @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
-                    @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
-                    @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
-                    @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
-                )
+            }
 
-                # Process all privileged groups (using LDAP_MATCHING_RULE_IN_CHAIN for recursive lookup)
-                foreach ($groupInfo in $privilegedGroups) {
-                    $groupSID = $groupInfo.SID
-                    $groupName = $groupInfo.Name
+            # The privileged accounts and the OUs they sit in, in both modes. With -IncludeAllOUs
+            # they decide which delegation reaches one - a finding - and which only reaches
+            # ordinary accounts - a hint (user decision). The groups by SID: domain-relative
+            # RIDs and well-known SIDs in one list.
+            $privilegedGroups = @(
+                # Domain-relative groups (RID combined with domain SID)
+                @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
+                @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
+                @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
+                @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
+                @{ SID = "$domainSID-526"; Name = 'Key Admins' },
+                @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
+                @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
+                # Well-known built-in groups (fixed SIDs)
+                @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
+                @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
+                @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
+                @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
+                @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
+                @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
+                @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+            )
 
-                    Write-Log "[Get-PasswordResetRights] Analyzing members of $groupName ($groupSID) (recursive)"
+            # Process all privileged groups (using LDAP_MATCHING_RULE_IN_CHAIN for recursive lookup)
+            foreach ($groupInfo in $privilegedGroups) {
+                $groupSID = $groupInfo.SID
+                $groupName = $groupInfo.Name
 
-                    # Get group by SID
-                    $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
-                    if (-not $groupSIDHex) { continue }
+                Write-Log "[Get-PasswordResetRights] Analyzing members of $groupName ($groupSID) (recursive)"
 
-                    # First get the group DN (use [0] to handle referral-chasing returning multiple results)
-                    $group = @(Get-DomainObject -LDAPFilter "(objectSid=$groupSIDHex)" @connectionParams)[0]
-                    if (-not $group) {
-                        Write-Log "[Get-PasswordResetRights] Group $groupName not found"
-                        continue
-                    }
+                # Get group by SID
+                $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
+                if (-not $groupSIDHex) { continue }
 
-                    $groupDN = $group.distinguishedName
-                    # Escape DN for LDAP filter to prevent injection (RFC 4515)
-                    $escapedGroupDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
+                # First get the group DN (use [0] to handle referral-chasing returning multiple results)
+                $group = @(Get-DomainObject -LDAPFilter "(objectSid=$groupSIDHex)" @connectionParams)[0]
+                if (-not $group) {
+                    Write-Log "[Get-PasswordResetRights] Group $groupName not found"
+                    continue
+                }
 
-                    # Get ALL members recursively using LDAP_MATCHING_RULE_IN_CHAIN (OID 1.2.840.113556.1.4.1941)
-                    # This finds users who are members directly OR through nested group membership.
-                    #
-                    # Disabled members are filtered out server-side. Without that filter the
-                    # built-in Administrator account, which is disabled in many domains, and
-                    # every retired admin account would pull their container - usually
-                    # CN=Users - into scope, and every default delegation there would become
-                    # a finding justified by "contains privileged users". Somebody who wants
-                    # every OU regardless has -IncludeAllOUs.
-                    #
-                    # nTSecurityDescriptor and -Raw: the descriptor is needed per member for
-                    # the inheritance test below, it is not loaded unless it is asked for,
-                    # and without -Raw it arrives as a structured object rather than the
-                    # bytes ConvertTo-AccessRules takes. Same shape as
-                    # Get-WeakCertificateMapping uses for the same reason.
-                    $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
-                                    "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-                    $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+                $groupDN = $group.distinguishedName
+                # Escape DN for LDAP filter to prevent injection (RFC 4515)
+                $escapedGroupDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
+
+                # Get ALL members recursively using LDAP_MATCHING_RULE_IN_CHAIN (OID 1.2.840.113556.1.4.1941)
+                # This finds users who are members directly OR through nested group membership.
+                #
+                # Disabled members are filtered out server-side. Without that filter the
+                # built-in Administrator account, which is disabled in many domains, and
+                # every retired admin account would pull their container - usually
+                # CN=Users - into scope, and every default delegation there would become
+                # a finding justified by "contains privileged users". Somebody who wants
+                # every OU regardless has -IncludeAllOUs.
+                #
+                # nTSecurityDescriptor and -Raw: the descriptor is needed per member for
+                # the inheritance test below, it is not loaded unless it is asked for,
+                # and without -Raw it arrives as a structured object rather than the
+                # bytes ConvertTo-AccessRules takes. Same shape as
+                # Get-WeakCertificateMapping uses for the same reason.
+                $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
+                                "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+                $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+                    -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+
+                # And the accounts whose primary group is the group or a group nested in
+                # it: primaryGroupID leaves no trace in memberOf, so the in-chain filter
+                # cannot see them. Get-DomainGroup -Recurse names them, and their
+                # attributes come in one query of the same shape.
+                $knownMemberDNs = @{}
+                foreach ($knownMember in $members) {
+                    if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
+                }
+                $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
+                    $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
+                        -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
+                } | ForEach-Object { [string]$_.DistinguishedName })
+                if ($primaryDNs.Count -gt 0) {
+                    $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
+                    $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
                         -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+                }
 
-                    # And the accounts whose primary group is the group or a group nested in
-                    # it: primaryGroupID leaves no trace in memberOf, so the in-chain filter
-                    # cannot see them. Get-DomainGroup -Recurse names them, and their
-                    # attributes come in one query of the same shape.
-                    $knownMemberDNs = @{}
-                    foreach ($knownMember in $members) {
-                        if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
-                    }
-                    $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
-                        $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
-                            -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
-                    } | ForEach-Object { [string]$_.DistinguishedName })
-                    if ($primaryDNs.Count -gt 0) {
-                        $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
-                        $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
-                            -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
-                    }
+                if ($members) {
+                    foreach ($member in $members) {
+                        $memberDN = $member.distinguishedName
+                        $memberName = $member.sAMAccountName
 
-                    if ($members) {
-                        foreach ($member in $members) {
-                            $memberDN = $member.distinguishedName
-                            $memberName = $member.sAMAccountName
+                        # These are the accounts SDProp protects: AdminSDHolder
+                        # overwrites their ACL hourly and switches inheritance off while
+                        # doing it, so a delegation at their OU never reaches them and
+                        # they are not targetablePrivilegedUsers.
+                        #
+                        # Measured rather than inferred from adminCount: that flag is
+                        # set when an account joins a protected group and is not
+                        # cleared when it leaves, and the inheritance block can be
+                        # switched back on by hand (see Get-WeakCertificateMapping).
+                        # AreAccessRulesProtected is the state that decides it.
+                        #
+                        # A descriptor that cannot be read leaves the account in scope.
+                        # Unreadable is not protected, and assuming otherwise is how a
+                        # check ends up reporting "secure" about something it never saw.
+                        # PSObject.Properties rather than a direct reference: a
+                        # caller that asked for other attributes hands over an object
+                        # without this one, and under Set-StrictMode -Version Latest
+                        # naming a property that is not there throws - which the
+                        # try/catch around this whole check would swallow, taking the
+                        # analysis down silently.
+                        $memberDescriptorBytes = $null
+                        if ($member.PSObject.Properties['nTSecurityDescriptor']) {
+                            $memberDescriptorBytes = $member.nTSecurityDescriptor
+                        }
 
-                            # These are the accounts SDProp protects: AdminSDHolder
-                            # overwrites their ACL hourly and switches inheritance off while
-                            # doing it, so a delegation at their OU never reaches them and
-                            # they are not targetablePrivilegedUsers.
-                            #
-                            # Measured rather than inferred from adminCount: that flag is
-                            # set when an account joins a protected group and is not
-                            # cleared when it leaves, and the inheritance block can be
-                            # switched back on by hand (see Get-WeakCertificateMapping).
-                            # AreAccessRulesProtected is the state that decides it.
-                            #
-                            # A descriptor that cannot be read leaves the account in scope.
-                            # Unreadable is not protected, and assuming otherwise is how a
-                            # check ends up reporting "secure" about something it never saw.
-                            # PSObject.Properties rather than a direct reference: a
-                            # caller that asked for other attributes hands over an object
-                            # without this one, and under Set-StrictMode -Version Latest
-                            # naming a property that is not there throws - which the
-                            # try/catch around this whole check would swallow, taking the
-                            # analysis down silently.
-                            $memberDescriptorBytes = $null
-                            if ($member.PSObject.Properties['nTSecurityDescriptor']) {
-                                $memberDescriptorBytes = $member.nTSecurityDescriptor
+                        if ($memberDescriptorBytes) {
+                            $memberSD = $null
+                            try {
+                                $memberSD = ConvertTo-AccessRules -SecurityDescriptorBytes $memberDescriptorBytes
+                            } catch {
+                                Write-Log "[Get-PasswordResetRights] Could not read the descriptor of '$memberDN': $_"
                             }
 
-                            if ($memberDescriptorBytes) {
-                                $memberSD = $null
-                                try {
-                                    $memberSD = ConvertTo-AccessRules -SecurityDescriptorBytes $memberDescriptorBytes
-                                } catch {
-                                    Write-Log "[Get-PasswordResetRights] Could not read the descriptor of '$memberDN': $_"
-                                }
+                            if ($memberSD -and $memberSD.SecurityDescriptor -and
+                                $memberSD.SecurityDescriptor.AreAccessRulesProtected) {
+                                Write-Log "[Get-PasswordResetRights] Inheritance is disabled on '$memberDN' - an OU delegation does not reach it"
+                                $protectedTargetDNs[[string]$memberDN] = $true
+                                continue
+                            }
+                        }
 
-                                if ($memberSD -and $memberSD.SecurityDescriptor -and
-                                    $memberSD.SecurityDescriptor.AreAccessRulesProtected) {
-                                    Write-Log "[Get-PasswordResetRights] Inheritance is disabled on '$memberDN' - an OU delegation does not reach it"
-                                    $protectedTargetDNs[[string]$memberDN] = $true
-                                    continue
+                        # Extract parent OU/Container from member DN.
+                        # The separator is the first comma that is NOT escaped: a common
+                        # name like "Doe\, Jane" contains a literal comma, and splitting
+                        # on it would produce a DN that does not exist ("Jane,OU=...").
+                        if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
+                            $parentDN = $Matches[1]
+
+                            if (-not $privilegedOUs.ContainsKey($parentDN)) {
+                                # Determine if it's an OU or Container
+                                $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
+                                # The name as the -IncludeAllOUs branch reads it from the
+                                # object: unescaped, and whole where it carries a comma.
+                                $parentParts = Split-LDAPDN -DistinguishedName $parentDN
+
+                                $privilegedOUs[$parentDN] = [PSCustomObject]@{
+                                    DN = $parentDN
+                                    Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
+                                    Type = "$ouType containing $groupName member(s)"
+                                    PrivilegedUsers = @()
                                 }
                             }
 
-                            # Extract parent OU/Container from member DN.
-                            # The separator is the first comma that is NOT escaped: a common
-                            # name like "Doe\, Jane" contains a literal comma, and splitting
-                            # on it would produce a DN that does not exist ("Jane,OU=...").
-                            if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
-                                $parentDN = $Matches[1]
-
-                                if (-not $privilegedOUs.ContainsKey($parentDN)) {
-                                    # Determine if it's an OU or Container
-                                    $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
-                                    # The name as the -IncludeAllOUs branch reads it from the
-                                    # object: unescaped, and whole where it carries a comma.
-                                    $parentParts = Split-LDAPDN -DistinguishedName $parentDN
-
-                                    $privilegedOUs[$parentDN] = [PSCustomObject]@{
-                                        DN = $parentDN
-                                        Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
-                                        Type = "$ouType containing $groupName member(s)"
-                                        PrivilegedUsers = @()
-                                    }
-                                }
-
-                                # Track which privileged users are in this OU
-                                $privilegedOUs[$parentDN].PrivilegedUsers += "$memberName ($groupName)"
-                            }
+                            # Track which privileged users are in this OU
+                            $privilegedOUs[$parentDN].PrivilegedUsers += "$memberName ($groupName)"
                         }
                     }
                 }
-
-                Write-Log "[Get-PasswordResetRights] Found $($privilegedOUs.Keys.Count) OU(s)/Container(s) with privileged users"
             }
+
+            Write-Log "[Get-PasswordResetRights] Found $($privilegedOUs.Keys.Count) OU(s)/Container(s) with privileged users"
 
             $protectedTargets = $protectedTargetDNs.Count
 
@@ -444,6 +448,10 @@ function Get-PasswordResetRights {
 
                     # Check if this principal is privileged (for yellow display)
                     $isPriv = $principalGroup.Group[0].IsPrivilegedAccount
+                    # A finding where the delegation reaches a privileged account; on OUs that
+                    # hold none - the helpdesk delegation -IncludeAllOUs lists - a hint (user
+                    # decision).
+                    $resetSeverity = if ($isPriv -or @($targetableUsers).Count -eq 0) { 'Hint' } else { 'Finding' }
 
                     # Check if this is a well-known SID (S-1-5-X without domain sub-authorities)
                     # Well-known SIDs resolve to unhelpful ForeignSecurityPrincipal objects
@@ -466,7 +474,7 @@ function Get-PasswordResetRights {
                         }
                         # The colour of the dangerousRights row comes from this property alone;
                         # without it the row is grey.
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $resetSeverity -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
@@ -481,7 +489,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $resetSeverity -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }

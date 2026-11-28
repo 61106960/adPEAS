@@ -7449,7 +7449,14 @@ Get-ADObject -SearchBase $schema `
         Tools = @("ntlmrelayx", "Responder", "NetExec")
         MITRE = "T1557.001"
         Triggers = @(
-            @{ Attribute = 'ServerSigning'; Pattern = '^Disabled$'; Severity = 'Finding' }
+            # In force - on the domain controllers, or as a policy that weakens signing where
+            # it wins - server signing that is not required is the state an SMB relay needs.
+            # Disabled and Optional alike: SMB2 and SMB3 only ask whether signing is required.
+            @{ Attribute = 'ServerSigning'; Custom = 'smb_server_not_required_in_force'; Severity = 'Finding'; SeverityOnly = $true }
+
+            # On the row of a policy, one setting among others: a hint, Disabled and Optional
+            # alike, as the cards of what is in force carry the finding (user decision).
+            @{ Attribute = 'ServerSigning'; Pattern = '^Disabled$'; Severity = 'Hint' }
             @{ Attribute = 'ServerSigning'; Pattern = '^(Optional|Not Configured|Not Required)$'; Severity = 'Hint' }
 
             # An unset server-side value reads differently per role, and Get-SMBSigningStatus
@@ -8670,7 +8677,9 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             @{ Title = "Trust Direction - Microsoft"; Url = "https://docs.microsoft.com/en-us/azure/active-directory-domain-services/concepts-forest-trust" }
         )
         Triggers = @(
-            @{ Attribute = 'isBidirectional'; Pattern = '^True$'; Severity = 'Hint' }
+            # Not inside the forest: a parent-child or tree-root trust is two-way and transitive
+            # by design and cannot be made one-way (user decision).
+            @{ Attribute = 'isBidirectional'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Hint' }
         )
     }
 
@@ -9850,6 +9859,9 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         MITRE = "T1558.002"
         Triggers = @(
             @{ Attribute = 'machinePasswordAge'; Pattern = '^Not rotated'; Severity = 'Hint' }
+            # A read-only domain controller: its key forges tickets to its own services, but it
+            # replicates nothing out - no DCSync (user decision).
+            @{ Attribute = 'machinePasswordAge'; Pattern = '^READ-ONLY DOMAIN CONTROLLER'; Severity = 'Hint' }
         )
     }
 
@@ -18355,6 +18367,14 @@ function Test-CustomTrigger {
                 return $true
             }
             return $false
+        }
+
+        'smb_server_not_required_in_force' {
+            # The cards of what is in force - the domain controllers' values, and a policy that
+            # weakens signing where it wins - against the row of a policy among others.
+            if (-not $SourceObject) { return $false }
+            if ([string]$SourceObject._adPEASObjectType -notin @('EffectiveSMBSigning', 'SMBSigningWeakened')) { return $false }
+            return ([string]$Value -in @('Disabled', 'Optional'))
         }
 
         'is_not_within_forest_trust' {

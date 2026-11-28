@@ -195,7 +195,7 @@ Get-DomainPasswordPolicy
 - TGT delegation (`tgtDelegation`), on a trust another forest or domain extends to this one, outside the forest and without quarantine: with `CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION` (`netdom /EnableTGTDelegation:Yes`) a user of this domain who signs on to a host with unconstrained delegation over there hands it a usable TGT - a finding. The setting lives in the trusted domain, per trust (KB4490425), and is off by default since 2019
 - On a trust the partner extends to this domain: when the password of its interdomain trust account `<flatName>$` was last changed. The trusting domain changes it about every 30 days; 90 days or more is a hint - the rotation has stopped, and a trust key extracted before stays valid.
 
-**Security Impact**: External trusts may allow lateral movement. Bidirectional trusts expose both domains. SID filtering disabled enables SID history attacks. A trust without AES keeps RC4 in use across it; on a realm trust to MIT Kerberos with an administrator-chosen password, the trust key can be cracked offline from a referral ticket.
+**Security Impact**: External trusts may allow lateral movement. Bidirectional trusts to another forest or domain expose both sides; a trust inside the forest is two-way by design and not reported as such. SID filtering disabled enables SID history attacks. A trust without AES keeps RC4 in use across it; on a realm trust to MIT Kerberos with an administrator-chosen password, the trust key can be cracked offline from a referral ticket.
 
 **Usage**:
 ```powershell
@@ -582,6 +582,7 @@ Get-DangerousOUPermissions -IncludePrivileged
 - Accounts with User-Force-Change-Password right
 - Accounts with AllExtendedRights on user objects
 - Scope of password reset permissions
+- A delegation is a finding where it reaches a privileged account, and a hint where it reaches only ordinary ones - with `-IncludeAllOUs` too, which reads the privileged accounts as well to tell the two apart
 
 **Security Impact**: Password reset rights on admin accounts enable immediate account takeover without knowing the current password.
 
@@ -1700,7 +1701,7 @@ Get-NonDefaultComputerOwners
 **What it checks**:
 - Enabled computers that logged on within the last 30 days (`-ActiveDays`) and whose machine account password is 90 days old or older (`-PasswordAgeDays`)
 - A domain member and a Domain Controller change it every 30 days by default; one that does not has the change switched off (`DisablePasswordChange`), a non-Windows join tool that does not rotate, or is a clone
-- Domain Controllers are reported as a finding, other computers as a hint
+- Writable Domain Controllers are reported as a finding; read-only Domain Controllers, which replicate nothing out and hold only the secrets their password replication policy lets them cache, and other computers as a hint
 
 **Security Impact**: A machine account key that does not change never ages out. Whoever extracted it once can forge service tickets to the host; a Domain Controller's key replicates every password hash of the domain.
 

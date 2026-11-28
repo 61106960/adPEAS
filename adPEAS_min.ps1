@@ -11524,7 +11524,8 @@ Get-ADObject -SearchBase $schema `
         Tools = @("ntlmrelayx", "Responder", "NetExec")
         MITRE = "T1557.001"
         Triggers = @(
-            @{ Attribute = 'ServerSigning'; Pattern = '^Disabled$'; Severity = 'Finding' }
+            @{ Attribute = 'ServerSigning'; Custom = 'smb_server_not_required_in_force'; Severity = 'Finding'; SeverityOnly = $true }
+            @{ Attribute = 'ServerSigning'; Pattern = '^Disabled$'; Severity = 'Hint' }
             @{ Attribute = 'ServerSigning'; Pattern = '^(Optional|Not Configured|Not Required)$'; Severity = 'Hint' }
             @{ Attribute = 'ServerSigning'; Pattern = '^Not configured \(DC default'; Severity = 'Note'; SeverityOnly = $true }
             @{ Attribute = 'ServerSigning'; Pattern = '^Not configured \(not required'; Severity = 'Hint' }
@@ -12611,7 +12612,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             @{ Title = "Trust Direction - Microsoft"; Url = "https://docs.microsoft.com/en-us/azure/active-directory-domain-services/concepts-forest-trust" }
         )
         Triggers = @(
-            @{ Attribute = 'isBidirectional'; Pattern = '^True$'; Severity = 'Hint' }
+            @{ Attribute = 'isBidirectional'; Pattern = '^True$'; Custom = 'is_not_within_forest_trust'; Severity = 'Hint' }
         )
     }
     'TRUST_TRANSITIVE' = @{
@@ -13691,6 +13692,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         MITRE = "T1558.002"
         Triggers = @(
             @{ Attribute = 'machinePasswordAge'; Pattern = '^Not rotated'; Severity = 'Hint' }
+            @{ Attribute = 'machinePasswordAge'; Pattern = '^READ-ONLY DOMAIN CONTROLLER'; Severity = 'Hint' }
         )
     }
     'DC_PASSWORD_NOT_ROTATED' = @{
@@ -20965,6 +20967,11 @@ function Test-CustomTrigger {
                 return $true
             }
             return $false
+        }
+        'smb_server_not_required_in_force' {
+            if (-not $SourceObject) { return $false }
+            if ([string]$SourceObject._adPEASObjectType -notin @('EffectiveSMBSigning', 'SMBSigningWeakened')) { return $false }
+            return ([string]$Value -in @('Disabled', 'Optional'))
         }
         'is_not_within_forest_trust' {
             if ($SourceObject -and $SourceObject.isWithinForest -eq $true) {
@@ -76763,9 +76770,8 @@ function Get-SMBSigningStatus {
                     }
                     $posture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigning' -Force
                     $postureClasses = @(
-                        foreach ($postureValue in @($posture.ServerSigning, $posture.ClientSigning)) {
-                            switch ($postureValue) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
-                        }
+                        switch ($posture.ServerSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } 'Optional' { 'Finding' } default { 'Hint' } }
+                        switch ($posture.ClientSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
                     )
                     $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
                     Show-SubHeader "Checking which SMB signing values are in force on the domain controllers..." -ObjectType "EffectiveSMBSigning"
@@ -82515,94 +82521,93 @@ function Get-PasswordResetRights {
                     }
                 }
                 Write-Log "[Get-PasswordResetRights] Analyzing all $($privilegedOUs.Keys.Count) OUs"
-            } else {
-                $privilegedGroups = @(
-                    @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
-                    @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
-                    @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
-                    @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
-                    @{ SID = "$domainSID-526"; Name = 'Key Admins' },
-                    @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
-                    @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
-                    @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
-                    @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
-                    @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
-                    @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
-                    @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
-                    @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
-                    @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
-                )
-                foreach ($groupInfo in $privilegedGroups) {
-                    $groupSID = $groupInfo.SID
-                    $groupName = $groupInfo.Name
-                    Write-Log "[Get-PasswordResetRights] Analyzing members of $groupName ($groupSID) (recursive)"
-                    $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
-                    if (-not $groupSIDHex) { continue }
-                    $group = @(Get-DomainObject -LDAPFilter "(objectSid=$groupSIDHex)" @connectionParams)[0]
-                    if (-not $group) {
-                        Write-Log "[Get-PasswordResetRights] Group $groupName not found"
-                        continue
-                    }
-                    $groupDN = $group.distinguishedName
-                    $escapedGroupDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
-                    $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
-                                    "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-                    $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+            }
+            $privilegedGroups = @(
+                @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
+                @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
+                @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
+                @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
+                @{ SID = "$domainSID-526"; Name = 'Key Admins' },
+                @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
+                @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
+                @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
+                @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
+                @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
+                @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
+                @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
+                @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
+                @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+            )
+            foreach ($groupInfo in $privilegedGroups) {
+                $groupSID = $groupInfo.SID
+                $groupName = $groupInfo.Name
+                Write-Log "[Get-PasswordResetRights] Analyzing members of $groupName ($groupSID) (recursive)"
+                $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
+                if (-not $groupSIDHex) { continue }
+                $group = @(Get-DomainObject -LDAPFilter "(objectSid=$groupSIDHex)" @connectionParams)[0]
+                if (-not $group) {
+                    Write-Log "[Get-PasswordResetRights] Group $groupName not found"
+                    continue
+                }
+                $groupDN = $group.distinguishedName
+                $escapedGroupDN = Escape-LDAPFilterDN -DistinguishedName $groupDN
+                $memberFilter = "(&(memberOf:1.2.840.113556.1.4.1941:=$escapedGroupDN)" +
+                                "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+                $members = @(Get-DomainUser -LDAPFilter $memberFilter `
+                    -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
+                $knownMemberDNs = @{}
+                foreach ($knownMember in $members) {
+                    if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
+                }
+                $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
+                    $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
+                        -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
+                } | ForEach-Object { [string]$_.DistinguishedName })
+                if ($primaryDNs.Count -gt 0) {
+                    $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
+                    $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
                         -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
-                    $knownMemberDNs = @{}
-                    foreach ($knownMember in $members) {
-                        if ($knownMember -and $knownMember.distinguishedName) { $knownMemberDNs[[string]$knownMember.distinguishedName] = $true }
-                    }
-                    $primaryDNs = @(@(Get-DomainGroup -Identity $groupSID -Recurse @connectionParams) | Where-Object {
-                        $_ -and $_.Membership -eq 'Primary group' -and -not $_.Domain -and $_.DistinguishedName -and
-                            -not $knownMemberDNs.ContainsKey([string]$_.DistinguishedName)
-                    } | ForEach-Object { [string]$_.DistinguishedName })
-                    if ($primaryDNs.Count -gt 0) {
-                        $dnClauses = ($primaryDNs | ForEach-Object { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $_))" }) -join ''
-                        $members += @(Get-DomainUser -LDAPFilter "(&(|$dnClauses)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))" `
-                            -Properties 'distinguishedName', 'sAMAccountName', 'nTSecurityDescriptor' -Raw @connectionParams)
-                    }
-                    if ($members) {
-                        foreach ($member in $members) {
-                            $memberDN = $member.distinguishedName
-                            $memberName = $member.sAMAccountName
-                            $memberDescriptorBytes = $null
-                            if ($member.PSObject.Properties['nTSecurityDescriptor']) {
-                                $memberDescriptorBytes = $member.nTSecurityDescriptor
+                }
+                if ($members) {
+                    foreach ($member in $members) {
+                        $memberDN = $member.distinguishedName
+                        $memberName = $member.sAMAccountName
+                        $memberDescriptorBytes = $null
+                        if ($member.PSObject.Properties['nTSecurityDescriptor']) {
+                            $memberDescriptorBytes = $member.nTSecurityDescriptor
+                        }
+                        if ($memberDescriptorBytes) {
+                            $memberSD = $null
+                            try {
+                                $memberSD = ConvertTo-AccessRules -SecurityDescriptorBytes $memberDescriptorBytes
+                            } catch {
+                                Write-Log "[Get-PasswordResetRights] Could not read the descriptor of '$memberDN': $_"
                             }
-                            if ($memberDescriptorBytes) {
-                                $memberSD = $null
-                                try {
-                                    $memberSD = ConvertTo-AccessRules -SecurityDescriptorBytes $memberDescriptorBytes
-                                } catch {
-                                    Write-Log "[Get-PasswordResetRights] Could not read the descriptor of '$memberDN': $_"
-                                }
-                                if ($memberSD -and $memberSD.SecurityDescriptor -and
-                                    $memberSD.SecurityDescriptor.AreAccessRulesProtected) {
-                                    Write-Log "[Get-PasswordResetRights] Inheritance is disabled on '$memberDN' - an OU delegation does not reach it"
-                                    $protectedTargetDNs[[string]$memberDN] = $true
-                                    continue
+                            if ($memberSD -and $memberSD.SecurityDescriptor -and
+                                $memberSD.SecurityDescriptor.AreAccessRulesProtected) {
+                                Write-Log "[Get-PasswordResetRights] Inheritance is disabled on '$memberDN' - an OU delegation does not reach it"
+                                $protectedTargetDNs[[string]$memberDN] = $true
+                                continue
+                            }
+                        }
+                        if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
+                            $parentDN = $Matches[1]
+                            if (-not $privilegedOUs.ContainsKey($parentDN)) {
+                                $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
+                                $parentParts = Split-LDAPDN -DistinguishedName $parentDN
+                                $privilegedOUs[$parentDN] = [PSCustomObject]@{
+                                    DN = $parentDN
+                                    Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
+                                    Type = "$ouType containing $groupName member(s)"
+                                    PrivilegedUsers = @()
                                 }
                             }
-                            if ($memberDN -match '^CN=(?:[^,\\]|\\.)*,(.+)$') {
-                                $parentDN = $Matches[1]
-                                if (-not $privilegedOUs.ContainsKey($parentDN)) {
-                                    $ouType = if ($parentDN -match '^OU=') { "OU" } else { "Container" }
-                                    $parentParts = Split-LDAPDN -DistinguishedName $parentDN
-                                    $privilegedOUs[$parentDN] = [PSCustomObject]@{
-                                        DN = $parentDN
-                                        Name = $(if ($parentParts) { $parentParts.RDNValue } else { $parentDN })
-                                        Type = "$ouType containing $groupName member(s)"
-                                        PrivilegedUsers = @()
-                                    }
-                                }
-                                $privilegedOUs[$parentDN].PrivilegedUsers += "$memberName ($groupName)"
-                            }
+                            $privilegedOUs[$parentDN].PrivilegedUsers += "$memberName ($groupName)"
                         }
                     }
                 }
-                Write-Log "[Get-PasswordResetRights] Found $($privilegedOUs.Keys.Count) OU(s)/Container(s) with privileged users"
             }
+            Write-Log "[Get-PasswordResetRights] Found $($privilegedOUs.Keys.Count) OU(s)/Container(s) with privileged users"
             $protectedTargets = $protectedTargetDNs.Count
             if ($privilegedOUs.Keys.Count -eq 0) {
                 Write-Log "[Get-PasswordResetRights] No OUs with privileged users found"
@@ -82692,6 +82697,7 @@ function Get-PasswordResetRights {
                     }
                     $targetableUsers = $targetableUsers | Select-Object -Unique
                     $isPriv = $principalGroup.Group[0].IsPrivilegedAccount
+                    $resetSeverity = if ($isPriv -or @($targetableUsers).Count -eq 0) { 'Hint' } else { 'Finding' }
                     $isWellKnownSID = $sid -match '^S-1-5-\d+$'
                     $adObject = $null
                     if (-not $isWellKnownSID) {
@@ -82706,7 +82712,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $adObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $resetSeverity -Force
                         $adObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $adObject; Class = $(if ([string]$adObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     } else {
@@ -82720,7 +82726,7 @@ function Get-PasswordResetRights {
                         if (@($targetableUsers).Count -gt 0) {
                             $fallbackObject | Add-Member -NotePropertyName 'targetablePrivilegedUsers' -NotePropertyValue $targetableUsers -Force
                         }
-                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $(if ($isPriv) { 'Hint' } else { 'Finding' }) -Force
+                        $fallbackObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $resetSeverity -Force
                         $fallbackObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordResetRight' -Force
                         $principalEntries += [PSCustomObject]@{ Object = $fallbackObject; Class = $(if ([string]$fallbackObject.dangerousRightsSeverity -in @('Expected', 'Attention', 'Hint')) { 'Hint' } else { 'Finding' }) }
                     }
@@ -85651,14 +85657,18 @@ function Get-ComputerPasswordAge {
                 return
             }
             $domainControllers = @()
+            $readOnlyDCs = @()
             $members = @()
             foreach ($computer in @($computers | Test-AccountActivity -IncludeDetails)) {
                 $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ComputerPasswordAge' -Force
                 $days = $computer.ActivityDetails.DaysSincePasswordChange
                 $uacFlags = @($computer.userAccountControl)
-                if ($uacFlags -contains 'SERVER_TRUST_ACCOUNT' -or $uacFlags -contains 'PARTIAL_SECRETS_ACCOUNT') {
+                if ($uacFlags -contains 'SERVER_TRUST_ACCOUNT') {
                     $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "DOMAIN CONTROLLER - not rotated for $days days" -Force
                     $domainControllers += $computer
+                } elseif ($uacFlags -contains 'PARTIAL_SECRETS_ACCOUNT') {
+                    $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "READ-ONLY DOMAIN CONTROLLER - not rotated for $days days" -Force
+                    $readOnlyDCs += $computer
                 } else {
                     $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "Not rotated for $days days" -Force
                     $members += $computer
@@ -85667,6 +85677,10 @@ function Get-ComputerPasswordAge {
             if ($domainControllers.Count -gt 0) {
                 Show-Line "$($domainControllers.Count) Domain Controller(s) have not changed their machine account password in $PasswordAgeDays days or more:" -Class Finding
                 foreach ($computer in $domainControllers) { Show-Object $computer -Class Finding }
+            }
+            if ($readOnlyDCs.Count -gt 0) {
+                Show-Line "$($readOnlyDCs.Count) read-only domain controller(s) have not changed their machine account password in $PasswordAgeDays days or more:" -Class Hint
+                foreach ($computer in $readOnlyDCs) { Show-Object $computer -Class Hint }
             }
             if ($members.Count -gt 0) {
                 Show-Line "$($members.Count) active computer(s) have not changed their machine account password in $PasswordAgeDays days or more:" -Class Hint
@@ -107267,7 +107281,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1654"
+$Script:adPEASVersion = "2.12.0+20261128-1747"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

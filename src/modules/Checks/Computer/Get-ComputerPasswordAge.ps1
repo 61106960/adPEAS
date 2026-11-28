@@ -95,6 +95,7 @@ function Get-ComputerPasswordAge {
             }
 
             $domainControllers = @()
+            $readOnlyDCs = @()
             $members = @()
             foreach ($computer in @($computers | Test-AccountActivity -IncludeDetails)) {
                 $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ComputerPasswordAge' -Force
@@ -103,9 +104,14 @@ function Get-ComputerPasswordAge {
                 # A writable DC is SERVER_TRUST_ACCOUNT, a read-only one PARTIAL_SECRETS_ACCOUNT -
                 # the same two flags Get-DomainComputer -DomainController selects by.
                 $uacFlags = @($computer.userAccountControl)
-                if ($uacFlags -contains 'SERVER_TRUST_ACCOUNT' -or $uacFlags -contains 'PARTIAL_SECRETS_ACCOUNT') {
+                if ($uacFlags -contains 'SERVER_TRUST_ACCOUNT') {
                     $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "DOMAIN CONTROLLER - not rotated for $days days" -Force
                     $domainControllers += $computer
+                } elseif ($uacFlags -contains 'PARTIAL_SECRETS_ACCOUNT') {
+                    # A read-only DC replicates nothing out and holds only the secrets its
+                    # password replication policy lets it cache (user decision).
+                    $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "READ-ONLY DOMAIN CONTROLLER - not rotated for $days days" -Force
+                    $readOnlyDCs += $computer
                 } else {
                     $computer | Add-Member -NotePropertyName 'machinePasswordAge' -NotePropertyValue "Not rotated for $days days" -Force
                     $members += $computer
@@ -115,6 +121,11 @@ function Get-ComputerPasswordAge {
             if ($domainControllers.Count -gt 0) {
                 Show-Line "$($domainControllers.Count) Domain Controller(s) have not changed their machine account password in $PasswordAgeDays days or more:" -Class Finding
                 foreach ($computer in $domainControllers) { Show-Object $computer -Class Finding }
+            }
+
+            if ($readOnlyDCs.Count -gt 0) {
+                Show-Line "$($readOnlyDCs.Count) read-only domain controller(s) have not changed their machine account password in $PasswordAgeDays days or more:" -Class Hint
+                foreach ($computer in $readOnlyDCs) { Show-Object $computer -Class Hint }
             }
 
             if ($members.Count -gt 0) {
