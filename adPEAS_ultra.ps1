@@ -1440,6 +1440,7 @@ $Script:UserRightsBaseline = [ordered]@{
 	    Why  = 'The precondition of the Potato family of local privilege escalations.'
 	    Member = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
 	    DC     = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
+	    Optional = @{ Member = @('S-1-5-32-568') }
 	}
 	'SeAssignPrimaryTokenPrivilege' = @{
 	    Name = 'Replace a process level token'
@@ -103939,7 +103940,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261128-1301"
+$Script:adPEASVersion = "2.12.0+20261128-1327"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

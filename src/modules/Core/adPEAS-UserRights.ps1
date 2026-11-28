@@ -105,6 +105,10 @@ $Script:UserRightsBaseline = [ordered]@{
         # Administrators and the three service identities.
         Member = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
         DC     = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
+        # Accepted, not expected: IIS_IUSRS, which the Web Server role needs for its
+        # application pools - the CIS member server benchmark names it for servers with IIS.
+        # Not on a domain controller, where IIS has no place.
+        Optional = @{ Member = @('S-1-5-32-568') }
     }
 
     'SeAssignPrimaryTokenPrivilege' = @{

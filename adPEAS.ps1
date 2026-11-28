@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 13:01:32
-    Version: 2.12.0+20261128-1301
+    Build: 2026-11-28 13:27:52
+    Version: 2.12.0+20261128-1327
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -3430,6 +3430,10 @@ $Script:UserRightsBaseline = [ordered]@{
         # Administrators and the three service identities.
         Member = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
         DC     = @('S-1-5-32-544', 'S-1-5-6', 'S-1-5-19', 'S-1-5-20')
+        # Accepted, not expected: IIS_IUSRS, which the Web Server role needs for its
+        # application pools - the CIS member server benchmark names it for servers with IIS.
+        # Not on a domain controller, where IIS has no place.
+        Optional = @{ Member = @('S-1-5-32-568') }
     }
 
     'SeAssignPrimaryTokenPrivilege' = @{
@@ -167315,7 +167319,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1301"
+$Script:adPEASVersion = "2.12.0+20261128-1327"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
