@@ -461,17 +461,21 @@ function Get-GroupAssignmentSeverity {
         [string]$GroupSID,
         [array]$RiskyMembers,
         # The Resolve-GroupMemberRisk verdict of every member added, and whether the item
-        # empties the group first.
+        # replaces the group - a Restricted Groups Members list, or a preferences item that
+        # deletes all members first.
         [array]$MemberVerdicts,
-        [switch]$EmptiesGroup
+        [switch]$ReplacesGroup
     )
 
     # An assignment that adds Tier 0 only grants nobody anything: Domain Admins in the local
-    # Administrators is the default. One that empties the group first is judged by the
-    # group - it removes everybody else.
+    # Administrators is the default. One that replaces the group removes every other member
+    # as well - a lockout, no exposure, so a Note all the same (user decision); the risk
+    # says what it removes. A list that adds nobody has no verdict and is judged by the group.
     $verdicts = @($MemberVerdicts | Where-Object { $_ })
-    if ($verdicts.Count -gt 0 -and -not $EmptiesGroup -and
-        @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+    if ($verdicts.Count -gt 0 -and @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+        if ($ReplacesGroup) {
+            return @{ Severity = "Note"; Risk = "Replaces the group with Tier 0 principals only - they hold its rights already; all other members go at each refresh" }
+        }
         return @{ Severity = "Note"; Risk = "Only Tier 0 principals added - they hold the group's rights already" }
     }
 
@@ -695,10 +699,11 @@ function Parse-RestrictedGroups {
                             $memberVerdicts += $memberRisk.Verdict
                         }
 
-                        # Get severity from centralized configuration. A blank list, which
-                        # empties the group, has no verdict to lower it.
+                        # Get severity from centralized configuration. A Members list always
+                        # replaces the group; a blank one, which empties it, has no verdict to
+                        # lower it.
                         $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                            -MemberVerdicts $memberVerdicts
+                            -MemberVerdicts $memberVerdicts -ReplacesGroup
 
                         # A Members list REPLACES the group on every policy refresh (Mode
                         # says so; Memberof only adds). A list naming one group removes the
@@ -985,7 +990,7 @@ function Parse-GPPGroups {
                 $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
             } else {
                 $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+                    -MemberVerdicts $memberVerdicts -ReplacesGroup:$clearsGroup
             }
 
             $finding = [PSCustomObject]@{

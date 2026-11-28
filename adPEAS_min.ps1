@@ -24757,7 +24757,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Scope of these configurations"
             "Every member added, by SID: a broad group is marked in the colour of the assignment, any other principal that is not Tier 0 in the colour of the target group, a Tier 0 principal not at all - it holds these rights already"
         )
-        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first; so is a Preferences item that only removes members. The target group is coloured only where a member that is not Tier 0 is added."
+        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, also where it replaces the group and so removes every other member; so is a Preferences item that only removes members. A list that empties the group is rated as the group. The target group is coloured only where a member that is not Tier 0 is added."
         SecureMessage = "No vulnerable GPO local group assignments found. Local administrator configurations through GPO are properly scoped and controlled."
     }
     'GPOSuppressedGroup' = @{
@@ -87383,11 +87383,13 @@ function Get-GroupAssignmentSeverity {
         [string]$GroupSID,
         [array]$RiskyMembers,
         [array]$MemberVerdicts,
-        [switch]$EmptiesGroup
+        [switch]$ReplacesGroup
     )
     $verdicts = @($MemberVerdicts | Where-Object { $_ })
-    if ($verdicts.Count -gt 0 -and -not $EmptiesGroup -and
-        @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+    if ($verdicts.Count -gt 0 -and @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+        if ($ReplacesGroup) {
+            return @{ Severity = "Note"; Risk = "Replaces the group with Tier 0 principals only - they hold its rights already; all other members go at each refresh" }
+        }
         return @{ Severity = "Note"; Risk = "Only Tier 0 principals added - they hold the group's rights already" }
     }
     $config = $Script:GroupSeverityConfig[$GroupSID]
@@ -87507,7 +87509,7 @@ function Parse-RestrictedGroups {
                             $memberVerdicts += $memberRisk.Verdict
                         }
                         $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                            -MemberVerdicts $memberVerdicts
+                            -MemberVerdicts $memberVerdicts -ReplacesGroup
                         $membersMode = 'Members (replaces the group on every refresh)'
                         $emptiesGroup = (@($memberNames).Count -eq 0)
                         $finding = [PSCustomObject]@{
@@ -87688,7 +87690,7 @@ function Parse-GPPGroups {
                 $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
             } else {
                 $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+                    -MemberVerdicts $memberVerdicts -ReplacesGroup:$clearsGroup
             }
             $finding = [PSCustomObject]@{
                 GPOName = $GPOName
@@ -107129,7 +107131,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1051"
+$Script:adPEASVersion = "2.12.0+20261128-1215"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

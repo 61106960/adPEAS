@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 10:51:37
-    Version: 2.12.0+20261128-1051
+    Build: 2026-11-28 12:15:10
+    Version: 2.12.0+20261128-1215
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32560,7 +32560,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Scope of these configurations"
             "Every member added, by SID: a broad group is marked in the colour of the assignment, any other principal that is not Tier 0 in the colour of the target group, a Tier 0 principal not at all - it holds these rights already"
         )
-        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, unless it empties the group first; so is a Preferences item that only removes members. The target group is coloured only where a member that is not Tier 0 is added."
+        FilteringNote = "An assignment that adds Tier 0 principals only - Domain Admins to the local Administrators, say - is a note rather than a finding, also where it replaces the group and so removes every other member; so is a Preferences item that only removes members. A list that empties the group is rated as the group. The target group is coloured only where a member that is not Tier 0 is added."
         SecureMessage = "No vulnerable GPO local group assignments found. Local administrator configurations through GPO are properly scoped and controlled."
     }
 
@@ -139031,17 +139031,21 @@ function Get-GroupAssignmentSeverity {
         [string]$GroupSID,
         [array]$RiskyMembers,
         # The Resolve-GroupMemberRisk verdict of every member added, and whether the item
-        # empties the group first.
+        # replaces the group - a Restricted Groups Members list, or a preferences item that
+        # deletes all members first.
         [array]$MemberVerdicts,
-        [switch]$EmptiesGroup
+        [switch]$ReplacesGroup
     )
 
     # An assignment that adds Tier 0 only grants nobody anything: Domain Admins in the local
-    # Administrators is the default. One that empties the group first is judged by the
-    # group - it removes everybody else.
+    # Administrators is the default. One that replaces the group removes every other member
+    # as well - a lockout, no exposure, so a Note all the same (user decision); the risk
+    # says what it removes. A list that adds nobody has no verdict and is judged by the group.
     $verdicts = @($MemberVerdicts | Where-Object { $_ })
-    if ($verdicts.Count -gt 0 -and -not $EmptiesGroup -and
-        @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+    if ($verdicts.Count -gt 0 -and @($verdicts | Where-Object { $_ -ne 'Privileged' }).Count -eq 0) {
+        if ($ReplacesGroup) {
+            return @{ Severity = "Note"; Risk = "Replaces the group with Tier 0 principals only - they hold its rights already; all other members go at each refresh" }
+        }
         return @{ Severity = "Note"; Risk = "Only Tier 0 principals added - they hold the group's rights already" }
     }
 
@@ -139265,10 +139269,11 @@ function Parse-RestrictedGroups {
                             $memberVerdicts += $memberRisk.Verdict
                         }
 
-                        # Get severity from centralized configuration. A blank list, which
-                        # empties the group, has no verdict to lower it.
+                        # Get severity from centralized configuration. A Members list always
+                        # replaces the group; a blank one, which empties it, has no verdict to
+                        # lower it.
                         $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                            -MemberVerdicts $memberVerdicts
+                            -MemberVerdicts $memberVerdicts -ReplacesGroup
 
                         # A Members list REPLACES the group on every policy refresh (Mode
                         # says so; Memberof only adds). A list naming one group removes the
@@ -139555,7 +139560,7 @@ function Parse-GPPGroups {
                 $severityResult = @{ Severity = 'Note'; Risk = "Only removes members - adds nobody to $canonicalGroupName" }
             } else {
                 $severityResult = Get-GroupAssignmentSeverity -GroupSID $groupSID -RiskyMembers $riskyMembers `
-                    -MemberVerdicts $memberVerdicts -EmptiesGroup:$clearsGroup
+                    -MemberVerdicts $memberVerdicts -ReplacesGroup:$clearsGroup
             }
 
             $finding = [PSCustomObject]@{
@@ -167282,7 +167287,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1051"
+$Script:adPEASVersion = "2.12.0+20261128-1215"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
