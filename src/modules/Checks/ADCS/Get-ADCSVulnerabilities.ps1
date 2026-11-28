@@ -850,8 +850,9 @@ function Get-ADCSVulnerabilities {
 
                 # The ESC3 chain needs a template that really does hand enrollment agent
                 # certificates to someone unprivileged. 'Unknown' is not that, and
-                # 'NotEnrollable' is the opposite of it.
-                if ($preTemplate.EnrollmentAgent -and $preState -eq 'NonPrivileged') {
+                # 'NotEnrollable' is the opposite of it. A certificate with the Any Purpose
+                # EKU, or with none, co-signs as an agent as well (Certified Pre-Owned, ESC2).
+                if (($preTemplate.EnrollmentAgent -or $preTemplate.AnyPurpose) -and $preState -eq 'NonPrivileged') {
                     $agentTemplateNames += $preTemplate.Name
                 }
             }
@@ -1498,19 +1499,34 @@ function Get-ADCSVulnerabilities {
                 # auth, a direct impersonation primitive for anyone holding an agent certificate.
                 # Condition 1 cannot see it: the OID sits in msPKI-RA-Application-Policies here,
                 # not in the template's own EKUs.
-                if ($template.EnrollmentAgentSignatureRequired -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
-                    $chainNote = if (@($agentTemplateNames).Count -gt 0) {
-                        "At least one Certificate Request Agent template in this domain is enrollable by non-privileged principals, so the complete ESC3 chain is reachable without any pre-existing agent certificate - see the ESC3 findings in this section."
+                # A schema version 1 template implements no issuance requirement, so it accepts
+                # the request of any enrollment agent (Certified Pre-Owned, ESC3). That holds for
+                # every one of them by design; one is a target only where an unprivileged
+                # principal can obtain the agent certificate to spend on it.
+                $agentChainReachable = @($agentTemplateNames).Count -gt 0
+                $schemaV1Target = ($template.SchemaVersion -eq 1) -and $agentChainReachable
+                if (($template.EnrollmentAgentSignatureRequired -or $schemaV1Target) -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
+                    $chainNote = if ($agentChainReachable) {
+                        "Enrollment agent certificates - Certificate Request Agent, Any Purpose or no EKU - are open to non-privileged enrollment on $($agentTemplateNames -join ', '), so the complete ESC3 chain is reachable without any pre-existing agent certificate."
                     } else {
-                        "No Certificate Request Agent template enrollable by non-privileged principals was found, so abuse requires an existing, stolen or CA-issued enrollment agent certificate."
+                        "No template issuing enrollment agent certificates is enrollable by non-privileged principals, so abuse requires an existing, stolen or CA-issued enrollment agent certificate."
+                    }
+                    $targetReason = if ($template.EnrollmentAgentSignatureRequired) {
+                        "Template requires $($template.RASignatureCount) enrollment agent co-signature(s) (msPKI-RA-Application-Policies contains 1.3.6.1.4.1.311.20.2.1)"
+                    } else {
+                        "Template is schema version 1, which implements no issuance requirement, so the CA accepts any enrollment agent's request,"
                     }
 
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC3-TARGET"
                         Title = "Enrollment Agent Target Template (ESC3 on-behalf-of)"
-                        Severity = if (@($agentTemplateNames).Count -gt 0) { "High" } else { "Medium" }
-                        Description = "Template requires $($template.RASignatureCount) enrollment agent co-signature(s) (msPKI-RA-Application-Policies contains 1.3.6.1.4.1.311.20.2.1) and supports client authentication. An enrollment agent can request a certificate for any principal from this template. $chainNote"
-                        Remediation = "Enable enrollment agent restrictions on the CA (certutil -setreg policy\EnableEnrollmentAgentRestrictions 1) and limit which templates and target principals each agent may use, OR require manager approval on this template."
+                        Severity = if ($agentChainReachable) { "High" } else { "Medium" }
+                        Description = "$targetReason and supports client authentication. An enrollment agent can request a certificate for any principal from this template. $chainNote"
+                        Remediation = $(if ($template.EnrollmentAgentSignatureRequired) {
+                            "Enable enrollment agent restrictions on the CA (certutil -setreg policy\EnableEnrollmentAgentRestrictions 1) and limit which templates and target principals each agent may use, OR require manager approval on this template."
+                        } else {
+                            "Remove non-privileged enrollment from the templates issuing enrollment agent certificates, OR enable enrollment agent restrictions on the CA, OR supersede this template with a schema version 2+ duplicate, which accepts an agent's request only where it requires the agent's co-signature."
+                        })
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3"
                     }
                 }
@@ -1921,7 +1937,7 @@ function Get-ADCSVulnerabilities {
                         }
                         if ($null -eq $template.SchemaVersion) {
                             $template | Add-Member -NotePropertyName 'escSchemaVersionUnread' -NotePropertyValue (
-                                'The schema version of this template could not be read, so the two verdicts that depend on it were not reached: ESC15 applies to version 1 only, and the Any Purpose gate is stricter for version 1 than for later ones.'
+                                'The schema version of this template could not be read, so the verdicts that depend on it were not reached: ESC15, and an ESC3 target that requires no co-signature, apply to version 1 only, and the Any Purpose gate is stricter for version 1 than for later ones.'
                             ) -Force
                         }
                         if ($esc4Vuln -and $esc4Vuln.DangerousACEs) {

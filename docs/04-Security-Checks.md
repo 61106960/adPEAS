@@ -819,7 +819,7 @@ Get-ADCSTemplate
 | ----- | -------------------------------------------------------- |
 | ESC1  | Template allows enrollee-supplied SAN + client auth      |
 | ESC2  | Template allows any purpose EKU                          |
-| ESC3  | Enrollment agent template abuse: a template with the Certificate Request Agent EKU, and a target template that requires an agent signature |
+| ESC3  | Enrollment agent template abuse: a template with the Certificate Request Agent EKU, and a target template that requires an agent signature - or, where a non-privileged principal can obtain an agent certificate (Certificate Request Agent, Any Purpose or no EKU), any schema version 1 template that can log on, since version 1 accepts the request of any agent |
 | ESC4  | Template with vulnerable ACLs                            |
 | ESC5  | Vulnerable PKI container permissions                     |
 | ESC8  | Web enrollment detection (HTTP/HTTPS + NTLM/EPA config)  |

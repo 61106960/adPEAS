@@ -868,7 +868,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Templates allowing enrollee-supplied SANs (ESC1)"
             "Any Purpose or SubCA templates (ESC2)"
             "Certificate Request Agent templates (ESC3 condition 1)"
-            "Templates requiring an enrollment agent co-signature (ESC3 condition 2, on-behalf-of target)"
+            "Templates an enrollment agent enrolls from on behalf of others (ESC3 condition 2): those requiring its co-signature, and every schema version 1 template where a non-privileged principal can obtain an agent certificate"
             "Template ACLs allowing modification (ESC4)"
             "Schema version and security extension inclusion (ESC9, ESC15)"
             "Issuance policies linked to AD groups (ESC13)"

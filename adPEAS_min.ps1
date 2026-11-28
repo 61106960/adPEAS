@@ -5831,6 +5831,7 @@ Remove-CATemplate -Name "VulnerableTemplate" -Force
         Impact = @(
             "Certificates can be used for authentication as any user"
             "SubCA certificates can issue other certificates"
+            "An Any Purpose or no-EKU certificate co-signs as an enrollment agent, for requests on behalf of other principals (ESC3)"
             "Enables code signing for malware"
             "Complete compromise of PKI trust chain possible"
         )
@@ -6063,7 +6064,7 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
         Title = "ESC3 - Enrollment Agent Target Template (On-Behalf-Of Enrollment)"
         Risk = "Finding"
         BaseScore = 70
-        Description = "This certificate template requires the request to be co-signed by a Certificate Request Agent (msPKI-RA-Signature >= 1 with 1.3.6.1.4.1.311.20.2.1 in msPKI-RA-Application-Policies) and supports client authentication. It is the target half of ESC3: an enrollment agent chooses the subject, so anyone holding an enrollment agent certificate can obtain a client-authentication certificate for any principal permitted to enroll here - including privileged users. The co-signature requirement is not a security boundary unless enrollment agent restrictions are configured on the CA; by default a single enrollment agent certificate covers every template of this kind."
+        Description = "This certificate template accepts a request an enrollment agent co-signs on behalf of another principal, and supports client authentication. Either it requires that co-signature (msPKI-RA-Signature >= 1 with 1.3.6.1.4.1.311.20.2.1 in msPKI-RA-Application-Policies), or it is a schema version 1 template: version 1 implements no issuance requirement and accepts the request of any enrollment agent. A version 1 template is listed only where a non-privileged principal can obtain an enrollment agent certificate - from a template with the Certificate Request Agent EKU, the Any Purpose EKU or no EKU. It is the target half of ESC3: an enrollment agent chooses the subject, so anyone holding an enrollment agent certificate can obtain a client-authentication certificate for any principal permitted to enroll here - including privileged users. The co-signature requirement is not a security boundary unless enrollment agent restrictions are configured on the CA; by default a single enrollment agent certificate covers every template of this kind."
         Impact = @(
             "Holder of an enrollment agent certificate can request certificates for arbitrary principals"
             "Resulting certificate authenticates via PKINIT/Schannel as the impersonated user"
@@ -6071,7 +6072,7 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
             "Broad enrollment scope (Domain Users, Authenticated Users) widens the set of impersonatable targets"
         )
         Attack = @(
-            "1. Attacker obtains an enrollment agent certificate (ESC3 condition 1 template, stolen key, or a legitimately issued agent certificate)"
+            "1. Attacker obtains an enrollment agent certificate (a Certificate Request Agent, Any Purpose or no-EKU template, a stolen key, or a legitimately issued agent certificate)"
             "2. Builds a request against this template naming a privileged principal as the subject"
             "3. Co-signs the request with the enrollment agent certificate (CMC full PKI request)"
             "4. CA issues a client-authentication certificate for the named principal"
@@ -6083,13 +6084,14 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
             "Require CA manager approval (CT_FLAG_PEND_ALL_REQUESTS) for this template"
             "Audit which certificates carrying the Certificate Request Agent EKU have been issued and revoke unneeded ones"
             "Unpublish the template from the CA if on-behalf-of enrollment is no longer used"
+            "Supersede a schema version 1 template with a version 2+ duplicate, which accepts an agent's request only where it requires the agent's co-signature"
         )
         RemediationCommands = @(
             @{
                 Description = "Enable and configure enrollment agent restrictions on the CA (run on the CA server)"
                 Command = @'
 # Without this setting ANY enrollment agent certificate can enroll on behalf of ANY user
-# for EVERY template that requires an agent signature.
+# for EVERY template that requires an agent signature, and for every schema version 1 template.
 certutil -setreg policy\EnableEnrollmentAgentRestrictions 1
 
 $restrictionXml = @"
@@ -6132,7 +6134,8 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
                 Command = @'
 certutil -view -restrict "Disposition=20" -out "RequestID,CommonName,CertificateTemplate,NotAfter"
 # Cross-check the CertificateTemplate column against templates whose EKUs include
-# 1.3.6.1.4.1.311.20.2.1 and revoke agent certificates that are no longer needed:
+# 1.3.6.1.4.1.311.20.2.1 or Any Purpose (2.5.29.37.0), or that have none, and revoke
+# agent certificates that are no longer needed:
 # certutil -revoke <RequestID> 4
 '@
             }
@@ -23573,7 +23576,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Templates allowing enrollee-supplied SANs (ESC1)"
             "Any Purpose or SubCA templates (ESC2)"
             "Certificate Request Agent templates (ESC3 condition 1)"
-            "Templates requiring an enrollment agent co-signature (ESC3 condition 2, on-behalf-of target)"
+            "Templates an enrollment agent enrolls from on behalf of others (ESC3 condition 2): those requiring its co-signature, and every schema version 1 template where a non-privileged principal can obtain an agent certificate"
             "Template ACLs allowing modification (ESC4)"
             "Schema version and security extension inclusion (ESC9, ESC15)"
             "Issuance policies linked to AD groups (ESC13)"
@@ -90674,7 +90677,7 @@ function Get-ADCSVulnerabilities {
                 }
                 $preState = Get-EnrollmentPrivilegeState -EnrollmentPrincipalSIDs $preTemplate.EnrollmentPrincipalSIDs -EnrollmentPrincipals $preTemplate.EnrollmentPrincipals -EnrollmentRightsRead $preRightsRead -CredParams $CredParams
                 $enrollStateCache[$preKey] = $preState
-                if ($preTemplate.EnrollmentAgent -and $preState -eq 'NonPrivileged') {
+                if (($preTemplate.EnrollmentAgent -or $preTemplate.AnyPurpose) -and $preState -eq 'NonPrivileged') {
                     $agentTemplateNames += $preTemplate.Name
                 }
             }
@@ -91124,18 +91127,29 @@ function Get-ADCSVulnerabilities {
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3"
                     }
                 }
-                if ($template.EnrollmentAgentSignatureRequired -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
-                    $chainNote = if (@($agentTemplateNames).Count -gt 0) {
-                        "At least one Certificate Request Agent template in this domain is enrollable by non-privileged principals, so the complete ESC3 chain is reachable without any pre-existing agent certificate - see the ESC3 findings in this section."
+                $agentChainReachable = @($agentTemplateNames).Count -gt 0
+                $schemaV1Target = ($template.SchemaVersion -eq 1) -and $agentChainReachable
+                if (($template.EnrollmentAgentSignatureRequired -or $schemaV1Target) -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
+                    $chainNote = if ($agentChainReachable) {
+                        "Enrollment agent certificates - Certificate Request Agent, Any Purpose or no EKU - are open to non-privileged enrollment on $($agentTemplateNames -join ', '), so the complete ESC3 chain is reachable without any pre-existing agent certificate."
                     } else {
-                        "No Certificate Request Agent template enrollable by non-privileged principals was found, so abuse requires an existing, stolen or CA-issued enrollment agent certificate."
+                        "No template issuing enrollment agent certificates is enrollable by non-privileged principals, so abuse requires an existing, stolen or CA-issued enrollment agent certificate."
+                    }
+                    $targetReason = if ($template.EnrollmentAgentSignatureRequired) {
+                        "Template requires $($template.RASignatureCount) enrollment agent co-signature(s) (msPKI-RA-Application-Policies contains 1.3.6.1.4.1.311.20.2.1)"
+                    } else {
+                        "Template is schema version 1, which implements no issuance requirement, so the CA accepts any enrollment agent's request,"
                     }
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC3-TARGET"
                         Title = "Enrollment Agent Target Template (ESC3 on-behalf-of)"
-                        Severity = if (@($agentTemplateNames).Count -gt 0) { "High" } else { "Medium" }
-                        Description = "Template requires $($template.RASignatureCount) enrollment agent co-signature(s) (msPKI-RA-Application-Policies contains 1.3.6.1.4.1.311.20.2.1) and supports client authentication. An enrollment agent can request a certificate for any principal from this template. $chainNote"
-                        Remediation = "Enable enrollment agent restrictions on the CA (certutil -setreg policy\EnableEnrollmentAgentRestrictions 1) and limit which templates and target principals each agent may use, OR require manager approval on this template."
+                        Severity = if ($agentChainReachable) { "High" } else { "Medium" }
+                        Description = "$targetReason and supports client authentication. An enrollment agent can request a certificate for any principal from this template. $chainNote"
+                        Remediation = $(if ($template.EnrollmentAgentSignatureRequired) {
+                            "Enable enrollment agent restrictions on the CA (certutil -setreg policy\EnableEnrollmentAgentRestrictions 1) and limit which templates and target principals each agent may use, OR require manager approval on this template."
+                        } else {
+                            "Remove non-privileged enrollment from the templates issuing enrollment agent certificates, OR enable enrollment agent restrictions on the CA, OR supersede this template with a schema version 2+ duplicate, which accepts an agent's request only where it requires the agent's co-signature."
+                        })
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3"
                     }
                 }
@@ -91397,7 +91411,7 @@ function Get-ADCSVulnerabilities {
                         }
                         if ($null -eq $template.SchemaVersion) {
                             $template | Add-Member -NotePropertyName 'escSchemaVersionUnread' -NotePropertyValue (
-                                'The schema version of this template could not be read, so the two verdicts that depend on it were not reached: ESC15 applies to version 1 only, and the Any Purpose gate is stricter for version 1 than for later ones.'
+                                'The schema version of this template could not be read, so the verdicts that depend on it were not reached: ESC15, and an ESC3 target that requires no co-signature, apply to version 1 only, and the Any Purpose gate is stricter for version 1 than for later ones.'
                             ) -Force
                         }
                         if ($esc4Vuln -and $esc4Vuln.DangerousACEs) {
@@ -107095,7 +107109,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-0916"
+$Script:adPEASVersion = "2.12.0+20261128-0942"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

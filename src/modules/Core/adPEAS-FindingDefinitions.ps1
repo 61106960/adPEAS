@@ -1313,6 +1313,7 @@ Remove-CATemplate -Name "VulnerableTemplate" -Force
         Impact = @(
             "Certificates can be used for authentication as any user"
             "SubCA certificates can issue other certificates"
+            "An Any Purpose or no-EKU certificate co-signs as an enrollment agent, for requests on behalf of other principals (ESC3)"
             "Enables code signing for malware"
             "Complete compromise of PKI trust chain possible"
         )
@@ -1562,7 +1563,7 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
         Title = "ESC3 - Enrollment Agent Target Template (On-Behalf-Of Enrollment)"
         Risk = "Finding"
         BaseScore = 70
-        Description = "This certificate template requires the request to be co-signed by a Certificate Request Agent (msPKI-RA-Signature >= 1 with 1.3.6.1.4.1.311.20.2.1 in msPKI-RA-Application-Policies) and supports client authentication. It is the target half of ESC3: an enrollment agent chooses the subject, so anyone holding an enrollment agent certificate can obtain a client-authentication certificate for any principal permitted to enroll here - including privileged users. The co-signature requirement is not a security boundary unless enrollment agent restrictions are configured on the CA; by default a single enrollment agent certificate covers every template of this kind."
+        Description = "This certificate template accepts a request an enrollment agent co-signs on behalf of another principal, and supports client authentication. Either it requires that co-signature (msPKI-RA-Signature >= 1 with 1.3.6.1.4.1.311.20.2.1 in msPKI-RA-Application-Policies), or it is a schema version 1 template: version 1 implements no issuance requirement and accepts the request of any enrollment agent. A version 1 template is listed only where a non-privileged principal can obtain an enrollment agent certificate - from a template with the Certificate Request Agent EKU, the Any Purpose EKU or no EKU. It is the target half of ESC3: an enrollment agent chooses the subject, so anyone holding an enrollment agent certificate can obtain a client-authentication certificate for any principal permitted to enroll here - including privileged users. The co-signature requirement is not a security boundary unless enrollment agent restrictions are configured on the CA; by default a single enrollment agent certificate covers every template of this kind."
         Impact = @(
             "Holder of an enrollment agent certificate can request certificates for arbitrary principals"
             "Resulting certificate authenticates via PKINIT/Schannel as the impersonated user"
@@ -1570,7 +1571,7 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
             "Broad enrollment scope (Domain Users, Authenticated Users) widens the set of impersonatable targets"
         )
         Attack = @(
-            "1. Attacker obtains an enrollment agent certificate (ESC3 condition 1 template, stolen key, or a legitimately issued agent certificate)"
+            "1. Attacker obtains an enrollment agent certificate (a Certificate Request Agent, Any Purpose or no-EKU template, a stolen key, or a legitimately issued agent certificate)"
             "2. Builds a request against this template naming a privileged principal as the subject"
             "3. Co-signs the request with the enrollment agent certificate (CMC full PKI request)"
             "4. CA issues a client-authentication certificate for the named principal"
@@ -1582,13 +1583,14 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
             "Require CA manager approval (CT_FLAG_PEND_ALL_REQUESTS) for this template"
             "Audit which certificates carrying the Certificate Request Agent EKU have been issued and revoke unneeded ones"
             "Unpublish the template from the CA if on-behalf-of enrollment is no longer used"
+            "Supersede a schema version 1 template with a version 2+ duplicate, which accepts an agent's request only where it requires the agent's co-signature"
         )
         RemediationCommands = @(
             @{
                 Description = "Enable and configure enrollment agent restrictions on the CA (run on the CA server)"
                 Command = @'
 # Without this setting ANY enrollment agent certificate can enroll on behalf of ANY user
-# for EVERY template that requires an agent signature.
+# for EVERY template that requires an agent signature, and for every schema version 1 template.
 certutil -setreg policy\EnableEnrollmentAgentRestrictions 1
 
 $restrictionXml = @"
@@ -1631,7 +1633,8 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
                 Command = @'
 certutil -view -restrict "Disposition=20" -out "RequestID,CommonName,CertificateTemplate,NotAfter"
 # Cross-check the CertificateTemplate column against templates whose EKUs include
-# 1.3.6.1.4.1.311.20.2.1 and revoke agent certificates that are no longer needed:
+# 1.3.6.1.4.1.311.20.2.1 or Any Purpose (2.5.29.37.0), or that have none, and revoke
+# agent certificates that are no longer needed:
 # certutil -revoke <RequestID> 4
 '@
             }
