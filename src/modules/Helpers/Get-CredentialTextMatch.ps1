@@ -1,22 +1,8 @@
 # The pattern tables of the free-text credential search, shared by Get-PasswordInDescription
 # and Get-DeletedObjectAccess so the two cannot drift apart. Constant lookup tables, defined
-# once when the module loads - not session state.
-
-# One token for every language variant of the word, used by all three pattern
-# lists below so they cannot drift apart. Not a bare 'passw\S*': neither
-# Norwegian "passord" nor Esperanto "pasvorto" contains "passw", so a Norwegian
-# password would go unmatched, and the Norwegian exclusion terms further down
-# (lengde, utloep, maa, boer) anchored to that prefix could never fire.
-#   sw\S*   password, passwd, passwort, passwuert   (EN/DE/LU)
-#   sord    passord                                 (NO)
-#   vorto   pasvorto                                (EO)
-$Script:CredentialTextPasswordToken = 'pas(?:sw\S*|sord|vorto)'
-
-# A value that is no value: a row of asterisks or an angle-bracket placeholder.
-# Part of every assignment pattern rather than a test on the whole attribute:
-# as such a test a masked value anywhere would skip the attribute, and
-# "pwd: Sommer2024, old: password=****" would go unreported.
-$Script:CredentialTextRealValue = '(?!\*+(?:\s|$))(?!<[^>]+>)\S{3,}'
+# once when the module loads - not session state. The password tokens, the real-value
+# lookaheads and the exclusion list are defined in adPEAS-FindingDefinitions.ps1, whose
+# triggers colour the same attributes and which loads first.
 
 # Tier 1: High-confidence patterns (password assignment with value)
 $Script:CredentialTextTier1Patterns = @(
@@ -27,6 +13,7 @@ $Script:CredentialTextTier1Patterns = @(
     @{ Pattern = '\bpass\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Pass assignment" }
     @{ Pattern = 'kennwort\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Kennwort assignment (German)" }
     @{ Pattern = '\bparol[ae]?\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Parola/parole/parol assignment (RO/LV/IT)" }
+    @{ Pattern = $Script:CredentialTextForeignPasswordToken + '\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Password assignment (FR/NL/ES/PT/PL/SV/DA/FI/CS)" }
     # The userinfo part of a URL, RFC 3986: scheme://user:password@host. Written
     # into a homepage or url attribute, or into a description, it is the
     # credential itself. A user name alone (user@host) or an empty password
@@ -42,48 +29,16 @@ $Script:CredentialTextTier2Patterns = @(
     @{ Pattern = '\b(secret|token)\s*[=:]\s*\S{5,}'; Description = "Secret/token assignment" }
 )
 
-# Exclusion patterns (skip if line matches these - password policy text, help, etc.)
-# Conservative approach: better to show a false positive than to hide a real password
-# Only exact terms - no wildcards for foreign words we haven't verified in real AD data
-$Script:CredentialTextExclusionPatterns = @(
-    # Policy/guideline text (EN/DE/IT/RO)
-    # Every concatenation is parenthesized on purpose: in PowerShell the comma
-    # binds tighter than +, so "$pwToken + 'a', $pwToken + 'b'" parses as
-    # "$pwToken + @('a', ...)" and collapses the whole list into one glued
-    # string. The exclusions then match nothing at all.
-    ($Script:CredentialTextPasswordToken + '\s*(policy|policies|requirement|guideline|richtlinie|anforderung)'),
-    '\bparol[ae]?\s*(policy|politica|cerinta)',
-    # Modal verbs: "password must/should..." (EN/DE/NO/IT/RO)
-    # Norwegian letters are written as regex \u escapes to keep this file pure ASCII:
-    # \u00E5 = a with ring, \u00F8 = o with stroke
-    ($Script:CredentialTextPasswordToken + '\s+(must|should|cannot|shall|muss|soll|darf|kann|m\u00E5|b\u00F8r|deve|trebuie)\s+'),
-    # Technical terms: length, complexity, expiry (EN/DE/NO/IT)
-    ($Script:CredentialTextPasswordToken + '\s+(length|complexity|history|age|expir|wechsel|ablauf|historie|lengde|utl\u00F8p|lunghezza|scadenza)'),
-    # Reset/change/recover (EN/IT/RO)
-    ($Script:CredentialTextPasswordToken + '\s+(reset|change|recover|forgot|reimpost|cambiar|schimb)'),
-    '\bparol[ae]?\s+(reset|change|reimpost|cambiar|schimbar)',
-    # Relative: "minimum/maximum password"
-    ('(minimum|maximum)\s+' + $Script:CredentialTextPasswordToken),
-    # Imperative: "set/change/update your password" (EN)
-    ('(set|change|update|reset)\s+(your|the|a)\s+' + $Script:CredentialTextPasswordToken),
-    # Prompts
-    ('Enter\s+(your\s+)?' + $Script:CredentialTextPasswordToken),
-    ($Script:CredentialTextPasswordToken + '\s+prompt'),
-    # Replication: "Members in this group can have their passwords replicated to
-    # all read-only domain controllers in the domain" is the description the
-    # Allowed and Denied RODC Password Replication Groups ship with - a hint in
-    # every domain, measured.
-    ($Script:CredentialTextPasswordToken + '\s+replicat')
-)
-
-# A second, much narrower list. The two kinds of exclusion above and below are
-# not the same thing. The ones above describe the *sentence* - it reads like
-# policy or help text - and that is a reason to distrust a bare mention, never a
+# A second, much narrower list beside $Script:CredentialTextExclusionPatterns. The two
+# kinds of exclusion are not the same thing. That one describes the *sentence* - it reads
+# like policy or help text - and that is a reason to distrust a bare mention, never a
 # reason to ignore an assignment standing next to it. The ones here describe the
 # *value*: the syntax is an assignment, but what was assigned is a row of
 # asterisks or an angle-bracket placeholder. The assignment patterns already
 # pass over such a value; this list keeps the mention beside it from becoming a
-# hint, since "Password: ********" says only that a password exists.
+# hint, since "Password: ********" says only that a password exists. A value that names
+# where the password is kept - "see KeePass" - is passed over as well and left a mention:
+# it points at the vault.
 $Script:CredentialTextPlaceholderPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s*[=:]\s*\*+(?:\s|$)'),
     ($Script:CredentialTextPasswordToken + '\s*[=:]\s*<[^>]+>'),
@@ -98,8 +53,7 @@ $Script:CredentialTextPlaceholderPatterns = @(
 )
 
 # The attributes these patterns are run over - $Script:CredentialTextBaseAttributes,
-# -ExchangeAttributes, -CloudAttributes and -UrlAttributes - are defined in
-# adPEAS-FindingDefinitions.ps1, which builds the triggers on them and loads first.
+# -ExchangeAttributes, -CloudAttributes and -UrlAttributes - are defined there as well.
 
 function Get-CredentialTextMatch {
     <#

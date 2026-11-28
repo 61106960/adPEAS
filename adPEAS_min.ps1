@@ -4881,12 +4881,32 @@ $Script:ToolUrls = @{
     "PowerUpSQL"        = "https://github.com/NetSPI/PowerUpSQL"
     "SharpPrintNightmare" = "https://github.com/cube0x0/CVE-2021-1675"
 }
-$Script:CredentialAssignmentPattern = '(?:pas(?:sw\S*|sord|vorto)|pwd|pw|\bpass|kennwort|\bparol[ae]?)\s*[=:]\s*(?!\*+(?:\s|$))(?!<[^>]+>)\S{3,}' +
+$Script:CredentialTextPasswordToken = 'pas(?:sw\S*|sord|vorto)'
+$Script:CredentialTextForeignPasswordToken = '(?:\bmots?\s+de\s+passe|\bwachtwoord|\bcontrase(?:n|\u00F1)a|\bsenha|\bhas(?:l|\u0142)o|\bl(?:o|\u00F6)senord|\badgangskode|\bsalasana|\bheslo)'
+$Script:CredentialTextRealValue = '(?!\*+(?:\s|$))(?!<[^>]+>)(?!(?:see|siehe|refer|in|im|bei|ask|stored|via)\s)\S{3,}'
+$Script:CredentialTextExclusionPatterns = @(
+    ($Script:CredentialTextPasswordToken + '\s*(policy|policies|requirement|guideline|richtlinie|anforderung)'),
+    '\bparol[ae]?\s*(policy|politica|cerinta)',
+    ($Script:CredentialTextPasswordToken + '\s+(must|should|cannot|shall|muss|soll|darf|kann|m\u00E5|b\u00F8r|deve|trebuie)\s+'),
+    ($Script:CredentialTextPasswordToken + '\s+(length|complexity|history|age|expir|wechsel|ablauf|historie|lengde|utl\u00F8p|lunghezza|scadenza)'),
+    ($Script:CredentialTextPasswordToken + '\s+(never|not|does\s+not|doesn''t)\s+(expir|chang|requir)'),
+    ($Script:CredentialTextPasswordToken + '\s+l\u00E4uft\s+nie\s+ab'),
+    ($Script:CredentialTextPasswordToken + '\s+(reset|change|recover|forgot|reimpost|cambiar|schimb)'),
+    '\bparol[ae]?\s+(reset|change|reimpost|cambiar|schimbar)',
+    ('(minimum|maximum)\s+' + $Script:CredentialTextPasswordToken),
+    ('(set|change|update|reset)\s+(your|the|a)\s+' + $Script:CredentialTextPasswordToken),
+    ('Enter\s+(your\s+)?' + $Script:CredentialTextPasswordToken),
+    ($Script:CredentialTextPasswordToken + '\s+prompt'),
+    ($Script:CredentialTextPasswordToken + '\s+replicat')
+)
+$Script:CredentialAssignmentPattern = '(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?|' +
+    $Script:CredentialTextForeignPasswordToken + ')\s*[=:]\s*' + $Script:CredentialTextRealValue +
     '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@'
-$Script:CredentialMentionPattern = 'pas(?:sw\S*|sord|vorto)|\bparol[ae]?\b|\bcred(ential)?s?\b|\b(secret|token)\s*[=:]\s*\S{5,}'
+$Script:CredentialMentionPattern = $Script:CredentialTextPasswordToken + '|\bparol[ae]?\b|\bcred(ential)?s?\b|\b(secret|token)\s*[=:]\s*\S{5,}'
 $Script:CredentialNoMentionPattern = $Script:CredentialAssignmentPattern +
-    '|(?:pas(?:sw\S*|sord|vorto)|pwd|pw|\bpass|kennwort|\bparol[ae]?)\s*[=:]\s*(?:\*+(?:\s|$)|<[^>]+>)' +
-    '|://[^\s/:@]+:(?:\*+|<[^>]+>)@'
+    '|(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?)\s*[=:]\s*(?:\*+(?:\s|$)|<[^>]+>)' +
+    '|://[^\s/:@]+:(?:\*+|<[^>]+>)@|' +
+    ((@($Script:CredentialTextExclusionPatterns) | ForEach-Object { "(?:$_)" }) -join '|')
 $Script:CredentialTextBaseAttributes = @('description', 'info', 'comment', 'adminDescription', 'wWWHomePage', 'url',
                                          'scriptPath', 'homeDirectory', 'profilePath')
 $Script:CredentialTextExchangeAttributes = @(1..15 | ForEach-Object { "extensionAttribute$_" })
@@ -58978,8 +58998,6 @@ function Test-UnixPasswordUsableAsIs {
     }
     return $false
 }
-$Script:CredentialTextPasswordToken = 'pas(?:sw\S*|sord|vorto)'
-$Script:CredentialTextRealValue = '(?!\*+(?:\s|$))(?!<[^>]+>)\S{3,}'
 $Script:CredentialTextTier1Patterns = @(
     @{ Pattern = $Script:CredentialTextPasswordToken + '\s*[=:]\s*["''][^"'']{3,}["'']'; Description = "Password-variant assignment (quoted)" }
     @{ Pattern = $Script:CredentialTextPasswordToken + '\s*[=:]\s*(?!["''])' + $Script:CredentialTextRealValue; Description = "Password-variant assignment (unquoted)" }
@@ -58988,6 +59006,7 @@ $Script:CredentialTextTier1Patterns = @(
     @{ Pattern = '\bpass\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Pass assignment" }
     @{ Pattern = 'kennwort\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Kennwort assignment (German)" }
     @{ Pattern = '\bparol[ae]?\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Parola/parole/parol assignment (RO/LV/IT)" }
+    @{ Pattern = $Script:CredentialTextForeignPasswordToken + '\s*[=:]\s*' + $Script:CredentialTextRealValue; Description = "Password assignment (FR/NL/ES/PT/PL/SV/DA/FI/CS)" }
     @{ Pattern = '[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@'; Description = "Credentials embedded in a URL" }
 )
 $Script:CredentialTextTier2Patterns = @(
@@ -58995,19 +59014,6 @@ $Script:CredentialTextTier2Patterns = @(
     @{ Pattern = '\bparol[ae]?\b'; Description = "Parola/parole/parol mention (RO/LV/IT)" }
     @{ Pattern = '\bcred(ential)?s?\b'; Description = "Credential mention" }
     @{ Pattern = '\b(secret|token)\s*[=:]\s*\S{5,}'; Description = "Secret/token assignment" }
-)
-$Script:CredentialTextExclusionPatterns = @(
-    ($Script:CredentialTextPasswordToken + '\s*(policy|policies|requirement|guideline|richtlinie|anforderung)'),
-    '\bparol[ae]?\s*(policy|politica|cerinta)',
-    ($Script:CredentialTextPasswordToken + '\s+(must|should|cannot|shall|muss|soll|darf|kann|m\u00E5|b\u00F8r|deve|trebuie)\s+'),
-    ($Script:CredentialTextPasswordToken + '\s+(length|complexity|history|age|expir|wechsel|ablauf|historie|lengde|utl\u00F8p|lunghezza|scadenza)'),
-    ($Script:CredentialTextPasswordToken + '\s+(reset|change|recover|forgot|reimpost|cambiar|schimb)'),
-    '\bparol[ae]?\s+(reset|change|reimpost|cambiar|schimbar)',
-    ('(minimum|maximum)\s+' + $Script:CredentialTextPasswordToken),
-    ('(set|change|update|reset)\s+(your|the|a)\s+' + $Script:CredentialTextPasswordToken),
-    ('Enter\s+(your\s+)?' + $Script:CredentialTextPasswordToken),
-    ($Script:CredentialTextPasswordToken + '\s+prompt'),
-    ($Script:CredentialTextPasswordToken + '\s+replicat')
 )
 $Script:CredentialTextPlaceholderPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s*[=:]\s*\*+(?:\s|$)'),
@@ -107089,7 +107095,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261127-2355"
+$Script:adPEASVersion = "2.12.0+20261128-0916"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
