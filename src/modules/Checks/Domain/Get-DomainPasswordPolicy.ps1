@@ -66,6 +66,48 @@ function Format-PasswordAge {
 
 <#
 .SYNOPSIS
+    The class of a password policy card: its own verdict, lifted to the worst colour its
+    rows get.
+
+.DESCRIPTION
+    The card says what its rows say (user decision). A row the finding triggers colour
+    yellow or red lifts the card to that class; a green row lowers nothing. The object
+    carries its _adPEASObjectType already, since some triggers ask for it.
+
+.PARAMETER Object
+    The policy object as it is shown.
+
+.PARAMETER Class
+    The class the check's own rules give the policy.
+
+.OUTPUTS
+    String: Finding, Hint, or the class handed in.
+#>
+function Get-PasswordPolicyCardClass {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Object,
+
+        [Parameter(Mandatory=$true)]
+        [string]$Class
+    )
+
+    $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Note' = 2; 'Secure' = 1 }
+    $worst = $Class
+    foreach ($property in $Object.PSObject.Properties) {
+        if ($property.Name -like '_*') { continue }
+        foreach ($value in @($property.Value)) {
+            $rowClass = [string](Get-TriggerMatch -Name $property.Name -Value $value -SourceObject $Object).Severity
+            if ($rowClass -in @('Finding', 'Hint') -and [int]$rank[$rowClass] -gt [int]$rank[$worst]) { $worst = $rowClass }
+        }
+    }
+    return $worst
+}
+
+<#
+.SYNOPSIS
     The Fine-Grained Password Policies an account outside Domain Admins can find: by name
     in the Password Settings Container, and through the users and groups they are
     assigned to.
@@ -426,6 +468,7 @@ function Get-DomainPasswordPolicy {
                 # Hint: 8-13 chars, lockout threshold above 10, passwords never expire, no history
                 # Note: a value that carries a verdict could not be read
                 # Secure: none of these
+                # A row the triggers colour lifts the card besides - see Get-PasswordPolicyCardClass.
                 $policyWeaknesses = @()
 
                 # Critical weaknesses (Finding), only on values that were read: an unreadable
@@ -470,8 +513,9 @@ function Get-DomainPasswordPolicy {
                     "Secure"
                 }
 
-                Show-Line "Found password policy:" -Class $policySeverity
                 $passwordPolicyObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainPasswordPolicy' -Force
+                $policySeverity = Get-PasswordPolicyCardClass -Object $passwordPolicyObj -Class $policySeverity
+                Show-Line "Found password policy:" -Class $policySeverity
                 Show-Object $passwordPolicyObj -Class $policySeverity
             }
 
@@ -563,6 +607,7 @@ function Get-DomainPasswordPolicy {
                         $unknownValue = 'Unknown - the value could not be read'
                         $psoReadings = @()
                         $psoObjects = @()
+                        $psoEntries = @()
 
                         foreach ($pso in $psos) {
                             $psoName = $pso.name
@@ -678,10 +723,21 @@ function Get-DomainPasswordPolicy {
 
                             $psoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'FineGrainedPasswordPolicy' -Force
                             $psoObjects += $psoObj
+
+                            # A clean policy whose rows a trigger colours yellow is a hint, not
+                            # properly configured (user decision); one not assessed is a note.
+                            $psoClass = switch ($psoState) {
+                                'Weak'  { 'Finding' }
+                                'Clean' { Get-PasswordPolicyCardClass -Object $psoObj -Class 'Secure' }
+                                default { 'Note' }
+                            }
+                            $psoReadings[-1] | Add-Member -NotePropertyName 'Class' -NotePropertyValue $psoClass -Force
+                            $psoEntries += [PSCustomObject]@{ Object = $psoObj; Class = $psoClass }
                         }
 
                         $weakPSONames       = @($psoReadings | Where-Object { $_.State -eq 'Weak' } | ForEach-Object { $_.Name })
                         $cleanPSONames      = @($psoReadings | Where-Object { $_.State -eq 'Clean' } | ForEach-Object { $_.Name })
+                        $reviewPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Clean' -and $_.Class -ne 'Secure' } | ForEach-Object { $_.Name })
                         $unreadPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Unread' } | ForEach-Object { $_.Name })
                         $unassignedPSONames = @($psoReadings | Where-Object { $_.State -eq 'Unassigned' } | ForEach-Object { $_.Name })
 
@@ -699,14 +755,17 @@ function Get-DomainPasswordPolicy {
                             # Named, not counted: which policy is weak is the whole answer,
                             # and the line carries the write-up for the HTML report.
                             Show-Line "$psoCountText, $($weakPSONames.Count) with a weakness ($($weakPSONames -join ', ')):" -Class Finding -FindingId 'WEAK_FGPP'
+                        } elseif ($reviewPSONames.Count -gt 0) {
+                            Show-Line "$psoCountText, $($reviewPSONames.Count) with a setting to review ($($reviewPSONames -join ', ')):" -Class Hint
                         } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
                             Show-Line "$psoCountText, properly configured:" -Class Secure
                         } elseif ($cleanPSONames.Count -gt 0) {
                             Show-Line "$psoCountText, no weakness in those that could be read:" -Class Note
                         } else {
-                            Show-Line "${psoCountText}:" -Class Hint
+                            # None assessed: a note, as the policies below it.
+                            Show-Line "${psoCountText}:" -Class Note
                         }
-                        foreach ($psoObj in $psoObjects) { Show-Object $psoObj -Class Hint }
+                        foreach ($psoEntry in $psoEntries) { Show-Object $psoEntry.Object -Class $psoEntry.Class }
                         $psosListed = $true
                     }
                     } catch {

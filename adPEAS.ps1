@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 19:44:27
-    Version: 2.12.0+20261128-1944
+    Build: 2026-11-28 21:33:27
+    Version: 2.12.0+20261128-2133
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -14341,6 +14341,8 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
             @{ Attribute = 'privilegedGroups'; Custom = 'is_operator_sid'; Severity = 'Hint' }
             @{ Attribute = 'Member'; Custom = 'is_operator_sid'; Severity = 'Hint' }
             @{ Attribute = 'MemberOf'; Custom = 'is_operator_sid'; Severity = 'Hint' }
+            # An account a check names as an operator, with the group as the value.
+            @{ Attribute = 'OperatorMembership'; Severity = 'Hint' }
         )
     }
 
@@ -19657,6 +19659,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         MITRE = "T1110.001"
         Triggers = @(
             @{ Attribute = 'lockoutThreshold'; Pattern = '^(0|Disabled)$'; Severity = 'Finding' }
+            # More than 10 attempts per observation window - the weak half of the title.
+            @{ Attribute = 'lockoutThreshold'; Custom = 'lockout_threshold_above_10'; Severity = 'Hint' }
         )
     }
 
@@ -27935,6 +27939,15 @@ function Test-CustomTrigger {
             }
             return $false
         }
+        'lockout_threshold_above_10' {
+            # Get-DomainPasswordPolicy writes the threshold as "After N failed attempts".
+            $attempts = 0
+            if ([string]$Value -match '^After (\d+) failed' -and [int]::TryParse($Matches[1], [ref]$attempts)) {
+                return ($attempts -gt 10)
+            }
+            return $false
+        }
+
         'lt_10_minutes' {
             # Lockout duration < 10 minutes (extract number from "5 minutes")
             $strValue = [string]$Value
@@ -118406,6 +118419,48 @@ function Format-PasswordAge {
 
 <#
 .SYNOPSIS
+    The class of a password policy card: its own verdict, lifted to the worst colour its
+    rows get.
+
+.DESCRIPTION
+    The card says what its rows say (user decision). A row the finding triggers colour
+    yellow or red lifts the card to that class; a green row lowers nothing. The object
+    carries its _adPEASObjectType already, since some triggers ask for it.
+
+.PARAMETER Object
+    The policy object as it is shown.
+
+.PARAMETER Class
+    The class the check's own rules give the policy.
+
+.OUTPUTS
+    String: Finding, Hint, or the class handed in.
+#>
+function Get-PasswordPolicyCardClass {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Object,
+
+        [Parameter(Mandatory=$true)]
+        [string]$Class
+    )
+
+    $rank = @{ 'Finding' = 4; 'Hint' = 3; 'Note' = 2; 'Secure' = 1 }
+    $worst = $Class
+    foreach ($property in $Object.PSObject.Properties) {
+        if ($property.Name -like '_*') { continue }
+        foreach ($value in @($property.Value)) {
+            $rowClass = [string](Get-TriggerMatch -Name $property.Name -Value $value -SourceObject $Object).Severity
+            if ($rowClass -in @('Finding', 'Hint') -and [int]$rank[$rowClass] -gt [int]$rank[$worst]) { $worst = $rowClass }
+        }
+    }
+    return $worst
+}
+
+<#
+.SYNOPSIS
     The Fine-Grained Password Policies an account outside Domain Admins can find: by name
     in the Password Settings Container, and through the users and groups they are
     assigned to.
@@ -118766,6 +118821,7 @@ function Get-DomainPasswordPolicy {
                 # Hint: 8-13 chars, lockout threshold above 10, passwords never expire, no history
                 # Note: a value that carries a verdict could not be read
                 # Secure: none of these
+                # A row the triggers colour lifts the card besides - see Get-PasswordPolicyCardClass.
                 $policyWeaknesses = @()
 
                 # Critical weaknesses (Finding), only on values that were read: an unreadable
@@ -118810,8 +118866,9 @@ function Get-DomainPasswordPolicy {
                     "Secure"
                 }
 
-                Show-Line "Found password policy:" -Class $policySeverity
                 $passwordPolicyObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainPasswordPolicy' -Force
+                $policySeverity = Get-PasswordPolicyCardClass -Object $passwordPolicyObj -Class $policySeverity
+                Show-Line "Found password policy:" -Class $policySeverity
                 Show-Object $passwordPolicyObj -Class $policySeverity
             }
 
@@ -118903,6 +118960,7 @@ function Get-DomainPasswordPolicy {
                         $unknownValue = 'Unknown - the value could not be read'
                         $psoReadings = @()
                         $psoObjects = @()
+                        $psoEntries = @()
 
                         foreach ($pso in $psos) {
                             $psoName = $pso.name
@@ -119018,10 +119076,21 @@ function Get-DomainPasswordPolicy {
 
                             $psoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'FineGrainedPasswordPolicy' -Force
                             $psoObjects += $psoObj
+
+                            # A clean policy whose rows a trigger colours yellow is a hint, not
+                            # properly configured (user decision); one not assessed is a note.
+                            $psoClass = switch ($psoState) {
+                                'Weak'  { 'Finding' }
+                                'Clean' { Get-PasswordPolicyCardClass -Object $psoObj -Class 'Secure' }
+                                default { 'Note' }
+                            }
+                            $psoReadings[-1] | Add-Member -NotePropertyName 'Class' -NotePropertyValue $psoClass -Force
+                            $psoEntries += [PSCustomObject]@{ Object = $psoObj; Class = $psoClass }
                         }
 
                         $weakPSONames       = @($psoReadings | Where-Object { $_.State -eq 'Weak' } | ForEach-Object { $_.Name })
                         $cleanPSONames      = @($psoReadings | Where-Object { $_.State -eq 'Clean' } | ForEach-Object { $_.Name })
+                        $reviewPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Clean' -and $_.Class -ne 'Secure' } | ForEach-Object { $_.Name })
                         $unreadPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Unread' } | ForEach-Object { $_.Name })
                         $unassignedPSONames = @($psoReadings | Where-Object { $_.State -eq 'Unassigned' } | ForEach-Object { $_.Name })
 
@@ -119039,14 +119108,17 @@ function Get-DomainPasswordPolicy {
                             # Named, not counted: which policy is weak is the whole answer,
                             # and the line carries the write-up for the HTML report.
                             Show-Line "$psoCountText, $($weakPSONames.Count) with a weakness ($($weakPSONames -join ', ')):" -Class Finding -FindingId 'WEAK_FGPP'
+                        } elseif ($reviewPSONames.Count -gt 0) {
+                            Show-Line "$psoCountText, $($reviewPSONames.Count) with a setting to review ($($reviewPSONames -join ', ')):" -Class Hint
                         } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
                             Show-Line "$psoCountText, properly configured:" -Class Secure
                         } elseif ($cleanPSONames.Count -gt 0) {
                             Show-Line "$psoCountText, no weakness in those that could be read:" -Class Note
                         } else {
-                            Show-Line "${psoCountText}:" -Class Hint
+                            # None assessed: a note, as the policies below it.
+                            Show-Line "${psoCountText}:" -Class Note
                         }
-                        foreach ($psoObj in $psoObjects) { Show-Object $psoObj -Class Hint }
+                        foreach ($psoEntry in $psoEntries) { Show-Object $psoEntry.Object -Class $psoEntry.Class }
                         $psosListed = $true
                     }
                     } catch {
@@ -125841,8 +125913,15 @@ function Get-AdminReversibleEncryption {
                     # them, an operator whose members can create Group Policy.
                     $privileged = Test-IsPrivileged -Identity $user -IncludeOperators
                     if ($privileged -and $privileged.IsPrivileged) {
-                        $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
-                            -NotePropertyValue $privileged.Reason -Force
+                        # An operator is a step below the domain: its own row and card, not
+                        # the one that calls the credential worth the domain.
+                        if ([string]$privileged.Category -eq 'Operator') {
+                            $operatorGroup = if ($privileged.MatchedGroup) { [string]$privileged.MatchedGroup } else { [string]$privileged.Reason }
+                            $user | Add-Member -NotePropertyName 'OperatorMembership' -NotePropertyValue $operatorGroup -Force
+                        } else {
+                            $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
+                                -NotePropertyValue $privileged.Reason -Force
+                        }
                     }
 
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ReversibleEncryption' -Force
@@ -130753,7 +130832,7 @@ function Get-PasswordResetRights {
                 Write-Log "[Get-PasswordResetRights] No OUs with privileged users found"
                 if ($protectedTargets -gt 0) {
                     # A note: it says why the scope is smaller, and their own DACL is not read.
-                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
                     # Not "no OUs with privileged users": those accounts are in an OU, it is
                     # just not one a delegation could reach them through.
                     Show-Line "No other privileged account was found, so no OU or container was analyzed" -Class Note
@@ -130838,7 +130917,7 @@ function Get-PasswordResetRights {
             # into which ADUC copies the delegation when inheritance is turned off, is not
             # read here.
             if ($protectedTargets -gt 0) {
-                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
             }
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
@@ -137514,6 +137593,7 @@ function Invoke-ShareHunt {
                         NotReached = [PSCustomObject][ordered]@{
                             ComputersOutsideDomain = $outsideDomain
                             ComputersWithoutName   = $withoutName
+                            ComputersNotWindows    = $notWindows
                             ComputersNoAnswer      = $unreachable
                             SharesNotReadable      = $notReadable
                             FilesUnreadable        = $unreadable
@@ -137562,6 +137642,7 @@ function Invoke-ShareHunt {
             # ===== The computers =====
             $outsideDomain = 0
             $withoutName = 0
+            $notWindows = 0
             $unreachable = 0
             $notReadable = 0
             $unreadable = 0
@@ -137595,6 +137676,16 @@ function Invoke-ShareHunt {
                     $names.Add($fqdn)
                 }
                 $targets = @($names | Sort-Object -Unique)
+
+                # Counted, not contacted: a Samba server or a NAS joined to the domain holds
+                # shares as well, and the sweep above asks for Windows alone. No
+                # operatingSystem at all counts here too.
+                try {
+                    $notWindows = @(Get-DomainComputer -Enabled -LDAPFilter "(&(lastLogonTimestamp>=$since)(!(operatingSystem=Windows*)))" `
+                        -Properties 'dNSHostName' @connectionParams).Count
+                } catch {
+                    Write-Log "[Invoke-ShareHunt] The computers that do not run Windows were not counted: $_"
+                }
             }
             Write-Log "[Invoke-ShareHunt] $($targets.Count) computer(s) to contact"
 
@@ -137722,6 +137813,9 @@ function Invoke-ShareHunt {
             }
             if ($withoutName -gt 0) {
                 Show-Line "$withoutName active computer(s) without a DNS name (dNSHostName) - not contacted" -Class Note
+            }
+            if ($notWindows -gt 0) {
+                Show-Line "$notWindows active computer(s) that do not run Windows by their operatingSystem - not contacted" -Class Note
             }
             if ($unreachable -gt 0) {
                 Show-Line "$unreachable of $($targets.Count) computer(s) do not answer on port 445" -Class Note
@@ -149594,7 +149688,9 @@ function Get-SCOMInfrastructure {
     Identifies management servers, service accounts, and SCOM-related security groups.
 
     Detection Methods:
-    1. Computers with SCOM-related SPNs (MSOMSdkSvc/*, MSOMHSvc/*)
+    1. Computers with SCOM-related SPNs (MSOMSdkSvc/*, MSOMHSvc/*). Management servers are
+       those with the Data Access Service SPN (MSOMSdkSvc), or named by it on the service's
+       domain account; the Health Service SPN (MSOMHSvc) alone is an agent, and counted
     2. User accounts with SCOM-related SPNs, and whether they hold privileged rights in the
        domain - SCOM already makes them local administrator on every monitored server, so a
        privileged one turns a management server compromise into a domain compromise
@@ -149693,10 +149789,22 @@ function Get-SCOMInfrastructure {
             # keeps that type constraint on a loop variable of the same name - every AD object
             # would become its ToString() form, with dNSHostName $null.
             $scomServers = @()
+            $agentCount = 0
             # Keyed on the distinguished name, which every object has. Deduplicating on
             # dNSHostName dropped the second of two servers that had none - two objects
             # both carrying $null compare as the same machine.
             $seenServerDNs = @{}
+
+            # MSOMHSvc is the Health Service, which every agent runs as well; the Data
+            # Access Service (MSOMSdkSvc) runs on management servers alone. Its SPN sits on
+            # the computer where the service runs as Local System, and on its domain account
+            # otherwise - then the SPN names the server.
+            $sdkHosts = @{}
+            foreach ($sdkAccount in @(Get-DomainUser -LDAPFilter "(servicePrincipalName=MSOMSdkSvc*)" @PSBoundParameters | Where-Object { $_ })) {
+                foreach ($spn in @($sdkAccount.servicePrincipalName)) {
+                    if ([string]$spn -match '^MSOMSdkSvc/([^:/]+)') { $sdkHosts[$Matches[1].ToLowerInvariant()] = $true }
+                }
+            }
 
             foreach ($spnPattern in $scomSPNPatterns) {
                 $servers = Get-DomainComputer -LDAPFilter "(servicePrincipalName=$spnPattern)" @PSBoundParameters
@@ -149707,9 +149815,22 @@ function Get-SCOMInfrastructure {
                         if ([string]::IsNullOrWhiteSpace($srvDN)) { continue }
                         if ($seenServerDNs.ContainsKey($srvDN)) { continue }
                         $seenServerDNs[$srvDN] = $true
-                        $scomServers += $srv
+
+                        $srvSPNs = @(if ($srv.PSObject.Properties['servicePrincipalName']) { @($srv.servicePrincipalName) | ForEach-Object { [string]$_ } })
+                        $srvHost = ''
+                        if ($srv.PSObject.Properties['dNSHostName'] -and $srv.dNSHostName) { $srvHost = ([string]$srv.dNSHostName).ToLowerInvariant() }
+                        $srvShort = ''
+                        if ($srv.PSObject.Properties['cn'] -and $srv.cn) { $srvShort = ([string]$srv.cn).ToLowerInvariant() }
+                        $isManagementServer = (@($srvSPNs | Where-Object { $_ -like 'MSOMSdkSvc/*' }).Count -gt 0) -or
+                            ($srvHost -and $sdkHosts.ContainsKey($srvHost)) -or ($srvShort -and $sdkHosts.ContainsKey($srvShort))
+                        if ($isManagementServer) { $scomServers += $srv } else { $agentCount++ }
                     }
                 }
+            }
+
+            # Fine print first: the agents are counted, not listed.
+            if ($agentCount -gt 0) {
+                Show-Line "$agentCount computer(s) carry only the SCOM Health Service SPN (MSOMHSvc) - agents, not management servers" -Class Note
             }
 
             if (@($scomServers).Count -gt 0) {
@@ -167734,7 +167855,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1944"
+$Script:adPEASVersion = "2.12.0+20261128-2133"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

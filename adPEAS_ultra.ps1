@@ -9427,6 +9427,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
 	        @{ Attribute = 'privilegedGroups'; Custom = 'is_operator_sid'; Severity = 'Hint' }
 	        @{ Attribute = 'Member'; Custom = 'is_operator_sid'; Severity = 'Hint' }
 	        @{ Attribute = 'MemberOf'; Custom = 'is_operator_sid'; Severity = 'Hint' }
+	        @{ Attribute = 'OperatorMembership'; Severity = 'Hint' }
 	    )
 	}
 	'EXCHANGE_GROUP_PERMISSIONS' = @{
@@ -14278,6 +14279,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
 	    MITRE = "T1110.001"
 	    Triggers = @(
 	        @{ Attribute = 'lockoutThreshold'; Pattern = '^(0|Disabled)$'; Severity = 'Finding' }
+	        @{ Attribute = 'lockoutThreshold'; Custom = 'lockout_threshold_above_10'; Severity = 'Hint' }
 	    )
 	}
 	'NO_MIN_PASSWORD_AGE' = @{
@@ -21214,6 +21216,13 @@ function Test-CustomTrigger {
 	        $lengthValue = 0
 	        if ([string]$Value -match '^(\d+)' -and [int]::TryParse($Matches[1], [ref]$lengthValue)) {
 	            return ($lengthValue -ge 8 -and $lengthValue -lt 14)
+	        }
+	        return $false
+	    }
+	    'lockout_threshold_above_10' {
+	        $attempts = 0
+	        if ([string]$Value -match '^After (\d+) failed' -and [int]::TryParse($Matches[1], [ref]$attempts)) {
+	            return ($attempts -gt 10)
 	        }
 	        return $false
 	    }
@@ -73039,6 +73048,26 @@ function Format-PasswordAge {
 	if ($Span.TotalHours -ge 1) { return "$($Span.TotalHours.ToString('0.##', $inv)) hours" }
 	return "$($Span.TotalMinutes.ToString('0.##', $inv)) minutes"
 }
+function Get-PasswordPolicyCardClass {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory=$true)]
+	    $Object,
+	    [Parameter(Mandatory=$true)]
+	    [string]$Class
+	)
+	$rank = @{ 'Finding' = 4; 'Hint' = 3; 'Note' = 2; 'Secure' = 1 }
+	$worst = $Class
+	foreach ($property in $Object.PSObject.Properties) {
+	    if ($property.Name -like '_*') { continue }
+	    foreach ($value in @($property.Value)) {
+	        $rowClass = [string](Get-TriggerMatch -Name $property.Name -Value $value -SourceObject $Object).Severity
+	        if ($rowClass -in @('Finding', 'Hint') -and [int]$rank[$rowClass] -gt [int]$rank[$worst]) { $worst = $rowClass }
+	    }
+	}
+	return $worst
+}
 function Get-PSOAssignment {
 	[CmdletBinding()]
 	[OutputType([PSCustomObject])]
@@ -73242,8 +73271,9 @@ function Get-DomainPasswordPolicy {
 	            } else {
 	                "Secure"
 	            }
-	            Show-Line "Found password policy:" -Class $policySeverity
 	            $passwordPolicyObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainPasswordPolicy' -Force
+	            $policySeverity = Get-PasswordPolicyCardClass -Object $passwordPolicyObj -Class $policySeverity
+	            Show-Line "Found password policy:" -Class $policySeverity
 	            Show-Object $passwordPolicyObj -Class $policySeverity
 	        }
 	        Show-SubHeader "Checking for Fine-Grained Password Policies (FGPP)..." -ObjectType "FineGrainedPasswordPolicy"
@@ -73299,6 +73329,7 @@ function Get-DomainPasswordPolicy {
 	                    $unknownValue = 'Unknown - the value could not be read'
 	                    $psoReadings = @()
 	                    $psoObjects = @()
+	                    $psoEntries = @()
 	                    foreach ($pso in $psos) {
 	                        $psoName = $pso.name
 	                        $precedence           = Read-PSOSetting $pso.'msDS-PasswordSettingsPrecedence'
@@ -73384,9 +73415,17 @@ function Get-DomainPasswordPolicy {
 	                        }
 	                        $psoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'FineGrainedPasswordPolicy' -Force
 	                        $psoObjects += $psoObj
+	                        $psoClass = switch ($psoState) {
+	                            'Weak'  { 'Finding' }
+	                            'Clean' { Get-PasswordPolicyCardClass -Object $psoObj -Class 'Secure' }
+	                            default { 'Note' }
+	                        }
+	                        $psoReadings[-1] | Add-Member -NotePropertyName 'Class' -NotePropertyValue $psoClass -Force
+	                        $psoEntries += [PSCustomObject]@{ Object = $psoObj; Class = $psoClass }
 	                    }
 	                    $weakPSONames       = @($psoReadings | Where-Object { $_.State -eq 'Weak' } | ForEach-Object { $_.Name })
 	                    $cleanPSONames      = @($psoReadings | Where-Object { $_.State -eq 'Clean' } | ForEach-Object { $_.Name })
+	                    $reviewPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Clean' -and $_.Class -ne 'Secure' } | ForEach-Object { $_.Name })
 	                    $unreadPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Unread' } | ForEach-Object { $_.Name })
 	                    $unassignedPSONames = @($psoReadings | Where-Object { $_.State -eq 'Unassigned' } | ForEach-Object { $_.Name })
 	                    if ($unreadPSONames.Count -gt 0) {
@@ -73398,14 +73437,16 @@ function Get-DomainPasswordPolicy {
 	                    $psoCountText = "Found $($psoObjects.Count) Fine-Grained Password Polic$(if($psoObjects.Count -eq 1){'y'}else{'ies'})"
 	                    if ($weakPSONames.Count -gt 0) {
 	                        Show-Line "$psoCountText, $($weakPSONames.Count) with a weakness ($($weakPSONames -join ', ')):" -Class Finding -FindingId 'WEAK_FGPP'
+	                    } elseif ($reviewPSONames.Count -gt 0) {
+	                        Show-Line "$psoCountText, $($reviewPSONames.Count) with a setting to review ($($reviewPSONames -join ', ')):" -Class Hint
 	                    } elseif ($cleanPSONames.Count -gt 0 -and $unreadPSONames.Count -eq 0) {
 	                        Show-Line "$psoCountText, properly configured:" -Class Secure
 	                    } elseif ($cleanPSONames.Count -gt 0) {
 	                        Show-Line "$psoCountText, no weakness in those that could be read:" -Class Note
 	                    } else {
-	                        Show-Line "${psoCountText}:" -Class Hint
+	                        Show-Line "${psoCountText}:" -Class Note
 	                    }
-	                    foreach ($psoObj in $psoObjects) { Show-Object $psoObj -Class Hint }
+	                    foreach ($psoEntry in $psoEntries) { Show-Object $psoEntry.Object -Class $psoEntry.Class }
 	                    $psosListed = $true
 	                }
 	                } catch {
@@ -77318,8 +77359,13 @@ function Get-AdminReversibleEncryption {
 	                }
 	                $privileged = Test-IsPrivileged -Identity $user -IncludeOperators
 	                if ($privileged -and $privileged.IsPrivileged) {
-	                    $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
-	                        -NotePropertyValue $privileged.Reason -Force
+	                    if ([string]$privileged.Category -eq 'Operator') {
+	                        $operatorGroup = if ($privileged.MatchedGroup) { [string]$privileged.MatchedGroup } else { [string]$privileged.Reason }
+	                        $user | Add-Member -NotePropertyName 'OperatorMembership' -NotePropertyValue $operatorGroup -Force
+	                    } else {
+	                        $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
+	                            -NotePropertyValue $privileged.Reason -Force
+	                    }
 	                }
 	                $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ReversibleEncryption' -Force
 	                Show-Object $user -Class Finding
@@ -79984,7 +80030,7 @@ function Get-PasswordResetRights {
 	        $protectedTargets = $protectedTargetDNs.Count
 	        if ($privilegedOUs.Keys.Count -eq 0) {
 	            if ($protectedTargets -gt 0) {
-	                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+	                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
 	                Show-Line "No other privileged account was found, so no OU or container was analyzed" -Class Note
 	            } else {
 	                Show-Line "No OUs with privileged users found to analyze" -Class Note
@@ -80035,7 +80081,7 @@ function Get-PasswordResetRights {
 	        $readOUs = $totalOUs - @($unreadOUs).Count
 	        $readScope = Format-OUContainerCount -DistinguishedName @(@($privilegedOUs.Keys) | Where-Object { $unreadOUs -notcontains $_ })
 	        if ($protectedTargets -gt 0) {
-	            Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+	            Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
 	        }
 	        $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
 	        $conclusionClass = 'Secure'
@@ -83601,6 +83647,7 @@ function Invoke-ShareHunt {
 	                    NotReached = [PSCustomObject][ordered]@{
 	                        ComputersOutsideDomain = $outsideDomain
 	                        ComputersWithoutName   = $withoutName
+	                        ComputersNotWindows    = $notWindows
 	                        ComputersNoAnswer      = $unreachable
 	                        SharesNotReadable      = $notReadable
 	                        FilesUnreadable        = $unreadable
@@ -83642,6 +83689,7 @@ function Invoke-ShareHunt {
 	        $standalone = ($null -eq $Script:adPEAS_CurrentCheckContext)
 	        $outsideDomain = 0
 	        $withoutName = 0
+	        $notWindows = 0
 	        $unreachable = 0
 	        $notReadable = 0
 	        $unreadable = 0
@@ -83663,6 +83711,11 @@ function Invoke-ShareHunt {
 	                $names.Add($fqdn)
 	            }
 	            $targets = @($names | Sort-Object -Unique)
+	            try {
+	                $notWindows = @(Get-DomainComputer -Enabled -LDAPFilter "(&(lastLogonTimestamp>=$since)(!(operatingSystem=Windows*)))" `
+	                    -Properties 'dNSHostName' @connectionParams).Count
+	            } catch {
+	            }
 	        }
 	        $sweepBatch = 256
 	        $reachableList = New-Object System.Collections.Generic.List[string]
@@ -83756,6 +83809,9 @@ function Invoke-ShareHunt {
 	        }
 	        if ($withoutName -gt 0) {
 	            Show-Line "$withoutName active computer(s) without a DNS name (dNSHostName) - not contacted" -Class Note
+	        }
+	        if ($notWindows -gt 0) {
+	            Show-Line "$notWindows active computer(s) that do not run Windows by their operatingSystem - not contacted" -Class Note
 	        }
 	        if ($unreachable -gt 0) {
 	            Show-Line "$unreachable of $($targets.Count) computer(s) do not answer on port 445" -Class Note
@@ -90792,7 +90848,14 @@ function Get-SCOMInfrastructure {
 	            return
 	        }
 	        $scomServers = @()
+	        $agentCount = 0
 	        $seenServerDNs = @{}
+	        $sdkHosts = @{}
+	        foreach ($sdkAccount in @(Get-DomainUser -LDAPFilter "(servicePrincipalName=MSOMSdkSvc*)" @PSBoundParameters | Where-Object { $_ })) {
+	            foreach ($spn in @($sdkAccount.servicePrincipalName)) {
+	                if ([string]$spn -match '^MSOMSdkSvc/([^:/]+)') { $sdkHosts[$Matches[1].ToLowerInvariant()] = $true }
+	            }
+	        }
 	        foreach ($spnPattern in $scomSPNPatterns) {
 	            $servers = Get-DomainComputer -LDAPFilter "(servicePrincipalName=$spnPattern)" @PSBoundParameters
 	            if ($servers) {
@@ -90801,9 +90864,19 @@ function Get-SCOMInfrastructure {
 	                    if ([string]::IsNullOrWhiteSpace($srvDN)) { continue }
 	                    if ($seenServerDNs.ContainsKey($srvDN)) { continue }
 	                    $seenServerDNs[$srvDN] = $true
-	                    $scomServers += $srv
+	                    $srvSPNs = @(if ($srv.PSObject.Properties['servicePrincipalName']) { @($srv.servicePrincipalName) | ForEach-Object { [string]$_ } })
+	                    $srvHost = ''
+	                    if ($srv.PSObject.Properties['dNSHostName'] -and $srv.dNSHostName) { $srvHost = ([string]$srv.dNSHostName).ToLowerInvariant() }
+	                    $srvShort = ''
+	                    if ($srv.PSObject.Properties['cn'] -and $srv.cn) { $srvShort = ([string]$srv.cn).ToLowerInvariant() }
+	                    $isManagementServer = (@($srvSPNs | Where-Object { $_ -like 'MSOMSdkSvc/*' }).Count -gt 0) -or
+	                        ($srvHost -and $sdkHosts.ContainsKey($srvHost)) -or ($srvShort -and $sdkHosts.ContainsKey($srvShort))
+	                    if ($isManagementServer) { $scomServers += $srv } else { $agentCount++ }
 	                }
 	            }
+	        }
+	        if ($agentCount -gt 0) {
+	            Show-Line "$agentCount computer(s) carry only the SCOM Health Service SPN (MSOMHSvc) - agents, not management servers" -Class Note
 	        }
 	        if (@($scomServers).Count -gt 0) {
 	            $serverEntries = @(foreach ($srv in $scomServers) {
@@ -104202,7 +104275,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261128-1944"
+$Script:adPEASVersion = "2.12.0+20261128-2133"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

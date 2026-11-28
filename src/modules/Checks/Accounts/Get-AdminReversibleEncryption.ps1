@@ -80,8 +80,15 @@ function Get-AdminReversibleEncryption {
                     # them, an operator whose members can create Group Policy.
                     $privileged = Test-IsPrivileged -Identity $user -IncludeOperators
                     if ($privileged -and $privileged.IsPrivileged) {
-                        $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
-                            -NotePropertyValue $privileged.Reason -Force
+                        # An operator is a step below the domain: its own row and card, not
+                        # the one that calls the credential worth the domain.
+                        if ([string]$privileged.Category -eq 'Operator') {
+                            $operatorGroup = if ($privileged.MatchedGroup) { [string]$privileged.MatchedGroup } else { [string]$privileged.Reason }
+                            $user | Add-Member -NotePropertyName 'OperatorMembership' -NotePropertyValue $operatorGroup -Force
+                        } else {
+                            $user | Add-Member -NotePropertyName 'PrivilegedAccount' `
+                                -NotePropertyValue $privileged.Reason -Force
+                        }
                     }
 
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ReversibleEncryption' -Force

@@ -8,7 +8,9 @@ function Get-SCOMInfrastructure {
     Identifies management servers, service accounts, and SCOM-related security groups.
 
     Detection Methods:
-    1. Computers with SCOM-related SPNs (MSOMSdkSvc/*, MSOMHSvc/*)
+    1. Computers with SCOM-related SPNs (MSOMSdkSvc/*, MSOMHSvc/*). Management servers are
+       those with the Data Access Service SPN (MSOMSdkSvc), or named by it on the service's
+       domain account; the Health Service SPN (MSOMHSvc) alone is an agent, and counted
     2. User accounts with SCOM-related SPNs, and whether they hold privileged rights in the
        domain - SCOM already makes them local administrator on every monitored server, so a
        privileged one turns a management server compromise into a domain compromise
@@ -107,10 +109,22 @@ function Get-SCOMInfrastructure {
             # keeps that type constraint on a loop variable of the same name - every AD object
             # would become its ToString() form, with dNSHostName $null.
             $scomServers = @()
+            $agentCount = 0
             # Keyed on the distinguished name, which every object has. Deduplicating on
             # dNSHostName dropped the second of two servers that had none - two objects
             # both carrying $null compare as the same machine.
             $seenServerDNs = @{}
+
+            # MSOMHSvc is the Health Service, which every agent runs as well; the Data
+            # Access Service (MSOMSdkSvc) runs on management servers alone. Its SPN sits on
+            # the computer where the service runs as Local System, and on its domain account
+            # otherwise - then the SPN names the server.
+            $sdkHosts = @{}
+            foreach ($sdkAccount in @(Get-DomainUser -LDAPFilter "(servicePrincipalName=MSOMSdkSvc*)" @PSBoundParameters | Where-Object { $_ })) {
+                foreach ($spn in @($sdkAccount.servicePrincipalName)) {
+                    if ([string]$spn -match '^MSOMSdkSvc/([^:/]+)') { $sdkHosts[$Matches[1].ToLowerInvariant()] = $true }
+                }
+            }
 
             foreach ($spnPattern in $scomSPNPatterns) {
                 $servers = Get-DomainComputer -LDAPFilter "(servicePrincipalName=$spnPattern)" @PSBoundParameters
@@ -121,9 +135,22 @@ function Get-SCOMInfrastructure {
                         if ([string]::IsNullOrWhiteSpace($srvDN)) { continue }
                         if ($seenServerDNs.ContainsKey($srvDN)) { continue }
                         $seenServerDNs[$srvDN] = $true
-                        $scomServers += $srv
+
+                        $srvSPNs = @(if ($srv.PSObject.Properties['servicePrincipalName']) { @($srv.servicePrincipalName) | ForEach-Object { [string]$_ } })
+                        $srvHost = ''
+                        if ($srv.PSObject.Properties['dNSHostName'] -and $srv.dNSHostName) { $srvHost = ([string]$srv.dNSHostName).ToLowerInvariant() }
+                        $srvShort = ''
+                        if ($srv.PSObject.Properties['cn'] -and $srv.cn) { $srvShort = ([string]$srv.cn).ToLowerInvariant() }
+                        $isManagementServer = (@($srvSPNs | Where-Object { $_ -like 'MSOMSdkSvc/*' }).Count -gt 0) -or
+                            ($srvHost -and $sdkHosts.ContainsKey($srvHost)) -or ($srvShort -and $sdkHosts.ContainsKey($srvShort))
+                        if ($isManagementServer) { $scomServers += $srv } else { $agentCount++ }
                     }
                 }
+            }
+
+            # Fine print first: the agents are counted, not listed.
+            if ($agentCount -gt 0) {
+                Show-Line "$agentCount computer(s) carry only the SCOM Health Service SPN (MSOMHSvc) - agents, not management servers" -Class Note
             }
 
             if (@($scomServers).Count -gt 0) {

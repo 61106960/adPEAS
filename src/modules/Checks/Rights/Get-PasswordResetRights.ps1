@@ -317,7 +317,7 @@ function Get-PasswordResetRights {
                 Write-Log "[Get-PasswordResetRights] No OUs with privileged users found"
                 if ($protectedTargets -gt 0) {
                     # A note: it says why the scope is smaller, and their own DACL is not read.
-                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+                    Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
                     # Not "no OUs with privileged users": those accounts are in an OU, it is
                     # just not one a delegation could reach them through.
                     Show-Line "No other privileged account was found, so no OU or container was analyzed" -Class Note
@@ -402,7 +402,7 @@ function Get-PasswordResetRights {
             # into which ADUC copies the delegation when inheritance is turned off, is not
             # read here.
             if ($protectedTargets -gt 0) {
-                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - a delegation on their OU does not reach them" -Class Note
+                Show-Line "$protectedTargets privileged account(s) have inheritance disabled - no OU delegation reaches them, and their own ACL is not read here" -Class Note
             }
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'

@@ -408,6 +408,7 @@ function Invoke-ShareHunt {
                         NotReached = [PSCustomObject][ordered]@{
                             ComputersOutsideDomain = $outsideDomain
                             ComputersWithoutName   = $withoutName
+                            ComputersNotWindows    = $notWindows
                             ComputersNoAnswer      = $unreachable
                             SharesNotReadable      = $notReadable
                             FilesUnreadable        = $unreadable
@@ -456,6 +457,7 @@ function Invoke-ShareHunt {
             # ===== The computers =====
             $outsideDomain = 0
             $withoutName = 0
+            $notWindows = 0
             $unreachable = 0
             $notReadable = 0
             $unreadable = 0
@@ -489,6 +491,16 @@ function Invoke-ShareHunt {
                     $names.Add($fqdn)
                 }
                 $targets = @($names | Sort-Object -Unique)
+
+                # Counted, not contacted: a Samba server or a NAS joined to the domain holds
+                # shares as well, and the sweep above asks for Windows alone. No
+                # operatingSystem at all counts here too.
+                try {
+                    $notWindows = @(Get-DomainComputer -Enabled -LDAPFilter "(&(lastLogonTimestamp>=$since)(!(operatingSystem=Windows*)))" `
+                        -Properties 'dNSHostName' @connectionParams).Count
+                } catch {
+                    Write-Log "[Invoke-ShareHunt] The computers that do not run Windows were not counted: $_"
+                }
             }
             Write-Log "[Invoke-ShareHunt] $($targets.Count) computer(s) to contact"
 
@@ -616,6 +628,9 @@ function Invoke-ShareHunt {
             }
             if ($withoutName -gt 0) {
                 Show-Line "$withoutName active computer(s) without a DNS name (dNSHostName) - not contacted" -Class Note
+            }
+            if ($notWindows -gt 0) {
+                Show-Line "$notWindows active computer(s) that do not run Windows by their operatingSystem - not contacted" -Class Note
             }
             if ($unreachable -gt 0) {
                 Show-Line "$unreachable of $($targets.Count) computer(s) do not answer on port 445" -Class Note

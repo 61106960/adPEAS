@@ -165,9 +165,10 @@ Get-DomainInformation
 - Maximum password age (disabled = passwords never expire)
 - Minimum password length (below 8 = weak)
 - Password complexity requirement
-- Account lockout threshold
+- Account lockout threshold: 0 disables lockout (a finding), more than 10 attempts is a hint
 - Reversible encryption setting
 - Password history (`pwdHistoryLength`): 0 lets a user set the password a reset replaced at once - a hint; Microsoft's default remembers 24
+- A policy's card takes the colour of its worst row: a minimum age of 0 or a lockout that ends within 10 minutes makes a policy a hint, and a fine-grained policy with such a row is listed as one "with a setting to review" rather than as properly configured
 - Fine-Grained Password Policies: the same settings - length, complexity, reversible encryption, lockout threshold, duration and window, minimum and maximum age, password history - plus precedence and whom each policy applies to
 - Without Domain Admin rights the policies themselves cannot be read by default; they are found by name and by assignment instead - the listing of the Password Settings Container, which returns every policy without its attributes, `msDS-PSOApplied` on the users and groups a policy applies to, and `msDS-ResultantPSO` of the scanning account - with name and direct targets, but no settings
 
@@ -1138,7 +1139,7 @@ Get-AdminPasswordNeverExpires
 
 **What it checks**:
 - The reversible encryption flag (`ENCRYPTED_TEXT_PWD_ALLOWED`) on every user account
-- Which of them are privileged - decided by `Test-IsPrivileged`, not by `adminCount`
+- Which of them are privileged - decided by `Test-IsPrivileged`, not by `adminCount`. A member of an operator group (Account, Server, Print or Backup Operators and the like) is named with its group as an operator, a step below the domain, not as privileged
 
 **Security Impact**: Passwords can be decrypted from ntds.dit if an attacker obtains the database.
 
@@ -1909,7 +1910,7 @@ Get-SCCMInfrastructure
 **Purpose**: Enumerates SCOM infrastructure.
 
 **What it checks**:
-- SCOM management servers - computers with the SCOM SPNs (`MSOMSdkSvc/*`, `MSOMHSvc/*`)
+- SCOM management servers - computers with the Data Access Service SPN (`MSOMSdkSvc/*`), or named by it on the account the service runs as. A computer with the Health Service SPN (`MSOMHSvc/*`) alone is an agent and counted in a note, not listed
 - SCOM service accounts - user accounts with those SPNs, and whether they hold privileged rights in the domain
 - SCOM-related security groups - SCOM or OpsMgr as a word of its own in the name (`SCOM Admins`, `SCOM_Admins`, `SCOM2022 Readers`, `OpsMgrAdmins`, not `TeamsCommunicationsCom`), or `Operations Manager`
 
@@ -1940,7 +1941,9 @@ rather than a default. `-OPSEC` skips it entirely.
 
 1. **The computers**: enabled Windows computers with a logon in the last 30 days
    (`-ActiveDays`), by `dNSHostName` - only a name below the domain's own DNS name, since
-   the computer account may write that attribute itself. Or the computers named with
+   the computer account may write that attribute itself. The active computers that do not
+   run Windows by their `operatingSystem` - a Samba server, a NAS - are counted in a note,
+   not contacted; name them with `-ComputerName` to search them. Or the computers named with
    `-ComputerName`, or anything piped in: a name, a list of them, or the objects a
    `Get-Domain*` function returns, which are read by their `dNSHostName`. A name given that
    way is not checked against the domain's DNS name - the caller named it on purpose. An

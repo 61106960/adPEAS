@@ -5190,6 +5190,8 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
             @{ Attribute = 'privilegedGroups'; Custom = 'is_operator_sid'; Severity = 'Hint' }
             @{ Attribute = 'Member'; Custom = 'is_operator_sid'; Severity = 'Hint' }
             @{ Attribute = 'MemberOf'; Custom = 'is_operator_sid'; Severity = 'Hint' }
+            # An account a check names as an operator, with the group as the value.
+            @{ Attribute = 'OperatorMembership'; Severity = 'Hint' }
         )
     }
 
@@ -10506,6 +10508,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         MITRE = "T1110.001"
         Triggers = @(
             @{ Attribute = 'lockoutThreshold'; Pattern = '^(0|Disabled)$'; Severity = 'Finding' }
+            # More than 10 attempts per observation window - the weak half of the title.
+            @{ Attribute = 'lockoutThreshold'; Custom = 'lockout_threshold_above_10'; Severity = 'Hint' }
         )
     }
 
@@ -18784,6 +18788,15 @@ function Test-CustomTrigger {
             }
             return $false
         }
+        'lockout_threshold_above_10' {
+            # Get-DomainPasswordPolicy writes the threshold as "After N failed attempts".
+            $attempts = 0
+            if ([string]$Value -match '^After (\d+) failed' -and [int]::TryParse($Matches[1], [ref]$attempts)) {
+                return ($attempts -gt 10)
+            }
+            return $false
+        }
+
         'lt_10_minutes' {
             # Lockout duration < 10 minutes (extract number from "5 minutes")
             $strValue = [string]$Value
