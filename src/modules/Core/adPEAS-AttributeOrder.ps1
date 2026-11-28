@@ -289,7 +289,7 @@ $Script:PrimaryAttributes = @{
         # 7. Web enrollment (ESC8)
         'HttpAvailable', 'HttpsAvailable', 'WebEnrollmentEndpoints',
         # 8. Security
-        'NTLMEnabled', 'EPAStatus',
+        'NTLMEnabled', 'EPAStatus', 'caObjectPermissions',
         # 9. ADCS-specific
         'certificateTemplates',
         # 10. Enrollment service metadata

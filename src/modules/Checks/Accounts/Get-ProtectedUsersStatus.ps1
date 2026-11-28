@@ -128,6 +128,9 @@ function Get-ProtectedUsersStatus {
 
             $tier0Accounts = @{}  # SID -> Account object (deduplicated)
             $tier0AccountGroups = @{}  # SID -> Array of group names (for display)
+            # Members the group named but whose object could not be read: neither protected
+            # nor unprotected as far as this check knows.
+            $unreadTier0Members = @()
 
             foreach ($groupSID in $tier0GroupSIDs) {
                 $groupObj = @(Get-DomainGroup -Identity $groupSID @PSBoundParameters)[0]
@@ -174,7 +177,10 @@ function Get-ProtectedUsersStatus {
                     if (-not $tier0Accounts.ContainsKey($memberSID)) {
                         # The whole object: it is shown, and Show-Object decides the rows.
                         $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @PSBoundParameters)[0]
-                        if (-not $member -or -not $member.objectSid) { continue }
+                        if (-not $member -or -not $member.objectSid) {
+                            $unreadTier0Members += [string]$memberEntry.DistinguishedName
+                            continue
+                        }
                         $tier0Accounts[$memberSID] = $member
                         $tier0AccountGroups[$memberSID] = @()
                     }
@@ -261,6 +267,11 @@ function Get-ProtectedUsersStatus {
             } else { 0 }
 
             # ===== Step 6: Display results =====
+            $unreadTier0Members = @($unreadTier0Members | Select-Object -Unique)
+            if ($unreadTier0Members.Count -gt 0) {
+                Show-Line "$($unreadTier0Members.Count) Tier-0 member(s) could not be read - not checked: $($unreadTier0Members -join ', ')" -Class Note
+            }
+
             # The headline takes the class of the accounts under it; the coverage is in its text.
             if (@($unprotectedTier0).Count -gt 0) {
                 Show-Line "Found $($unprotectedTier0.Count) unprotected Tier-0 account(s) ($totalProtected of $totalEligible in Protected Users, $coveragePercent%):" -Class Finding

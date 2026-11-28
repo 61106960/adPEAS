@@ -380,6 +380,7 @@ function Get-ExchangeInfrastructure {
             Show-SubHeader "Checking the Exchange servers and their web endpoints..." -ObjectType "ExchangeServer"
 
             $exchangeServers = @()
+            $serverQueryFailed = $false
 
             try {
                 # Filter requires msExchCurrentServerRoles to have a value > 0 (valid Exchange role)
@@ -472,6 +473,7 @@ function Get-ExchangeInfrastructure {
             }
             catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error enumerating Exchange servers: $_" -Level Error
+                $serverQueryFailed = $true
             }
 
             if (@($exchangeServers).Count -gt 0) {
@@ -681,6 +683,8 @@ function Get-ExchangeInfrastructure {
                         }
                     }
                 }
+            } elseif ($serverQueryFailed) {
+                Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
             } else {
                 Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
             }
@@ -1097,6 +1101,7 @@ function Get-ExchangeInfrastructure {
             # SIDs because the trustee comparison has to be SID-based - the group names are
             # English in every installation, but the ACE stores a SID either way.
             $modelGroups = @()
+            $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
                     $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @PSBoundParameters)[0]
@@ -1109,6 +1114,7 @@ function Get-ExchangeInfrastructure {
                 }
                 catch {
                     Write-Log "[Get-ExchangeInfrastructure] Error resolving ${modelGroupName}: $_" -Level Error
+                    $modelGroupsUnread += $modelGroupName
                 }
             }
 
@@ -1280,6 +1286,11 @@ function Get-ExchangeInfrastructure {
                         # write-up's job, not the row's.
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL (PrivExchange)" -Force
                         $modelConsoleClass = 'Finding'
+                    }
+                    elseif (@($modelGroupsUnread).Count -gt 0) {
+                        # The group that could not be read may hold the ACE the other does not.
+                        $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Not determined - $($modelGroupsUnread -join ' and ') could not be read" -Force
+                        $modelConsoleClass = 'Note'
                     }
                     elseif (@($inheritOnlyACEs).Count -gt 0) {
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue 'Mitigated shared permissions - the Exchange ACE is inherit-only and does not apply to the domain object' -Force

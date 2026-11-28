@@ -72,6 +72,7 @@ function Get-SCCMInfrastructure {
             $sccmDetected = $false
             $systemManagementPath = "CN=System Management,CN=System,$domainDN"
             $systemMgmt = $null
+            $systemMgmtUnread = $false
 
             # Detection Method 1: System Management Container
             try {
@@ -80,8 +81,12 @@ function Get-SCCMInfrastructure {
                     $sccmDetected = $true
                 }
             } catch {
-                Write-Log "[Get-SCCMInfrastructure] System Management container not found"
+                # A missing container comes back as nothing; what lands here is a read that
+                # failed, and the steps below must not call the container absent.
+                Write-Log "[Get-SCCMInfrastructure] System Management container could not be read: $_" -Level Warning
+                $systemMgmtUnread = $true
             }
+            $sysMgmtAbsent = if ($systemMgmtUnread) { 'The System Management container could not be read' } else { 'The System Management container does not exist' }
 
             # Detection Method 2: SCCM SPNs on computers (lightweight, only for detection)
             if (-not $sccmDetected) {
@@ -186,7 +191,7 @@ function Get-SCCMInfrastructure {
                         Show-Object $siteObj -Class Hint
                     }
                 } elseif (-not $systemMgmt) {
-                    Show-Line "The System Management container does not exist - no site object could be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - no site object could be read" -Class Note
                 } else {
                     Show-Line "No mSSMSSite objects found in System Management container" -Class Note
                 }
@@ -300,7 +305,7 @@ function Get-SCCMInfrastructure {
                         Show-Object $mpObj -Class Hint
                     }
                 } elseif (-not $systemMgmt) {
-                    Show-Line "The System Management container does not exist - no management point could be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - no management point could be read" -Class Note
                 } else {
                     Show-Line "No mSSMSManagementPoint objects found in System Management container" -Class Note
                 }
@@ -368,7 +373,7 @@ function Get-SCCMInfrastructure {
                     # Named apart from the unreadable case below. Both leave the
                     # permissions unknown, but one is a missing read right on an existing
                     # container and the other is a container nobody created.
-                    Show-Line "The System Management container does not exist - its permissions could not be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - its permissions could not be read" -Class Note
                 } elseif (-not $containerRaw -or -not $containerRaw.nTSecurityDescriptor) {
                     # Reading the security descriptor needs READ_CONTROL, which a plain
                     # domain user has on this container - but say so rather than let an

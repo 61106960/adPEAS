@@ -88,6 +88,11 @@ function Get-ADCSTemplate {
     .PARAMETER Credential
     PSCredential object for authentication. If not specified, uses session credentials.
 
+    .PARAMETER ErrorAsMarker
+    Hand a failure back as an object with _QueryError set instead of printing it.
+    Get-ADCSVulnerabilities reads the templates under the CA card and reports a failure on
+    the template card.
+
     .EXAMPLE
     Get-ADCSTemplate
     Returns all enabled certificate templates with security analysis.
@@ -116,7 +121,10 @@ function Get-ADCSTemplate {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$ErrorAsMarker
     )
 
     begin {
@@ -135,9 +143,13 @@ function Get-ADCSTemplate {
                 return
             }
 
-        # Get-CertificateTemplate takes every parameter of this function and does the
-        # LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
-        $templateResults = @(Get-CertificateTemplate @PSBoundParameters)
+        # Get-CertificateTemplate takes every parameter of this function but -ErrorAsMarker
+        # and does the LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
+        $templateParams = @{}
+        foreach ($boundKey in $PSBoundParameters.Keys) {
+            if ($boundKey -ne 'ErrorAsMarker') { $templateParams[$boundKey] = $PSBoundParameters[$boundKey] }
+        }
+        $templateResults = @(Get-CertificateTemplate @templateParams)
 
         $queryError = $templateResults | Where-Object { $_._QueryError -eq $true }
         if ($queryError) {
@@ -473,7 +485,14 @@ function Get-ADCSTemplate {
 
         } catch {
             Write-Log "[Get-ADCSTemplate] Error: $_" -Level Error
-            Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
+            if ($ErrorAsMarker) {
+                # The marker Get-CertificateTemplate hands back: the caller says it on its own
+                # card, and must not judge the templates written before the error as if the
+                # list were complete.
+                Write-Output ([PSCustomObject]@{ _QueryError = $true; ErrorMessage = (Format-adPEASError $_) })
+            } else {
+                Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
+            }
         }
     }
 

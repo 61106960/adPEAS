@@ -541,15 +541,18 @@ function Get-InfrastructureServers {
             # user in the federation - Golden SAML - and that is authentication into the
             # cloud tenant that no on-premises password reset and no MFA on the IdP undoes.
             $domainDN = $Script:LDAPContext.DomainDN
+            $dkmUnread = $false
             if ($domainDN) {
                 $dkmBase = "CN=ADFS,CN=Microsoft,CN=Program Data,$domainDN"
                 $dkmObjects = @()
                 try {
                     $dkmObjects = @(Get-DomainObject -LDAPFilter "(objectClass=contact)" -SearchBase $dkmBase @PSBoundParameters)
                 } catch {
-                    # An absent container is the normal case in a domain without AD FS and
-                    # must not read as an error
-                    Write-Log "[Get-InfrastructureServers] No AD FS DKM container under $dkmBase : $_"
+                    # An absent container is the normal case in a domain without AD FS, and
+                    # Invoke-LDAPSearch answers it with nothing. What lands here is a read that
+                    # failed, which leaves the question open.
+                    Write-Log "[Get-InfrastructureServers] The AD FS DKM container could not be read: $_" -Level Warning
+                    $dkmUnread = $true
                 }
 
                 if ($dkmObjects.Count -gt 0) {
@@ -580,11 +583,16 @@ function Get-InfrastructureServers {
                 Show-Line "AD FS servers could not be enumerated - the DKM container below, if any, still stands" -Class "Note"
             }
 
+            if ($dkmUnread) {
+                Show-Line "The AD FS DKM container could not be read - not checked" -Class "Note"
+            }
             if ($adfsIndicators.Count -gt 0) {
                 Show-Line "Found $($adfsIndicators.Count) AD FS indicator(s):" -Class "Hint"
                 foreach ($adfsIndicator in $adfsIndicators) {
                     $adfsIndicator | Show-Object -Class Hint
                 }
+            } elseif ($dkmUnread) {
+                Show-Line "No AD FS server found by its SPN" -Class "Note"
             } else {
                 Show-Line "No AD FS deployment found" -Class "Note"
             }

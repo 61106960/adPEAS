@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 14:00:36
-    Version: 2.12.0+20261128-1400
+    Build: 2026-11-28 15:40:00
+    Version: 2.12.0+20261128-1540
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7350,7 +7350,7 @@ $Script:PrimaryAttributes = @{
         # 7. Web enrollment (ESC8)
         'HttpAvailable', 'HttpsAvailable', 'WebEnrollmentEndpoints',
         # 8. Security
-        'NTLMEnabled', 'EPAStatus',
+        'NTLMEnabled', 'EPAStatus', 'caObjectPermissions',
         # 9. ADCS-specific
         'certificateTemplates',
         # 10. Enrollment service metadata
@@ -117418,6 +117418,7 @@ function Get-DomainInformation {
             # Guest Account Status Check
             $GuestInfo = $null
             $GuestEnabled = $false
+            $GuestReadFailed = $false
 
             try {
                 Write-Log "[Get-DomainInformation] Checking Guest account status"
@@ -117455,6 +117456,7 @@ function Get-DomainInformation {
                 }
             } catch {
                 Write-Log "[Get-DomainInformation] Error retrieving Guest account: $_"
+                $GuestReadFailed = $true
             }
 
             # Sites and Subnets - Query via LDAP from Configuration Partition
@@ -117462,6 +117464,7 @@ function Get-DomainInformation {
             # Works correctly for sub-domains because ConfigurationNamingContext always points to forest root
             $Sites = @()
             $Subnets = @()
+            $SitesReadFailed = $false
 
             try {
                 $configNC = $Script:LDAPContext.ConfigurationNamingContext
@@ -117520,9 +117523,11 @@ function Get-DomainInformation {
                     Write-Log "[Get-DomainInformation] DC-to-Site mapping completed"
                 } else {
                     Write-Log "[Get-DomainInformation] No ConfigurationNamingContext available - skipping Sites/Subnets"
+                    $SitesReadFailed = $true
                 }
             } catch {
                 Write-Log "[Get-DomainInformation] Error retrieving Sites/Subnets: $_"
+                $SitesReadFailed = $true
             }
 
             # ===================================================================
@@ -117569,13 +117574,11 @@ function Get-DomainInformation {
             # Note: Everything OK
             $domainInfoSeverity = "Note"
 
-            # Anonymous LDAP access: three states, and the row used to exist for one.
-            #
-            # Connect-LDAP skips the test under -UseLDAPS and for a global catalog
-            # connection, and the flag it sets beforehand is $false - so no row was
-            # written and the report looked exactly like a domain that refuses anonymous
-            # binds. A reader takes an absent row for an absent problem, and -UseLDAPS is
-            # the mode a security-conscious customer picks.
+            # Anonymous LDAP access: three states. Connect-LDAP skips the test under
+            # -UseLDAPS and for a global catalog connection, with the flag set to $false
+            # beforehand - without a row for that case the report would look like a domain
+            # that refuses anonymous binds. A reader takes an absent row for an absent
+            # problem, and -UseLDAPS is the mode a security-conscious customer picks.
             if ($Script:LDAPContext['AnonymousAccessEnabled']) {
                 $domainInfoObj | Add-Member -NotePropertyName 'anonymousLDAPAccess' -NotePropertyValue "ENABLED - Security Risk!" -Force
                 $anonDetails = $Script:LDAPContext['AnonymousAccessDetails']
@@ -117869,6 +117872,8 @@ function Get-DomainInformation {
                 $guestObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GuestAccount' -Force
                 Show-Object $guestObj -Class $guestClass
 
+            } elseif ($GuestReadFailed) {
+                Show-Line "The Guest account could not be read - not checked" -Class Note
             } else {
                 Show-Line "Guest account not found (unusual - RID 501 should always exist)" -Class Hint
             }
@@ -117879,8 +117884,8 @@ function Get-DomainInformation {
             # ===================================================================
             # Its own header and object type: Get-InfrastructureServers lists the Domain
             # Controller computer accounts under "Searching for Domain Controllers...", and
-            # the report titles a card by the object type of its header - both sections
-            # came out as "Domain Controllers" with the inventory's help text.
+            # the report titles a card by the object type of its header - one type for both
+            # would give this section the inventory's title and help text.
             Show-SubHeader "Listing the Domain Controllers and their FSMO roles..." -ObjectType "DomainControllers"
 
             # Query FSMO Roles first to associate with DCs
@@ -118008,6 +118013,8 @@ function Get-DomainInformation {
                     $siteObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
                     Show-Object $siteObj -Class Note
                 }
+            } elseif ($SitesReadFailed) {
+                Show-Line "The sites and subnets could not be read - not checked" -Class Note
             } else {
                 Show-Line "No AD sites found" -Class Hint
             }
@@ -123695,6 +123702,9 @@ function Get-ProtectedUsersStatus {
 
             $tier0Accounts = @{}  # SID -> Account object (deduplicated)
             $tier0AccountGroups = @{}  # SID -> Array of group names (for display)
+            # Members the group named but whose object could not be read: neither protected
+            # nor unprotected as far as this check knows.
+            $unreadTier0Members = @()
 
             foreach ($groupSID in $tier0GroupSIDs) {
                 $groupObj = @(Get-DomainGroup -Identity $groupSID @PSBoundParameters)[0]
@@ -123741,7 +123751,10 @@ function Get-ProtectedUsersStatus {
                     if (-not $tier0Accounts.ContainsKey($memberSID)) {
                         # The whole object: it is shown, and Show-Object decides the rows.
                         $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @PSBoundParameters)[0]
-                        if (-not $member -or -not $member.objectSid) { continue }
+                        if (-not $member -or -not $member.objectSid) {
+                            $unreadTier0Members += [string]$memberEntry.DistinguishedName
+                            continue
+                        }
                         $tier0Accounts[$memberSID] = $member
                         $tier0AccountGroups[$memberSID] = @()
                     }
@@ -123828,6 +123841,11 @@ function Get-ProtectedUsersStatus {
             } else { 0 }
 
             # ===== Step 6: Display results =====
+            $unreadTier0Members = @($unreadTier0Members | Select-Object -Unique)
+            if ($unreadTier0Members.Count -gt 0) {
+                Show-Line "$($unreadTier0Members.Count) Tier-0 member(s) could not be read - not checked: $($unreadTier0Members -join ', ')" -Class Note
+            }
+
             # The headline takes the class of the accounts under it; the coverage is in its text.
             if (@($unprotectedTier0).Count -gt 0) {
                 Show-Line "Found $($unprotectedTier0.Count) unprotected Tier-0 account(s) ($totalProtected of $totalEligible in Protected Users, $coveragePercent%):" -Class Finding
@@ -135340,15 +135358,18 @@ function Get-InfrastructureServers {
             # user in the federation - Golden SAML - and that is authentication into the
             # cloud tenant that no on-premises password reset and no MFA on the IdP undoes.
             $domainDN = $Script:LDAPContext.DomainDN
+            $dkmUnread = $false
             if ($domainDN) {
                 $dkmBase = "CN=ADFS,CN=Microsoft,CN=Program Data,$domainDN"
                 $dkmObjects = @()
                 try {
                     $dkmObjects = @(Get-DomainObject -LDAPFilter "(objectClass=contact)" -SearchBase $dkmBase @PSBoundParameters)
                 } catch {
-                    # An absent container is the normal case in a domain without AD FS and
-                    # must not read as an error
-                    Write-Log "[Get-InfrastructureServers] No AD FS DKM container under $dkmBase : $_"
+                    # An absent container is the normal case in a domain without AD FS, and
+                    # Invoke-LDAPSearch answers it with nothing. What lands here is a read that
+                    # failed, which leaves the question open.
+                    Write-Log "[Get-InfrastructureServers] The AD FS DKM container could not be read: $_" -Level Warning
+                    $dkmUnread = $true
                 }
 
                 if ($dkmObjects.Count -gt 0) {
@@ -135379,11 +135400,16 @@ function Get-InfrastructureServers {
                 Show-Line "AD FS servers could not be enumerated - the DKM container below, if any, still stands" -Class "Note"
             }
 
+            if ($dkmUnread) {
+                Show-Line "The AD FS DKM container could not be read - not checked" -Class "Note"
+            }
             if ($adfsIndicators.Count -gt 0) {
                 Show-Line "Found $($adfsIndicators.Count) AD FS indicator(s):" -Class "Hint"
                 foreach ($adfsIndicator in $adfsIndicators) {
                     $adfsIndicator | Show-Object -Class Hint
                 }
+            } elseif ($dkmUnread) {
+                Show-Line "No AD FS server found by its SPN" -Class "Note"
             } else {
                 Show-Line "No AD FS deployment found" -Class "Note"
             }
@@ -143469,6 +143495,11 @@ function Get-ADCSTemplate {
     .PARAMETER Credential
     PSCredential object for authentication. If not specified, uses session credentials.
 
+    .PARAMETER ErrorAsMarker
+    Hand a failure back as an object with _QueryError set instead of printing it.
+    Get-ADCSVulnerabilities reads the templates under the CA card and reports a failure on
+    the template card.
+
     .EXAMPLE
     Get-ADCSTemplate
     Returns all enabled certificate templates with security analysis.
@@ -143497,7 +143528,10 @@ function Get-ADCSTemplate {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$ErrorAsMarker
     )
 
     begin {
@@ -143516,9 +143550,13 @@ function Get-ADCSTemplate {
                 return
             }
 
-        # Get-CertificateTemplate takes every parameter of this function and does the
-        # LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
-        $templateResults = @(Get-CertificateTemplate @PSBoundParameters)
+        # Get-CertificateTemplate takes every parameter of this function but -ErrorAsMarker
+        # and does the LDAP attribute conversion (pKIExpirationPeriod, flags, etc.)
+        $templateParams = @{}
+        foreach ($boundKey in $PSBoundParameters.Keys) {
+            if ($boundKey -ne 'ErrorAsMarker') { $templateParams[$boundKey] = $PSBoundParameters[$boundKey] }
+        }
+        $templateResults = @(Get-CertificateTemplate @templateParams)
 
         $queryError = $templateResults | Where-Object { $_._QueryError -eq $true }
         if ($queryError) {
@@ -143854,7 +143892,14 @@ function Get-ADCSTemplate {
 
         } catch {
             Write-Log "[Get-ADCSTemplate] Error: $_" -Level Error
-            Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
+            if ($ErrorAsMarker) {
+                # The marker Get-CertificateTemplate hands back: the caller says it on its own
+                # card, and must not judge the templates written before the error as if the
+                # list were complete.
+                Write-Output ([PSCustomObject]@{ _QueryError = $true; ErrorMessage = (Format-adPEASError $_) })
+            } else {
+                Show-Line "Error during check - certificate templates could not be evaluated: $(Format-adPEASError $_)" -Class Finding
+            }
         }
     }
 
@@ -144207,7 +144252,7 @@ function Get-ADCSVulnerabilities {
             $queryError = $caResults | Where-Object { $_._QueryError -eq $true }
             if ($queryError) {
                 Write-Log "[Get-ADCSVulnerabilities] CA query failed: $($queryError.ErrorMessage)"
-                Show-Line "Failed to query Certificate Authorities - LDAP query failed (authentication/network issue)" -Class Finding
+                Show-Line "Error during check - no CA could be read, so templates and PKI permissions were not checked: $(@($queryError)[0].ErrorMessage)" -Class Finding
                 return
             }
 
@@ -144272,6 +144317,7 @@ function Get-ADCSVulnerabilities {
                 # configuration in AD, which is not the same as ManageCA.
 
                 $dangerousACEs = @()
+                $caACLUnread = $false
                 try {
                     # Base search on the CA's own DN: Get-DomainObject searches the domain
                     # partition and finds nothing for a Configuration partition DN.
@@ -144280,6 +144326,8 @@ function Get-ADCSVulnerabilities {
                     if ($caSDObj -and $caSDObj.nTSecurityDescriptor) {
                         $securityDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
                         $securityDescriptor.SetSecurityDescriptorBinaryForm($caSDObj.nTSecurityDescriptor)
+                    } else {
+                        $caACLUnread = $true
                     }
 
                     if ($securityDescriptor) {
@@ -144382,10 +144430,14 @@ function Get-ADCSVulnerabilities {
                 }
                 catch {
                     Write-Log "[Get-ADCSVulnerabilities] CA AD object ACL check failed for '$($ca.Name)': $_"
+                    $caACLUnread = $true
                 }
 
                 # ===== Display: CA info =====
                 $hasDangerousADPermissions = @($dangerousACEs).Count -gt 0
+                # On whichever object shows the CA below. A row of its own: every dangerousRights
+                # value is a finding by default, and this one says nothing was read.
+                $caACLUnreadText = 'Not read - the permissions of the CA object in the directory could not be read'
                 if ($hasDangerousADPermissions) {
                     $caVulnerabilityCount++
                 }
@@ -144407,6 +144459,8 @@ function Get-ADCSVulnerabilities {
                             $caComputer | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                             # The dangerousRights row takes its colour from this property alone.
                             $caComputer | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                        } elseif ($caACLUnread) {
+                            $caComputer | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                         }
 
                         if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
@@ -144580,6 +144634,8 @@ function Get-ADCSVulnerabilities {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                        } elseif ($caACLUnread) {
+                            $syntheticCA | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                         }
 
                         # Same logic as the caComputer path above
@@ -144687,6 +144743,8 @@ function Get-ADCSVulnerabilities {
                         $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                         $hostlessCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                         $hostlessCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                    } elseif ($caACLUnread) {
+                        $hostlessCA | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                     }
                     $hostlessCA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateAuthority' -Force
                     Show-Object $hostlessCA -Class $(if ($hasDangerousADPermissions) { 'Finding' } else { 'Hint' })
@@ -144697,7 +144755,7 @@ function Get-ADCSVulnerabilities {
             # needs them for the issuance policies. Write access to a policy is one step to
             # ESC13 only where a logon template carries it, and the templates name who may
             # write their policy. Nothing prints here; the template section reports a failed query.
-            $templateResults = @(Get-ADCSTemplate @CredParams)
+            $templateResults = @(Get-ADCSTemplate @CredParams -ErrorAsMarker)
             $templateQueryError = $templateResults | Where-Object { $_._QueryError -eq $true }
             $templates = @($templateResults | Where-Object { $_._QueryError -ne $true })
 
@@ -144847,10 +144905,14 @@ function Get-ADCSVulnerabilities {
                         -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw)
 
                     foreach ($policyObject in $policyObjects) {
-                        if (-not $policyObject -or -not $policyObject.distinguishedName -or -not $policyObject.nTSecurityDescriptor) { continue }
+                        if (-not $policyObject -or -not $policyObject.distinguishedName) { continue }
 
                         $policyName = [string]$policyObject.displayName
                         if (-not $policyName) { $policyName = [string]$policyObject.cn }
+                        if (-not $policyObject.nTSecurityDescriptor) {
+                            $unreadContainers += "Issuance Policy '$policyName'"
+                            continue
+                        }
                         $policyOID = [string]$policyObject.'msPKI-Cert-Template-OID'
 
                         # Where a written link would take effect, said on the row. Without a
@@ -145186,7 +145248,7 @@ function Get-ADCSVulnerabilities {
 
             if ($templateQueryError) {
                 Write-Log "[Get-ADCSVulnerabilities] Template query failed: $($templateQueryError.ErrorMessage)"
-                Show-Line "Failed to query certificate templates - LDAP query failed (authentication/network issue)" -Class Finding
+                Show-Line "Error during check - certificate templates could not be evaluated: $(@($templateQueryError)[0].ErrorMessage)" -Class Finding
                 return
             }
 
@@ -145234,6 +145296,7 @@ function Get-ADCSVulnerabilities {
             }
             catch {
                 Write-Log "[Get-ADCSVulnerabilities] ESC13: Error loading issuance policy cache: $_" -Level Warning
+                Show-Line "The group links of the issuance policies could not be read - ESC13 not checked" -Class Note
             }
 
             # One line for the whole section when the publication gate could not be applied.
@@ -147044,6 +147107,7 @@ function Get-ExchangeInfrastructure {
             Show-SubHeader "Checking the Exchange servers and their web endpoints..." -ObjectType "ExchangeServer"
 
             $exchangeServers = @()
+            $serverQueryFailed = $false
 
             try {
                 # Filter requires msExchCurrentServerRoles to have a value > 0 (valid Exchange role)
@@ -147136,6 +147200,7 @@ function Get-ExchangeInfrastructure {
             }
             catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error enumerating Exchange servers: $_" -Level Error
+                $serverQueryFailed = $true
             }
 
             if (@($exchangeServers).Count -gt 0) {
@@ -147345,6 +147410,8 @@ function Get-ExchangeInfrastructure {
                         }
                     }
                 }
+            } elseif ($serverQueryFailed) {
+                Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
             } else {
                 Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
             }
@@ -147761,6 +147828,7 @@ function Get-ExchangeInfrastructure {
             # SIDs because the trustee comparison has to be SID-based - the group names are
             # English in every installation, but the ACE stores a SID either way.
             $modelGroups = @()
+            $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
                     $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @PSBoundParameters)[0]
@@ -147773,6 +147841,7 @@ function Get-ExchangeInfrastructure {
                 }
                 catch {
                     Write-Log "[Get-ExchangeInfrastructure] Error resolving ${modelGroupName}: $_" -Level Error
+                    $modelGroupsUnread += $modelGroupName
                 }
             }
 
@@ -147944,6 +148013,11 @@ function Get-ExchangeInfrastructure {
                         # write-up's job, not the row's.
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL (PrivExchange)" -Force
                         $modelConsoleClass = 'Finding'
+                    }
+                    elseif (@($modelGroupsUnread).Count -gt 0) {
+                        # The group that could not be read may hold the ACE the other does not.
+                        $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Not determined - $($modelGroupsUnread -join ' and ') could not be read" -Force
+                        $modelConsoleClass = 'Note'
                     }
                     elseif (@($inheritOnlyACEs).Count -gt 0) {
                         $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue 'Mitigated shared permissions - the Exchange ACE is inherit-only and does not apply to the domain object' -Force
@@ -148278,11 +148352,14 @@ function Get-ExchangeRBACAssignments {
             # would otherwise be read once per assignment.
             $assigneeCache = @{}
             $results = @()
+            # An assignment always names its role and its assignee; one without either came
+            # back without the attribute, which is a read that did not happen.
+            $unreadLinks = 0
 
             foreach ($assignment in $roleAssignments) {
                 $roleDN = [string]$assignment.msExchRoleLink
                 $userDN = [string]$assignment.msExchUserLink
-                if (-not $roleDN -or -not $userDN) { continue }
+                if (-not $roleDN -or -not $userDN) { $unreadLinks++; continue }
 
                 # Leaf RDN of the role DN. The escape-aware pattern matters because a DN
                 # value may contain an escaped comma; role names do not, but parsing a DN
@@ -148495,8 +148572,16 @@ function Get-ExchangeRBACAssignments {
                 $results += $resultObj
             }
 
+            if ($unreadLinks -gt 0) {
+                Show-Line "$unreadLinks of $(@($roleAssignments).Count) role assignment(s) carried no readable role or assignee link - not checked" -Class Note
+            }
+
             if (@($results).Count -eq 0) {
-                Show-Line "None of the high-value Exchange roles is assigned ($(@($roleAssignments).Count) role assignment(s) examined)" -Class Secure
+                if ($unreadLinks -gt 0) {
+                    Show-Line "None of the high-value Exchange roles is assigned in the role assignments that could be read" -Class Note
+                } else {
+                    Show-Line "None of the high-value Exchange roles is assigned ($(@($roleAssignments).Count) role assignment(s) examined)" -Class Secure
+                }
                 return
             }
 
@@ -148604,6 +148689,7 @@ function Get-SCCMInfrastructure {
             $sccmDetected = $false
             $systemManagementPath = "CN=System Management,CN=System,$domainDN"
             $systemMgmt = $null
+            $systemMgmtUnread = $false
 
             # Detection Method 1: System Management Container
             try {
@@ -148612,8 +148698,12 @@ function Get-SCCMInfrastructure {
                     $sccmDetected = $true
                 }
             } catch {
-                Write-Log "[Get-SCCMInfrastructure] System Management container not found"
+                # A missing container comes back as nothing; what lands here is a read that
+                # failed, and the steps below must not call the container absent.
+                Write-Log "[Get-SCCMInfrastructure] System Management container could not be read: $_" -Level Warning
+                $systemMgmtUnread = $true
             }
+            $sysMgmtAbsent = if ($systemMgmtUnread) { 'The System Management container could not be read' } else { 'The System Management container does not exist' }
 
             # Detection Method 2: SCCM SPNs on computers (lightweight, only for detection)
             if (-not $sccmDetected) {
@@ -148718,7 +148808,7 @@ function Get-SCCMInfrastructure {
                         Show-Object $siteObj -Class Hint
                     }
                 } elseif (-not $systemMgmt) {
-                    Show-Line "The System Management container does not exist - no site object could be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - no site object could be read" -Class Note
                 } else {
                     Show-Line "No mSSMSSite objects found in System Management container" -Class Note
                 }
@@ -148832,7 +148922,7 @@ function Get-SCCMInfrastructure {
                         Show-Object $mpObj -Class Hint
                     }
                 } elseif (-not $systemMgmt) {
-                    Show-Line "The System Management container does not exist - no management point could be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - no management point could be read" -Class Note
                 } else {
                     Show-Line "No mSSMSManagementPoint objects found in System Management container" -Class Note
                 }
@@ -148900,7 +148990,7 @@ function Get-SCCMInfrastructure {
                     # Named apart from the unreadable case below. Both leave the
                     # permissions unknown, but one is a missing read right on an existing
                     # container and the other is a container nobody created.
-                    Show-Line "The System Management container does not exist - its permissions could not be read" -Class Note
+                    Show-Line "$sysMgmtAbsent - its permissions could not be read" -Class Note
                 } elseif (-not $containerRaw -or -not $containerRaw.nTSecurityDescriptor) {
                     # Reading the security descriptor needs READ_CONTROL, which a plain
                     # domain user has on this container - but say so rather than let an
@@ -154155,6 +154245,7 @@ function Get-DeletedObjectAccess {
             # read it - by default an administrator.
             $containerDN = "CN=Deleted Objects,$domainDN"
             $containerSD = $null
+            $containerReadFailed = $false
             try {
                 $container = @(Get-DomainObject -SearchBase "<WKGUID=18e2ea80684f11d2b9aa00c04f79f805,$domainDN>" -Scope Base -LDAPFilter '(objectClass=*)' -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw -IncludeDeleted @connectionParams)[0]
                 if ($container) {
@@ -154163,6 +154254,7 @@ function Get-DeletedObjectAccess {
                 }
             } catch {
                 Write-Log "[Get-DeletedObjectAccess] The deleted objects container could not be read: $_"
+                $containerReadFailed = $true
             }
 
             # ===== Step 2: what this account can read =====
@@ -154182,6 +154274,10 @@ function Get-DeletedObjectAccess {
             # be allowed to read. Get-CurrentUserTokenGroups hands its list back as one
             # object, so @() around it makes a one-element array that contains no SID.
             $readsAsAdministrator = Test-SIDInTokenGroups -SID 'S-1-5-32-544'
+            # $false is also the answer when the token groups could not be read, and an
+            # administrator is then no delegated reader.
+            $tokenGroups = Get-CurrentUserTokenGroups
+            $tokenGroupsRead = [bool]($tokenGroups -and $tokenGroups.Count -gt 0)
 
             if ($deletedObjects.Count -eq 0) {
                 if ($readsAsAdministrator) {
@@ -154192,6 +154288,8 @@ function Get-DeletedObjectAccess {
             } else {
                 if ($readsAsAdministrator) {
                     Show-Line "This account can read $($deletedObjects.Count) deleted object(s) - as a member of Administrators" -Class Note
+                } elseif (-not $tokenGroupsRead) {
+                    Show-Line "This account can read $($deletedObjects.Count) deleted object(s) - as an administrator or through a delegation, undecided" -Class Note
                 } else {
                     Show-Line "This account can read $($deletedObjects.Count) deleted object(s) through a delegation on the deleted objects container" -Class Hint -FindingId 'DELETED_OBJECTS_READ_DELEGATED'
                 }
@@ -154259,7 +154357,7 @@ function Get-DeletedObjectAccess {
             # Its own try: a failure here must not read as a clean ACL, and must not take
             # the answer above with it.
             try {
-                Show-DeletedObjectsReaders -ContainerDN $containerDN -SecurityDescriptor $containerSD -IncludePrivileged:$IncludePrivileged -ConnectionParams $connectionParams
+                Show-DeletedObjectsReaders -ContainerDN $containerDN -SecurityDescriptor $containerSD -ReadFailed:$containerReadFailed -IncludePrivileged:$IncludePrivileged -ConnectionParams $connectionParams
             } catch {
                 Write-Log "[Get-DeletedObjectAccess] ACL analysis failed: $_" -Level Error
                 Show-Line "Error during the ACL analysis - who may list deleted objects could not be evaluated: $_" -Class Finding
@@ -154354,7 +154452,11 @@ function ConvertTo-DeletedObjectDisplay {
     The DN of the container, for the log and Get-ObjectACL.
 
 .PARAMETER SecurityDescriptor
-    The raw security descriptor of the container, $null when it could not be read.
+    The raw security descriptor of the container, $null when it did not come back.
+
+.PARAMETER ReadFailed
+    The read of the container failed, so a missing descriptor says nothing about who may
+    read it.
 
 .PARAMETER IncludePrivileged
     Also list Tier-0 principals and the Exchange service groups.
@@ -154375,10 +154477,18 @@ function Show-DeletedObjectsReaders {
         [switch]$IncludePrivileged,
 
         [Parameter(Mandatory = $false)]
+        [switch]$ReadFailed,
+
+        [Parameter(Mandatory = $false)]
         [hashtable]$ConnectionParams = @{}
     )
 
     Show-SubHeader "Analyzing who may list deleted objects..." -ObjectType "DeletedObjectsReader"
+
+    if ($ReadFailed) {
+        Show-Line "The deleted objects container could not be read - who may list deleted objects was not checked" -Class Note
+        return
+    }
 
     if (-not $SecurityDescriptor) {
         Show-Line "The ACL of the deleted objects container is readable by administrators only - other readers not checked" -Class Note
@@ -167313,7 +167423,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1400"
+$Script:adPEASVersion = "2.12.0+20261128-1540"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

@@ -338,7 +338,7 @@ function Get-ADCSVulnerabilities {
             $queryError = $caResults | Where-Object { $_._QueryError -eq $true }
             if ($queryError) {
                 Write-Log "[Get-ADCSVulnerabilities] CA query failed: $($queryError.ErrorMessage)"
-                Show-Line "Failed to query Certificate Authorities - LDAP query failed (authentication/network issue)" -Class Finding
+                Show-Line "Error during check - no CA could be read, so templates and PKI permissions were not checked: $(@($queryError)[0].ErrorMessage)" -Class Finding
                 return
             }
 
@@ -403,6 +403,7 @@ function Get-ADCSVulnerabilities {
                 # configuration in AD, which is not the same as ManageCA.
 
                 $dangerousACEs = @()
+                $caACLUnread = $false
                 try {
                     # Base search on the CA's own DN: Get-DomainObject searches the domain
                     # partition and finds nothing for a Configuration partition DN.
@@ -411,6 +412,8 @@ function Get-ADCSVulnerabilities {
                     if ($caSDObj -and $caSDObj.nTSecurityDescriptor) {
                         $securityDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
                         $securityDescriptor.SetSecurityDescriptorBinaryForm($caSDObj.nTSecurityDescriptor)
+                    } else {
+                        $caACLUnread = $true
                     }
 
                     if ($securityDescriptor) {
@@ -513,10 +516,14 @@ function Get-ADCSVulnerabilities {
                 }
                 catch {
                     Write-Log "[Get-ADCSVulnerabilities] CA AD object ACL check failed for '$($ca.Name)': $_"
+                    $caACLUnread = $true
                 }
 
                 # ===== Display: CA info =====
                 $hasDangerousADPermissions = @($dangerousACEs).Count -gt 0
+                # On whichever object shows the CA below. A row of its own: every dangerousRights
+                # value is a finding by default, and this one says nothing was read.
+                $caACLUnreadText = 'Not read - the permissions of the CA object in the directory could not be read'
                 if ($hasDangerousADPermissions) {
                     $caVulnerabilityCount++
                 }
@@ -538,6 +545,8 @@ function Get-ADCSVulnerabilities {
                             $caComputer | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                             # The dangerousRights row takes its colour from this property alone.
                             $caComputer | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                        } elseif ($caACLUnread) {
+                            $caComputer | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                         }
 
                         if ($webEnrollmentResult -and $webEnrollmentResult.Success) {
@@ -711,6 +720,8 @@ function Get-ADCSVulnerabilities {
                             $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                             $syntheticCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                        } elseif ($caACLUnread) {
+                            $syntheticCA | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                         }
 
                         # Same logic as the caComputer path above
@@ -818,6 +829,8 @@ function Get-ADCSVulnerabilities {
                         $permissionStrings = $dangerousACEs | ForEach-Object { "$($_.Identity): $($_.DangerousRight)" }
                         $hostlessCA | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $permissionStrings -Force
                         $hostlessCA | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue 'Finding' -Force
+                    } elseif ($caACLUnread) {
+                        $hostlessCA | Add-Member -NotePropertyName 'caObjectPermissions' -NotePropertyValue $caACLUnreadText -Force
                     }
                     $hostlessCA | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'CertificateAuthority' -Force
                     Show-Object $hostlessCA -Class $(if ($hasDangerousADPermissions) { 'Finding' } else { 'Hint' })
@@ -828,7 +841,7 @@ function Get-ADCSVulnerabilities {
             # needs them for the issuance policies. Write access to a policy is one step to
             # ESC13 only where a logon template carries it, and the templates name who may
             # write their policy. Nothing prints here; the template section reports a failed query.
-            $templateResults = @(Get-ADCSTemplate @CredParams)
+            $templateResults = @(Get-ADCSTemplate @CredParams -ErrorAsMarker)
             $templateQueryError = $templateResults | Where-Object { $_._QueryError -eq $true }
             $templates = @($templateResults | Where-Object { $_._QueryError -ne $true })
 
@@ -978,10 +991,14 @@ function Get-ADCSVulnerabilities {
                         -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw)
 
                     foreach ($policyObject in $policyObjects) {
-                        if (-not $policyObject -or -not $policyObject.distinguishedName -or -not $policyObject.nTSecurityDescriptor) { continue }
+                        if (-not $policyObject -or -not $policyObject.distinguishedName) { continue }
 
                         $policyName = [string]$policyObject.displayName
                         if (-not $policyName) { $policyName = [string]$policyObject.cn }
+                        if (-not $policyObject.nTSecurityDescriptor) {
+                            $unreadContainers += "Issuance Policy '$policyName'"
+                            continue
+                        }
                         $policyOID = [string]$policyObject.'msPKI-Cert-Template-OID'
 
                         # Where a written link would take effect, said on the row. Without a
@@ -1317,7 +1334,7 @@ function Get-ADCSVulnerabilities {
 
             if ($templateQueryError) {
                 Write-Log "[Get-ADCSVulnerabilities] Template query failed: $($templateQueryError.ErrorMessage)"
-                Show-Line "Failed to query certificate templates - LDAP query failed (authentication/network issue)" -Class Finding
+                Show-Line "Error during check - certificate templates could not be evaluated: $(@($templateQueryError)[0].ErrorMessage)" -Class Finding
                 return
             }
 
@@ -1365,6 +1382,7 @@ function Get-ADCSVulnerabilities {
             }
             catch {
                 Write-Log "[Get-ADCSVulnerabilities] ESC13: Error loading issuance policy cache: $_" -Level Warning
+                Show-Line "The group links of the issuance policies could not be read - ESC13 not checked" -Class Note
             }
 
             # One line for the whole section when the publication gate could not be applied.

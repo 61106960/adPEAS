@@ -226,6 +226,7 @@ function Get-DomainInformation {
             # Guest Account Status Check
             $GuestInfo = $null
             $GuestEnabled = $false
+            $GuestReadFailed = $false
 
             try {
                 Write-Log "[Get-DomainInformation] Checking Guest account status"
@@ -263,6 +264,7 @@ function Get-DomainInformation {
                 }
             } catch {
                 Write-Log "[Get-DomainInformation] Error retrieving Guest account: $_"
+                $GuestReadFailed = $true
             }
 
             # Sites and Subnets - Query via LDAP from Configuration Partition
@@ -270,6 +272,7 @@ function Get-DomainInformation {
             # Works correctly for sub-domains because ConfigurationNamingContext always points to forest root
             $Sites = @()
             $Subnets = @()
+            $SitesReadFailed = $false
 
             try {
                 $configNC = $Script:LDAPContext.ConfigurationNamingContext
@@ -328,9 +331,11 @@ function Get-DomainInformation {
                     Write-Log "[Get-DomainInformation] DC-to-Site mapping completed"
                 } else {
                     Write-Log "[Get-DomainInformation] No ConfigurationNamingContext available - skipping Sites/Subnets"
+                    $SitesReadFailed = $true
                 }
             } catch {
                 Write-Log "[Get-DomainInformation] Error retrieving Sites/Subnets: $_"
+                $SitesReadFailed = $true
             }
 
             # ===================================================================
@@ -377,13 +382,11 @@ function Get-DomainInformation {
             # Note: Everything OK
             $domainInfoSeverity = "Note"
 
-            # Anonymous LDAP access: three states, and the row used to exist for one.
-            #
-            # Connect-LDAP skips the test under -UseLDAPS and for a global catalog
-            # connection, and the flag it sets beforehand is $false - so no row was
-            # written and the report looked exactly like a domain that refuses anonymous
-            # binds. A reader takes an absent row for an absent problem, and -UseLDAPS is
-            # the mode a security-conscious customer picks.
+            # Anonymous LDAP access: three states. Connect-LDAP skips the test under
+            # -UseLDAPS and for a global catalog connection, with the flag set to $false
+            # beforehand - without a row for that case the report would look like a domain
+            # that refuses anonymous binds. A reader takes an absent row for an absent
+            # problem, and -UseLDAPS is the mode a security-conscious customer picks.
             if ($Script:LDAPContext['AnonymousAccessEnabled']) {
                 $domainInfoObj | Add-Member -NotePropertyName 'anonymousLDAPAccess' -NotePropertyValue "ENABLED - Security Risk!" -Force
                 $anonDetails = $Script:LDAPContext['AnonymousAccessDetails']
@@ -677,6 +680,8 @@ function Get-DomainInformation {
                 $guestObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GuestAccount' -Force
                 Show-Object $guestObj -Class $guestClass
 
+            } elseif ($GuestReadFailed) {
+                Show-Line "The Guest account could not be read - not checked" -Class Note
             } else {
                 Show-Line "Guest account not found (unusual - RID 501 should always exist)" -Class Hint
             }
@@ -687,8 +692,8 @@ function Get-DomainInformation {
             # ===================================================================
             # Its own header and object type: Get-InfrastructureServers lists the Domain
             # Controller computer accounts under "Searching for Domain Controllers...", and
-            # the report titles a card by the object type of its header - both sections
-            # came out as "Domain Controllers" with the inventory's help text.
+            # the report titles a card by the object type of its header - one type for both
+            # would give this section the inventory's title and help text.
             Show-SubHeader "Listing the Domain Controllers and their FSMO roles..." -ObjectType "DomainControllers"
 
             # Query FSMO Roles first to associate with DCs
@@ -816,6 +821,8 @@ function Get-DomainInformation {
                     $siteObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
                     Show-Object $siteObj -Class Note
                 }
+            } elseif ($SitesReadFailed) {
+                Show-Line "The sites and subnets could not be read - not checked" -Class Note
             } else {
                 Show-Line "No AD sites found" -Class Hint
             }

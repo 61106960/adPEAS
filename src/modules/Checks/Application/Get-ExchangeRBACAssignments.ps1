@@ -164,11 +164,14 @@ function Get-ExchangeRBACAssignments {
             # would otherwise be read once per assignment.
             $assigneeCache = @{}
             $results = @()
+            # An assignment always names its role and its assignee; one without either came
+            # back without the attribute, which is a read that did not happen.
+            $unreadLinks = 0
 
             foreach ($assignment in $roleAssignments) {
                 $roleDN = [string]$assignment.msExchRoleLink
                 $userDN = [string]$assignment.msExchUserLink
-                if (-not $roleDN -or -not $userDN) { continue }
+                if (-not $roleDN -or -not $userDN) { $unreadLinks++; continue }
 
                 # Leaf RDN of the role DN. The escape-aware pattern matters because a DN
                 # value may contain an escaped comma; role names do not, but parsing a DN
@@ -381,8 +384,16 @@ function Get-ExchangeRBACAssignments {
                 $results += $resultObj
             }
 
+            if ($unreadLinks -gt 0) {
+                Show-Line "$unreadLinks of $(@($roleAssignments).Count) role assignment(s) carried no readable role or assignee link - not checked" -Class Note
+            }
+
             if (@($results).Count -eq 0) {
-                Show-Line "None of the high-value Exchange roles is assigned ($(@($roleAssignments).Count) role assignment(s) examined)" -Class Secure
+                if ($unreadLinks -gt 0) {
+                    Show-Line "None of the high-value Exchange roles is assigned in the role assignments that could be read" -Class Note
+                } else {
+                    Show-Line "None of the high-value Exchange roles is assigned ($(@($roleAssignments).Count) role assignment(s) examined)" -Class Secure
+                }
                 return
             }
 

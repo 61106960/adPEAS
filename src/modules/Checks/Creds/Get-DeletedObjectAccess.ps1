@@ -103,6 +103,7 @@ function Get-DeletedObjectAccess {
             # read it - by default an administrator.
             $containerDN = "CN=Deleted Objects,$domainDN"
             $containerSD = $null
+            $containerReadFailed = $false
             try {
                 $container = @(Get-DomainObject -SearchBase "<WKGUID=18e2ea80684f11d2b9aa00c04f79f805,$domainDN>" -Scope Base -LDAPFilter '(objectClass=*)' -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw -IncludeDeleted @connectionParams)[0]
                 if ($container) {
@@ -111,6 +112,7 @@ function Get-DeletedObjectAccess {
                 }
             } catch {
                 Write-Log "[Get-DeletedObjectAccess] The deleted objects container could not be read: $_"
+                $containerReadFailed = $true
             }
 
             # ===== Step 2: what this account can read =====
@@ -130,6 +132,10 @@ function Get-DeletedObjectAccess {
             # be allowed to read. Get-CurrentUserTokenGroups hands its list back as one
             # object, so @() around it makes a one-element array that contains no SID.
             $readsAsAdministrator = Test-SIDInTokenGroups -SID 'S-1-5-32-544'
+            # $false is also the answer when the token groups could not be read, and an
+            # administrator is then no delegated reader.
+            $tokenGroups = Get-CurrentUserTokenGroups
+            $tokenGroupsRead = [bool]($tokenGroups -and $tokenGroups.Count -gt 0)
 
             if ($deletedObjects.Count -eq 0) {
                 if ($readsAsAdministrator) {
@@ -140,6 +146,8 @@ function Get-DeletedObjectAccess {
             } else {
                 if ($readsAsAdministrator) {
                     Show-Line "This account can read $($deletedObjects.Count) deleted object(s) - as a member of Administrators" -Class Note
+                } elseif (-not $tokenGroupsRead) {
+                    Show-Line "This account can read $($deletedObjects.Count) deleted object(s) - as an administrator or through a delegation, undecided" -Class Note
                 } else {
                     Show-Line "This account can read $($deletedObjects.Count) deleted object(s) through a delegation on the deleted objects container" -Class Hint -FindingId 'DELETED_OBJECTS_READ_DELEGATED'
                 }
@@ -207,7 +215,7 @@ function Get-DeletedObjectAccess {
             # Its own try: a failure here must not read as a clean ACL, and must not take
             # the answer above with it.
             try {
-                Show-DeletedObjectsReaders -ContainerDN $containerDN -SecurityDescriptor $containerSD -IncludePrivileged:$IncludePrivileged -ConnectionParams $connectionParams
+                Show-DeletedObjectsReaders -ContainerDN $containerDN -SecurityDescriptor $containerSD -ReadFailed:$containerReadFailed -IncludePrivileged:$IncludePrivileged -ConnectionParams $connectionParams
             } catch {
                 Write-Log "[Get-DeletedObjectAccess] ACL analysis failed: $_" -Level Error
                 Show-Line "Error during the ACL analysis - who may list deleted objects could not be evaluated: $_" -Class Finding
@@ -302,7 +310,11 @@ function ConvertTo-DeletedObjectDisplay {
     The DN of the container, for the log and Get-ObjectACL.
 
 .PARAMETER SecurityDescriptor
-    The raw security descriptor of the container, $null when it could not be read.
+    The raw security descriptor of the container, $null when it did not come back.
+
+.PARAMETER ReadFailed
+    The read of the container failed, so a missing descriptor says nothing about who may
+    read it.
 
 .PARAMETER IncludePrivileged
     Also list Tier-0 principals and the Exchange service groups.
@@ -323,10 +335,18 @@ function Show-DeletedObjectsReaders {
         [switch]$IncludePrivileged,
 
         [Parameter(Mandatory = $false)]
+        [switch]$ReadFailed,
+
+        [Parameter(Mandatory = $false)]
         [hashtable]$ConnectionParams = @{}
     )
 
     Show-SubHeader "Analyzing who may list deleted objects..." -ObjectType "DeletedObjectsReader"
+
+    if ($ReadFailed) {
+        Show-Line "The deleted objects container could not be read - who may list deleted objects was not checked" -Class Note
+        return
+    }
 
     if (-not $SecurityDescriptor) {
         Show-Line "The ACL of the deleted objects container is readable by administrators only - other readers not checked" -Class Note
