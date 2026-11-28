@@ -3920,7 +3920,7 @@ $Script:PrimaryAttributes = @{
     )
     GPOScheduledTask = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'TaskName', 'Command',
-        'RunAs', 'Context', 'Action', 'Trigger', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
+        'RunAs', 'Context', 'Action', 'Trigger', 'itemTargeting', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
     GPOScriptPath = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'ScriptType', 'ScriptPath', 'Parameters', 'FullCommand',
@@ -61424,6 +61424,7 @@ function Get-OUPermissions {
                     Findings          = $filteredFindings
                     Read              = $true
                     NeutralisedByDeny = [int]$cached.NeutralisedByDeny
+                    NeutralisedKeys   = @($cached.NeutralisedKeys)
                 }
             }
             Write-Log "[Get-OUPermissions] Analyzing: $DistinguishedName"
@@ -61442,6 +61443,7 @@ function Get-OUPermissions {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
             $neutralisedByDeny = 0
+            $neutralisedKeys = @()
             $LAPSAttributeGUIDs = @{}
             if ($CheckType -contains 'LAPS') {
                 try {
@@ -61476,7 +61478,13 @@ function Get-OUPermissions {
                 }
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    $neutralisedByDeny++
+                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
+                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
+                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
+                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                        $neutralisedByDeny++
+                    }
                     continue
                 }
                 $TrusteeSID = $ACE.IdentityReference.Value
@@ -62146,6 +62154,7 @@ function Get-OUPermissions {
                 Findings = $Findings
                 Read     = $true
                 NeutralisedByDeny = $neutralisedByDeny
+                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
             }
             if ($isFullScan) {
                 $Script:OUPermissionsCache[$cacheKey] = $result
@@ -82170,6 +82179,7 @@ function Get-DangerousOUPermissions {
             $ouCount = 0
             $unreadOUs = @()
             $neutralisedByDeny = 0
+            $neutralisedKeySet = @{}
             $totalOUs = @($OUs).Count
             $currentIndex = 0
             foreach ($ou in $OUs) {
@@ -82189,7 +82199,12 @@ function Get-DangerousOUPermissions {
                     $unreadOUs += $ouDN
                 }
                 if ($ouPermissions -and $ouPermissions.NeutralisedByDeny) {
-                    $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    $ouKeys = @(if ($ouPermissions.PSObject.Properties['NeutralisedKeys']) { @($ouPermissions.NeutralisedKeys) | Where-Object { $_ } })
+                    if ($ouKeys.Count -gt 0) {
+                        foreach ($ouKey in $ouKeys) { $neutralisedKeySet[[string]$ouKey] = $true }
+                    } else {
+                        $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    }
                 }
                 if (-not $ouPermissions -or -not $ouPermissions.Findings) {
                     continue
@@ -82240,6 +82255,7 @@ function Get-DangerousOUPermissions {
             $coverageIncomplete = Show-OUPermissionsCoverageNote -UnreadOUs $unreadOUs -TotalOUs $totalOUs
             $conclusionClass = 'Secure'
             if ($coverageIncomplete) { $conclusionClass = 'Note' }
+            $neutralisedByDeny += $neutralisedKeySet.Count
             if ($neutralisedByDeny -gt 0) {
                 Show-Line "$neutralisedByDeny delegation(s) are cancelled by an explicit Deny ACE for the same trustee and are not reported as access" -Class Note
             }
@@ -86558,6 +86574,10 @@ function Invoke-ShareHunt {
                 }
             }
             Show-Progress -Activity 'Share hunt' -Completed
+            $sessionCredential = $Script:LDAPCredential -or ($Script:LDAPContext -and $Script:LDAPContext['Credential'])
+            if ($sessionCredential -and -not ($Script:LDAPContext -and $Script:LDAPContext['KerberosUsed'])) {
+                Show-Line "The credential of this session reaches LDAP only - the shares are read as the Windows account adPEAS runs as" -Class Note
+            }
             if ($outsideDomain -gt 0) {
                 Show-Line "$outsideDomain active computer(s) with a DNS name outside $domainFQDN - not contacted" -Class Note
             }
@@ -88372,6 +88392,10 @@ function Parse-ScheduledTasksXML {
                 $severity = "Hint"
                 $risk = "Task runs as $systemLabel"
             }
+            $itemTargeting = @(ConvertTo-GPOItemTargetingText -ItemNode $taskNode)
+            if ($itemTargeting.Count -gt 0 -and $risk) {
+                $risk = $risk.Replace('on every computer in scope', 'on the computers in scope its item-level targeting selects')
+            }
             $taskDisabled = Test-GPOTaskDisabled -TaskNode $taskNode
             if ($taskDisabled) {
                 $severity = 'Note'
@@ -88393,6 +88417,7 @@ function Parse-ScheduledTasksXML {
                 _Risk      = $risk
             }
             if ($taskDisabled) { $taskProps['_adPEASContext'] = 'NotAssessed' }
+            if ($itemTargeting.Count -gt 0) { $taskProps['itemTargeting'] = $itemTargeting }
             $taskDescriptionText = ''
             if ($taskNode.Properties -and $taskNode.Properties.Task -and $taskNode.Properties.Task.RegistrationInfo) {
                 $taskDescriptionText = [string]$taskNode.Properties.Task.RegistrationInfo.Description
@@ -88742,6 +88767,50 @@ function ConvertTo-GPOTaskTriggerText {
     if ($texts.Count -eq 0) { $texts += 'No trigger - runs only when someone starts it' }
     if (Test-GPOTaskDisabled -TaskNode $TaskNode) { $texts = @('Task disabled - none of its triggers fire') + $texts }
     return $texts
+}
+function ConvertTo-GPOItemTargetingText {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowNull()] $ItemNode
+    )
+    $filters = @(Get-GPOTaskXmlChild -Node $ItemNode -Name 'Filters')[0]
+    if (-not $filters) { return @() }
+    $conditions = @(@($filters.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] -and $_.LocalName -ne 'FilterRunOnce' })
+    return @(Format-GPOTargetingCondition -Condition $conditions)
+}
+function Format-GPOTargetingCondition {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [object[]]$Condition = @()
+    )
+    $lines = @()
+    $first = $true
+    foreach ($node in @($Condition)) {
+        $text = ''
+        if (-not $first) { $text = if ([string]$node.GetAttribute('bool') -ieq 'OR') { 'or ' } else { 'and ' } }
+        if ([string]$node.GetAttribute('not') -eq '1') { $text += 'not ' }
+        $kind = $node.LocalName -replace '^Filter', ''
+        if ($kind -eq 'Collection') {
+            $inner = @(@($node.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] })
+            $text += '(' + (@(Format-GPOTargetingCondition -Condition $inner) -join ' ') + ')'
+        } else {
+            $value = ''
+            foreach ($name in @('name', 'query', 'value', 'key', 'path')) {
+                $candidate = [string]$node.GetAttribute($name)
+                if ($candidate) { $value = $candidate; break }
+            }
+            if (-not $value) {
+                $value = (@(@($node.Attributes) | Where-Object { $_.Name -notin @('bool', 'not') } |
+                    ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
+            }
+            $text += $(if ($value) { "$kind $value" } else { $kind })
+        }
+        $lines += $text
+        $first = $false
+    }
+    return $lines
 }
 function Get-GPOScriptPaths {
     [CmdletBinding()]
@@ -90686,6 +90755,31 @@ function Get-ADCSVulnerabilities {
                                 Rights = $aceRights
                                 DangerousRight = $matchedRight
                                 Severity = $scopeResult.Severity
+                            }
+                        }
+                        $caOwnerSID = ''
+                        try {
+                            $caOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
+                        } catch {
+                            Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name) could not be read: $_"
+                        }
+                        if ($caOwnerSID) {
+                            $ownerName = ConvertFrom-SID -SID $caOwnerSID
+                            $ownerScope = Test-IsExpectedInScope -Identity $caOwnerSID -Scope 'ADCSEnroll' -ReturnDetails
+                            $ownerIsCAHost = $false
+                            if ($ownerName -and $ca.DNSHostName) {
+                                $caHostName = ($ca.DNSHostName -split '\.')[0]
+                                $ownerIsCAHost = ($ownerName -match "\\$caHostName`$" -or $ownerName -eq "$caHostName`$")
+                            }
+                            if ($ownerScope.Severity -ne 'Expected' -and -not $ownerIsCAHost -and
+                                (Test-IsPrivileged -Identity $caOwnerSID).IsPrivileged -ne $true) {
+                                $dangerousACEs += [PSCustomObject]@{
+                                    Identity = $(if ($ownerName) { $ownerName } else { $caOwnerSID })
+                                    IdentitySID = $caOwnerSID
+                                    Rights = 'Owner'
+                                    DangerousRight = 'Owner - holds WriteDacl implicitly'
+                                    Severity = $ownerScope.Severity
+                                }
                             }
                         }
                     }
@@ -95663,6 +95757,7 @@ function Get-BitLockerRecoveryKeyAccess {
             }
             Show-SubHeader "Testing BitLocker recovery key read access for current user..." -ObjectType "BitLockerRecoveryKey"
             $bitLockerPresent = $false
+            $schemaQueryFailed = $false
             if ($Script:BitLockerSchemaInfo) {
                 $bitLockerPresent = $Script:BitLockerSchemaInfo.Present
                 Write-Log "[Get-BitLockerRecoveryKeyAccess] Using cached schema info: Present=$bitLockerPresent"
@@ -95678,7 +95773,10 @@ function Get-BitLockerRecoveryKeyAccess {
                         }
                     } catch {
                         Write-Log "[Get-BitLockerRecoveryKeyAccess] Schema query error: $($_.Exception.Message)"
+                        $schemaQueryFailed = $true
                     }
+                } else {
+                    $schemaQueryFailed = $true
                 }
                 if (-not $bitLockerPresent) {
                     $existsCheck = @(Get-DomainObject -LDAPFilter "(objectClass=msFVE-RecoveryInformation)" -Properties 'distinguishedName' -ResultLimit 1 @connectionParams)
@@ -95687,7 +95785,12 @@ function Get-BitLockerRecoveryKeyAccess {
                         Write-Log "[Get-BitLockerRecoveryKeyAccess] msFVE-RecoveryInformation objects detected"
                     }
                 }
-                $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                if (-not $bitLockerPresent -and $schemaQueryFailed) {
+                    Show-Line "The schema could not be read and this account sees no recovery object - whether BitLocker keys are escrowed is unknown" -Class "Note"
+                    $bitLockerPresent = $true
+                } else {
+                    $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                }
             }
             if (-not $bitLockerPresent) {
                 Show-Line "BitLocker recovery escrow is not used in this domain (no msFVE-RecoveryInformation objects found)" -Class "Note"
@@ -107467,7 +107570,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-2204"
+$Script:adPEASVersion = "2.12.0+20261128-2239"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

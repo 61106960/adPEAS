@@ -490,7 +490,7 @@ $Script:PrimaryAttributes = @{
     # GPO Scheduled Tasks (custom PSCustomObject from Get-GPOScheduledTasks)
     GPOScheduledTask = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'TaskName', 'Command',
-        'RunAs', 'Context', 'Action', 'Trigger', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
+        'RunAs', 'Context', 'Action', 'Trigger', 'itemTargeting', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
     # GPO Script Paths (custom PSCustomObject from Get-GPOScriptPaths)

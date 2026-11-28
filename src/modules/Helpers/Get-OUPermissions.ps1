@@ -413,6 +413,7 @@ function Get-OUPermissions {
                     Findings          = $filteredFindings
                     Read              = $true
                     NeutralisedByDeny = [int]$cached.NeutralisedByDeny
+                    NeutralisedKeys   = @($cached.NeutralisedKeys)
                 }
             }
 
@@ -443,6 +444,7 @@ function Get-OUPermissions {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
             $neutralisedByDeny = 0
+            $neutralisedKeys = @()
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
             # They are assigned per forest, so a table cannot hold them. An attribute
@@ -509,7 +511,16 @@ function Get-OUPermissions {
                 # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    $neutralisedByDeny++
+                    # Counted where it would have been worth reporting - a right that writes or
+                    # controls, held by a principal that is not privileged - and keyed, so that
+                    # an inherited pair counts once and not once for every OU it reaches.
+                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
+                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
+                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
+                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                        $neutralisedByDeny++
+                    }
                     continue
                 }
 
@@ -1550,6 +1561,7 @@ function Get-OUPermissions {
                 # they know about is missing - a Deny is a fragile control, and one
                 # removed ACE brings the access back.
                 NeutralisedByDeny = $neutralisedByDeny
+                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
             }
 
             # Cache full-scan results for cross-module reuse

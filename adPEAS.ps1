@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 22:04:30
-    Version: 2.12.0+20261128-2204
+    Build: 2026-11-28 22:39:40
+    Version: 2.12.0+20261128-2239
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7556,7 +7556,7 @@ $Script:PrimaryAttributes = @{
     # GPO Scheduled Tasks (custom PSCustomObject from Get-GPOScheduledTasks)
     GPOScheduledTask = @(
         'GPOName', 'GPOGUID', 'GPOPath', 'TaskName', 'Command',
-        'RunAs', 'Context', 'Action', 'Trigger', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
+        'RunAs', 'Context', 'Action', 'Trigger', 'itemTargeting', 'TaskDescription', 'itemDescription', 'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
     # GPO Script Paths (custom PSCustomObject from Get-GPOScriptPaths)
@@ -95968,6 +95968,7 @@ function Get-OUPermissions {
                     Findings          = $filteredFindings
                     Read              = $true
                     NeutralisedByDeny = [int]$cached.NeutralisedByDeny
+                    NeutralisedKeys   = @($cached.NeutralisedKeys)
                 }
             }
 
@@ -95998,6 +95999,7 @@ function Get-OUPermissions {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
             $neutralisedByDeny = 0
+            $neutralisedKeys = @()
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
             # They are assigned per forest, so a table cannot hold them. An attribute
@@ -96064,7 +96066,16 @@ function Get-OUPermissions {
                 # qualifies, so it is a property of the ACE, not of a single right.
                 if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    $neutralisedByDeny++
+                    # Counted where it would have been worth reporting - a right that writes or
+                    # controls, held by a principal that is not privileged - and keyed, so that
+                    # an inherited pair counts once and not once for every OU it reaches.
+                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
+                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
+                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
+                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                        $neutralisedByDeny++
+                    }
                     continue
                 }
 
@@ -97105,6 +97116,7 @@ function Get-OUPermissions {
                 # they know about is missing - a Deny is a fragile control, and one
                 # removed ACE brings the access back.
                 NeutralisedByDeny = $neutralisedByDeny
+                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
             }
 
             # Cache full-scan results for cross-module reuse
@@ -129935,6 +129947,8 @@ function Get-DangerousOUPermissions {
             # conclusion: a Deny is a fragile control, so a reader who knows the
             # delegation exists should not have to wonder why it is missing.
             $neutralisedByDeny = 0
+            # One key per cancelled ACE: inherited to ten OUs it is still one delegation.
+            $neutralisedKeySet = @{}
 
             # Analyze each OU
             $totalOUs = @($OUs).Count
@@ -129967,7 +129981,12 @@ function Get-DangerousOUPermissions {
                 }
 
                 if ($ouPermissions -and $ouPermissions.NeutralisedByDeny) {
-                    $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    $ouKeys = @(if ($ouPermissions.PSObject.Properties['NeutralisedKeys']) { @($ouPermissions.NeutralisedKeys) | Where-Object { $_ } })
+                    if ($ouKeys.Count -gt 0) {
+                        foreach ($ouKey in $ouKeys) { $neutralisedKeySet[[string]$ouKey] = $true }
+                    } else {
+                        $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    }
                 }
 
                 if (-not $ouPermissions -or -not $ouPermissions.Findings) {
@@ -130056,6 +130075,7 @@ function Get-DangerousOUPermissions {
             # Said once, before the findings, because it applies to the whole scan and
             # not to any one OU. Note rather than Secure: the delegation is still in
             # the DACL, and removing the Deny ACE is all it takes to make it effective.
+            $neutralisedByDeny += $neutralisedKeySet.Count
             if ($neutralisedByDeny -gt 0) {
                 Show-Line "$neutralisedByDeny delegation(s) are cancelled by an explicit Deny ACE for the same trustee and are not reported as access" -Class Note
             }
@@ -137770,6 +137790,13 @@ function Invoke-ShareHunt {
             Show-Progress -Activity 'Share hunt' -Completed
 
             # ===== Output: what was left out, then the readable shares =====
+            # The shares are opened with the Windows logon of this process. A credential
+            # reaches them only through the Kerberos ticket a Kerberos session injected; a
+            # session bound with NTLM or a simple bind authenticated LDAP alone.
+            $sessionCredential = $Script:LDAPCredential -or ($Script:LDAPContext -and $Script:LDAPContext['Credential'])
+            if ($sessionCredential -and -not ($Script:LDAPContext -and $Script:LDAPContext['KerberosUsed'])) {
+                Show-Line "The credential of this session reaches LDAP only - the shares are read as the Windows account adPEAS runs as" -Class Note
+            }
             if ($outsideDomain -gt 0) {
                 Show-Line "$outsideDomain active computer(s) with a DNS name outside $domainFQDN - not contacted" -Class Note
             }
@@ -140710,6 +140737,14 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task runs as $systemLabel"
             }
 
+            # Item-level targeting narrows the computers in scope to those its filters select
+            # (Microsoft, Preference Item-Level Targeting). Shown, not evaluated: whether a
+            # computer matches is decided on the computer.
+            $itemTargeting = @(ConvertTo-GPOItemTargetingText -ItemNode $taskNode)
+            if ($itemTargeting.Count -gt 0 -and $risk) {
+                $risk = $risk.Replace('on every computer in scope', 'on the computers in scope its item-level targeting selects')
+            }
+
             # A task registered disabled runs nothing until somebody enables it: the analysis
             # above says what it would do, not what it does. A note, its rows without a
             # verdict, as those of a policy that reaches no computer.
@@ -140742,6 +140777,7 @@ function Parse-ScheduledTasksXML {
                 _Risk      = $risk
             }
             if ($taskDisabled) { $taskProps['_adPEASContext'] = 'NotAssessed' }
+            if ($itemTargeting.Count -gt 0) { $taskProps['itemTargeting'] = $itemTargeting }
 
             # What the task is for, in the words of whoever set it up: the description of the
             # task itself - the General tab, RegistrationInfo/Description in a v2 task and the
@@ -141340,6 +141376,81 @@ function ConvertTo-GPOTaskTriggerText {
     if ($texts.Count -eq 0) { $texts += 'No trigger - runs only when someone starts it' }
     if (Test-GPOTaskDisabled -TaskNode $TaskNode) { $texts = @('Task disabled - none of its triggers fire') + $texts }
     return $texts
+}
+
+<#
+.SYNOPSIS
+    The item-level targeting of a Group Policy Preferences item, one line per filter.
+
+.DESCRIPTION
+    The Filters element of the item holds one element per condition - FilterGroup,
+    FilterOrgUnit, FilterComputer, FilterWmi and the rest - each with bool (AND or OR,
+    joining it to the one before) and not="1" for a negated condition. A FilterCollection
+    groups conditions and is written in brackets. FilterRunOnce is no condition but the
+    "Apply once" option, and is said by ConvertTo-GPOTaskTriggerText.
+
+.PARAMETER ItemNode
+    The preference item element (a TaskV2, ImmediateTaskV2, ...).
+
+.OUTPUTS
+    [string[]] - empty where the item has no targeting.
+
+.NOTES
+    Internal helper function
+#>
+function ConvertTo-GPOItemTargetingText {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowNull()] $ItemNode
+    )
+
+    $filters = @(Get-GPOTaskXmlChild -Node $ItemNode -Name 'Filters')[0]
+    if (-not $filters) { return @() }
+    $conditions = @(@($filters.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] -and $_.LocalName -ne 'FilterRunOnce' })
+    return @(Format-GPOTargetingCondition -Condition $conditions)
+}
+
+<#
+.SYNOPSIS
+    One line per targeting condition: "and not Group CONTOSO\Kiosks".
+
+.NOTES
+    Internal helper function
+#>
+function Format-GPOTargetingCondition {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [object[]]$Condition = @()
+    )
+
+    $lines = @()
+    $first = $true
+    foreach ($node in @($Condition)) {
+        $text = ''
+        if (-not $first) { $text = if ([string]$node.GetAttribute('bool') -ieq 'OR') { 'or ' } else { 'and ' } }
+        if ([string]$node.GetAttribute('not') -eq '1') { $text += 'not ' }
+        $kind = $node.LocalName -replace '^Filter', ''
+        if ($kind -eq 'Collection') {
+            $inner = @(@($node.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] })
+            $text += '(' + (@(Format-GPOTargetingCondition -Condition $inner) -join ' ') + ')'
+        } else {
+            $value = ''
+            foreach ($name in @('name', 'query', 'value', 'key', 'path')) {
+                $candidate = [string]$node.GetAttribute($name)
+                if ($candidate) { $value = $candidate; break }
+            }
+            if (-not $value) {
+                $value = (@(@($node.Attributes) | Where-Object { $_.Name -notin @('bool', 'not') } |
+                    ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
+            }
+            $text += $(if ($value) { "$kind $value" } else { $kind })
+        }
+        $lines += $text
+        $first = $false
+    }
+    return $lines
 }
 
 
@@ -144757,6 +144868,35 @@ function Get-ADCSVulnerabilities {
                                 Rights = $aceRights
                                 DangerousRight = $matchedRight
                                 Severity = $scopeResult.Severity
+                            }
+                        }
+
+                        # The owner, which no ACE has to name and GetAccessRules does not
+                        # return. It holds WriteDacl implicitly, and is expected where an ACE
+                        # holder would be.
+                        $caOwnerSID = ''
+                        try {
+                            $caOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
+                        } catch {
+                            Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name) could not be read: $_"
+                        }
+                        if ($caOwnerSID) {
+                            $ownerName = ConvertFrom-SID -SID $caOwnerSID
+                            $ownerScope = Test-IsExpectedInScope -Identity $caOwnerSID -Scope 'ADCSEnroll' -ReturnDetails
+                            $ownerIsCAHost = $false
+                            if ($ownerName -and $ca.DNSHostName) {
+                                $caHostName = ($ca.DNSHostName -split '\.')[0]
+                                $ownerIsCAHost = ($ownerName -match "\\$caHostName`$" -or $ownerName -eq "$caHostName`$")
+                            }
+                            if ($ownerScope.Severity -ne 'Expected' -and -not $ownerIsCAHost -and
+                                (Test-IsPrivileged -Identity $caOwnerSID).IsPrivileged -ne $true) {
+                                $dangerousACEs += [PSCustomObject]@{
+                                    Identity = $(if ($ownerName) { $ownerName } else { $caOwnerSID })
+                                    IdentitySID = $caOwnerSID
+                                    Rights = 'Owner'
+                                    DangerousRight = 'Owner - holds WriteDacl implicitly'
+                                    Severity = $ownerScope.Severity
+                                }
                             }
                         }
                     }
@@ -153076,6 +153216,7 @@ function Get-BitLockerRecoveryKeyAccess {
             # Many environments do not escrow BitLocker recovery keys to AD. Detect this once
             # and cache it so we never run the expensive domain-wide query needlessly.
             $bitLockerPresent = $false
+            $schemaQueryFailed = $false
 
             if ($Script:BitLockerSchemaInfo) {
                 $bitLockerPresent = $Script:BitLockerSchemaInfo.Present
@@ -153094,7 +153235,10 @@ function Get-BitLockerRecoveryKeyAccess {
                         }
                     } catch {
                         Write-Log "[Get-BitLockerRecoveryKeyAccess] Schema query error: $($_.Exception.Message)"
+                        $schemaQueryFailed = $true
                     }
+                } else {
+                    $schemaQueryFailed = $true
                 }
 
                 # Method 2: Fallback - check if any recovery object exists (minimal query)
@@ -153106,8 +153250,16 @@ function Get-BitLockerRecoveryKeyAccess {
                     }
                 }
 
-                # Cache result for repeated calls within the same session
-                $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                # The probe is ACL-gated: an account that may not see the recovery objects
+                # finds none, so without the schema "no object" is not "no escrow". Unknown
+                # then - not cached, and the delegation analysis below runs all the same.
+                if (-not $bitLockerPresent -and $schemaQueryFailed) {
+                    Show-Line "The schema could not be read and this account sees no recovery object - whether BitLocker keys are escrowed is unknown" -Class "Note"
+                    $bitLockerPresent = $true
+                } else {
+                    # Cache result for repeated calls within the same session
+                    $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                }
             }
 
             if (-not $bitLockerPresent) {
@@ -167840,7 +167992,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-2204"
+$Script:adPEASVersion = "2.12.0+20261128-2239"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

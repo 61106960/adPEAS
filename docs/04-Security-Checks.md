@@ -299,6 +299,7 @@ Get-DomainComputer -LDAPFilter "(operatingSystem=*Server*)" | Get-LAPSCredential
 - Readable `msFVE-RecoveryPassword` on `msFVE-RecoveryInformation` objects (escrowed as child objects below each computer)
 - The 48-digit recovery password, recovery/volume GUID and escrow time
 - The computer each recovery key belongs to (derived from the parent DN)
+- Whether recovery is escrowed at all: the schema class decides. Where the schema cannot be read and this account sees no recovery object, the state is said to be unknown - the objects are ACL-gated, so seeing none is no proof - and the delegations are read all the same
 
 **How it works**: A single domain-wide, server-side filtered subtree query `(&(objectClass=msFVE-RecoveryInformation)(msFVE-RecoveryPassword=*))`. The presence filter is ACL-gated, so the DC only returns recovery objects whose password the current user is actually allowed to read — no per-computer enumeration. If BitLocker recovery escrow is not used in the domain (no `msFVE-RecoveryInformation` schema/objects), the expensive query is skipped and the result is cached for the session.
 
@@ -563,6 +564,7 @@ Get-CriticalObjectACLs
 - Group membership modification rights
 - Object creation rights
 - Not the rights on the LAPS, credential roaming and BitLocker recovery attributes: Get-LAPSPermissions, Get-CredentialRoaming and Get-BitLockerRecoveryKeyAccess report them
+- A delegation an explicit Deny ACE cancels is not reported as access; the note naming them counts only the rights that would have been reported - a write or control right of a principal that is not privileged - and an inherited pair once, not once for every OU it reaches
 - Write access to `msDS-AllowedToDelegateTo` is a hint on its own: the domain controller accepts the write only from a principal that also holds SeEnableDelegationPrivilege, which Windows grants Administrators alone. Beside another dangerous right the principal stays a finding
 
 **Security Impact**: Dangerous OU permissions enable attackers to reset passwords, modify group memberships, or create new privileged accounts within the OU.
@@ -827,6 +829,7 @@ Get-ADCSTemplate
 | ESC3  | Enrollment agent template abuse: a template with the Certificate Request Agent EKU, and a target template that requires an agent signature - or, where a non-privileged principal can obtain an agent certificate (Certificate Request Agent, Any Purpose or no EKU), any schema version 1 template that can log on, since version 1 accepts the request of any agent |
 | ESC4  | Template with vulnerable ACLs                            |
 | ESC5  | Vulnerable PKI container permissions                     |
+| -     | Write rights on the CA object in the directory (`pKIEnrollmentService`), its owner among them - an owner holds WriteDacl implicitly |
 | ESC8  | Web enrollment detection (HTTP/HTTPS + NTLM/EPA config)  |
 | ESC9  | No security extension + client auth                      |
 | ESC13 | Issuance policy linked to AD group, on a template whose certificate can log on |
@@ -1480,6 +1483,7 @@ Get-GPOLocalGroupMembership
 - UNC paths: whoever can write the share, or answer for its server name, controls what the task runs. Who may write the share is not read - a task's command line names shares as programs, arguments, copy sources and wildcards, and the read broke on too many of them - so a task on a share is a hint, unless its account makes it a finding
 - A task that runs as a Tier 0 account is a finding. SYSTEM and the operator accounts make a task a finding where its program lies in a directory every user may write by Windows default; otherwise they make it a hint
 - `cmd.exe /c` lines with an unquoted program path containing a space, which cmd.exe splits at the first space. The program field of a task is not affected: the Task Scheduler quotes it itself
+- **Item-level targeting** (`itemTargeting`): the conditions of the preference item - groups, OUs, computer names, WMI queries and the rest, one line per condition with its AND/OR and NOT. Shown, not evaluated: whether a computer matches is decided on the computer, and the texts say "the computers in scope its item-level targeting selects" rather than every computer in scope
 - Tasks of policies that are not linked or not enabled are held back and summarized, and so are task items with the action Delete: they remove the task they name, nothing runs
 - **When each task runs** (`Trigger`, one line per trigger): the time, the interval in days, weeks or months, the weekdays and months, a repetition with its interval and duration, a delay, a random delay and the end date - `Weekly on Monday, Friday at 22:00 (client local time), starting 2026-01-05`. A time without a zone is the clock of each client that runs the task and is marked so; a time with a zone is shown in the zone of the report. Both file formats are read; a v1 task (at least Windows XP) stores its time in UTC and says so. A disabled task or trigger is marked, a task without a trigger runs only when started by hand
 - An **immediate task**, and a task whose trigger is its own registration, runs when the policy applies - and again at every Group Policy refresh, because preference items are rewritten at each refresh unless they are set to *Apply once and do not reapply*. The row says which
@@ -1953,6 +1957,7 @@ rather than a default. `-OPSEC` skips it entirely.
 2. **Who answers on port 445**: one sweep with a deadline per *block* of hosts rather than
    per host, so a few hundred dead addresses cost one timeout each block instead of one
    each.
+   The shares are opened with the Windows logon of the process. A credential given to the session reaches them through the Kerberos ticket a Kerberos session injects; a session bound with NTLM or a simple bind authenticated LDAP alone, and a note says so.
 3. **Their shares**, enumerated through `NetShareEnum` at level 1 - the level an ordinary
    account may call - in a runspace pool with one deadline for the whole pass, because a
    host that completes the TCP handshake and then stalls the RPC call would otherwise block

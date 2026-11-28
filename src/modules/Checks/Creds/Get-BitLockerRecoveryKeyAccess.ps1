@@ -102,6 +102,7 @@ function Get-BitLockerRecoveryKeyAccess {
             # Many environments do not escrow BitLocker recovery keys to AD. Detect this once
             # and cache it so we never run the expensive domain-wide query needlessly.
             $bitLockerPresent = $false
+            $schemaQueryFailed = $false
 
             if ($Script:BitLockerSchemaInfo) {
                 $bitLockerPresent = $Script:BitLockerSchemaInfo.Present
@@ -120,7 +121,10 @@ function Get-BitLockerRecoveryKeyAccess {
                         }
                     } catch {
                         Write-Log "[Get-BitLockerRecoveryKeyAccess] Schema query error: $($_.Exception.Message)"
+                        $schemaQueryFailed = $true
                     }
+                } else {
+                    $schemaQueryFailed = $true
                 }
 
                 # Method 2: Fallback - check if any recovery object exists (minimal query)
@@ -132,8 +136,16 @@ function Get-BitLockerRecoveryKeyAccess {
                     }
                 }
 
-                # Cache result for repeated calls within the same session
-                $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                # The probe is ACL-gated: an account that may not see the recovery objects
+                # finds none, so without the schema "no object" is not "no escrow". Unknown
+                # then - not cached, and the delegation analysis below runs all the same.
+                if (-not $bitLockerPresent -and $schemaQueryFailed) {
+                    Show-Line "The schema could not be read and this account sees no recovery object - whether BitLocker keys are escrowed is unknown" -Class "Note"
+                    $bitLockerPresent = $true
+                } else {
+                    # Cache result for repeated calls within the same session
+                    $Script:BitLockerSchemaInfo = @{ Present = $bitLockerPresent }
+                }
             }
 
             if (-not $bitLockerPresent) {

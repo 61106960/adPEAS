@@ -742,6 +742,14 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task runs as $systemLabel"
             }
 
+            # Item-level targeting narrows the computers in scope to those its filters select
+            # (Microsoft, Preference Item-Level Targeting). Shown, not evaluated: whether a
+            # computer matches is decided on the computer.
+            $itemTargeting = @(ConvertTo-GPOItemTargetingText -ItemNode $taskNode)
+            if ($itemTargeting.Count -gt 0 -and $risk) {
+                $risk = $risk.Replace('on every computer in scope', 'on the computers in scope its item-level targeting selects')
+            }
+
             # A task registered disabled runs nothing until somebody enables it: the analysis
             # above says what it would do, not what it does. A note, its rows without a
             # verdict, as those of a policy that reaches no computer.
@@ -774,6 +782,7 @@ function Parse-ScheduledTasksXML {
                 _Risk      = $risk
             }
             if ($taskDisabled) { $taskProps['_adPEASContext'] = 'NotAssessed' }
+            if ($itemTargeting.Count -gt 0) { $taskProps['itemTargeting'] = $itemTargeting }
 
             # What the task is for, in the words of whoever set it up: the description of the
             # task itself - the General tab, RegistrationInfo/Description in a v2 task and the
@@ -1372,4 +1381,79 @@ function ConvertTo-GPOTaskTriggerText {
     if ($texts.Count -eq 0) { $texts += 'No trigger - runs only when someone starts it' }
     if (Test-GPOTaskDisabled -TaskNode $TaskNode) { $texts = @('Task disabled - none of its triggers fire') + $texts }
     return $texts
+}
+
+<#
+.SYNOPSIS
+    The item-level targeting of a Group Policy Preferences item, one line per filter.
+
+.DESCRIPTION
+    The Filters element of the item holds one element per condition - FilterGroup,
+    FilterOrgUnit, FilterComputer, FilterWmi and the rest - each with bool (AND or OR,
+    joining it to the one before) and not="1" for a negated condition. A FilterCollection
+    groups conditions and is written in brackets. FilterRunOnce is no condition but the
+    "Apply once" option, and is said by ConvertTo-GPOTaskTriggerText.
+
+.PARAMETER ItemNode
+    The preference item element (a TaskV2, ImmediateTaskV2, ...).
+
+.OUTPUTS
+    [string[]] - empty where the item has no targeting.
+
+.NOTES
+    Internal helper function
+#>
+function ConvertTo-GPOItemTargetingText {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowNull()] $ItemNode
+    )
+
+    $filters = @(Get-GPOTaskXmlChild -Node $ItemNode -Name 'Filters')[0]
+    if (-not $filters) { return @() }
+    $conditions = @(@($filters.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] -and $_.LocalName -ne 'FilterRunOnce' })
+    return @(Format-GPOTargetingCondition -Condition $conditions)
+}
+
+<#
+.SYNOPSIS
+    One line per targeting condition: "and not Group CONTOSO\Kiosks".
+
+.NOTES
+    Internal helper function
+#>
+function Format-GPOTargetingCondition {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [object[]]$Condition = @()
+    )
+
+    $lines = @()
+    $first = $true
+    foreach ($node in @($Condition)) {
+        $text = ''
+        if (-not $first) { $text = if ([string]$node.GetAttribute('bool') -ieq 'OR') { 'or ' } else { 'and ' } }
+        if ([string]$node.GetAttribute('not') -eq '1') { $text += 'not ' }
+        $kind = $node.LocalName -replace '^Filter', ''
+        if ($kind -eq 'Collection') {
+            $inner = @(@($node.ChildNodes) | Where-Object { $_ -is [System.Xml.XmlElement] })
+            $text += '(' + (@(Format-GPOTargetingCondition -Condition $inner) -join ' ') + ')'
+        } else {
+            $value = ''
+            foreach ($name in @('name', 'query', 'value', 'key', 'path')) {
+                $candidate = [string]$node.GetAttribute($name)
+                if ($candidate) { $value = $candidate; break }
+            }
+            if (-not $value) {
+                $value = (@(@($node.Attributes) | Where-Object { $_.Name -notin @('bool', 'not') } |
+                    ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
+            }
+            $text += $(if ($value) { "$kind $value" } else { $kind })
+        }
+        $lines += $text
+        $first = $false
+    }
+    return $lines
 }

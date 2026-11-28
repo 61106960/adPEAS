@@ -512,6 +512,35 @@ function Get-ADCSVulnerabilities {
                                 Severity = $scopeResult.Severity
                             }
                         }
+
+                        # The owner, which no ACE has to name and GetAccessRules does not
+                        # return. It holds WriteDacl implicitly, and is expected where an ACE
+                        # holder would be.
+                        $caOwnerSID = ''
+                        try {
+                            $caOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
+                        } catch {
+                            Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name) could not be read: $_"
+                        }
+                        if ($caOwnerSID) {
+                            $ownerName = ConvertFrom-SID -SID $caOwnerSID
+                            $ownerScope = Test-IsExpectedInScope -Identity $caOwnerSID -Scope 'ADCSEnroll' -ReturnDetails
+                            $ownerIsCAHost = $false
+                            if ($ownerName -and $ca.DNSHostName) {
+                                $caHostName = ($ca.DNSHostName -split '\.')[0]
+                                $ownerIsCAHost = ($ownerName -match "\\$caHostName`$" -or $ownerName -eq "$caHostName`$")
+                            }
+                            if ($ownerScope.Severity -ne 'Expected' -and -not $ownerIsCAHost -and
+                                (Test-IsPrivileged -Identity $caOwnerSID).IsPrivileged -ne $true) {
+                                $dangerousACEs += [PSCustomObject]@{
+                                    Identity = $(if ($ownerName) { $ownerName } else { $caOwnerSID })
+                                    IdentitySID = $caOwnerSID
+                                    Rights = 'Owner'
+                                    DangerousRight = 'Owner - holds WriteDacl implicitly'
+                                    Severity = $ownerScope.Severity
+                                }
+                            }
+                        }
                     }
                 }
                 catch {

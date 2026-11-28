@@ -623,6 +623,13 @@ function Invoke-ShareHunt {
             Show-Progress -Activity 'Share hunt' -Completed
 
             # ===== Output: what was left out, then the readable shares =====
+            # The shares are opened with the Windows logon of this process. A credential
+            # reaches them only through the Kerberos ticket a Kerberos session injected; a
+            # session bound with NTLM or a simple bind authenticated LDAP alone.
+            $sessionCredential = $Script:LDAPCredential -or ($Script:LDAPContext -and $Script:LDAPContext['Credential'])
+            if ($sessionCredential -and -not ($Script:LDAPContext -and $Script:LDAPContext['KerberosUsed'])) {
+                Show-Line "The credential of this session reaches LDAP only - the shares are read as the Windows account adPEAS runs as" -Class Note
+            }
             if ($outsideDomain -gt 0) {
                 Show-Line "$outsideDomain active computer(s) with a DNS name outside $domainFQDN - not contacted" -Class Note
             }

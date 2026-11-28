@@ -159,6 +159,8 @@ function Get-DangerousOUPermissions {
             # conclusion: a Deny is a fragile control, so a reader who knows the
             # delegation exists should not have to wonder why it is missing.
             $neutralisedByDeny = 0
+            # One key per cancelled ACE: inherited to ten OUs it is still one delegation.
+            $neutralisedKeySet = @{}
 
             # Analyze each OU
             $totalOUs = @($OUs).Count
@@ -191,7 +193,12 @@ function Get-DangerousOUPermissions {
                 }
 
                 if ($ouPermissions -and $ouPermissions.NeutralisedByDeny) {
-                    $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    $ouKeys = @(if ($ouPermissions.PSObject.Properties['NeutralisedKeys']) { @($ouPermissions.NeutralisedKeys) | Where-Object { $_ } })
+                    if ($ouKeys.Count -gt 0) {
+                        foreach ($ouKey in $ouKeys) { $neutralisedKeySet[[string]$ouKey] = $true }
+                    } else {
+                        $neutralisedByDeny += [int]$ouPermissions.NeutralisedByDeny
+                    }
                 }
 
                 if (-not $ouPermissions -or -not $ouPermissions.Findings) {
@@ -280,6 +287,7 @@ function Get-DangerousOUPermissions {
             # Said once, before the findings, because it applies to the whole scan and
             # not to any one OU. Note rather than Secure: the delegation is still in
             # the DACL, and removing the Deny ACE is all it takes to make it effective.
+            $neutralisedByDeny += $neutralisedKeySet.Count
             if ($neutralisedByDeny -gt 0) {
                 Show-Line "$neutralisedByDeny delegation(s) are cancelled by an explicit Deny ACE for the same trustee and are not reported as access" -Class Note
             }
