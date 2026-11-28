@@ -24002,9 +24002,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "Accounts with SID History containing privileged SIDs"
 	        "Domain Admin, Enterprise Admin, and other high-value SIDs"
 	        "Which domain each entry comes from - this one, another one, or no domain at all"
+	        "SID History from a domain that is neither in this forest nor trusted - the leftover of a migration"
 	        "Non-privileged SID History entries (migration artifacts)"
 	    )
-	    SecureMessage = "No account holds a privileged SID in sIDHistory that did not come from a source domain. Entries that did are reported separately, because a migration leaves them behind legitimately and only SID filtering on the trust decides whether they still grant anything."
+	    SecureMessage = "No account holds a privileged SID in sIDHistory that no migration explains, a SID of this domain or of no domain, or a privileged SID of another domain, and no SID History comes from a domain this domain neither trusts nor shares a forest with."
 	    PrimaryFindingId = 'SID_HISTORY_INJECTION'
 	}
 	'SIDHistoryMigration' = @{
@@ -78189,7 +78190,8 @@ function Get-SIDHistoryInjection {
 	                $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Privileged' -Force
 	                Show-Object $finding -Class Finding
 	            }
-	        } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0) {
+	        } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0 -and
+	                  @($orphanedAccounts).Count -eq 0) {
 	            Show-Line "No account holds a privileged SID in sIDHistory that no migration explains" -Class Secure
 	        }
 	        if (@($ownDomainFindings).Count -gt 0) {
@@ -103877,7 +103879,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261127-2331"
+$Script:adPEASVersion = "2.12.0+20261127-2355"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

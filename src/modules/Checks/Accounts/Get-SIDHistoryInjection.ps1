@@ -350,8 +350,9 @@ function Get-SIDHistoryInjection {
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Privileged' -Force
                     Show-Object $finding -Class Finding
                 }
-            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0) {
-                # Only where nothing below follows: a Secure line outranks a Hint on the card.
+            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0 -and
+                      @($orphanedAccounts).Count -eq 0) {
+                # Only where nothing below follows on this card: a Secure line outranks a Hint.
                 Show-Line "No account holds a privileged SID in sIDHistory that no migration explains" -Class Secure
             }
 

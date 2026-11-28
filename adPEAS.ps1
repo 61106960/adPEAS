@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-27 23:31:54
-    Version: 2.12.0+20261127-2331
+    Build: 2026-11-27 23:55:24
+    Version: 2.12.0+20261127-2355
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -31710,11 +31710,12 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Accounts with SID History containing privileged SIDs"
             "Domain Admin, Enterprise Admin, and other high-value SIDs"
             "Which domain each entry comes from - this one, another one, or no domain at all"
+            "SID History from a domain that is neither in this forest nor trusted - the leftover of a migration"
             "Non-privileged SID History entries (migration artifacts)"
         )
         # The RID alone does not tell legitimate from injected: a migrated administrator and
         # an injected SID have the same one. The domain an entry comes from decides.
-        SecureMessage = "No account holds a privileged SID in sIDHistory that did not come from a source domain. Entries that did are reported separately, because a migration leaves them behind legitimately and only SID filtering on the trust decides whether they still grant anything."
+        SecureMessage = "No account holds a privileged SID in sIDHistory that no migration explains, a SID of this domain or of no domain, or a privileged SID of another domain, and no SID History comes from a domain this domain neither trusts nor shares a forest with."
         PrimaryFindingId = 'SID_HISTORY_INJECTION'
     }
 
@@ -127321,8 +127322,9 @@ function Get-SIDHistoryInjection {
                     $finding | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Privileged' -Force
                     Show-Object $finding -Class Finding
                 }
-            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0) {
-                # Only where nothing below follows: a Secure line outranks a Hint on the card.
+            } elseif (@($ownDomainFindings).Count -eq 0 -and @($foreignPrivilegedFindings).Count -eq 0 -and
+                      @($orphanedAccounts).Count -eq 0) {
+                # Only where nothing below follows on this card: a Secure line outranks a Hint.
                 Show-Line "No account holds a privileged SID in sIDHistory that no migration explains" -Class Secure
             }
 
@@ -167210,7 +167212,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261127-2331"
+$Script:adPEASVersion = "2.12.0+20261127-2355"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

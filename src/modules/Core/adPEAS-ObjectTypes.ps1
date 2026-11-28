@@ -1375,11 +1375,12 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Accounts with SID History containing privileged SIDs"
             "Domain Admin, Enterprise Admin, and other high-value SIDs"
             "Which domain each entry comes from - this one, another one, or no domain at all"
+            "SID History from a domain that is neither in this forest nor trusted - the leftover of a migration"
             "Non-privileged SID History entries (migration artifacts)"
         )
         # The RID alone does not tell legitimate from injected: a migrated administrator and
         # an injected SID have the same one. The domain an entry comes from decides.
-        SecureMessage = "No account holds a privileged SID in sIDHistory that did not come from a source domain. Entries that did are reported separately, because a migration leaves them behind legitimately and only SID filtering on the trust decides whether they still grant anything."
+        SecureMessage = "No account holds a privileged SID in sIDHistory that no migration explains, a SID of this domain or of no domain, or a privileged SID of another domain, and no SID History comes from a domain this domain neither trusts nor shares a forest with."
         PrimaryFindingId = 'SID_HISTORY_INJECTION'
     }
 
