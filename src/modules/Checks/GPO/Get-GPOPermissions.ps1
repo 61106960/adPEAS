@@ -535,6 +535,8 @@ function Get-GPOPermissions {
                         $linkedOUsDisplay = $links
                         if ($null -eq $links) {
                             $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
+                            # Not 0: without the links nobody knows which computers it reaches.
+                            $affectedComputerCount = 'Unknown - linkage could not be resolved'
                         }
 
                         # Inheritance is named because the remediation differs: an inherited

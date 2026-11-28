@@ -382,8 +382,13 @@ function Get-AddComputerRights {
                     -Listed:$IncludeInactive
 
                 # Without a winner the Windows default holds on the domain controllers, and
-                # that grants the privilege to Authenticated Users.
-                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) { "Hint" } else { "Secure" }
+                # that grants the privilege to Authenticated Users. With a quota of 0 the
+                # privilege lets nobody add a computer account: what remains is the
+                # delegations on the container, which the card above reports.
+                $quotaBlocksPrivilege = ($quotaValue -eq 0)
+                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) {
+                    if ($quotaBlocksPrivilege) { "Note" } else { "Hint" }
+                } else { "Secure" }
                 if (@($shownGPOs).Count -gt 0) {
                     Show-Line "Found $(@($shownGPOs).Count) GPO(s) configuring SeMachineAccountPrivilege:" -Class $lineClass
                 } else {
@@ -408,11 +413,11 @@ function Get-AddComputerRights {
                         # while the policy reaches nothing; EffectiveSetting says why.
                         'Note'
                     } elseif ($isWinner) {
-                        if ($effectiveIsDangerous) { "Hint" } else { "Secure" }
+                        if ($effectiveIsDangerous) { if ($quotaBlocksPrivilege) { "Note" } else { "Hint" } } else { "Secure" }
                     } else {
                         if ($isDangerous) { "Hint" } else { "Standard" }
                     }
-                    Show-Object $gpo -Class $objectClass
+                    Show-Object $gpo -Class $objectClass -Damped:($isWinner -and $effectiveIsDangerous -and $quotaBlocksPrivilege)
                 }
                 Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {

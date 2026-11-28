@@ -539,6 +539,12 @@ function Parse-ScheduledTasksXML {
                 $runAs -match '^(NT[ -]AUTHORITY|[^\\]+)\\NETWORK SERVICE$') {
                 $isSystemAccount = $true
             }
+            # Which of the three, for the texts: they are rated alike - each holds
+            # SeImpersonatePrivilege - but the reader is told which one runs the task.
+            $systemLabel = 'SYSTEM'
+            if ($isSystemAccount -and -not $isLocalSystem) {
+                $systemLabel = if ($runAs -match '^S-1-5-19$|\\LOCAL SERVICE$') { 'LOCAL SERVICE' } else { 'NETWORK SERVICE' }
+            }
 
             # Try to resolve the account name to SID, then check if privileged. The category
             # also colours the RunAs row (_RunAsSeverity).
@@ -638,8 +644,8 @@ function Parse-ScheduledTasksXML {
             $riskyPathFinding = $isElevatedAccount -and $riskyPathApplies
 
             # Who the task runs as, in the words the verdicts below use.
-            $accountSubject = 'SYSTEM'
-            $accountRunsAs = 'SYSTEM'
+            $accountSubject = $systemLabel
+            $accountRunsAs = $systemLabel
             if (-not $isSystemAccount) {
                 $accountSubject = "the operator account $runAsLabel"
                 if ($isTier0Account) { $accountSubject = "the privileged account $runAsLabel" }
@@ -676,13 +682,13 @@ function Parse-ScheduledTasksXML {
                 # directory does not show - and the risky directories this check can judge
                 # are rated above.
                 $severity = "Hint"
-                $risk = "Task runs a script as SYSTEM - whoever can change the script controls what runs as SYSTEM on every computer in scope. Its permissions on those computers were not checked"
+                $risk = "Task runs a script as $systemLabel - whoever can change the script controls what runs as $systemLabel on every computer in scope. Its permissions on those computers were not checked"
             } elseif ($isSystemAccount -and $isPowerShell) {
                 # The command line itself sits in the policy and is protected by its
                 # permissions; what can change is a script it loads. A static line has no
                 # injection surface.
                 $severity = "Hint"
-                $risk = "Task runs PowerShell as SYSTEM - whoever can change a script it loads controls what runs as SYSTEM on every computer in scope. That was not checked"
+                $risk = "Task runs PowerShell as $systemLabel - whoever can change a script it loads controls what runs as $systemLabel on every computer in scope. That was not checked"
             } elseif ($isPrivilegedAccount) {
                 # An operator account: a hint, as an operator is elsewhere (user decision).
                 $severity = "Hint"
@@ -703,7 +709,7 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task hands cmd.exe the unquoted path $($cmdTruncation.Program) - cmd.exe starts $($cmdTruncation.Candidate).exe, .bat or .cmd if one exists, as $runAsLabel. Who may create files in $($cmdTruncation.Directory) was not checked"
             } elseif ($isSystemAccount) {
                 $severity = "Hint"
-                $risk = "Task runs as SYSTEM"
+                $risk = "Task runs as $systemLabel"
             }
 
             # A task registered disabled runs nothing until somebody enables it: the analysis

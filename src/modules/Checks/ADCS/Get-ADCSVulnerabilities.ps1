@@ -1792,7 +1792,10 @@ function Get-ADCSVulnerabilities {
                                 if (-not $groupObj) {
                                     $scannedDomainDN = [string]$Script:LDAPContext.DomainDN
                                     $linkDN = [string]$linkInfo.GroupLinkDN
-                                    if ($scannedDomainDN -and -not $linkDN.EndsWith(",$scannedDomainDN", [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    # The domain of a DN is its DC components; a suffix match
+                                    # would take a child domain's group for one of the forest root.
+                                    $linkDomainDN = (@($linkDN -split '(?<!\\),' | Where-Object { $_ -match '^DC=' }) -join ',')
+                                    if ($scannedDomainDN -and $linkDomainDN -ine $scannedDomainDN) {
                                         $groupUnreadReason = 'the group is in another domain and the Global Catalog did not return it'
                                         $gcConnection = Get-GCConnection
                                         if ($gcConnection) {

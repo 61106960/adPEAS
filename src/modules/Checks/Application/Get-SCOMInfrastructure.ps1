@@ -164,12 +164,24 @@ function Get-SCOMInfrastructure {
                 # and it is the one thing about these accounts worth reporting rather than
                 # listing.
                 $privilegedServiceAccounts = 0
+                # Accounts whose privilege could not be decided: not counted as unprivileged.
+                $unassessedServiceAccounts = 0
+                $unassessedText = 'Unknown - its group memberships could not be resolved'
 
                 foreach ($account in $serviceAccounts) {
                     $accountSID = "$($account.objectSid)"
-                    if ([string]::IsNullOrWhiteSpace($accountSID)) { continue }
+                    if ([string]::IsNullOrWhiteSpace($accountSID)) {
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                        continue
+                    }
                     try {
                         $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
+                        if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
+                            $unassessedServiceAccounts++
+                            $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                            continue
+                        }
                         if ($privilegeCheck.IsPrivileged -ne $true) { continue }
 
                         $privilegedServiceAccounts++
@@ -178,6 +190,8 @@ function Get-SCOMInfrastructure {
                         $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue "Privileged in the domain ($via)" -Force
                     } catch {
                         Write-Log "[Get-SCOMInfrastructure] Could not evaluate privileges of $($account.sAMAccountName): $_"
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
                     }
                 }
 
@@ -185,10 +199,16 @@ function Get-SCOMInfrastructure {
                 # headline takes the colour the card will show.
                 $accountEntries = @(foreach ($account in $serviceAccounts) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServiceAccount' -Force
-                    [PSCustomObject]@{ Object = $account; Class = $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' }) }
+                    $isPrivilegedRow = $account.PSObject.Properties['privilegedServiceAccount'] -and [string]$account.privilegedServiceAccount -ne $unassessedText
+                    [PSCustomObject]@{ Object = $account; Class = $(if ($isPrivilegedRow) { 'Finding' } else { 'Hint' }) }
                 })
                 $privilegedText = if ($privilegedServiceAccounts -gt 0) { "$privilegedServiceAccounts of them" } else { 'none of them' }
-                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedText privileged in the domain:" -Class (Get-ObjectListClass -Entry $accountEntries)
+                if ($unassessedServiceAccounts -gt 0) {
+                    $privilegedText = "$privilegedText privileged in the domain and $unassessedServiceAccounts not assessed"
+                } else {
+                    $privilegedText = "$privilegedText privileged in the domain"
+                }
+                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), ${privilegedText}:" -Class (Get-ObjectListClass -Entry $accountEntries)
                 foreach ($accountEntry in $accountEntries) {
                     Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }

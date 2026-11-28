@@ -204,6 +204,7 @@ $Script:PropertyGUIDs = @{
     'pKIExtendedKeyUsage'                  = [GUID]'18976af6-3b9e-11d2-90cc-00c04fd91ab1'
     'msPKI-Certificate-Application-Policy' = [GUID]'dbd90548-aa37-4202-9966-8c537ba5ce32'
     'msPKI-RA-Signature'                   = [GUID]'fe17e04b-937d-4f7e-8e0e-9292c8d5683e'
+    'msPKI-Certificate-Policy'             = [GUID]'38942346-cc5b-424b-a7d8-6ffd12029c5f'
     'nTSecurityDescriptor'                 = [GUID]'bf9679e3-0de6-11d0-a285-00aa003049e2'
     'msDS-OIDToGroupLink'                  = [GUID]'f9c9a57c-3941-438d-bebf-0edaf2aca187'
     'msPKI-Cert-Template-OID'              = [GUID]'3164c36a-ba26-468c-8bda-c1e5cc256728'
@@ -429,7 +430,7 @@ $Script:ESC4TemplateAttributes = @(
     'pKIExtendedKeyUsage',
     'msPKI-Certificate-Application-Policy',
     'msPKI-RA-Signature',
-    'nTSecurityDescriptor'
+    'msPKI-Certificate-Policy'
 )
 $Script:AllActiveDirectoryRights = @(
     [System.DirectoryServices.ActiveDirectoryRights]::GenericAll,
@@ -83002,7 +83003,10 @@ function Get-AddComputerRights {
                     -Disabled @($inactiveGPOs | Where-Object { -not $_._ReachUnlinked }).Count `
                     -Dormant $dormantGPOs `
                     -Listed:$IncludeInactive
-                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) { "Hint" } else { "Secure" }
+                $quotaBlocksPrivilege = ($quotaValue -eq 0)
+                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) {
+                    if ($quotaBlocksPrivilege) { "Note" } else { "Hint" }
+                } else { "Secure" }
                 if (@($shownGPOs).Count -gt 0) {
                     Show-Line "Found $(@($shownGPOs).Count) GPO(s) configuring SeMachineAccountPrivilege:" -Class $lineClass
                 } else {
@@ -83017,11 +83021,11 @@ function Get-AddComputerRights {
                     $objectClass = if ($gpo._ReachInactive) {
                         'Note'
                     } elseif ($isWinner) {
-                        if ($effectiveIsDangerous) { "Hint" } else { "Secure" }
+                        if ($effectiveIsDangerous) { if ($quotaBlocksPrivilege) { "Note" } else { "Hint" } } else { "Secure" }
                     } else {
                         if ($isDangerous) { "Hint" } else { "Standard" }
                     }
-                    Show-Object $gpo -Class $objectClass
+                    Show-Object $gpo -Class $objectClass -Damped:($isWinner -and $effectiveIsDangerous -and $quotaBlocksPrivilege)
                 }
                 Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
@@ -86489,6 +86493,7 @@ function Invoke-ShareHunt {
                     $fileIndex++
                     Show-Progress -Activity 'Share hunt' -Current $fileIndex -Total $fileTotal `
                         -Status "Searching file $fileIndex of $fileTotal" -ObjectName $file.FullName
+                    if ($Script:CredentialScanSkippedFiles -contains $file.Name) { continue }
                     try {
                         $found = @()
                         if ($file.Extension -ieq '.xml') {
@@ -86880,6 +86885,7 @@ function Get-GPOPermissions {
                         $linkedOUsDisplay = $links
                         if ($null -eq $links) {
                             $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
+                            $affectedComputerCount = 'Unknown - linkage could not be resolved'
                         }
                         $identityDisplay = ($vulnerableIdentities | ForEach-Object {
                             $row = "$($_.Identity) ($($_.DangerousRight))"
@@ -88085,6 +88091,10 @@ function Parse-ScheduledTasksXML {
                 $runAs -match '^(NT[ -]AUTHORITY|[^\\]+)\\NETWORK SERVICE$') {
                 $isSystemAccount = $true
             }
+            $systemLabel = 'SYSTEM'
+            if ($isSystemAccount -and -not $isLocalSystem) {
+                $systemLabel = if ($runAs -match '^S-1-5-19$|\\LOCAL SERVICE$') { 'LOCAL SERVICE' } else { 'NETWORK SERVICE' }
+            }
             $isPrivilegedAccount = $false
             $runAsCategory = $null
             if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
@@ -88146,8 +88156,8 @@ function Parse-ScheduledTasksXML {
             $isTier0Account = $runAsCategory -eq 'Privileged'
             $isElevatedAccount = $isSystemAccount -or $isPrivilegedAccount
             $riskyPathFinding = $isElevatedAccount -and $riskyPathApplies
-            $accountSubject = 'SYSTEM'
-            $accountRunsAs = 'SYSTEM'
+            $accountSubject = $systemLabel
+            $accountRunsAs = $systemLabel
             if (-not $isSystemAccount) {
                 $accountSubject = "the operator account $runAsLabel"
                 if ($isTier0Account) { $accountSubject = "the privileged account $runAsLabel" }
@@ -88171,10 +88181,10 @@ function Parse-ScheduledTasksXML {
                 $risk = $uncRisk
             } elseif ($isSystemAccount -and $isScript) {
                 $severity = "Hint"
-                $risk = "Task runs a script as SYSTEM - whoever can change the script controls what runs as SYSTEM on every computer in scope. Its permissions on those computers were not checked"
+                $risk = "Task runs a script as $systemLabel - whoever can change the script controls what runs as $systemLabel on every computer in scope. Its permissions on those computers were not checked"
             } elseif ($isSystemAccount -and $isPowerShell) {
                 $severity = "Hint"
-                $risk = "Task runs PowerShell as SYSTEM - whoever can change a script it loads controls what runs as SYSTEM on every computer in scope. That was not checked"
+                $risk = "Task runs PowerShell as $systemLabel - whoever can change a script it loads controls what runs as $systemLabel on every computer in scope. That was not checked"
             } elseif ($isPrivilegedAccount) {
                 $severity = "Hint"
                 $risk = "Task runs as $accountSubject"
@@ -88189,7 +88199,7 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task hands cmd.exe the unquoted path $($cmdTruncation.Program) - cmd.exe starts $($cmdTruncation.Candidate).exe, .bat or .cmd if one exists, as $runAsLabel. Who may create files in $($cmdTruncation.Directory) was not checked"
             } elseif ($isSystemAccount) {
                 $severity = "Hint"
-                $risk = "Task runs as SYSTEM"
+                $risk = "Task runs as $systemLabel"
             }
             $taskDisabled = Test-GPOTaskDisabled -TaskNode $taskNode
             if ($taskDisabled) {
@@ -91386,7 +91396,8 @@ function Get-ADCSVulnerabilities {
                                 if (-not $groupObj) {
                                     $scannedDomainDN = [string]$Script:LDAPContext.DomainDN
                                     $linkDN = [string]$linkInfo.GroupLinkDN
-                                    if ($scannedDomainDN -and -not $linkDN.EndsWith(",$scannedDomainDN", [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    $linkDomainDN = (@($linkDN -split '(?<!\\),' | Where-Object { $_ -match '^DC=' }) -join ',')
+                                    if ($scannedDomainDN -and $linkDomainDN -ine $scannedDomainDN) {
                                         $groupUnreadReason = 'the group is in another domain and the Global Catalog did not return it'
                                         $gcConnection = Get-GCConnection
                                         if ($gcConnection) {
@@ -93696,25 +93707,44 @@ function Get-SCOMInfrastructure {
             }
             if (@($serviceAccounts).Count -gt 0) {
                 $privilegedServiceAccounts = 0
+                $unassessedServiceAccounts = 0
+                $unassessedText = 'Unknown - its group memberships could not be resolved'
                 foreach ($account in $serviceAccounts) {
                     $accountSID = "$($account.objectSid)"
-                    if ([string]::IsNullOrWhiteSpace($accountSID)) { continue }
+                    if ([string]::IsNullOrWhiteSpace($accountSID)) {
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                        continue
+                    }
                     try {
                         $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
+                        if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
+                            $unassessedServiceAccounts++
+                            $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                            continue
+                        }
                         if ($privilegeCheck.IsPrivileged -ne $true) { continue }
                         $privilegedServiceAccounts++
                         $via = if ($privilegeCheck.MatchedGroup) { $privilegeCheck.MatchedGroup } else { $privilegeCheck.Reason }
                         $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue "Privileged in the domain ($via)" -Force
                     } catch {
                         Write-Log "[Get-SCOMInfrastructure] Could not evaluate privileges of $($account.sAMAccountName): $_"
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
                     }
                 }
                 $accountEntries = @(foreach ($account in $serviceAccounts) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServiceAccount' -Force
-                    [PSCustomObject]@{ Object = $account; Class = $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' }) }
+                    $isPrivilegedRow = $account.PSObject.Properties['privilegedServiceAccount'] -and [string]$account.privilegedServiceAccount -ne $unassessedText
+                    [PSCustomObject]@{ Object = $account; Class = $(if ($isPrivilegedRow) { 'Finding' } else { 'Hint' }) }
                 })
                 $privilegedText = if ($privilegedServiceAccounts -gt 0) { "$privilegedServiceAccounts of them" } else { 'none of them' }
-                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedText privileged in the domain:" -Class (Get-ObjectListClass -Entry $accountEntries)
+                if ($unassessedServiceAccounts -gt 0) {
+                    $privilegedText = "$privilegedText privileged in the domain and $unassessedServiceAccounts not assessed"
+                } else {
+                    $privilegedText = "$privilegedText privileged in the domain"
+                }
+                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), ${privilegedText}:" -Class (Get-ObjectListClass -Entry $accountEntries)
                 foreach ($accountEntry in $accountEntries) {
                     Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }
@@ -107232,7 +107262,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1540"
+$Script:adPEASVersion = "2.12.0+20261128-1616"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -698,8 +698,7 @@ function Invoke-ShareHunt {
 
             # Counted over all the shares first, so the display says how much of the search
             # is done rather than which share it is in. This is the phase that reads every
-            # file, and it had no display at all: on a share with a few thousand candidates
-            # the second section sat silent for as long as the walk had taken.
+            # file: on a share with a few thousand candidates it takes as long as the walk.
             foreach ($share in $readable) { $fileTotal += @($share.Walk.Files).Count }
             $fileIndex = 0
 
@@ -709,6 +708,9 @@ function Invoke-ShareHunt {
                     $fileIndex++
                     Show-Progress -Activity 'Share hunt' -Current $fileIndex -Total $fileTotal `
                         -Status "Searching file $fileIndex of $fileTotal" -ObjectName $file.FullName
+                    # Left out by name, as in the SYSVOL scan: a security template names the
+                    # password policy and holds no secret of its own.
+                    if ($Script:CredentialScanSkippedFiles -contains $file.Name) { continue }
                     try {
                         $found = @()
                         if ($file.Extension -ieq '.xml') {

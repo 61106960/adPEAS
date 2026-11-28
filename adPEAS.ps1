@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 15:40:00
-    Version: 2.12.0+20261128-1540
+    Build: 2026-11-28 16:16:18
+    Version: 2.12.0+20261128-1616
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -545,6 +545,7 @@ $Script:PropertyGUIDs = @{
     'pKIExtendedKeyUsage'                  = [GUID]'18976af6-3b9e-11d2-90cc-00c04fd91ab1'  # 1.2.840.113556.1.4.1333
     'msPKI-Certificate-Application-Policy' = [GUID]'dbd90548-aa37-4202-9966-8c537ba5ce32'  # 1.2.840.113556.1.4.1674
     'msPKI-RA-Signature'                   = [GUID]'fe17e04b-937d-4f7e-8e0e-9292c8d5683e'  # 1.2.840.113556.1.4.1429
+    'msPKI-Certificate-Policy'             = [GUID]'38942346-cc5b-424b-a7d8-6ffd12029c5f'  # 1.2.840.113556.1.4.1439
     'nTSecurityDescriptor'                 = [GUID]'bf9679e3-0de6-11d0-a285-00aa003049e2'  # 1.2.840.113556.1.2.281
 
     # Issuance policy attributes: the group a certificate carrying the policy logs on with,
@@ -1052,14 +1053,18 @@ $Script:GenericDangerousRights = @(
     A WriteProperty ACE always names one attribute GUID, and the usual reading - that a
     property-specific write is harmless next to GenericWrite - does not hold on a
     certificate template. Each of these is one write away from a template that issues a
-    client-authentication certificate for whatever subject the requester asks for:
+    client-authentication certificate for whatever subject the requester asks for, or one
+    that carries a group in its issuance policy:
 
       msPKI-Certificate-Name-Flag           set ENROLLEE_SUPPLIES_SUBJECT
       msPKI-Enrollment-Flag                 clear PEND_ALL_REQUESTS, dropping approval
       pKIExtendedKeyUsage                   add Client Authentication
       msPKI-Certificate-Application-Policy  the same, on a V2 or later template
       msPKI-RA-Signature                    set to 0, dropping the agent co-signature
-      nTSecurityDescriptor                  grant yourself Certificate-Enrollment
+      msPKI-Certificate-Policy              add an issuance policy linked to a group (ESC13)
+
+    Not nTSecurityDescriptor: a write of the descriptor is decided by WriteDacl and
+    WriteOwner, which are reported on their own, not by a write of the property.
 
     Keyed by the name Resolve-ObjectTypeGUID returns for the ACE's ObjectType, so the
     comparison is against a resolved name rather than a GUID literal at the call site.
@@ -1070,7 +1075,7 @@ $Script:ESC4TemplateAttributes = @(
     'pKIExtendedKeyUsage',
     'msPKI-Certificate-Application-Policy',
     'msPKI-RA-Signature',
-    'nTSecurityDescriptor'
+    'msPKI-Certificate-Policy'
 )
 
 # ============================================================================
@@ -131324,8 +131329,13 @@ function Get-AddComputerRights {
                     -Listed:$IncludeInactive
 
                 # Without a winner the Windows default holds on the domain controllers, and
-                # that grants the privilege to Authenticated Users.
-                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) { "Hint" } else { "Secure" }
+                # that grants the privilege to Authenticated Users. With a quota of 0 the
+                # privilege lets nobody add a computer account: what remains is the
+                # delegations on the container, which the card above reports.
+                $quotaBlocksPrivilege = ($quotaValue -eq 0)
+                $lineClass = if ($effectiveIsDangerous -or -not $effectiveGPO) {
+                    if ($quotaBlocksPrivilege) { "Note" } else { "Hint" }
+                } else { "Secure" }
                 if (@($shownGPOs).Count -gt 0) {
                     Show-Line "Found $(@($shownGPOs).Count) GPO(s) configuring SeMachineAccountPrivilege:" -Class $lineClass
                 } else {
@@ -131350,11 +131360,11 @@ function Get-AddComputerRights {
                         # while the policy reaches nothing; EffectiveSetting says why.
                         'Note'
                     } elseif ($isWinner) {
-                        if ($effectiveIsDangerous) { "Hint" } else { "Secure" }
+                        if ($effectiveIsDangerous) { if ($quotaBlocksPrivilege) { "Note" } else { "Hint" } } else { "Secure" }
                     } else {
                         if ($isDangerous) { "Hint" } else { "Standard" }
                     }
-                    Show-Object $gpo -Class $objectClass
+                    Show-Object $gpo -Class $objectClass -Damped:($isWinner -and $effectiveIsDangerous -and $quotaBlocksPrivilege)
                 }
                 Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
@@ -137580,8 +137590,7 @@ function Invoke-ShareHunt {
 
             # Counted over all the shares first, so the display says how much of the search
             # is done rather than which share it is in. This is the phase that reads every
-            # file, and it had no display at all: on a share with a few thousand candidates
-            # the second section sat silent for as long as the walk had taken.
+            # file: on a share with a few thousand candidates it takes as long as the walk.
             foreach ($share in $readable) { $fileTotal += @($share.Walk.Files).Count }
             $fileIndex = 0
 
@@ -137591,6 +137600,9 @@ function Invoke-ShareHunt {
                     $fileIndex++
                     Show-Progress -Activity 'Share hunt' -Current $fileIndex -Total $fileTotal `
                         -Status "Searching file $fileIndex of $fileTotal" -ObjectName $file.FullName
+                    # Left out by name, as in the SYSVOL scan: a security template names the
+                    # password policy and holds no secret of its own.
+                    if ($Script:CredentialScanSkippedFiles -contains $file.Name) { continue }
                     try {
                         $found = @()
                         if ($file.Extension -ieq '.xml') {
@@ -138211,6 +138223,8 @@ function Get-GPOPermissions {
                         $linkedOUsDisplay = $links
                         if ($null -eq $links) {
                             $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
+                            # Not 0: without the links nobody knows which computers it reaches.
+                            $affectedComputerCount = 'Unknown - linkage could not be resolved'
                         }
 
                         # Inheritance is named because the remediation differs: an inherited
@@ -140210,6 +140224,12 @@ function Parse-ScheduledTasksXML {
                 $runAs -match '^(NT[ -]AUTHORITY|[^\\]+)\\NETWORK SERVICE$') {
                 $isSystemAccount = $true
             }
+            # Which of the three, for the texts: they are rated alike - each holds
+            # SeImpersonatePrivilege - but the reader is told which one runs the task.
+            $systemLabel = 'SYSTEM'
+            if ($isSystemAccount -and -not $isLocalSystem) {
+                $systemLabel = if ($runAs -match '^S-1-5-19$|\\LOCAL SERVICE$') { 'LOCAL SERVICE' } else { 'NETWORK SERVICE' }
+            }
 
             # Try to resolve the account name to SID, then check if privileged. The category
             # also colours the RunAs row (_RunAsSeverity).
@@ -140309,8 +140329,8 @@ function Parse-ScheduledTasksXML {
             $riskyPathFinding = $isElevatedAccount -and $riskyPathApplies
 
             # Who the task runs as, in the words the verdicts below use.
-            $accountSubject = 'SYSTEM'
-            $accountRunsAs = 'SYSTEM'
+            $accountSubject = $systemLabel
+            $accountRunsAs = $systemLabel
             if (-not $isSystemAccount) {
                 $accountSubject = "the operator account $runAsLabel"
                 if ($isTier0Account) { $accountSubject = "the privileged account $runAsLabel" }
@@ -140347,13 +140367,13 @@ function Parse-ScheduledTasksXML {
                 # directory does not show - and the risky directories this check can judge
                 # are rated above.
                 $severity = "Hint"
-                $risk = "Task runs a script as SYSTEM - whoever can change the script controls what runs as SYSTEM on every computer in scope. Its permissions on those computers were not checked"
+                $risk = "Task runs a script as $systemLabel - whoever can change the script controls what runs as $systemLabel on every computer in scope. Its permissions on those computers were not checked"
             } elseif ($isSystemAccount -and $isPowerShell) {
                 # The command line itself sits in the policy and is protected by its
                 # permissions; what can change is a script it loads. A static line has no
                 # injection surface.
                 $severity = "Hint"
-                $risk = "Task runs PowerShell as SYSTEM - whoever can change a script it loads controls what runs as SYSTEM on every computer in scope. That was not checked"
+                $risk = "Task runs PowerShell as $systemLabel - whoever can change a script it loads controls what runs as $systemLabel on every computer in scope. That was not checked"
             } elseif ($isPrivilegedAccount) {
                 # An operator account: a hint, as an operator is elsewhere (user decision).
                 $severity = "Hint"
@@ -140374,7 +140394,7 @@ function Parse-ScheduledTasksXML {
                 $risk = "Task hands cmd.exe the unquoted path $($cmdTruncation.Program) - cmd.exe starts $($cmdTruncation.Candidate).exe, .bat or .cmd if one exists, as $runAsLabel. Who may create files in $($cmdTruncation.Directory) was not checked"
             } elseif ($isSystemAccount) {
                 $severity = "Hint"
-                $risk = "Task runs as SYSTEM"
+                $risk = "Task runs as $systemLabel"
             }
 
             # A task registered disabled runs nothing until somebody enables it: the analysis
@@ -145706,7 +145726,10 @@ function Get-ADCSVulnerabilities {
                                 if (-not $groupObj) {
                                     $scannedDomainDN = [string]$Script:LDAPContext.DomainDN
                                     $linkDN = [string]$linkInfo.GroupLinkDN
-                                    if ($scannedDomainDN -and -not $linkDN.EndsWith(",$scannedDomainDN", [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    # The domain of a DN is its DC components; a suffix match
+                                    # would take a child domain's group for one of the forest root.
+                                    $linkDomainDN = (@($linkDN -split '(?<!\\),' | Where-Object { $_ -match '^DC=' }) -join ',')
+                                    if ($scannedDomainDN -and $linkDomainDN -ine $scannedDomainDN) {
                                         $groupUnreadReason = 'the group is in another domain and the Global Catalog did not return it'
                                         $gcConnection = Get-GCConnection
                                         if ($gcConnection) {
@@ -149468,12 +149491,24 @@ function Get-SCOMInfrastructure {
                 # and it is the one thing about these accounts worth reporting rather than
                 # listing.
                 $privilegedServiceAccounts = 0
+                # Accounts whose privilege could not be decided: not counted as unprivileged.
+                $unassessedServiceAccounts = 0
+                $unassessedText = 'Unknown - its group memberships could not be resolved'
 
                 foreach ($account in $serviceAccounts) {
                     $accountSID = "$($account.objectSid)"
-                    if ([string]::IsNullOrWhiteSpace($accountSID)) { continue }
+                    if ([string]::IsNullOrWhiteSpace($accountSID)) {
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                        continue
+                    }
                     try {
                         $privilegeCheck = Test-IsPrivileged -Identity $accountSID -IncludeOperators
+                        if ($null -eq $privilegeCheck -or $null -eq $privilegeCheck.IsPrivileged) {
+                            $unassessedServiceAccounts++
+                            $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
+                            continue
+                        }
                         if ($privilegeCheck.IsPrivileged -ne $true) { continue }
 
                         $privilegedServiceAccounts++
@@ -149482,6 +149517,8 @@ function Get-SCOMInfrastructure {
                         $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue "Privileged in the domain ($via)" -Force
                     } catch {
                         Write-Log "[Get-SCOMInfrastructure] Could not evaluate privileges of $($account.sAMAccountName): $_"
+                        $unassessedServiceAccounts++
+                        $account | Add-Member -NotePropertyName 'privilegedServiceAccount' -NotePropertyValue $unassessedText -Force
                     }
                 }
 
@@ -149489,10 +149526,16 @@ function Get-SCOMInfrastructure {
                 # headline takes the colour the card will show.
                 $accountEntries = @(foreach ($account in $serviceAccounts) {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SCOMServiceAccount' -Force
-                    [PSCustomObject]@{ Object = $account; Class = $(if ($account.PSObject.Properties['privilegedServiceAccount']) { 'Finding' } else { 'Hint' }) }
+                    $isPrivilegedRow = $account.PSObject.Properties['privilegedServiceAccount'] -and [string]$account.privilegedServiceAccount -ne $unassessedText
+                    [PSCustomObject]@{ Object = $account; Class = $(if ($isPrivilegedRow) { 'Finding' } else { 'Hint' }) }
                 })
                 $privilegedText = if ($privilegedServiceAccounts -gt 0) { "$privilegedServiceAccounts of them" } else { 'none of them' }
-                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), $privilegedText privileged in the domain:" -Class (Get-ObjectListClass -Entry $accountEntries)
+                if ($unassessedServiceAccounts -gt 0) {
+                    $privilegedText = "$privilegedText privileged in the domain and $unassessedServiceAccounts not assessed"
+                } else {
+                    $privilegedText = "$privilegedText privileged in the domain"
+                }
+                Show-Line "Found $(@($serviceAccounts).Count) SCOM service account(s), ${privilegedText}:" -Class (Get-ObjectListClass -Entry $accountEntries)
                 foreach ($accountEntry in $accountEntries) {
                     Show-Object $accountEntry.Object -Class $accountEntry.Class
                 }
@@ -167423,7 +167466,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1540"
+$Script:adPEASVersion = "2.12.0+20261128-1616"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
