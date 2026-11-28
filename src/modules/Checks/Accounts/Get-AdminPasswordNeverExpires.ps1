@@ -8,9 +8,10 @@ function Get-AdminPasswordNeverExpires {
     members of a privileged group and the accounts with adminCount=1; Test-IsPrivileged
     confirms each, so an orphaned adminCount is not reported.
 
-    A password older than -PasswordAgeDays is a finding; a newer one, and an account that
-    requires a smart card to log on, are hints. An account whose password must be changed at
-    the next logon (pwdLastSet 0) is left out.
+    A password older than -PasswordAgeDays is a finding, a newer one a hint - an account that
+    requires a smart card to log on as well: its NT hash does not roll while the password
+    never expires. An account whose password must be changed at the next logon (pwdLastSet 0)
+    is left out.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -112,10 +113,9 @@ function Get-AdminPasswordNeverExpires {
             # Verify each candidate is actually privileged (not just orphaned adminCount)
             $vulnerableAccounts = @()
             # The accounts that carry the flag but whose password is newer than the
-            # threshold, and those where a smart card makes the flag harmless - reported,
-            # not dropped.
+            # threshold - reported, not dropped.
             $recentAccounts = @()
-            $smartcardAccounts = @()
+            $smartcardCount = 0
             $totalCandidates = @($candidates).Count
             $currentIndex = 0
 
@@ -137,10 +137,10 @@ function Get-AdminPasswordNeverExpires {
                     $user | Add-Member -NotePropertyName 'PrivilegedGroup' -NotePropertyValue $privCheck.MatchedGroup -Force
                     $user | Add-Member -NotePropertyName 'PrivilegeCategory' -NotePropertyValue $privCheck.Category -Force
 
-                    # Two things decide the grading on top of "is privileged": how long the
-                    # password has already stood, and whether a smart card is required to log
-                    # on at all - with SMARTCARD_REQUIRED the password is not a logon
-                    # credential, so a password that never expires is not the same exposure.
+                    # How long the password has already stood decides the grading, with a
+                    # smart card as well: SMARTCARD_REQUIRED makes the password no logon
+                    # credential, but the NT hash behind it rolls only when the password
+                    # expires, so one extracted once stays valid for NTLM (user decision).
                     #
                     # ActivityDetails is asked for by name first. Under Set-StrictMode
                     # -Version Latest - which Pester applies - reading a property that is not
@@ -151,10 +151,8 @@ function Get-AdminPasswordNeverExpires {
                         $passwordDays = $user.ActivityDetails.DaysSincePasswordChange
                     }
 
-                    if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') {
-                        $smartcardAccounts += $user
-                    }
-                    elseif ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
+                    if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') { $smartcardCount++ }
+                    if ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
                         $vulnerableAccounts += $user
                     }
                     else {
@@ -170,6 +168,11 @@ function Get-AdminPasswordNeverExpires {
             # Clear progress bar
             if ($totalCandidates -gt $Script:ProgressThreshold) {
                 Show-Progress -Activity "Verifying privileged accounts" -Completed
+            }
+
+            # Fine print first: a smart card does not make the flag harmless.
+            if ($smartcardCount -gt 0) {
+                Show-Line "$smartcardCount of the accounts below require a smart card - their NT hash does not roll either while the password never expires" -Class Note
             }
 
             if (@($vulnerableAccounts).Count -gt 0) {
@@ -190,16 +193,7 @@ function Get-AdminPasswordNeverExpires {
                 }
             }
 
-            if (@($smartcardAccounts).Count -gt 0) {
-                Show-Line "$(@($smartcardAccounts).Count) privileged account(s) carry the flag but require a smart card to log on:" -Class Hint
-
-                foreach ($user in $smartcardAccounts) {
-                    $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNeverExpires' -Force
-                    Show-Object $user -Class Hint
-                }
-            }
-
-            if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0 -and @($smartcardAccounts).Count -eq 0) {
+            if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0) {
                 Show-Line "No privileged account has 'password never expires' set (filtered $(@($candidates).Count) candidate(s) with orphaned adminCount)" -Class Secure
             }
 

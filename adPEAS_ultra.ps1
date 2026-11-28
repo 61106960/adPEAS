@@ -76166,6 +76166,7 @@ function Get-ProtectedUsersStatus {
 	        }
 	        $eligibleAccounts = @{}
 	        $excludedAccounts = @{}
+	        $disabledAccounts = @{}
 	        $totalTier0 = @($tier0Accounts.Keys).Count
 	        $currentIndex = 0
 	        foreach ($sid in $tier0Accounts.Keys) {
@@ -76180,6 +76181,8 @@ function Get-ProtectedUsersStatus {
 	                    Account = $account
 	                    Reason = $exclusionCheck.Reason
 	                }
+	            } elseif (@($account.userAccountControl) -contains 'ACCOUNTDISABLE') {
+	                $disabledAccounts[$sid] = $account
 	            } else {
 	                $eligibleAccounts[$sid] = $account
 	            }
@@ -76246,6 +76249,18 @@ function Get-ProtectedUsersStatus {
 	                $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
 	                $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Protected' -Force
 	                Show-Object $account -Class Secure
+	            }
+	        }
+	        $disabledUnprotected = @($disabledAccounts.Keys | Where-Object { -not $protectedMemberSIDs.ContainsKey($_) })
+	        if ($disabledUnprotected.Count -gt 0) {
+	            Show-Line "$($disabledUnprotected.Count) disabled Tier-0 account(s) outside Protected Users - unprotected once enabled:" -Class Hint
+	            foreach ($sid in $disabledUnprotected) {
+	                $account = $disabledAccounts[$sid]
+	                $account | Add-Member -NotePropertyName 'tier0Groups' -NotePropertyValue ($tier0AccountGroups[$sid] -join ', ') -Force
+	                Add-Tier0AuthNPolicyRow -Account $account -Rows $authNRows
+	                $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
+	                $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Disabled' -Force
+	                Show-Object $account -Class Hint
 	            }
 	        }
 	        if (@($excludedAccounts.Keys).Count -gt 0) {
@@ -77205,7 +77220,7 @@ function Get-AdminPasswordNeverExpires {
 	        $candidates = @($candidates | Test-AccountActivity -IncludeDetails)
 	        $vulnerableAccounts = @()
 	        $recentAccounts = @()
-	        $smartcardAccounts = @()
+	        $smartcardCount = 0
 	        $totalCandidates = @($candidates).Count
 	        $currentIndex = 0
 	        foreach ($user in $candidates) {
@@ -77224,10 +77239,8 @@ function Get-AdminPasswordNeverExpires {
 	                if ($user.PSObject.Properties['ActivityDetails'] -and $user.ActivityDetails) {
 	                    $passwordDays = $user.ActivityDetails.DaysSincePasswordChange
 	                }
-	                if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') {
-	                    $smartcardAccounts += $user
-	                }
-	                elseif ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
+	                if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') { $smartcardCount++ }
+	                if ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
 	                    $vulnerableAccounts += $user
 	                }
 	                else {
@@ -77238,6 +77251,9 @@ function Get-AdminPasswordNeverExpires {
 	        }
 	        if ($totalCandidates -gt $Script:ProgressThreshold) {
 	            Show-Progress -Activity "Verifying privileged accounts" -Completed
+	        }
+	        if ($smartcardCount -gt 0) {
+	            Show-Line "$smartcardCount of the accounts below require a smart card - their NT hash does not roll either while the password never expires" -Class Note
 	        }
 	        if (@($vulnerableAccounts).Count -gt 0) {
 	            Show-Line "Found $(@($vulnerableAccounts).Count) privileged account(s) with password never expires (password > $PasswordAgeDays days old):" -Class Finding
@@ -77253,14 +77269,7 @@ function Get-AdminPasswordNeverExpires {
 	                Show-Object $user -Class Hint
 	            }
 	        }
-	        if (@($smartcardAccounts).Count -gt 0) {
-	            Show-Line "$(@($smartcardAccounts).Count) privileged account(s) carry the flag but require a smart card to log on:" -Class Hint
-	            foreach ($user in $smartcardAccounts) {
-	                $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNeverExpires' -Force
-	                Show-Object $user -Class Hint
-	            }
-	        }
-	        if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0 -and @($smartcardAccounts).Count -eq 0) {
+	        if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0) {
 	            Show-Line "No privileged account has 'password never expires' set (filtered $(@($candidates).Count) candidate(s) with orphaned adminCount)" -Class Secure
 	        }
 	    } catch {
@@ -85292,16 +85301,40 @@ function Parse-ScheduledTasksXML {
 	        $uncPaths = @(Get-TaskUNCPaths -Pairs $execPairs)
 	        $hasUNCPath = $uncPaths.Count -gt 0
 	        $riskyPath = $null
+	        $riskyPathInArguments = $false
 	        foreach ($candidate in $Script:RiskyPaths) {
 	            $escapedRisky = [regex]::Escape([string]$candidate.Path)
-	            if ($fullCommand -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
-	                $riskyPath = $candidate
-	                break
+	            foreach ($pair in $execPairs) {
+	                if ([string]$pair.Command -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
+	                    $riskyPath = $candidate
+	                    break
+	                }
+	            }
+	            if ($riskyPath) { break }
+	        }
+	        if (-not $riskyPath) {
+	            $runnableFile = '(?:(?! [-/])[^"''<>|&*?;,:])*?\.(?:exe|com|dll|cpl|scr|msi|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|py)(?=$|["''\s,;])'
+	            foreach ($candidate in $Script:RiskyPaths) {
+	                $escapedRisky = [regex]::Escape([string]$candidate.Path)
+	                foreach ($pair in $execPairs) {
+	                    if ([string]$pair.Arguments -match ('(?i)(^|["'' =,;])' + $escapedRisky + '\\' + $runnableFile)) {
+	                        $riskyPath = $candidate
+	                        $riskyPathInArguments = $true
+	                        break
+	                    }
+	                }
+	                if ($riskyPath) { break }
 	            }
 	        }
 	        $riskyPathApplies = ($null -ne $riskyPath) -and ($isLocalSystem -or -not $riskyPath.PerAccount)
 	        $riskyPathText = ''
-	        if ($riskyPathApplies) {
+	        if ($riskyPathApplies -and $riskyPathInArguments) {
+	            if ($riskyPath.Access -eq 'Change') {
+	                $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may change files by Windows default - replacing that file runs code"
+	            } else {
+	                $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may add files by Windows default - creating that file while it is missing runs code"
+	            }
+	        } elseif ($riskyPathApplies) {
 	            if ($riskyPath.Access -eq 'Change') {
 	                $riskyPathText = "from $($riskyPath.Path), where every user may change files by Windows default - replacing the file the task starts runs code"
 	            } else {
@@ -91048,6 +91081,7 @@ $Script:CredentialScanExtensions = @(
 	'*.cmt', '*.cmtx', '*.config', '*.reg', '*.json', '*.yml', '*.yaml', '*.psd1', '*.inf',
 	'*.vnc'
 )
+$Script:CredentialScanSysvolExtensions = @('*.js', '*.wsf')
 $Script:CredentialScanSkippedFiles = @('GptTmpl.inf')
 $Script:CredentialScanNoValue = '(?!\$[\w{(]|\(|Read-Host\b|Get-Credential\b)'
 $Script:CredentialTier1Patterns = @(
@@ -91824,7 +91858,7 @@ function Get-CredentialExposure {
 	            }
 	            else {
 	                $scanState.Accessible = $true
-	                $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + @('Registry.pol')
+	                $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
 	                $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
 	                $xmlFiles = @($allFiles | Where-Object { $_.Extension -eq '.xml' })
 	                $polFiles = @($allFiles | Where-Object { $_.Name -ieq 'Registry.pol' })
@@ -91975,7 +92009,7 @@ function Get-CredentialExposure {
 	            -CleanText 'No GPP credentials found in SYSVOL' -FileFilter @('*.xml', 'Registry.pol')
 	        Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
 	        Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
-	            -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
+	            -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter ($Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions)
 	    } catch {
 	        Show-Line "Error during check - credentials in SYSVOL and NETLOGON could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
@@ -104069,7 +104103,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261128-1747"
+$Script:adPEASVersion = "2.12.0+20261128-1906"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

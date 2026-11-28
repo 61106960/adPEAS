@@ -573,15 +573,38 @@ function Parse-ScheduledTasksXML {
             $uncPaths = @(Get-TaskUNCPaths -Pairs $execPairs)
             $hasUNCPath = $uncPaths.Count -gt 0
             $riskyPath = $null
+            $riskyPathInArguments = $false
 
             # At a path boundary, not anywhere in the string: unanchored, "C:\Temp" would
             # match C:\TempBackup. The prefix has to end at a separator, and start at a
             # boundary of its own so that "D:\Data\C:\Temp" is not a hit either.
             foreach ($candidate in $Script:RiskyPaths) {
                 $escapedRisky = [regex]::Escape([string]$candidate.Path)
-                if ($fullCommand -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
-                    $riskyPath = $candidate
-                    break
+                foreach ($pair in $execPairs) {
+                    if ([string]$pair.Command -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
+                        $riskyPath = $candidate
+                        break
+                    }
+                }
+                if ($riskyPath) { break }
+            }
+
+            # An argument counts only where it names a file the program runs - a script or
+            # an executable (user decision). "del C:\Windows\Temp\*" or a log file there
+            # runs nothing from the directory. The file name may hold spaces, cmd.exe /c is
+            # handed such paths unquoted, but no wildcard, drive or switch.
+            if (-not $riskyPath) {
+                $runnableFile = '(?:(?! [-/])[^"''<>|&*?;,:])*?\.(?:exe|com|dll|cpl|scr|msi|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|py)(?=$|["''\s,;])'
+                foreach ($candidate in $Script:RiskyPaths) {
+                    $escapedRisky = [regex]::Escape([string]$candidate.Path)
+                    foreach ($pair in $execPairs) {
+                        if ([string]$pair.Arguments -match ('(?i)(^|["'' =,;])' + $escapedRisky + '\\' + $runnableFile)) {
+                            $riskyPath = $candidate
+                            $riskyPathInArguments = $true
+                            break
+                        }
+                    }
+                    if ($riskyPath) { break }
                 }
             }
 
@@ -593,7 +616,14 @@ function Parse-ScheduledTasksXML {
             # even true of C:\Windows\Temp, the most common case - a user may add files there
             # but not change the ones an administrator put down.
             $riskyPathText = ''
-            if ($riskyPathApplies) {
+            if ($riskyPathApplies -and $riskyPathInArguments) {
+                # A file handed to the program: nothing is loaded beside it, it only runs.
+                if ($riskyPath.Access -eq 'Change') {
+                    $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may change files by Windows default - replacing that file runs code"
+                } else {
+                    $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may add files by Windows default - creating that file while it is missing runs code"
+                }
+            } elseif ($riskyPathApplies) {
                 if ($riskyPath.Access -eq 'Change') {
                     $riskyPathText = "from $($riskyPath.Path), where every user may change files by Windows default - replacing the file the task starts runs code"
                 } else {

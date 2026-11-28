@@ -358,7 +358,7 @@ Get-CredentialRoaming -IncludePrivileged
 - GPP passwords in SYSVOL XML files (cpassword attribute, MS14-025)
 - AutoAdminLogon passwords in Registry.xml (plaintext)
 - Passwords in the free text of preference items: the Description on an item's Common tab, the description of a scheduled task itself (General tab), and the description a Local Users and Groups item writes to the local account or group, read field by field with the patterns of the script scan - not the whole file, where every empty `cpassword=""` would read as a mention
-- Hardcoded credentials in NETLOGON/SYSVOL scripts and configuration files (.bat, .cmd, .ps1, .psm1, .psd1, .vbs, .vbe, .kix, .txt, .ini, .inf, .conf, .cnf, .config, .json, .yml, .yaml, .reg, .vnc) and in the two comment files of a policy: GPO.cmt, the comment of the policy itself as the Group Policy Management Console shows it, and comment.cmtx, the comments on its settings - both readable by every authenticated user. Files are decoded by their byte order mark, and UTF-16 without one (as GPO.cmt is written) is recognised. Not GptTmpl.inf - every one names the password policy - and not Registry.pol, which is parsed for password values on its own
+- Hardcoded credentials in NETLOGON/SYSVOL scripts and configuration files (.bat, .cmd, .ps1, .psm1, .psd1, .vbs, .vbe, .kix, .txt, .ini, .inf, .conf, .cnf, .config, .json, .yml, .yaml, .reg, .vnc, and in SYSVOL/NETLOGON only the JScript and Windows Script File logon scripts .js and .wsf - a custom `-Path` and `Invoke-ShareHunt` leave them out, as a web share's .js code is full of `password:` keys) and in the two comment files of a policy: GPO.cmt, the comment of the policy itself as the Group Policy Management Console shows it, and comment.cmtx, the comments on its settings - both readable by every authenticated user. Files are decoded by their byte order mark, and UTF-16 without one (as GPO.cmt is written) is recognised. Not GptTmpl.inf - every one names the password policy - and not Registry.pol, which is parsed for password values on its own
 - VNC passwords, decrypted: in VNC viewer connection files (.vnc, with the host they name), in the .ini of UltraVNC and TightVNC, and in the registry values a policy deploys for RealVNC, TightVNC, TigerVNC and UltraVNC (REG_SZ or REG_BINARY). Every VNC installation encrypts the password with the same published DES key, so the stored value is the password
 - Passwords in Windows answer files (unattend XML, recognised by its root element): the administrator, local account, automatic logon and domain join passwords, with values hidden by Windows SIM decoded
 - Net use commands with embedded passwords
@@ -1039,6 +1039,7 @@ Get-ManagedServiceAccountSecurity
 **What it checks**:
 - Membership of privileged accounts in Protected Users group
 - Which admin accounts are missing protection
+- A disabled Tier-0 account outside the group is listed as a hint of its own and left out of the coverage: it logs on nowhere, but is unprotected the moment somebody enables it
 - For a Tier-0 account linked to an authentication policy silo or a policy: whether it actually applies - enforced, audit only, no policy, half an enrollment, superseded by the silo, or exempt as the built-in Administrator
 
 **Security Impact**: Protected Users group provides: no NTLM authentication, no delegation, no DES/RC4 encryption, Kerberos TGT limited to 4 hours. Accounts outside this group are more vulnerable to credential theft.
@@ -1117,6 +1118,7 @@ Get-InactiveAdminAccounts
 **What it checks**:
 - Password expiration flag on privileged accounts
 - Which admin accounts bypass password rotation
+- A password older than `-PasswordAgeDays` is a finding, a newer one a hint - an account that requires a smart card as well: the password is no logon credential then, but the NT hash behind it rolls only when it expires, so a hash taken once stays valid for NTLM
 
 **Security Impact**: Violates password rotation policies and increases exposure window. Compromised passwords remain valid indefinitely.
 
@@ -1470,7 +1472,7 @@ Get-GPOLocalGroupMembership
 **What it checks**:
 - Every Exec action of a task - regular and immediate tasks, both file formats - and the account it runs as, from the Preferences item or from the task's own principal
 - Tasks running as SYSTEM, LOCAL SERVICE, NETWORK SERVICE or a privileged account
-- Programs started from a directory in which every user may change files (`C:\Temp`, `C:\Users\Public`, ...) or add files (`C:\ProgramData`, `C:\Windows\Temp`, ...) by Windows default
+- Programs started from a directory in which every user may change files (`C:\Temp`, `C:\Users\Public`, ...) or add files (`C:\ProgramData`, `C:\Windows\Temp`, ...) by Windows default, and a script or program the task hands its program as an argument from there (`powershell -File C:\Windows\Temp\x.ps1`). An argument that names no file the program runs - `del C:\Windows\Temp\*.log`, a log file - runs nothing from the directory and does not count
 - UNC paths: whoever can write the share, or answer for its server name, controls what the task runs. Who may write the share is not read - a task's command line names shares as programs, arguments, copy sources and wildcards, and the read broke on too many of them - so a task on a share is a hint, unless its account makes it a finding
 - A task that runs as a Tier 0 account is a finding. SYSTEM and the operator accounts make a task a finding where its program lies in a directory every user may write by Windows default; otherwise they make it a hint
 - `cmd.exe /c` lines with an unquoted program path containing a space, which cmd.exe splits at the first space. The program field of a task is not affected: the Task Scheduler quotes it itself

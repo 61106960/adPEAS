@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 17:47:23
-    Version: 2.12.0+20261128-1747
+    Build: 2026-11-28 19:06:03
+    Version: 2.12.0+20261128-1906
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -123797,6 +123797,7 @@ function Get-ProtectedUsersStatus {
             # ===== Step 3: Filter out excluded accounts (krbtgt, DCs, gMSAs) =====
             $eligibleAccounts = @{}
             $excludedAccounts = @{}
+            $disabledAccounts = @{}
             $totalTier0 = @($tier0Accounts.Keys).Count
             $currentIndex = 0
 
@@ -123814,6 +123815,10 @@ function Get-ProtectedUsersStatus {
                         Reason = $exclusionCheck.Reason
                     }
                     Write-Log "[Get-ProtectedUsersStatus] Excluded: $($account.sAMAccountName) - $($exclusionCheck.Reason)"
+                } elseif (@($account.userAccountControl) -contains 'ACCOUNTDISABLE') {
+                    # Disabled: it logs on nowhere today, but whoever may write the account can
+                    # enable it. Outside the coverage, listed as a hint (user decision).
+                    $disabledAccounts[$sid] = $account
                 } else {
                     $eligibleAccounts[$sid] = $account
                 }
@@ -123909,6 +123914,20 @@ function Get-ProtectedUsersStatus {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
                     $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Protected' -Force
                     Show-Object $account -Class Secure
+                }
+            }
+
+            # Disabled and outside Protected Users: unprotected the moment somebody enables it.
+            $disabledUnprotected = @($disabledAccounts.Keys | Where-Object { -not $protectedMemberSIDs.ContainsKey($_) })
+            if ($disabledUnprotected.Count -gt 0) {
+                Show-Line "$($disabledUnprotected.Count) disabled Tier-0 account(s) outside Protected Users - unprotected once enabled:" -Class Hint
+                foreach ($sid in $disabledUnprotected) {
+                    $account = $disabledAccounts[$sid]
+                    $account | Add-Member -NotePropertyName 'tier0Groups' -NotePropertyValue ($tier0AccountGroups[$sid] -join ', ') -Force
+                    Add-Tier0AuthNPolicyRow -Account $account -Rows $authNRows
+                    $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
+                    $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Disabled' -Force
+                    Show-Object $account -Class Hint
                 }
             }
 
@@ -125507,9 +125526,10 @@ function Get-AdminPasswordNeverExpires {
     members of a privileged group and the accounts with adminCount=1; Test-IsPrivileged
     confirms each, so an orphaned adminCount is not reported.
 
-    A password older than -PasswordAgeDays is a finding; a newer one, and an account that
-    requires a smart card to log on, are hints. An account whose password must be changed at
-    the next logon (pwdLastSet 0) is left out.
+    A password older than -PasswordAgeDays is a finding, a newer one a hint - an account that
+    requires a smart card to log on as well: its NT hash does not roll while the password
+    never expires. An account whose password must be changed at the next logon (pwdLastSet 0)
+    is left out.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -125611,10 +125631,9 @@ function Get-AdminPasswordNeverExpires {
             # Verify each candidate is actually privileged (not just orphaned adminCount)
             $vulnerableAccounts = @()
             # The accounts that carry the flag but whose password is newer than the
-            # threshold, and those where a smart card makes the flag harmless - reported,
-            # not dropped.
+            # threshold - reported, not dropped.
             $recentAccounts = @()
-            $smartcardAccounts = @()
+            $smartcardCount = 0
             $totalCandidates = @($candidates).Count
             $currentIndex = 0
 
@@ -125636,10 +125655,10 @@ function Get-AdminPasswordNeverExpires {
                     $user | Add-Member -NotePropertyName 'PrivilegedGroup' -NotePropertyValue $privCheck.MatchedGroup -Force
                     $user | Add-Member -NotePropertyName 'PrivilegeCategory' -NotePropertyValue $privCheck.Category -Force
 
-                    # Two things decide the grading on top of "is privileged": how long the
-                    # password has already stood, and whether a smart card is required to log
-                    # on at all - with SMARTCARD_REQUIRED the password is not a logon
-                    # credential, so a password that never expires is not the same exposure.
+                    # How long the password has already stood decides the grading, with a
+                    # smart card as well: SMARTCARD_REQUIRED makes the password no logon
+                    # credential, but the NT hash behind it rolls only when the password
+                    # expires, so one extracted once stays valid for NTLM (user decision).
                     #
                     # ActivityDetails is asked for by name first. Under Set-StrictMode
                     # -Version Latest - which Pester applies - reading a property that is not
@@ -125650,10 +125669,8 @@ function Get-AdminPasswordNeverExpires {
                         $passwordDays = $user.ActivityDetails.DaysSincePasswordChange
                     }
 
-                    if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') {
-                        $smartcardAccounts += $user
-                    }
-                    elseif ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
+                    if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') { $smartcardCount++ }
+                    if ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
                         $vulnerableAccounts += $user
                     }
                     else {
@@ -125669,6 +125686,11 @@ function Get-AdminPasswordNeverExpires {
             # Clear progress bar
             if ($totalCandidates -gt $Script:ProgressThreshold) {
                 Show-Progress -Activity "Verifying privileged accounts" -Completed
+            }
+
+            # Fine print first: a smart card does not make the flag harmless.
+            if ($smartcardCount -gt 0) {
+                Show-Line "$smartcardCount of the accounts below require a smart card - their NT hash does not roll either while the password never expires" -Class Note
             }
 
             if (@($vulnerableAccounts).Count -gt 0) {
@@ -125689,16 +125711,7 @@ function Get-AdminPasswordNeverExpires {
                 }
             }
 
-            if (@($smartcardAccounts).Count -gt 0) {
-                Show-Line "$(@($smartcardAccounts).Count) privileged account(s) carry the flag but require a smart card to log on:" -Class Hint
-
-                foreach ($user in $smartcardAccounts) {
-                    $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNeverExpires' -Force
-                    Show-Object $user -Class Hint
-                }
-            }
-
-            if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0 -and @($smartcardAccounts).Count -eq 0) {
+            if (@($vulnerableAccounts).Count -eq 0 -and @($recentAccounts).Count -eq 0) {
                 Show-Line "No privileged account has 'password never expires' set (filtered $(@($candidates).Count) candidate(s) with orphaned adminCount)" -Class Secure
             }
 
@@ -140305,15 +140318,38 @@ function Parse-ScheduledTasksXML {
             $uncPaths = @(Get-TaskUNCPaths -Pairs $execPairs)
             $hasUNCPath = $uncPaths.Count -gt 0
             $riskyPath = $null
+            $riskyPathInArguments = $false
 
             # At a path boundary, not anywhere in the string: unanchored, "C:\Temp" would
             # match C:\TempBackup. The prefix has to end at a separator, and start at a
             # boundary of its own so that "D:\Data\C:\Temp" is not a hit either.
             foreach ($candidate in $Script:RiskyPaths) {
                 $escapedRisky = [regex]::Escape([string]$candidate.Path)
-                if ($fullCommand -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
-                    $riskyPath = $candidate
-                    break
+                foreach ($pair in $execPairs) {
+                    if ([string]$pair.Command -match ('(?i)(^|["'' =,;])' + $escapedRisky + '($|[\\"''\s,;])')) {
+                        $riskyPath = $candidate
+                        break
+                    }
+                }
+                if ($riskyPath) { break }
+            }
+
+            # An argument counts only where it names a file the program runs - a script or
+            # an executable (user decision). "del C:\Windows\Temp\*" or a log file there
+            # runs nothing from the directory. The file name may hold spaces, cmd.exe /c is
+            # handed such paths unquoted, but no wildcard, drive or switch.
+            if (-not $riskyPath) {
+                $runnableFile = '(?:(?! [-/])[^"''<>|&*?;,:])*?\.(?:exe|com|dll|cpl|scr|msi|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|py)(?=$|["''\s,;])'
+                foreach ($candidate in $Script:RiskyPaths) {
+                    $escapedRisky = [regex]::Escape([string]$candidate.Path)
+                    foreach ($pair in $execPairs) {
+                        if ([string]$pair.Arguments -match ('(?i)(^|["'' =,;])' + $escapedRisky + '\\' + $runnableFile)) {
+                            $riskyPath = $candidate
+                            $riskyPathInArguments = $true
+                            break
+                        }
+                    }
+                    if ($riskyPath) { break }
                 }
             }
 
@@ -140325,7 +140361,14 @@ function Parse-ScheduledTasksXML {
             # even true of C:\Windows\Temp, the most common case - a user may add files there
             # but not change the ones an administrator put down.
             $riskyPathText = ''
-            if ($riskyPathApplies) {
+            if ($riskyPathApplies -and $riskyPathInArguments) {
+                # A file handed to the program: nothing is loaded beside it, it only runs.
+                if ($riskyPath.Access -eq 'Change') {
+                    $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may change files by Windows default - replacing that file runs code"
+                } else {
+                    $riskyPathText = "and hands its program a file from $($riskyPath.Path), where every user may add files by Windows default - creating that file while it is missing runs code"
+                }
+            } elseif ($riskyPathApplies) {
                 if ($riskyPath.Access -eq 'Change') {
                     $riskyPathText = "from $($riskyPath.Path), where every user may change files by Windows default - replacing the file the task starts runs code"
                 } else {
@@ -150273,6 +150316,11 @@ $Script:CredentialScanExtensions = @(
     '*.vnc'
 )
 
+# Script files read in SYSVOL and NETLOGON only, not under -Path or by Invoke-ShareHunt: a
+# JScript or Windows Script File logon script is rare there but real, while a web share full
+# of .js would put a mention on every "password:" key of its code (user decision).
+$Script:CredentialScanSysvolExtensions = @('*.js', '*.wsf')
+
 # Files the grep leaves out although their extension is on the list. Every GptTmpl.inf
 # with a password policy names MinimumPasswordAge and friends, which would put a mention
 # on every such policy in the domain, and the security template holds no secret of its
@@ -151748,7 +151796,7 @@ function Get-CredentialExposure {
                     # Use cached SYSVOL file listing (builds cache on first call, reuses on subsequent calls)
                     # One walk for both halves: the preference files are parsed as XML, the
                     # rest is grepped, and splitting them locally costs nothing.
-                    $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + @('Registry.pol')
+                    $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
                     $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
 
                     # Split into XML and script files locally (no additional SMB round-trips)
@@ -151950,7 +151998,7 @@ function Get-CredentialExposure {
 
             Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
             Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
-                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
+                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter ($Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions)
 
         } catch {
             Write-Log "[Get-CredentialExposure] Error: $_" -Level Error
@@ -167519,7 +167567,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1747"
+$Script:adPEASVersion = "2.12.0+20261128-1906"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

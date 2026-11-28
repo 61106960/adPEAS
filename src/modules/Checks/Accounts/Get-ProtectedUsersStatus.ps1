@@ -195,6 +195,7 @@ function Get-ProtectedUsersStatus {
             # ===== Step 3: Filter out excluded accounts (krbtgt, DCs, gMSAs) =====
             $eligibleAccounts = @{}
             $excludedAccounts = @{}
+            $disabledAccounts = @{}
             $totalTier0 = @($tier0Accounts.Keys).Count
             $currentIndex = 0
 
@@ -212,6 +213,10 @@ function Get-ProtectedUsersStatus {
                         Reason = $exclusionCheck.Reason
                     }
                     Write-Log "[Get-ProtectedUsersStatus] Excluded: $($account.sAMAccountName) - $($exclusionCheck.Reason)"
+                } elseif (@($account.userAccountControl) -contains 'ACCOUNTDISABLE') {
+                    # Disabled: it logs on nowhere today, but whoever may write the account can
+                    # enable it. Outside the coverage, listed as a hint (user decision).
+                    $disabledAccounts[$sid] = $account
                 } else {
                     $eligibleAccounts[$sid] = $account
                 }
@@ -307,6 +312,20 @@ function Get-ProtectedUsersStatus {
                     $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
                     $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Protected' -Force
                     Show-Object $account -Class Secure
+                }
+            }
+
+            # Disabled and outside Protected Users: unprotected the moment somebody enables it.
+            $disabledUnprotected = @($disabledAccounts.Keys | Where-Object { -not $protectedMemberSIDs.ContainsKey($_) })
+            if ($disabledUnprotected.Count -gt 0) {
+                Show-Line "$($disabledUnprotected.Count) disabled Tier-0 account(s) outside Protected Users - unprotected once enabled:" -Class Hint
+                foreach ($sid in $disabledUnprotected) {
+                    $account = $disabledAccounts[$sid]
+                    $account | Add-Member -NotePropertyName 'tier0Groups' -NotePropertyValue ($tier0AccountGroups[$sid] -join ', ') -Force
+                    Add-Tier0AuthNPolicyRow -Account $account -Rows $authNRows
+                    $account | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'Tier0Account' -Force
+                    $account | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'Disabled' -Force
+                    Show-Object $account -Class Hint
                 }
             }
 

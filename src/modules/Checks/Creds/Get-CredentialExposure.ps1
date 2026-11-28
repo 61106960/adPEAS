@@ -21,6 +21,11 @@ $Script:CredentialScanExtensions = @(
     '*.vnc'
 )
 
+# Script files read in SYSVOL and NETLOGON only, not under -Path or by Invoke-ShareHunt: a
+# JScript or Windows Script File logon script is rare there but real, while a web share full
+# of .js would put a mention on every "password:" key of its code (user decision).
+$Script:CredentialScanSysvolExtensions = @('*.js', '*.wsf')
+
 # Files the grep leaves out although their extension is on the list. Every GptTmpl.inf
 # with a password policy names MinimumPasswordAge and friends, which would put a mention
 # on every such policy in the domain, and the security template holds no secret of its
@@ -1496,7 +1501,7 @@ function Get-CredentialExposure {
                     # Use cached SYSVOL file listing (builds cache on first call, reuses on subsequent calls)
                     # One walk for both halves: the preference files are parsed as XML, the
                     # rest is grepped, and splitting them locally costs nothing.
-                    $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + @('Registry.pol')
+                    $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
                     $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
 
                     # Split into XML and script files locally (no additional SMB round-trips)
@@ -1698,7 +1703,7 @@ function Get-CredentialExposure {
 
             Show-SubHeader "Searching for sensitive information in SYSVOL/NETLOGON..." -ObjectType "SYSVOLCredential"
             Show-CredentialExposureResult -Row $scriptRows.ToArray() -Noun 'credential(s) or credential mention(s) in SYSVOL/NETLOGON scripts' `
-                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter $Script:CredentialScanExtensions
+                -CleanText 'No sensitive information found in SYSVOL/NETLOGON scripts' -FileFilter ($Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions)
 
         } catch {
             Write-Log "[Get-CredentialExposure] Error: $_" -Level Error
