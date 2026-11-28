@@ -93934,7 +93934,7 @@ function Get-ObjectCardTitle {
 	        return "Operator Group: $grpName"
 	    }
 	    'SIDHistory' {
-	        $ctxInfo = if ($context -eq 'Privileged') { " (Privileged!)" } else { "" }
+	        $ctxInfo = if ($context) { " ($context)" } else { "" }
 	        return "SID History: $objName$ctxInfo"
 	    }
 	    { $_ -in @('GPPCredential', 'SYSVOLCredential') } {
@@ -103899,7 +103899,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.12.0+20261128-0942"
+$Script:adPEASVersion = "2.12.0+20261128-1021"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

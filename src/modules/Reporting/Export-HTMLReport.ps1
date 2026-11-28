@@ -1334,7 +1334,9 @@ function Get-ObjectCardTitle {
             return "Operator Group: $grpName"
         }
         'SIDHistory' {
-            $ctxInfo = if ($context -eq 'Privileged') { " (Privileged!)" } else { "" }
+            # One type for three kinds of entry, two findings and a hint with different
+            # remedies; on a collapsed card the context is what tells them apart.
+            $ctxInfo = if ($context) { " ($context)" } else { "" }
             return "SID History: $objName$ctxInfo"
         }
         { $_ -in @('GPPCredential', 'SYSVOLCredential') } {

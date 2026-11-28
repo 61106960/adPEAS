@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 09:42:51
-    Version: 2.12.0+20261128-0942
+    Build: 2026-11-28 10:21:35
+    Version: 2.12.0+20261128-1021
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -155765,7 +155765,9 @@ function Get-ObjectCardTitle {
             return "Operator Group: $grpName"
         }
         'SIDHistory' {
-            $ctxInfo = if ($context -eq 'Privileged') { " (Privileged!)" } else { "" }
+            # One type for three kinds of entry, two findings and a hint with different
+            # remedies; on a collapsed card the context is what tells them apart.
+            $ctxInfo = if ($context) { " ($context)" } else { "" }
             return "SID History: $objName$ctxInfo"
         }
         { $_ -in @('GPPCredential', 'SYSVOLCredential') } {
@@ -167249,7 +167251,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-0942"
+$Script:adPEASVersion = "2.12.0+20261128-1021"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
