@@ -106,6 +106,9 @@ function Get-NonDefaultUserOwners {
             # A user whose descriptor came back without an owner was not evaluated - counted,
             # so the verdict below does not pass it off as a default owner.
             $unreadableOwners = 0
+            # A non-default owner whose account could not be loaded again for display. Named,
+            # not dropped: the owner was read, and the reader can go and look.
+            $unreloadedOwners = @()
 
             foreach ($user in $usersWithOwner) {
                 $currentIndex++
@@ -194,6 +197,11 @@ function Get-NonDefaultUserOwners {
                     }
 
                     $nonDefaultOwnerUsers += $fullUser
+                } else {
+                    # Read a moment earlier and not read back: deleted in between, or moved out
+                    # of reach of this account.
+                    Write-Log "[Get-NonDefaultUserOwners] Non-default owner found, but the account could not be read again: $($finding.DN)"
+                    $unreloadedOwners += $finding
                 }
             }
 
@@ -202,12 +210,17 @@ function Get-NonDefaultUserOwners {
             }
 
             # Output results
+            # Above the headline: three non-default owners among descriptors of which a
+            # hundred more could not be read is not the same result as one that read all.
+            if ((@($nonDefaultOwnerUsers).Count -gt 0 -or @($unreloadedOwners).Count -gt 0) -and $unreadableOwners -gt 0) {
+                Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
+            }
+            foreach ($lost in $unreloadedOwners) {
+                $lostOwner = if ($lost.Owner) { $lost.Owner } else { $lost.OwnerSID }
+                Show-Line "Non-default owner $lostOwner on an account that could not be read again: $($lost.DN)" -Class Note
+            }
+
             if (@($nonDefaultOwnerUsers).Count -gt 0) {
-                # Above the headline: three non-default owners among descriptors of which a
-                # hundred more could not be read is not the same result as one that read all.
-                if ($unreadableOwners -gt 0) {
-                    Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
-                }
                 # Hint, as NON_DEFAULT_USER_OWNERS and the Owner row say.
                 Show-Line "Found $(@($nonDefaultOwnerUsers).Count) user(s) with non-default owners:" -Class Hint
 
@@ -216,6 +229,9 @@ function Get-NonDefaultUserOwners {
                     Show-Object $user -Class Hint
                 }
 
+            } elseif (@($unreloadedOwners).Count -gt 0) {
+                # Not green: non-default owners were found, and the domain was not cleared.
+                Show-Line "Nothing could be reported - no account with a non-default owner could be read again" -Class Note
             } elseif ($unreadableOwners -ge $totalUsers -and $totalUsers -gt 0) {
                 Show-Line "User ownership was not evaluated - no security descriptor carried an owner" -Class Note
             } elseif ($unreadableOwners -gt 0) {

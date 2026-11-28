@@ -404,19 +404,31 @@ function Get-NonDefaultComputerOwners {
                 Show-Progress -Activity "Loading computer details" -Completed
             }
 
+            # A finding the batch did not bring back - deleted in between, or out of reach of
+            # this account - is named, not dropped: its owner was read.
+            $loadedDNs = @{}
+            foreach ($loaded in $nonDefaultOwnerComputers) { $loadedDNs["$($loaded.distinguishedName)".ToLowerInvariant()] = $true }
+            $unreloadedOwners = @($nonDefaultOwners | Where-Object { -not $loadedDNs.ContainsKey($_.DN.ToLowerInvariant()) })
+
             # Output results
+            # Fine print above the headline. The unread descriptors: three non-default
+            # owners among a hundred unread is not the same result as one that read all.
+            if ((@($nonDefaultOwnerComputers).Count -gt 0 -or @($unreloadedOwners).Count -gt 0) -and $unreadableOwners -gt 0) {
+                Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Note"
+            }
+            foreach ($lost in $unreloadedOwners) {
+                Write-Log "[Get-NonDefaultComputerOwners] Non-default owner found, but the object could not be read again: $($lost.DN)"
+                $lostOwner = if ($lost.Owner) { $lost.Owner } else { $lost.OwnerSID }
+                Show-Line "Non-default owner $lostOwner on a computer object that could not be read again: $($lost.DN)" -Class "Note"
+            }
+
             if (@($nonDefaultOwnerComputers).Count -gt 0) {
                 $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
                 $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
 
-                # Fine print above the headline. The unread descriptors: three non-default
-                # owners among a hundred unread is not the same result as one that read all.
                 # The cluster-owned ones are counted, not subtracted: these objects really
                 # have a non-default owner, and a reader deciding where to look needs to know
                 # which part of the list is a cluster owning what it built.
-                if ($unreadableOwners -gt 0) {
-                    Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Note"
-                }
                 $clusterOwned = @($nonDefaultOwnerComputers | Where-Object {
                     $_.PSObject.Properties['ownerKind'] -and "$($_.ownerKind)" -like 'Computer account*' }).Count
                 if ($clusterOwned -gt 0) {
@@ -429,6 +441,9 @@ function Get-NonDefaultComputerOwners {
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultComputerOwner' -Force
                     Show-Object $computer -Class Hint
                 }
+            } elseif (@($unreloadedOwners).Count -gt 0) {
+                # Not green: non-default owners were found, and the domain was not cleared.
+                Show-Line "Nothing could be reported - no computer object with a non-default owner could be read again" -Class "Note"
             } elseif ($unreadableOwners -ge $totalComputers -and $totalComputers -gt 0) {
                 Show-Line "Computer ownership was not evaluated - no security descriptor carried an owner" -Class "Note"
             } elseif ($unreadableOwners -gt 0) {

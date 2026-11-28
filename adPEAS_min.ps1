@@ -80827,6 +80827,7 @@ function Get-NonDefaultUserOwners {
             $currentIndex = 0
             $totalUsers = $usersWithOwner.Count
             $unreadableOwners = 0
+            $unreloadedOwners = @()
             foreach ($user in $usersWithOwner) {
                 $currentIndex++
                 if ($totalUsers -gt 50) {
@@ -80884,20 +80885,29 @@ function Get-NonDefaultUserOwners {
                         $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
                     }
                     $nonDefaultOwnerUsers += $fullUser
+                } else {
+                    Write-Log "[Get-NonDefaultUserOwners] Non-default owner found, but the account could not be read again: $($finding.DN)"
+                    $unreloadedOwners += $finding
                 }
             }
             if ($totalFindings -gt $Script:ProgressThreshold) {
                 Show-Progress -Activity "Loading user details" -Completed
             }
+            if ((@($nonDefaultOwnerUsers).Count -gt 0 -or @($unreloadedOwners).Count -gt 0) -and $unreadableOwners -gt 0) {
+                Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
+            }
+            foreach ($lost in $unreloadedOwners) {
+                $lostOwner = if ($lost.Owner) { $lost.Owner } else { $lost.OwnerSID }
+                Show-Line "Non-default owner $lostOwner on an account that could not be read again: $($lost.DN)" -Class Note
+            }
             if (@($nonDefaultOwnerUsers).Count -gt 0) {
-                if ($unreadableOwners -gt 0) {
-                    Show-Line "$unreadableOwners of $totalUsers user object(s) carried no owner in their security descriptor and were not evaluated" -Class Note
-                }
                 Show-Line "Found $(@($nonDefaultOwnerUsers).Count) user(s) with non-default owners:" -Class Hint
                 foreach ($user in $nonDefaultOwnerUsers) {
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultOwner' -Force
                     Show-Object $user -Class Hint
                 }
+            } elseif (@($unreloadedOwners).Count -gt 0) {
+                Show-Line "Nothing could be reported - no account with a non-default owner could be read again" -Class Note
             } elseif ($unreadableOwners -ge $totalUsers -and $totalUsers -gt 0) {
                 Show-Line "User ownership was not evaluated - no security descriptor carried an owner" -Class Note
             } elseif ($unreadableOwners -gt 0) {
@@ -85500,12 +85510,20 @@ function Get-NonDefaultComputerOwners {
             if ($dnFilters.Count -gt 1) {
                 Show-Progress -Activity "Loading computer details" -Completed
             }
+            $loadedDNs = @{}
+            foreach ($loaded in $nonDefaultOwnerComputers) { $loadedDNs["$($loaded.distinguishedName)".ToLowerInvariant()] = $true }
+            $unreloadedOwners = @($nonDefaultOwners | Where-Object { -not $loadedDNs.ContainsKey($_.DN.ToLowerInvariant()) })
+            if ((@($nonDefaultOwnerComputers).Count -gt 0 -or @($unreloadedOwners).Count -gt 0) -and $unreadableOwners -gt 0) {
+                Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Note"
+            }
+            foreach ($lost in $unreloadedOwners) {
+                Write-Log "[Get-NonDefaultComputerOwners] Non-default owner found, but the object could not be read again: $($lost.DN)"
+                $lostOwner = if ($lost.Owner) { $lost.Owner } else { $lost.OwnerSID }
+                Show-Line "Non-default owner $lostOwner on a computer object that could not be read again: $($lost.DN)" -Class "Note"
+            }
             if (@($nonDefaultOwnerComputers).Count -gt 0) {
                 $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
                 $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
-                if ($unreadableOwners -gt 0) {
-                    Show-Line "$unreadableOwners of $totalComputers computer object(s) carried no owner in their security descriptor and were not evaluated" -Class "Note"
-                }
                 $clusterOwned = @($nonDefaultOwnerComputers | Where-Object {
                     $_.PSObject.Properties['ownerKind'] -and "$($_.ownerKind)" -like 'Computer account*' }).Count
                 if ($clusterOwned -gt 0) {
@@ -85516,6 +85534,8 @@ function Get-NonDefaultComputerOwners {
                     $computer | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'NonDefaultComputerOwner' -Force
                     Show-Object $computer -Class Hint
                 }
+            } elseif (@($unreloadedOwners).Count -gt 0) {
+                Show-Line "Nothing could be reported - no computer object with a non-default owner could be read again" -Class "Note"
             } elseif ($unreadableOwners -ge $totalComputers -and $totalComputers -gt 0) {
                 Show-Line "Computer ownership was not evaluated - no security descriptor carried an owner" -Class "Note"
             } elseif ($unreadableOwners -gt 0) {
@@ -107109,7 +107129,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1021"
+$Script:adPEASVersion = "2.12.0+20261128-1051"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
