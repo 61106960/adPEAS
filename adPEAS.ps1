@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 21:33:27
-    Version: 2.12.0+20261128-2133
+    Build: 2026-11-28 22:04:30
+    Version: 2.12.0+20261128-2204
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -11659,40 +11659,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         MITRE = "T1485"
         Triggers = @(
             @{ Attribute = 'DangerousPermissions'; Pattern = '\([^)]*\b(CreateChild|DeleteChild|DeleteTree|Delete)\b'; Severity = 'Finding' }
-        )
-    }
-
-    'DANGEROUS_ACL_GPO_EXTENDED' = @{
-        Title = "Self or Extended Right Permission on a GPO Object"
-        Risk = "Finding"
-        BaseScore = 35
-        Description = "A user or group holds a Self (validated write) or an unnamed Extended Right on a Group Policy Object. Both are common and expected on account objects (self-membership, password reset); a groupPolicyContainer defines neither by default, so a grant here is unusual enough to record even though what it actually permits could not be determined from the right type alone."
-        Impact = @(
-            "The specific permission this grants depends on which validated write or extended right is behind it - information the ACE's right type alone does not carry"
-            "Its mere presence on an object class that does not normally carry one is itself worth a second look"
-        )
-        Attack = @(
-            "Read the ACE's ObjectType GUID directly to identify which validated write or extended right is actually granted, then assess it on its own terms"
-        )
-        Remediation = @(
-            "Identify the specific right behind the ACE (its ObjectType GUID) and evaluate whether it belongs on this GPO"
-            "Remove it if it was inherited from a container-level delegation that was never meant to reach GPOs"
-        )
-        References = @(
-            @{ Title = "Control Access Rights - Microsoft"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/c-controlaccessright" }
-        )
-        Tools = @("PowerView", "ADACLScanner")
-        MITRE = "T1222.001"
-        Triggers = @(
-            # Severity here is nominal, not functional: DANGEROUS_RIGHTS_CONTEXT's blanket
-            # SeverityOnly trigger on this attribute always resolves severity in Pass 1,
-            # before this definition's own trigger is ever reached, so every row of one
-            # block renders in the block's colour. Get-GPOPermissions does set
-            # dangerousRightsSeverity now, but with one value for the whole block - so the
-            # Hint downgrade reaches every row of a GPO whose trustees are all expected or
-            # all scoped to a harmless attribute, and no row of a GPO where one is not.
-            # What stays per row is the finding card, which comes from Pass 2.
-            @{ Attribute = 'DangerousPermissions'; Pattern = '\([^)]*\b(Self|ExtendedRight)\b'; Severity = 'Finding' }
         )
     }
 
@@ -28203,8 +28169,10 @@ function Get-ExchangeGroupMemberClass {
         return "Hint"
     }
 
-    # Check if this is an Exchange service group itself (nested Exchange groups)
-    if ($dn -and $dn -match 'OU=Microsoft Exchange Security Groups') {
+    # An Exchange service group itself (nested Exchange groups): a direct child of the OU
+    # setup creates at the domain root. Anywhere in the DN would also pass an OU below it,
+    # or one whose name merely begins the same way.
+    if ($dn -and $dn -match '^CN=(?:[^,\\]|\\.)+,OU=Microsoft Exchange Security Groups,DC=') {
         return "Hint"
     }
 
@@ -28227,23 +28195,9 @@ function Get-ExchangeGroupMemberClass {
         }
     }
 
-    # Check if this is a computer account by querying AD for objectClass
-    if ($Script:LdapConnection -and $sid) {
-        try {
-            $sidHex = ConvertTo-LDAPSIDHex -SID $sid
-            if ($sidHex) {
-                $obj = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" -Properties 'objectClass')[0]
-                if ($obj -and $obj.objectClass) {
-                    $objectClasses = @($obj.objectClass)
-                    if ($objectClasses -contains 'computer') {
-                        return "Hint"
-                    }
-                }
-            }
-        } catch {
-            Write-Debug "[Get-ExchangeGroupMemberClass] Computer account check failed for SID $sid - $($_.Exception.Message)"
-        }
-    }
+    # A computer is expected as an Exchange server, by its SPNs above, and not otherwise: a
+    # computer account created under the machine account quota in Exchange Windows
+    # Permissions is the finding.
 
     # Category 'Privileged', not -IncludeOperators. An Account Operator in Exchange
     # Windows Permissions is the finding, not an expected member: in the shared permissions
@@ -28256,11 +28210,8 @@ function Get-ExchangeGroupMemberClass {
         return "Hint"
     }
 
-    # The two name-based fallbacks that used to follow are gone. "OU=.*Server" anywhere in
-    # a DN cleared every member of an OU whose name happens to contain Server - including
-    # a user account in OU=Serverteam - and a trailing "$" is a naming convention, not an
-    # identity: a user account may carry one. The computer-account question is answered
-    # above, by objectClass, from the SID.
+    # No name-based fallback: "Server" in an OU name, or a trailing "$", is a naming
+    # convention, not an identity - a user account in OU=Serverteam may carry both.
 
     # Low-privileged account in Exchange group - CRITICAL!
     return "Finding"
@@ -135508,13 +135459,19 @@ function Get-InfrastructureServers {
             }
 
             $exchangeServers = @()
+            # Servers the Configuration partition names - it is forest-wide - whose computer
+            # account is not in the domain scanned: they sit in another domain of the forest.
+            $exchangeElsewhere = @()
             if ($exchangeVersionByName.Count -gt 0) {
                 $clauses = ''
                 foreach ($exchName in $exchangeVersionByName.Keys) {
                     $clauses += ('(sAMAccountName=' + (Escape-LDAPFilterValue -Value $exchName) + '$)')
                 }
                 $exchangeFilter = $(if ($exchangeVersionByName.Count -eq 1) { $clauses } else { '(|' + $clauses + ')' })
-                $exchangeServers = @(Get-DomainComputer -LDAPFilter $exchangeFilter @PSBoundParameters | Test-AccountActivity -IsEnabled)
+                $exchangeComputers = @(Get-DomainComputer -LDAPFilter $exchangeFilter @PSBoundParameters | Where-Object { $_ })
+                $exchangeServers = @($exchangeComputers | Test-AccountActivity -IsEnabled)
+                $foundExchangeNames = @($exchangeComputers | ForEach-Object { "$($_.sAMAccountName)".TrimEnd('$').ToLowerInvariant() })
+                $exchangeElsewhere = @($exchangeVersionByName.Keys | Where-Object { $foundExchangeNames -notcontains $_ } | Sort-Object)
             } else {
                 # No Exchange object in the Configuration partition, or it could not be read.
                 # The SPN fallback is what the documentation always described; Domain
@@ -135523,6 +135480,9 @@ function Get-InfrastructureServers {
                 $exchangeServers = @(Get-DomainComputer -KnownSPN Exchange @PSBoundParameters | Test-AccountActivity -IsEnabled)
             }
 
+            if ($exchangeElsewhere.Count -gt 0) {
+                Show-Line "$($exchangeElsewhere.Count) Exchange Server(s) of the forest have their computer account in another domain: $($exchangeElsewhere -join ', ')" -Class "Note"
+            }
             if ($exchangeServers.Count -gt 0) {
                 Show-Line "Found $($exchangeServers.Count) Exchange Server(s):" -Class "Hint"
                 foreach ($exch in $exchangeServers) {
@@ -135533,6 +135493,8 @@ function Get-InfrastructureServers {
                     $exch | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeServerBasic' -Force
                     $exch | Show-Object -Class Hint
                 }
+            } elseif ($exchangeElsewhere.Count -gt 0) {
+                Show-Line "No Exchange Server has its computer account in this domain" -Class "Note"
             } else {
                 Show-Line "No Exchange Servers found" -Class "Note"
             }
@@ -138049,10 +138011,14 @@ function Get-GPOPermissions {
     begin {
         Write-Log "[Get-GPOPermissions] Starting check"
 
-        # Must cover everything Get-ObjectACL -DangerousOnly hands over, or a matching ACE
-        # is reported with an empty label. Deleting a linked GPO is a denial of service, so
-        # the delete rights belong here. Ordered by what the right gives its holder; every
-        # match is collected, so the order only decides how they are listed.
+        # Deleting a linked GPO is a denial of service, so the delete rights belong here.
+        # Ordered by what the right gives its holder; every match is collected, so the
+        # order only decides how they are listed.
+        #
+        # Not Self and not ExtendedRight: no validated write is defined for a
+        # groupPolicyContainer, and the one control access right that applies to the class
+        # is Apply-Group-Policy - which decides who applies the policy, not who changes it.
+        # An ACE that grants nothing else is skipped below.
         $Script:DangerousGPOAccessRights = @(
             'GenericAll',
             'WriteDacl',
@@ -138062,9 +138028,7 @@ function Get-GPOPermissions {
             'CreateChild',
             'DeleteChild',
             'DeleteTree',
-            'Delete',
-            'Self',
-            'ExtendedRight'
+            'Delete'
         )
 
         # The four attributes of a groupPolicyContainer that hand over the policy content.
@@ -138299,6 +138263,17 @@ function Get-GPOPermissions {
                         }
 
                         if (@($matchedRights).Count -eq 0) { continue }
+
+                        # The rights the fallback above took from the ACE itself: an ACE that
+                        # holds Self or extended rights alone grants nothing on the GPO but
+                        # applying it - see $Script:DangerousGPOAccessRights.
+                        $grantsWrite = @(@($aceRightsRaw) | Where-Object {
+                            $deniedForTrustee -notcontains $_ -and $Script:DangerousGPOAccessRights -contains $_
+                        }).Count -gt 0
+                        if (@($aceRightsRaw).Count -gt 0 -and -not $grantsWrite) {
+                            Write-Log "[Get-GPOPermissions] $($ace.Trustee) holds $aceRights on GPO $gpoDisplayName - Self or an extended right, which grants nothing on a GPO but applying it"
+                            continue
+                        }
 
                         # What the ACE is scoped to, and whether that scope still reaches
                         # the policy content. Get-ObjectACL resolves an ObjectType only when
@@ -146670,7 +146645,10 @@ function Get-WeakCertificateMapping {
             # out every computer account and every managed service account.
             # A delegated managed service account has an objectCategory of its own and
             # derives from computer, not from the MSA class, so it needs a term of its own.
-            $privilegedFilter = '(&(adminCount=1)(|(objectCategory=person)(objectCategory=computer)' +
+            # The domain controllers by their primary group as well - Domain Controllers 516,
+            # Read-only Domain Controllers 521: that membership is the primary group, and
+            # adminCount alone does not vouch for them.
+            $privilegedFilter = '(&(|(adminCount=1)(primaryGroupID=516)(primaryGroupID=521))(|(objectCategory=person)(objectCategory=computer)' +
                                 '(objectClass=msDS-ManagedServiceAccount)(objectClass=msDS-GroupManagedServiceAccount)' +
                                 '(objectClass=msDS-DelegatedManagedServiceAccount)))'
             $privilegedTargets = @(Get-DomainObject -LDAPFilter $privilegedFilter `
@@ -146877,8 +146855,15 @@ function Get-WeakCertificateMapping {
                 Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
-        if (@($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged) {
-            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
+        # With nothing else on the card, the conclusion heads the Exchange list rather than
+        # following it: a Secure line under yellow objects reads as the card's verdict.
+        $exchangeListed = @($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged
+        if ($exchangeListed) {
+            $exchangeHeadline = "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):"
+            if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed -and @($unreadTargets).Count -eq 0 -and -not $propertySetUnread) {
+                $exchangeHeadline = "No non-privileged principal can write altSecurityIdentities - Exchange service groups can on $(@($exchangeOnlyFindings).Count) privileged account(s), by design:"
+            }
+            Show-Line $exchangeHeadline -Class Hint
             foreach ($finding in $exchangeOnlyFindings) {
                 Show-Object $finding -Class Hint
             }
@@ -146889,7 +146874,7 @@ function Get-WeakCertificateMapping {
         if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
             if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
                 Show-Line "No non-privileged principal can write altSecurityIdentities on the privileged accounts that could be read in full" -Class Note
-            } else {
+            } elseif (-not $exchangeListed) {
                 Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
             }
         }
@@ -167855,7 +167840,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-2133"
+$Script:adPEASVersion = "2.12.0+20261128-2204"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

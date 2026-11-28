@@ -2511,40 +2511,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
     }
 
-    'DANGEROUS_ACL_GPO_EXTENDED' = @{
-        Title = "Self or Extended Right Permission on a GPO Object"
-        Risk = "Finding"
-        BaseScore = 35
-        Description = "A user or group holds a Self (validated write) or an unnamed Extended Right on a Group Policy Object. Both are common and expected on account objects (self-membership, password reset); a groupPolicyContainer defines neither by default, so a grant here is unusual enough to record even though what it actually permits could not be determined from the right type alone."
-        Impact = @(
-            "The specific permission this grants depends on which validated write or extended right is behind it - information the ACE's right type alone does not carry"
-            "Its mere presence on an object class that does not normally carry one is itself worth a second look"
-        )
-        Attack = @(
-            "Read the ACE's ObjectType GUID directly to identify which validated write or extended right is actually granted, then assess it on its own terms"
-        )
-        Remediation = @(
-            "Identify the specific right behind the ACE (its ObjectType GUID) and evaluate whether it belongs on this GPO"
-            "Remove it if it was inherited from a container-level delegation that was never meant to reach GPOs"
-        )
-        References = @(
-            @{ Title = "Control Access Rights - Microsoft"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/c-controlaccessright" }
-        )
-        Tools = @("PowerView", "ADACLScanner")
-        MITRE = "T1222.001"
-        Triggers = @(
-            # Severity here is nominal, not functional: DANGEROUS_RIGHTS_CONTEXT's blanket
-            # SeverityOnly trigger on this attribute always resolves severity in Pass 1,
-            # before this definition's own trigger is ever reached, so every row of one
-            # block renders in the block's colour. Get-GPOPermissions does set
-            # dangerousRightsSeverity now, but with one value for the whole block - so the
-            # Hint downgrade reaches every row of a GPO whose trustees are all expected or
-            # all scoped to a harmless attribute, and no row of a GPO where one is not.
-            # What stays per row is the finding card, which comes from Pass 2.
-            @{ Attribute = 'DangerousPermissions'; Pattern = '\([^)]*\b(Self|ExtendedRight)\b'; Severity = 'Finding' }
-        )
-    }
-
     'GPO_SYSVOL_WRITABLE' = @{
         Title = "Write Access to a GPO's Policy Folder in SYSVOL"
         Risk = "Finding"

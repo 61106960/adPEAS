@@ -283,7 +283,10 @@ function Get-WeakCertificateMapping {
             # out every computer account and every managed service account.
             # A delegated managed service account has an objectCategory of its own and
             # derives from computer, not from the MSA class, so it needs a term of its own.
-            $privilegedFilter = '(&(adminCount=1)(|(objectCategory=person)(objectCategory=computer)' +
+            # The domain controllers by their primary group as well - Domain Controllers 516,
+            # Read-only Domain Controllers 521: that membership is the primary group, and
+            # adminCount alone does not vouch for them.
+            $privilegedFilter = '(&(|(adminCount=1)(primaryGroupID=516)(primaryGroupID=521))(|(objectCategory=person)(objectCategory=computer)' +
                                 '(objectClass=msDS-ManagedServiceAccount)(objectClass=msDS-GroupManagedServiceAccount)' +
                                 '(objectClass=msDS-DelegatedManagedServiceAccount)))'
             $privilegedTargets = @(Get-DomainObject -LDAPFilter $privilegedFilter `
@@ -490,8 +493,15 @@ function Get-WeakCertificateMapping {
                 Show-Object $finding -Class $mappingClass -Damped:$noTrustAnchor
             }
         }
-        if (@($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged) {
-            Show-Line "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):" -Class Hint
+        # With nothing else on the card, the conclusion heads the Exchange list rather than
+        # following it: a Secure line under yellow objects reads as the card's verdict.
+        $exchangeListed = @($exchangeOnlyFindings).Count -gt 0 -and $IncludePrivileged
+        if ($exchangeListed) {
+            $exchangeHeadline = "$(@($exchangeOnlyFindings).Count) privileged account(s) writable only by Exchange service groups (by design):"
+            if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed -and @($unreadTargets).Count -eq 0 -and -not $propertySetUnread) {
+                $exchangeHeadline = "No non-privileged principal can write altSecurityIdentities - Exchange service groups can on $(@($exchangeOnlyFindings).Count) privileged account(s), by design:"
+            }
+            Show-Line $exchangeHeadline -Class Hint
             foreach ($finding in $exchangeOnlyFindings) {
                 Show-Object $finding -Class Hint
             }
@@ -502,7 +512,7 @@ function Get-WeakCertificateMapping {
         if (@($writableFindings).Count -eq 0 -and -not $writeAnalysisFailed) {
             if (@($unreadTargets).Count -gt 0 -or $propertySetUnread) {
                 Show-Line "No non-privileged principal can write altSecurityIdentities on the privileged accounts that could be read in full" -Class Note
-            } else {
+            } elseif (-not $exchangeListed) {
                 Show-Line "No non-privileged principal can write altSecurityIdentities on a privileged account" -Class Secure
             }
         }

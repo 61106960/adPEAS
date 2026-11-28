@@ -53,10 +53,14 @@ function Get-GPOPermissions {
     begin {
         Write-Log "[Get-GPOPermissions] Starting check"
 
-        # Must cover everything Get-ObjectACL -DangerousOnly hands over, or a matching ACE
-        # is reported with an empty label. Deleting a linked GPO is a denial of service, so
-        # the delete rights belong here. Ordered by what the right gives its holder; every
-        # match is collected, so the order only decides how they are listed.
+        # Deleting a linked GPO is a denial of service, so the delete rights belong here.
+        # Ordered by what the right gives its holder; every match is collected, so the
+        # order only decides how they are listed.
+        #
+        # Not Self and not ExtendedRight: no validated write is defined for a
+        # groupPolicyContainer, and the one control access right that applies to the class
+        # is Apply-Group-Policy - which decides who applies the policy, not who changes it.
+        # An ACE that grants nothing else is skipped below.
         $Script:DangerousGPOAccessRights = @(
             'GenericAll',
             'WriteDacl',
@@ -66,9 +70,7 @@ function Get-GPOPermissions {
             'CreateChild',
             'DeleteChild',
             'DeleteTree',
-            'Delete',
-            'Self',
-            'ExtendedRight'
+            'Delete'
         )
 
         # The four attributes of a groupPolicyContainer that hand over the policy content.
@@ -303,6 +305,17 @@ function Get-GPOPermissions {
                         }
 
                         if (@($matchedRights).Count -eq 0) { continue }
+
+                        # The rights the fallback above took from the ACE itself: an ACE that
+                        # holds Self or extended rights alone grants nothing on the GPO but
+                        # applying it - see $Script:DangerousGPOAccessRights.
+                        $grantsWrite = @(@($aceRightsRaw) | Where-Object {
+                            $deniedForTrustee -notcontains $_ -and $Script:DangerousGPOAccessRights -contains $_
+                        }).Count -gt 0
+                        if (@($aceRightsRaw).Count -gt 0 -and -not $grantsWrite) {
+                            Write-Log "[Get-GPOPermissions] $($ace.Trustee) holds $aceRights on GPO $gpoDisplayName - Self or an extended right, which grants nothing on a GPO but applying it"
+                            continue
+                        }
 
                         # What the ACE is scoped to, and whether that scope still reaches
                         # the policy content. Get-ObjectACL resolves an ObjectType only when

@@ -173,8 +173,10 @@ function Get-ExchangeGroupMemberClass {
         return "Hint"
     }
 
-    # Check if this is an Exchange service group itself (nested Exchange groups)
-    if ($dn -and $dn -match 'OU=Microsoft Exchange Security Groups') {
+    # An Exchange service group itself (nested Exchange groups): a direct child of the OU
+    # setup creates at the domain root. Anywhere in the DN would also pass an OU below it,
+    # or one whose name merely begins the same way.
+    if ($dn -and $dn -match '^CN=(?:[^,\\]|\\.)+,OU=Microsoft Exchange Security Groups,DC=') {
         return "Hint"
     }
 
@@ -197,23 +199,9 @@ function Get-ExchangeGroupMemberClass {
         }
     }
 
-    # Check if this is a computer account by querying AD for objectClass
-    if ($Script:LdapConnection -and $sid) {
-        try {
-            $sidHex = ConvertTo-LDAPSIDHex -SID $sid
-            if ($sidHex) {
-                $obj = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" -Properties 'objectClass')[0]
-                if ($obj -and $obj.objectClass) {
-                    $objectClasses = @($obj.objectClass)
-                    if ($objectClasses -contains 'computer') {
-                        return "Hint"
-                    }
-                }
-            }
-        } catch {
-            Write-Debug "[Get-ExchangeGroupMemberClass] Computer account check failed for SID $sid - $($_.Exception.Message)"
-        }
-    }
+    # A computer is expected as an Exchange server, by its SPNs above, and not otherwise: a
+    # computer account created under the machine account quota in Exchange Windows
+    # Permissions is the finding.
 
     # Category 'Privileged', not -IncludeOperators. An Account Operator in Exchange
     # Windows Permissions is the finding, not an expected member: in the shared permissions
@@ -226,11 +214,8 @@ function Get-ExchangeGroupMemberClass {
         return "Hint"
     }
 
-    # The two name-based fallbacks that used to follow are gone. "OU=.*Server" anywhere in
-    # a DN cleared every member of an OU whose name happens to contain Server - including
-    # a user account in OU=Serverteam - and a trailing "$" is a naming convention, not an
-    # identity: a user account may carry one. The computer-account question is answered
-    # above, by objectClass, from the SID.
+    # No name-based fallback: "Server" in an OU name, or a trailing "$", is a naming
+    # convention, not an identity - a user account in OU=Serverteam may carry both.
 
     # Low-privileged account in Exchange group - CRITICAL!
     return "Finding"

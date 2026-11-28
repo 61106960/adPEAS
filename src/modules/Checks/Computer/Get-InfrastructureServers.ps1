@@ -399,13 +399,19 @@ function Get-InfrastructureServers {
             }
 
             $exchangeServers = @()
+            # Servers the Configuration partition names - it is forest-wide - whose computer
+            # account is not in the domain scanned: they sit in another domain of the forest.
+            $exchangeElsewhere = @()
             if ($exchangeVersionByName.Count -gt 0) {
                 $clauses = ''
                 foreach ($exchName in $exchangeVersionByName.Keys) {
                     $clauses += ('(sAMAccountName=' + (Escape-LDAPFilterValue -Value $exchName) + '$)')
                 }
                 $exchangeFilter = $(if ($exchangeVersionByName.Count -eq 1) { $clauses } else { '(|' + $clauses + ')' })
-                $exchangeServers = @(Get-DomainComputer -LDAPFilter $exchangeFilter @PSBoundParameters | Test-AccountActivity -IsEnabled)
+                $exchangeComputers = @(Get-DomainComputer -LDAPFilter $exchangeFilter @PSBoundParameters | Where-Object { $_ })
+                $exchangeServers = @($exchangeComputers | Test-AccountActivity -IsEnabled)
+                $foundExchangeNames = @($exchangeComputers | ForEach-Object { "$($_.sAMAccountName)".TrimEnd('$').ToLowerInvariant() })
+                $exchangeElsewhere = @($exchangeVersionByName.Keys | Where-Object { $foundExchangeNames -notcontains $_ } | Sort-Object)
             } else {
                 # No Exchange object in the Configuration partition, or it could not be read.
                 # The SPN fallback is what the documentation always described; Domain
@@ -414,6 +420,9 @@ function Get-InfrastructureServers {
                 $exchangeServers = @(Get-DomainComputer -KnownSPN Exchange @PSBoundParameters | Test-AccountActivity -IsEnabled)
             }
 
+            if ($exchangeElsewhere.Count -gt 0) {
+                Show-Line "$($exchangeElsewhere.Count) Exchange Server(s) of the forest have their computer account in another domain: $($exchangeElsewhere -join ', ')" -Class "Note"
+            }
             if ($exchangeServers.Count -gt 0) {
                 Show-Line "Found $($exchangeServers.Count) Exchange Server(s):" -Class "Hint"
                 foreach ($exch in $exchangeServers) {
@@ -424,6 +433,8 @@ function Get-InfrastructureServers {
                     $exch | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'ExchangeServerBasic' -Force
                     $exch | Show-Object -Class Hint
                 }
+            } elseif ($exchangeElsewhere.Count -gt 0) {
+                Show-Line "No Exchange Server has its computer account in this domain" -Class "Note"
             } else {
                 Show-Line "No Exchange Servers found" -Class "Note"
             }
