@@ -3777,7 +3777,7 @@ $Script:PrimaryAttributes = @{
         'GPOName', 'GPOGUID', 'GPOPath', 'LAPSVersion', 'ManagedAccount',
         'BackupDirectory', 'PasswordEncryption', 'EncryptionPrincipal',
         'PasswordComplexity', 'PasswordLength', 'PassphraseLength', 'PasswordAgeDays',
-        'ExpirationProtection', 'PostAuthActions',
+        'ExpirationProtection', 'PostAuthActions', 'DsrmPasswordBackup',
         'LinkedOUs', 'GPOStatus'
     )
     DomainPasswordPolicy = @(
@@ -5791,21 +5791,19 @@ Remove-CATemplate -Name "VulnerableTemplate" -Force
         Impact = @(
             "The ESC findings reported for this template cannot be confirmed as exploitable, and cannot be ruled out either"
             "A template that withdraws Read-Control from Authenticated Users arrives without a security descriptor, so the hardening itself produces this state"
-            "An enrollment ACE written as GENERIC_ALL reads the same way, and that is the form impacket and Certipy write"
         )
         Attack = @(
             "1. Nothing here is an attack by itself - this is a gap in what the scan could see"
-            "2. The value of knowing it: an attacker who already owns the template can produce exactly this state by writing a GENERIC_ALL ACE"
+            "2. The value of knowing it: an attacker who already owns the template can produce exactly this state by withdrawing Read-Control from everybody else"
             "3. A hardened template produces it too, which is why it is a hint rather than a finding"
         )
         Remediation = @(
             "Read the template's security descriptor with an account that holds Read-Control on it, and re-run the scan"
-            "Check the descriptor by hand for an ACE written with the generic access bits rather than named rights"
             "If Read-Control was withdrawn deliberately, nothing needs doing - but the ESC verdicts for this template stay undecided until somebody can read it"
         )
         RemediationCommands = @(
             @{
-                Description = "Show the template's DACL in SDDL, where a generic-bit ACE is visible as GA"
+                Description = "Show the template's DACL in SDDL, with an account that holds Read-Control on it"
                 Command = "(Get-Acl -Path `"AD:CN=TEMPLATENAME,CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration,DC=DOMAIN,DC=COM`").Sddl"
             }
             @{
@@ -5830,16 +5828,16 @@ Remove-CATemplate -Name "VulnerableTemplate" -Force
         BaseScore = 80
         Description = "This certificate template has 'Any Purpose' EKU or 'SubCA' capability, allowing the issued certificate to be used for any purpose including Client Authentication, Code Signing, or even issuing other certificates."
         Impact = @(
-            "Certificates can be used for authentication as any user"
-            "SubCA certificates can issue other certificates"
+            "An Any Purpose or no-EKU certificate logs its holder on like a Client Authentication one"
+            "A SubCA certificate issues certificates of its own - trusted for TLS and code signing wherever the root is, for domain logon only once the subordinate CA is added to NTAuth"
             "An Any Purpose or no-EKU certificate co-signs as an enrollment agent, for requests on behalf of other principals (ESC3)"
             "Enables code signing for malware"
             "Complete compromise of PKI trust chain possible"
         )
         Attack = @(
             "1. Attacker enrolls for a certificate with Any Purpose/SubCA"
-            "2. For SubCA: Issues certificates for any user"
-            "3. For Any Purpose: Uses certificate for Client Authentication as target user"
+            "2. For SubCA: issues certificates for any name - accepted for domain logon only where the new CA is in NTAuth"
+            "3. For Any Purpose: logs on with the certificate as the enrolling principal, or co-signs requests on behalf of others (ESC3)"
             "4. Bypasses all certificate-based access controls"
         )
         Remediation = @(
@@ -14100,10 +14098,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
     }
     'WEAK_FGPP' = @{
-        Title = "Fine-Grained Password Policy Weaker Than the Domain Default"
+        Title = "Fine-Grained Password Policy With a Weak Setting"
         Risk = "Finding"
         BaseScore = 45
-        Description = "A Password Settings Object sets a weaker password policy than the domain default for the users and groups it is assigned to: a minimum length below 8, no complexity requirement, reversible encryption, or no account lockout. A PSO overrides the domain policy for its targets, so the domain-wide line in this report says nothing about them. Where the target is a privileged account or group, the exception applies to exactly the accounts the domain policy exists to protect. adPEAS reported the number of weak policies before this write-up existed, without naming them and without a card behind the line."
+        Description = "A Password Settings Object sets a weak password policy for the users and groups it is assigned to: a minimum length below 8, no complexity requirement, reversible encryption, or no account lockout. These thresholds are absolute - the PSO is not compared with the domain policy. A PSO overrides the domain policy for its targets, so the domain-wide line in this report says nothing about them. Where the target is a privileged account or group, the exception applies to exactly the accounts the domain policy exists to protect."
         Impact = @(
             "The accounts a PSO is assigned to are exempt from the domain password policy"
             "A short or complexity-free minimum makes guessing and cracking cheaper for those accounts"
@@ -15575,12 +15573,12 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Title = "ESC14 - Weak Explicit Certificate Mapping"
         Risk = "Finding"
         BaseScore = 75
-        Description = "The altSecurityIdentities attribute of this principal carries a certificate mapping in one of the three formats Microsoft classifies as weak (KB5014754): issuer and subject name, subject name alone, or an e-mail address. Each of those names something an attacker can put into a certificate of their own, so the mapping no longer proves which certificate it was written for. A certificate the attacker enrols with a matching subject or e-mail authenticates as this principal, and the CA's SID extension - the binding this attribute overrides - never gets a say."
+        Description = "The altSecurityIdentities attribute of this principal carries a certificate mapping in one of the three formats Microsoft classifies as weak (KB5014754): issuer and subject name, subject name alone, or an e-mail address. Each of those names something an attacker can put into a certificate of their own, so the mapping no longer proves which certificate it was written for. A certificate the attacker enrols with a matching subject or e-mail authenticates as this principal wherever weak mappings are still accepted."
         Impact = @(
             "Anyone able to obtain a certificate with a matching subject or e-mail authenticates as this principal"
             "On a template where the enrollee supplies the subject, that is a single certificate request"
             "The mapping survives a password change, so it is also a persistence mechanism"
-            "Strong certificate binding enforcement on the domain controllers does not close it: an explicit mapping is honoured by design"
+            "A domain controller in Full Enforcement - every one with the September 2025 update - rejects it for Kerberos logon; one still in Compatibility mode accepts it, and so does a Schannel service that maps by subject and issuer"
         )
         Remediation = @(
             "Replace the mapping with a strong format: X509IssuerSerialNumber, X509SKI or X509SHA1PublicKey"
@@ -22926,11 +22924,11 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Existing Password Settings Objects (PSOs)"
             "Which users or groups each PSO applies to"
             "Password requirements defined in each PSO"
-            "Priority/precedence of overlapping policies"
+            "The precedence of each PSO - shown, not resolved into the PSO that wins for each account"
             "Without Domain Admin rights: by default only Domain Admins may read a PSO, so it is found by name and by assignment - by name in the listing of the Password Settings Container, which returns every PSO without its attributes; by assignment through msDS-PSOApplied on the users and groups it applies to, and msDS-ResultantPSO of the scanning account (inEffectForThisAccount: the PSO that wins for it). That gives the names and the direct targets, not the settings or the precedence"
             "Not visible that way: an assignment on a user or group this account may not read - msDS-PSOApplied needs Read all properties, which Pre-Windows 2000 Compatible Access holds on users and groups. A PSO without a readable target is shown as assigned to no user or group this account can read: assigned to nobody, or only to such objects"
         )
-        SecureMessage = "All Fine-Grained Password Policies are properly configured with strong password requirements. No PSO allows weaker passwords than the domain default policy."
+        SecureMessage = "No Password Settings Object sets a minimum length below 8, turns complexity off, stores passwords with reversible encryption or allows unlimited logon attempts."
     }
     'DomainTrust' = @{
         TitleFormat = "Domain Trust: {Name}"
@@ -23031,7 +23029,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "Without LDAP signing and channel binding, attackers can perform NTLM relay attacks against LDAP services, potentially adding users to groups or modifying AD objects."
         WhatWeCheck = @(
             "LDAP server signing requirements on Domain Controllers"
-            "LDAP client signing requirements"
+            "Not here: LDAP client signing - Get-GPORegistrySettings reports a policy that switches it off"
             "Channel binding token requirements"
             "GPO configurations enforcing these settings"
         )
@@ -23190,9 +23188,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Exchange roles (Mailbox, CAS, etc.)"
             "Web endpoints with their authentication methods and Extended Protection"
             "Virtual directories, external host names and SMTP listening ports, from the Configuration partition"
-            "Exchange security groups and permissions"
         )
-        SecureMessage = "Exchange infrastructure is running a supported version with proper security configuration. Web services use HTTPS with EPA, and Exchange permissions follow expected patterns."
+        SecureMessage = "The Exchange servers run a supported version, and no web endpoint accepts NTLM without Extended Protection."
     }
     'ExchangeServerBasic' = @{
         TitleFormat = "Exchange Server: {Name}"
@@ -23349,8 +23346,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Identifies service accounts used by SCCM infrastructure."
         WhyItMatters = "SCCM service accounts often have elevated privileges across managed systems."
         WhatWeCheck = @(
-            "Service accounts with SCCM-related attributes"
-            "Privilege level and access scope"
+            "User accounts with an SMS* service principal name"
+            "Not tested: what the accounts may do on the managed systems"
         )
     }
     'SCCMGroup' = @{
@@ -23560,13 +23557,13 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Discovers Active Directory Certificate Services deployment and analyzes CA certificate security."
         WhyItMatters = "ADCS misconfigurations enable privilege escalation through certificate abuse. Weak CA certificates (short keys, deprecated algorithms, expired) undermine the entire PKI trust chain."
         WhatWeCheck = @(
-            "Enterprise and Standalone Certificate Authorities"
+            "Enterprise Certificate Authorities - those published in the directory; a standalone CA is not"
             "CA certificate properties (signature algorithm, key length, validity)"
             "CA enrollment endpoints (including web enrollment)"
             "NTLM authentication on CA web services (ESC8)"
-            "CA permissions and security settings"
+            "Who may write the CA's enrollment service object in the directory - not ManageCA or ManageCertificates, which live in the CA's registry (ESC7)"
         )
-        SecureMessage = "Certificate Authority configuration is secure. CA certificates use strong algorithms, web enrollment endpoints use HTTPS with EPA enabled, and CA permissions follow least privilege principles."
+        SecureMessage = "The CA certificates use strong algorithms and are valid, no web enrollment endpoint accepts NTLM without Extended Protection, and no unprivileged principal may write the CA's enrollment service object."
     }
     'CertificateTemplate' = @{
         TitleFormat = "Certificate Template: {Name}"
@@ -23741,9 +23738,9 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Identifies administrative accounts exempt from password expiration."
         WhyItMatters = "Passwords that never expire remain valid indefinitely if compromised. Privileged accounts should rotate passwords regularly to limit credential exposure windows."
         WhatWeCheck = @(
-            "Privileged accounts with DONT_EXPIRE_PASSWORD flag"
-            "Whether these are legitimate service accounts"
+            "Privileged accounts with DONT_EXPIRE_PASSWORD flag - members of a privileged group, and accounts with adminCount=1 that still are"
             "Last password change date"
+            "Whether a smart card is required to log on"
         )
         SecureMessage = "No privileged accounts have the 'password never expires' flag set. All administrative accounts follow the domain password expiration policy."
         PrimaryFindingId = 'PASSWORD_NEVER_EXPIRES'
@@ -23905,7 +23902,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Legacy sMSA accounts in the domain"
             "Recommendation to migrate to gMSAs"
         )
-        SecureMessage = "No legacy standalone Managed Service Accounts (sMSAs) found. All service accounts use the more secure gMSA technology with automatic password rotation."
+        SecureMessage = "No standalone Managed Service Account (sMSA) exists in the domain."
         PrimaryFindingId = 'STANDALONE_MSA_LEGACY'
     }
     'AuthNPolicySilo' = @{
@@ -24498,7 +24495,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Rights granted to broad principals (Everyone, Authenticated Users, Domain Users), which outrank the right's own tier"
             "Whether the GPO currently applies at all"
         )
-        SecureMessage = "Every user right assigned via GPO matches the Windows default. No policy grants a privilege beyond the set Windows ships."
+        SecureMessage = "Every user right this check judges matches the Windows default where a GPO assigns it. No policy grants one of them beyond the set Windows ships."
         PrimaryFindingId = 'GPO_USERRIGHT_SEDEBUG'
     }
     'GPOLogonRestriction' = @{
@@ -24858,7 +24855,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "The Security Option 'Devices: Prevent users from installing printer drivers' from GptTmpl.inf"
             "The OUs, domains and sites each GPO is linked to"
         )
-        SecureMessage = "No GPO configures Point and Print or printer driver policies. The Windows default since the August 2021 update limits printer driver installation to administrators."
+        SecureMessage = "No linked and enabled GPO lets a non-administrator install a printer driver. Where none configures it, the Windows default since the August 2021 update limits driver installation to administrators."
     }
     'LAPSStalePassword' = @{
         TitleFormat = "LAPS Password Not Rotating: {Name}"
@@ -79679,7 +79676,7 @@ function Get-AdminPasswordNeverExpires {
                 return
             }
             $candidates = @($candidates | Test-AccountActivity -IncludeDetails)
-            Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s) with adminCount=1, verifying actual privilege status..."
+            Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s), verifying actual privilege status..."
             $vulnerableAccounts = @()
             $recentAccounts = @()
             $smartcardAccounts = @()
@@ -83481,7 +83478,7 @@ function Get-GPOUserRightsAssignment {
             } else {
                 $emptyClass = 'Secure'
                 if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $emptyClass = 'Note' }
-                Show-Line "Every user right assigned via GPO matches the Windows default" -Class $emptyClass
+                Show-Line "Every user right this check judges matches the Windows default" -Class $emptyClass
             }
             if ($IncludeUnknown -and $unjudgedShown.Count -gt 0) {
                 $unjudgedGroups = @($unjudgedShown | Group-Object -Property { "$(([string]$_.GPOGUID).ToUpper())|$($_.SourceFile)" } |
@@ -91444,7 +91441,7 @@ function Get-ADCSVulnerabilities {
                         $template | Add-Member -NotePropertyName 'Vulnerabilities' -NotePropertyValue $allESCs -Force
                         if ($enrollmentRightsUnknown) {
                             $template | Add-Member -NotePropertyName 'escEnrollmentRightsUnread' -NotePropertyValue (
-                                'The enrollment rights of this template could not be read, so whether an unprivileged principal can enroll is undecided. A template that withdraws Read-Control arrives without a security descriptor, and an enrollment ACE written as GENERIC_ALL reads the same way. The conditions below are the template''s own settings and hold regardless; what is missing is who could use them.'
+                                'The enrollment rights of this template could not be read, so whether an unprivileged principal can enroll is undecided. A template that withdraws Read-Control arrives without a security descriptor. The conditions below are the template''s own settings and hold regardless; what is missing is who could use them.'
                             ) -Force
                         }
                         if ($template.PublicationUnknown) {
@@ -107152,7 +107149,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.12.0+20261128-1327"
+$Script:adPEASVersion = "2.12.0+20261128-1400"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -4,13 +4,13 @@ function Get-AdminPasswordNeverExpires {
     Detects privileged accounts with "Password never expires" flag set and stale passwords.
 
     .DESCRIPTION
-    Identifies privileged user accounts where:
-    1. Password is configured to never expire (DONT_EXPIRE_PASSWORD flag)
-    2. Password has not been changed in over 365 days
-    3. Account is verifiably member of privileged groups (not just adminCount=1)
+    Lists the privileged accounts with DONT_EXPIRE_PASSWORD set. The candidates are the
+    members of a privileged group and the accounts with adminCount=1; Test-IsPrivileged
+    confirms each, so an orphaned adminCount is not reported.
 
-    Uses adminCount=1 as initial filter, then validates actual privilege status via Test-IsPrivileged
-    to avoid false positives from orphaned adminCount flags.
+    A password older than -PasswordAgeDays is a finding; a newer one, and an account that
+    requires a smart card to log on, are hints. An account whose password must be changed at
+    the next logon (pwdLastSet 0) is left out.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -107,7 +107,7 @@ function Get-AdminPasswordNeverExpires {
             # only adds ActivityDetails and passes everything through.
             $candidates = @($candidates | Test-AccountActivity -IncludeDetails)
 
-            Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s) with adminCount=1, verifying actual privilege status..."
+            Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s), verifying actual privilege status..."
 
             # Verify each candidate is actually privileged (not just orphaned adminCount)
             $vulnerableAccounts = @()

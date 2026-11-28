@@ -145,11 +145,11 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Existing Password Settings Objects (PSOs)"
             "Which users or groups each PSO applies to"
             "Password requirements defined in each PSO"
-            "Priority/precedence of overlapping policies"
+            "The precedence of each PSO - shown, not resolved into the PSO that wins for each account"
             "Without Domain Admin rights: by default only Domain Admins may read a PSO, so it is found by name and by assignment - by name in the listing of the Password Settings Container, which returns every PSO without its attributes; by assignment through msDS-PSOApplied on the users and groups it applies to, and msDS-ResultantPSO of the scanning account (inEffectForThisAccount: the PSO that wins for it). That gives the names and the direct targets, not the settings or the precedence"
             "Not visible that way: an assignment on a user or group this account may not read - msDS-PSOApplied needs Read all properties, which Pre-Windows 2000 Compatible Access holds on users and groups. A PSO without a readable target is shown as assigned to no user or group this account can read: assigned to nobody, or only to such objects"
         )
-        SecureMessage = "All Fine-Grained Password Policies are properly configured with strong password requirements. No PSO allows weaker passwords than the domain default policy."
+        SecureMessage = "No Password Settings Object sets a minimum length below 8, turns complexity off, stores passwords with reversible encryption or allows unlimited logon attempts."
     }
 
     'DomainTrust' = @{
@@ -256,7 +256,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "Without LDAP signing and channel binding, attackers can perform NTLM relay attacks against LDAP services, potentially adding users to groups or modifying AD objects."
         WhatWeCheck = @(
             "LDAP server signing requirements on Domain Controllers"
-            "LDAP client signing requirements"
+            "Not here: LDAP client signing - Get-GPORegistrySettings reports a policy that switches it off"
             "Channel binding token requirements"
             "GPO configurations enforcing these settings"
         )
@@ -440,9 +440,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Exchange roles (Mailbox, CAS, etc.)"
             "Web endpoints with their authentication methods and Extended Protection"
             "Virtual directories, external host names and SMTP listening ports, from the Configuration partition"
-            "Exchange security groups and permissions"
         )
-        SecureMessage = "Exchange infrastructure is running a supported version with proper security configuration. Web services use HTTPS with EPA, and Exchange permissions follow expected patterns."
+        SecureMessage = "The Exchange servers run a supported version, and no web endpoint accepts NTLM without Extended Protection."
     }
 
     'ExchangeServerBasic' = @{
@@ -614,8 +613,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Identifies service accounts used by SCCM infrastructure."
         WhyItMatters = "SCCM service accounts often have elevated privileges across managed systems."
         WhatWeCheck = @(
-            "Service accounts with SCCM-related attributes"
-            "Privilege level and access scope"
+            "User accounts with an SMS* service principal name"
+            "Not tested: what the accounts may do on the managed systems"
         )
     }
 
@@ -849,13 +848,13 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Discovers Active Directory Certificate Services deployment and analyzes CA certificate security."
         WhyItMatters = "ADCS misconfigurations enable privilege escalation through certificate abuse. Weak CA certificates (short keys, deprecated algorithms, expired) undermine the entire PKI trust chain."
         WhatWeCheck = @(
-            "Enterprise and Standalone Certificate Authorities"
+            "Enterprise Certificate Authorities - those published in the directory; a standalone CA is not"
             "CA certificate properties (signature algorithm, key length, validity)"
             "CA enrollment endpoints (including web enrollment)"
             "NTLM authentication on CA web services (ESC8)"
-            "CA permissions and security settings"
+            "Who may write the CA's enrollment service object in the directory - not ManageCA or ManageCertificates, which live in the CA's registry (ESC7)"
         )
-        SecureMessage = "Certificate Authority configuration is secure. CA certificates use strong algorithms, web enrollment endpoints use HTTPS with EPA enabled, and CA permissions follow least privilege principles."
+        SecureMessage = "The CA certificates use strong algorithms and are valid, no web enrollment endpoint accepts NTLM without Extended Protection, and no unprivileged principal may write the CA's enrollment service object."
     }
 
     'CertificateTemplate' = @{
@@ -1049,9 +1048,9 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Identifies administrative accounts exempt from password expiration."
         WhyItMatters = "Passwords that never expire remain valid indefinitely if compromised. Privileged accounts should rotate passwords regularly to limit credential exposure windows."
         WhatWeCheck = @(
-            "Privileged accounts with DONT_EXPIRE_PASSWORD flag"
-            "Whether these are legitimate service accounts"
+            "Privileged accounts with DONT_EXPIRE_PASSWORD flag - members of a privileged group, and accounts with adminCount=1 that still are"
             "Last password change date"
+            "Whether a smart card is required to log on"
         )
         SecureMessage = "No privileged accounts have the 'password never expires' flag set. All administrative accounts follow the domain password expiration policy."
         PrimaryFindingId = 'PASSWORD_NEVER_EXPIRES'
@@ -1223,7 +1222,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Legacy sMSA accounts in the domain"
             "Recommendation to migrate to gMSAs"
         )
-        SecureMessage = "No legacy standalone Managed Service Accounts (sMSAs) found. All service accounts use the more secure gMSA technology with automatic password rotation."
+        SecureMessage = "No standalone Managed Service Account (sMSA) exists in the domain."
         PrimaryFindingId = 'STANDALONE_MSA_LEGACY'
     }
 
@@ -1867,12 +1866,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Rights granted to broad principals (Everyone, Authenticated Users, Domain Users), which outrank the right's own tier"
             "Whether the GPO currently applies at all"
         )
-        SecureMessage = "Every user right assigned via GPO matches the Windows default. No policy grants a privilege beyond the set Windows ships."
-        # GPO_DANGEROUS_USER_RIGHT no longer exists - the check now has one FindingId per
-        # right (GPO_USERRIGHT_*) rather than one generic tooltip for all 22. SeDebugPrivilege
-        # is the anchor here as the most universally recognized of the set; the client-side
-        # fallback (findingIds carried by the section's own findings) picks up the specific
-        # right actually reported when this override does not apply.
+        SecureMessage = "Every user right this check judges matches the Windows default where a GPO assigns it. No policy grants one of them beyond the set Windows ships."
+        # SeDebugPrivilege anchors the card as the most widely known right of the set. Each
+        # reported right carries its own FindingId (GPO_USERRIGHT_*), which the client-side
+        # fallback picks up where this override does not apply.
         PrimaryFindingId = 'GPO_USERRIGHT_SEDEBUG'
     }
 
@@ -2270,7 +2267,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "The Security Option 'Devices: Prevent users from installing printer drivers' from GptTmpl.inf"
             "The OUs, domains and sites each GPO is linked to"
         )
-        SecureMessage = "No GPO configures Point and Print or printer driver policies. The Windows default since the August 2021 update limits printer driver installation to administrators."
+        SecureMessage = "No linked and enabled GPO lets a non-administrator install a printer driver. Where none configures it, the Windows default since the August 2021 update limits driver installation to administrators."
     }
 
     'LAPSStalePassword' = @{

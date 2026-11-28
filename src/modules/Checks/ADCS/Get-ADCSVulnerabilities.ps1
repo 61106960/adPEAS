@@ -74,9 +74,8 @@ function Get-ADCSVulnerabilities {
         # is used when available, the name otherwise.
         # An empty principal list does not mean "everyone can enroll": without a
         # Certificate-Enrollment ACE nobody can. It also comes from a hardened template
-        # that withdraws Read-Control (nTSecurityDescriptor never arrives), an enrollment
-        # ACE written as GENERIC_ALL, or a failed SD conversion - none of which may open
-        # the enrollment-driven ESC conditions.
+        # that withdraws Read-Control (nTSecurityDescriptor never arrives) or a failed SD
+        # conversion - neither of which may open the enrollment-driven ESC conditions.
         #
         #   'Privileged'    - every principal that can enroll is truly privileged; the
         #                     enrollment-driven ESCs are not reachable
@@ -1924,7 +1923,7 @@ function Get-ADCSVulnerabilities {
                         # damps the colour.
                         if ($enrollmentRightsUnknown) {
                             $template | Add-Member -NotePropertyName 'escEnrollmentRightsUnread' -NotePropertyValue (
-                                'The enrollment rights of this template could not be read, so whether an unprivileged principal can enroll is undecided. A template that withdraws Read-Control arrives without a security descriptor, and an enrollment ACE written as GENERIC_ALL reads the same way. The conditions below are the template''s own settings and hold regardless; what is missing is who could use them.'
+                                'The enrollment rights of this template could not be read, so whether an unprivileged principal can enroll is undecided. A template that withdraws Read-Control arrives without a security descriptor. The conditions below are the template''s own settings and hold regardless; what is missing is who could use them.'
                             ) -Force
                         }
                         # The two readings this template could not be given, each on its own

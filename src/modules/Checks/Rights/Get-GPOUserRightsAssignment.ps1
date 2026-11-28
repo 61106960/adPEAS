@@ -582,7 +582,7 @@ function Get-GPOUserRightsAssignment {
                 # all: that is only a clean domain if the folders were readable.
                 $emptyClass = 'Secure'
                 if (Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) { $emptyClass = 'Note' }
-                Show-Line "Every user right assigned via GPO matches the Windows default" -Class $emptyClass
+                Show-Line "Every user right this check judges matches the Windows default" -Class $emptyClass
             }
 
             # The assignments the count above stands for, with -IncludeUnknown: on a card of

@@ -240,7 +240,7 @@ $Script:PrimaryAttributes = @{
         'GPOName', 'GPOGUID', 'GPOPath', 'LAPSVersion', 'ManagedAccount',
         'BackupDirectory', 'PasswordEncryption', 'EncryptionPrincipal',
         'PasswordComplexity', 'PasswordLength', 'PassphraseLength', 'PasswordAgeDays',
-        'ExpirationProtection', 'PostAuthActions',
+        'ExpirationProtection', 'PostAuthActions', 'DsrmPasswordBackup',
         'LinkedOUs', 'GPOStatus'
     )
 
