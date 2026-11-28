@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-28 12:15:10
-    Version: 2.12.0+20261128-1215
+    Build: 2026-11-28 13:01:32
+    Version: 2.12.0+20261128-1301
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7476,7 +7476,7 @@ $Script:PrimaryAttributes = @{
 
     # And for the member computers, when no policy that reaches them requires server signing
     EffectiveSMBSigningMembers = @(
-        'ServerSigning', 'ClientSigning', 'decidedBy'
+        'ServerSigning', 'ClientSigning', 'decidedBy', 'requiredOn'
     )
 
     # A policy that weakens SMB signing where it reaches, and where that is
@@ -16607,6 +16607,9 @@ Get-ADObject -SearchBase $schema `
             # signing - Get-SMBSigningStatus's member posture. Not one policy's silence but
             # the state in force, the one an SMB relay needs, so a finding.
             @{ Attribute = 'ServerSigning'; Pattern = '^Not required \('; Severity = 'Finding' }
+            # The same where a policy on some OUs requires it: whether any computer is outside
+            # them is not known here.
+            @{ Attribute = 'ServerSigning'; Pattern = '^Not required except in the OUs that require it \('; Severity = 'Hint' }
             @{ Attribute = 'ClientSigning'; Pattern = '^Disabled$'; Severity = 'Finding' }
             @{ Attribute = 'ClientSigning'; Pattern = '^(Optional|Not Configured|Not Required)$'; Severity = 'Hint' }
         )
@@ -30778,16 +30781,17 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "SMB Signing in Force on Member Computers"
-        Summary = "The SMB signing values in force on member servers and clients when no policy that reaches them requires server signing."
+        Summary = "The SMB signing values in force on member servers and clients when no policy at the domain root or on a site requires server signing."
         WhyItMatters = "A policy that requires signing on the domain controllers protects connections to the domain controllers. Member servers and clients then sign as their Windows version does by default: before Windows Server 2025 a server enables signing without requiring it, which is the state an SMB relay needs."
         WhatWeCheck = @(
-            "Whether a linked and enabled policy outside the Domain Controllers OU - at the domain root, on a site or on another OU - requires server signing"
+            "Whether a linked and enabled policy at the domain root or on a site requires server signing and wins there"
+            "On which OUs a policy of their own requires it (requiredOn) - a hint then, since whether any computer is outside those OUs is not known"
             "The values a member computer in an OU without a signing policy of its own gets: from the policies at the domain root and on its site, by precedence, or the Windows default"
             "decidedBy lists each policy with the values it decides in brackets"
             "Not tested: the computers themselves - a value set locally or left behind by a former policy is not visible here, and Windows 11 24H2 and Windows Server 2025 require signing by default"
             "Not tested: inheritance blocked on an OU, and which site a computer is in"
         )
-        SecureMessage = "A policy that reaches member servers and clients requires SMB server signing."
+        SecureMessage = "A policy at the domain root or on a site requires SMB server signing for member servers and clients."
     }
 
     # A linked and enabled policy that weakens SMB signing, shown below the postures with
@@ -120851,7 +120855,7 @@ function Get-SMBSigningStatus {
                 # The values are what a member computer in an OU without a signing policy of
                 # its own gets - from the domain root and its site, by precedence. A policy
                 # on an OU reaches some members only: one that weakens signing is named
-                # below, one that requires it keeps this object away.
+                # below, one that requires it is named on this object.
                 #
                 # Over the policies that actually reach a machine. $gpoFindings is every
                 # policy that carries a signing value, dormant ones included: a disabled or
@@ -120871,12 +120875,33 @@ function Get-SMBSigningStatus {
                     # Also for the policies that weaken signing below, card or not.
                     $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
 
-                    if ($memberRequired.Count -eq 0) {
-                        # The winner can only weaken: a policy reaching members that
-                        # requires server signing keeps this block from running.
-                        $memberServer = 'Not required (Windows default before Server 2025)'
+                    # The domain root and the sites decide the card: a policy there that requires
+                    # server signing, and wins, covers every member. One on an OU covers that OU
+                    # only - named on the card, a Hint then, since this check does not know
+                    # whether any computer is outside those OUs (user decision). CN=Computers,
+                    # where a join puts a computer, takes no policy link at all.
+                    $baselineRequired = $memberWinners['ServerSigning'] -and "$($memberWinners['ServerSigning'].ServerSigning)" -eq 'Required'
+                    $requiredOn = @(foreach ($policy in $memberRequired) {
+                        foreach ($link in @($gpoLinkage[$policy.Name.ToUpper()])) {
+                            if ($link -and $link.LinkStatus -ne 'Disabled' -and $link.Scope -eq 'OU' -and
+                                "$($link.DistinguishedName)" -notmatch 'OU=Domain Controllers') {
+                                "$($link.DistinguishedName) ($($policy.DisplayName))"
+                            }
+                        }
+                    })
+
+                    if (-not $baselineRequired) {
+                        $memberClass = 'Finding'
+                        $notRequired = 'Not required'
+                        if ($requiredOn.Count -gt 0) {
+                            $memberClass = 'Hint'
+                            $notRequired = 'Not required except in the OUs that require it'
+                        }
+                        # The winner can only weaken here: a winning Required keeps this block
+                        # from running.
+                        $memberServer = "$notRequired (Windows default before Server 2025)"
                         if ($memberWinners['ServerSigning']) {
-                            $memberServer = "Not required ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
+                            $memberServer = "$notRequired ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
                         }
                         $memberClient = 'Not configured'
                         if ($memberWinners['ClientSigning']) {
@@ -120895,10 +120920,13 @@ function Get-SMBSigningStatus {
                             ClientSigning = $memberClient
                             decidedBy     = $memberSource
                         }
+                        if ($requiredOn.Count -gt 0) {
+                            $memberPosture | Add-Member -NotePropertyName 'requiredOn' -NotePropertyValue $requiredOn -Force
+                        }
                         $memberPosture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigningMembers' -Force
                         Show-SubHeader "Checking which SMB signing values are in force on member servers and clients..." -ObjectType "EffectiveSMBSigningMembers"
-                        Show-Line "In force on member servers and clients:" -Class Finding
-                        Show-Object $memberPosture -Class Finding
+                        Show-Line "In force on member servers and clients:" -Class $memberClass
+                        Show-Object $memberPosture -Class $memberClass
                     }
                 }
 
@@ -167287,7 +167315,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.12.0+20261128-1215"
+$Script:adPEASVersion = "2.12.0+20261128-1301"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

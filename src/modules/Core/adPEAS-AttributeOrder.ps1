@@ -419,7 +419,7 @@ $Script:PrimaryAttributes = @{
 
     # And for the member computers, when no policy that reaches them requires server signing
     EffectiveSMBSigningMembers = @(
-        'ServerSigning', 'ClientSigning', 'decidedBy'
+        'ServerSigning', 'ClientSigning', 'decidedBy', 'requiredOn'
     )
 
     # A policy that weakens SMB signing where it reaches, and where that is

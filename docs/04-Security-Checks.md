@@ -240,7 +240,7 @@ Get-LDAPConfiguration
 **What it checks**:
 - SMB signing requirement on DCs
 - SMB signing enablement status
-- Member servers and clients: when no policy that reaches them - through a link at the domain root, on a site or on an OU other than the Domain Controllers OU - requires server signing, the check shows what they get instead (the Windows default, or what a policy at the domain root or on their site sets) as a finding. The domain controllers requiring signing does not change that: an SMB relay goes to the member server.
+- Member servers and clients: unless a policy at the domain root or on a site requires server signing and wins there, the check shows what they get instead (the Windows default, or what a policy at the domain root or on their site sets) as a finding. A policy on an OU other than the Domain Controllers OU that requires it covers that OU only: the check names it under `requiredOn`, and the posture is a hint then, since whether any computer is outside those OUs is not known - `CN=Computers`, where a join puts a computer, takes no policy link. The domain controllers requiring signing does not change that: an SMB relay goes to the member server.
 
 **Security Impact**: Without SMB signing, attackers can perform SMB relay attacks to capture and relay authentication.
 

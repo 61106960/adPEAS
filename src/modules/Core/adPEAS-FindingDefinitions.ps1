@@ -7465,6 +7465,9 @@ Get-ADObject -SearchBase $schema `
             # signing - Get-SMBSigningStatus's member posture. Not one policy's silence but
             # the state in force, the one an SMB relay needs, so a finding.
             @{ Attribute = 'ServerSigning'; Pattern = '^Not required \('; Severity = 'Finding' }
+            # The same where a policy on some OUs requires it: whether any computer is outside
+            # them is not known here.
+            @{ Attribute = 'ServerSigning'; Pattern = '^Not required except in the OUs that require it \('; Severity = 'Hint' }
             @{ Attribute = 'ClientSigning'; Pattern = '^Disabled$'; Severity = 'Finding' }
             @{ Attribute = 'ClientSigning'; Pattern = '^(Optional|Not Configured|Not Required)$'; Severity = 'Hint' }
         )

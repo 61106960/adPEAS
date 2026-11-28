@@ -376,16 +376,17 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "SMB Signing in Force on Member Computers"
-        Summary = "The SMB signing values in force on member servers and clients when no policy that reaches them requires server signing."
+        Summary = "The SMB signing values in force on member servers and clients when no policy at the domain root or on a site requires server signing."
         WhyItMatters = "A policy that requires signing on the domain controllers protects connections to the domain controllers. Member servers and clients then sign as their Windows version does by default: before Windows Server 2025 a server enables signing without requiring it, which is the state an SMB relay needs."
         WhatWeCheck = @(
-            "Whether a linked and enabled policy outside the Domain Controllers OU - at the domain root, on a site or on another OU - requires server signing"
+            "Whether a linked and enabled policy at the domain root or on a site requires server signing and wins there"
+            "On which OUs a policy of their own requires it (requiredOn) - a hint then, since whether any computer is outside those OUs is not known"
             "The values a member computer in an OU without a signing policy of its own gets: from the policies at the domain root and on its site, by precedence, or the Windows default"
             "decidedBy lists each policy with the values it decides in brackets"
             "Not tested: the computers themselves - a value set locally or left behind by a former policy is not visible here, and Windows 11 24H2 and Windows Server 2025 require signing by default"
             "Not tested: inheritance blocked on an OU, and which site a computer is in"
         )
-        SecureMessage = "A policy that reaches member servers and clients requires SMB server signing."
+        SecureMessage = "A policy at the domain root or on a site requires SMB server signing for member servers and clients."
     }
 
     # A linked and enabled policy that weakens SMB signing, shown below the postures with
