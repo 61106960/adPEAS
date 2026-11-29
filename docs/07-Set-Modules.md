@@ -320,13 +320,14 @@ Modifies group objects in Active Directory for privilege escalation.
 
 | Operation | Parameter | Description | Attack Technique |
 |-----------|-----------|-------------|------------------|
-| **Add Member** | `-AddMember` | Add user/computer to group | Privilege escalation |
+| **Add Member** | `-AddMember` | Add user/computer/group to group (name, DN, SID) | Privilege escalation |
 | **Remove Member** | `-RemoveMember` | Remove member from group | Cleanup |
 | **Clear Members** | `-ClearMembers -Force` | Remove ALL members | Denial of Service |
 | **Set Description** | `-SetDescription` | Set group description | Camouflage |
 | **Clear Description** | `-ClearDescription` | Remove description | Cleanup |
 | **Convert to Security** | `-ConvertToSecurity` | Distribution → Security group | Enable ACL usage |
 | **Convert to Distribution** | `-ConvertToDistribution` | Security → Distribution group | Disarm group |
+| **Set Scope** | `-SetScope` | Global / Universal / DomainLocal | Admit members from other domains |
 | **Set Owner** | `-Owner` | Take ownership of group | ACL abuse |
 | **Grant Rights** | `-GrantRights -Principal` | Add ACL permissions | Persistence |
 
@@ -342,6 +343,7 @@ Set-DomainGroup
     [-ClearDescription]
     [-ConvertToSecurity]
     [-ConvertToDistribution]
+    [-SetScope <Global|Universal|DomainLocal>]
     [-Owner <String>]
     [-GrantRights <String>] [-Principal <String>]
     [-PassThru]
@@ -384,7 +386,51 @@ Set-DomainGroup -Identity "Domain Admins" -Owner "CONTOSO\attacker"
 
 # Grant WriteMembers rights
 Set-DomainGroup -Identity "Domain Admins" -GrantRights WriteMembers -Principal "CONTOSO\attacker"
+
+# Admit a user of a trusted domain outside the forest (needs write access to groupType and member)
+Set-DomainGroup -Identity "IT-Support" -SetScope DomainLocal
+# Global -> Universal -> DomainLocal: two writes
+Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-1111111111-2222222222-3333333333-1105"
+# The domain controller creates the foreign security principal (it does not check the SID)
 ```
+
+### Group Scope
+
+The scope decides which members a group accepts:
+
+| Scope | Members |
+|-------|---------|
+| Global | accounts and global groups of its own domain |
+| Universal | accounts, global and universal groups of every domain in the forest |
+| DomainLocal | all of the above, plus principals of trusted domains outside the forest (as foreign security principals) |
+
+- **A principal from another forest** (external or forest trust) can only join a Domain Local
+  group. `-AddMember` takes it by its **SID**. adPEAS does not contact the other domain: it
+  writes `<SID=...>`, and the domain controller creates the object under
+  `CN=ForeignSecurityPrincipals`. SID filtering does not stand in the way: the group's SID is
+  added to the ticket by the resource domain itself.
+- The domain controller does not check such a SID against a trust - measured: it accepted the
+  SID of a domain that does not exist and created the object. A mistyped SID therefore succeeds
+  and leaves an orphaned foreign security principal; the console names every member added by SID.
+- A well-known SID such as `S-1-5-14` is refused as a member of a universal or domain local
+  group (`ERROR_INVALID_MEMBER`, measured).
+- **Global ↔ DomainLocal** has no direct conversion. `-SetScope` goes through Universal in two
+  writes. If the second write is refused, the group is set back to its original scope, and the
+  error says so.
+- The domain controller checks the group's members and its own memberships against the rules of
+  the new scope. A universal group cannot be a member of a global group, and it cannot contain
+  a domain local group. A global group cannot contain a universal group or a member of another
+  domain. A domain local group can only be a member of domain local groups of its own domain.
+  A refused change names the rule.
+- That last rule also blocks Universal → DomainLocal, although Microsoft's scope documentation
+  lists that change as unrestricted: a universal group that is itself a member of another
+  universal group is refused. A global group that belongs to a universal group therefore never
+  becomes Domain Local - remove it from the universal group first.
+- Changing the scope needs write access to `groupType` (GenericAll, GenericWrite or a matching
+  WriteProperty). The right to add members alone is not enough.
+- **Side effect:** a domain local group grants nothing outside its own domain. Where the group
+  is used in ACLs of other domains in the forest, those ACEs stop applying.
+- Builtin groups (`CN=Builtin`) keep their fixed scope.
 
 ### Group Type Values
 

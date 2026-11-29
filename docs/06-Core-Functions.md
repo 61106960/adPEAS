@@ -33,7 +33,7 @@ For detailed documentation of `Set-*` and `New-*` functions (operations, attack 
 | [Set-DomainObject](07-Set-Modules.md#set-domainobject) | Modify AD objects (attributes and ACLs) — low-level base function |
 | [Set-DomainUser](07-Set-Modules.md#set-domainuser) | Modify user accounts (password, SPN, delegation, etc.) |
 | [Set-DomainComputer](07-Set-Modules.md#set-domaincomputer) | Modify computer accounts (RBCD, delegation, etc.) |
-| [Set-DomainGroup](07-Set-Modules.md#set-domaingroup) | Modify groups (add/remove members) |
+| [Set-DomainGroup](07-Set-Modules.md#set-domaingroup) | Modify groups (members, type, scope) |
 | [Set-DomainGPO](07-Set-Modules.md#set-domaingpo) | Modify GPO attributes and links |
 | [Set-CertificateTemplate](07-Set-Modules.md#set-certificatetemplate) | Modify certificate template settings |
 | [Move-DomainObject](07-Set-Modules.md#move-domainobject) | Move or rename any AD object (ModifyDN) |

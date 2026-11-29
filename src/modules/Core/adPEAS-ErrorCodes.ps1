@@ -167,6 +167,23 @@ $Script:ADExtendedErrorCodes = @{
     # $Script:LDAPWriteOperationHints, which Resolve-LDAPWriteError appends as its own line.
     0x00002098 = @{ Name = 'ERROR_DS_INSUFF_ACCESS_RIGHTS';          Hint = 'Insufficient access rights. The Domain Controller rejected the write - the bind account lacks the permission this operation needs on the target object.' }
     0x0000216D = @{ Name = 'ERROR_DS_MACHINE_ACCOUNT_QUOTA_EXCEEDED'; Hint = 'The MachineAccountQuota (ms-DS-MachineAccountQuota) is exhausted or set to 0. A common AD hardening step is to set the quota to 0 so non-admins cannot join computers. Use an account delegated "Create Computer Objects" on the target OU, or raise the quota.' }
+    # Group membership and scope rules (winerror.h). A scope change is refused with the rule
+    # the group's members or its own memberships would break under the new scope (measured:
+    # 2145, 2146, 2164); a direct Global <-> DomainLocal groupType write with 0x32 (measured).
+    0x00000032 = @{ Name = 'ERROR_NOT_SUPPORTED';                     Hint = 'The domain controller does not support this change. A direct Global <-> DomainLocal scope change is one: it has to go through Universal, which Set-DomainGroup -SetScope does.' }
+    0x0000056B = @{ Name = 'ERROR_NO_SUCH_MEMBER';                    Hint = 'The member does not exist.' }
+    # Also the answer to a well-known SID such as S-1-5-14 added to a universal or domain local group (measured)
+    0x0000056C = @{ Name = 'ERROR_INVALID_MEMBER';                    Hint = 'The member has an account type this group cannot contain.' }
+    0x00002141 = @{ Name = 'ERROR_DS_INVALID_GROUP_TYPE';             Hint = 'The requested group type is not valid for this group.' }
+    0x00002144 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_LOCAL_MEMBER';  Hint = 'A domain local group cannot be a member of a global group.' }
+    0x00002145 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_UNIVERSAL_MEMBER'; Hint = 'A universal group cannot be a member of a global group.' }
+    0x00002146 = @{ Name = 'ERROR_DS_UNIVERSAL_CANT_HAVE_LOCAL_MEMBER'; Hint = 'A domain local group cannot be a member of a universal group.' }
+    0x00002147 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_CROSSDOMAIN_MEMBER'; Hint = 'A global group cannot have members of another domain. A Universal group takes members of the whole forest, a Domain Local group also principals of trusted domains outside the forest.' }
+    0x00002148 = @{ Name = 'ERROR_DS_LOCAL_CANT_HAVE_CROSSDOMAIN_LOCAL_MEMBER'; Hint = 'A domain local group cannot be a member of a domain local group of another domain.' }
+    0x00002149 = @{ Name = 'ERROR_DS_HAVE_PRIMARY_MEMBERS';           Hint = 'The group is the primary group of at least one account and cannot become a distribution group.' }
+    0x00002164 = @{ Name = 'ERROR_DS_LOCAL_MEMBER_OF_LOCAL_ONLY';     Hint = 'A domain local group can only be a member of domain local groups of its own domain.' }
+    0x00002165 = @{ Name = 'ERROR_DS_NO_FPO_IN_UNIVERSAL_GROUPS';     Hint = 'A foreign security principal (a principal of a trusted domain outside the forest) cannot be a member of a universal group - only of a Domain Local group.' }
+    0x0000219F = @{ Name = 'ERROR_DS_GROUP_CONVERSION_ERROR';         Hint = 'The group cannot be converted to the requested type - its members or its own memberships break the rules of the new scope.' }
 }
 
 # =============================================================================

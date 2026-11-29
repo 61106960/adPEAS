@@ -2632,6 +2632,19 @@ $Script:ADExtendedErrorCodes = @{
     0x00002094 = @{ Name = 'ERROR_DS_OBJ_STRING_NAME_EXISTS';        Hint = 'An object with this name already exists. Choose a different name or delete the existing object first.' }
     0x00002098 = @{ Name = 'ERROR_DS_INSUFF_ACCESS_RIGHTS';          Hint = 'Insufficient access rights. The Domain Controller rejected the write - the bind account lacks the permission this operation needs on the target object.' }
     0x0000216D = @{ Name = 'ERROR_DS_MACHINE_ACCOUNT_QUOTA_EXCEEDED'; Hint = 'The MachineAccountQuota (ms-DS-MachineAccountQuota) is exhausted or set to 0. A common AD hardening step is to set the quota to 0 so non-admins cannot join computers. Use an account delegated "Create Computer Objects" on the target OU, or raise the quota.' }
+    0x00000032 = @{ Name = 'ERROR_NOT_SUPPORTED';                     Hint = 'The domain controller does not support this change. A direct Global <-> DomainLocal scope change is one: it has to go through Universal, which Set-DomainGroup -SetScope does.' }
+    0x0000056B = @{ Name = 'ERROR_NO_SUCH_MEMBER';                    Hint = 'The member does not exist.' }
+    0x0000056C = @{ Name = 'ERROR_INVALID_MEMBER';                    Hint = 'The member has an account type this group cannot contain.' }
+    0x00002141 = @{ Name = 'ERROR_DS_INVALID_GROUP_TYPE';             Hint = 'The requested group type is not valid for this group.' }
+    0x00002144 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_LOCAL_MEMBER';  Hint = 'A domain local group cannot be a member of a global group.' }
+    0x00002145 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_UNIVERSAL_MEMBER'; Hint = 'A universal group cannot be a member of a global group.' }
+    0x00002146 = @{ Name = 'ERROR_DS_UNIVERSAL_CANT_HAVE_LOCAL_MEMBER'; Hint = 'A domain local group cannot be a member of a universal group.' }
+    0x00002147 = @{ Name = 'ERROR_DS_GLOBAL_CANT_HAVE_CROSSDOMAIN_MEMBER'; Hint = 'A global group cannot have members of another domain. A Universal group takes members of the whole forest, a Domain Local group also principals of trusted domains outside the forest.' }
+    0x00002148 = @{ Name = 'ERROR_DS_LOCAL_CANT_HAVE_CROSSDOMAIN_LOCAL_MEMBER'; Hint = 'A domain local group cannot be a member of a domain local group of another domain.' }
+    0x00002149 = @{ Name = 'ERROR_DS_HAVE_PRIMARY_MEMBERS';           Hint = 'The group is the primary group of at least one account and cannot become a distribution group.' }
+    0x00002164 = @{ Name = 'ERROR_DS_LOCAL_MEMBER_OF_LOCAL_ONLY';     Hint = 'A domain local group can only be a member of domain local groups of its own domain.' }
+    0x00002165 = @{ Name = 'ERROR_DS_NO_FPO_IN_UNIVERSAL_GROUPS';     Hint = 'A foreign security principal (a principal of a trusted domain outside the forest) cannot be a member of a universal group - only of a Domain Local group.' }
+    0x0000219F = @{ Name = 'ERROR_DS_GROUP_CONVERSION_ERROR';         Hint = 'The group cannot be converted to the requested type - its members or its own memberships break the rules of the new scope.' }
 }
 $Script:LDAPWriteResultHints = @{
     8  = 'The server requires stronger authentication (LDAP signing/channel binding or LDAPS). Reconnect with -UseLDAPS or a sealed Kerberos bind.'
@@ -37159,6 +37172,7 @@ function Set-DomainGroup {
         [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='ClearDescription')]
         [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='ConvertToSecurity')]
         [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='ConvertToDistribution')]
+        [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='SetScope')]
         [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='SetOwner')]
         [Parameter(Position=0, Mandatory=$true, ValueFromPipeline=$true, ParameterSetName='GrantRights')]
         [Alias('samAccountName', 'Name', 'Group')]
@@ -37177,6 +37191,9 @@ function Set-DomainGroup {
         [switch]$ConvertToSecurity,
         [Parameter(ParameterSetName='ConvertToDistribution', Mandatory=$true)]
         [switch]$ConvertToDistribution,
+        [Parameter(ParameterSetName='SetScope', Mandatory=$true)]
+        [ValidateSet('Global','Universal','DomainLocal')]
+        [string]$SetScope,
         [Parameter(ParameterSetName='SetOwner', Mandatory=$true)]
         [string]$Owner,
         [Parameter(ParameterSetName='GrantRights', Mandatory=$true)]
@@ -37214,6 +37231,8 @@ function Set-DomainGroup {
             }
             return
         }
+        $ruleHint = $null
+        $failureNote = $null
         try {
             Write-Log "[Set-DomainGroup] Searching for group: $Identity"
             $TargetGroup = @(Get-DomainGroup -Identity $Identity -Raw @ConnectionParams)[0]
@@ -37231,15 +37250,32 @@ function Set-DomainGroup {
                     Write-Log "[Set-DomainGroup] Adding member(s) to: $($TargetGroup.sAMAccountName)"
                     $AddedMembers = @()
                     $AddedMemberDNs = @()
+                    $AddedBySID = @()
                     $SkippedMembers = @()
                     $FailedMembers = @()
+                    $OwnDomainSIDPrefix = $null
+                    if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) {
+                        $OwnDomainSIDPrefix = "$($Script:LDAPContext.DomainSID)-"
+                    }
                     foreach ($MemberIdentity in $AddMember) {
                         try {
                             $MemberObject = @(Get-DomainObject -Identity $MemberIdentity @ConnectionParams)[0]
-                            if (-not $MemberObject) {
-                                throw "Member '$MemberIdentity' not found"
+                            $ViaSID = $false
+                            if ($MemberObject) {
+                                $MemberDN = $MemberObject.distinguishedName
                             }
-                            $MemberDN = $MemberObject.distinguishedName
+                            elseif ($MemberIdentity -match '^S-1-5-\d+(-\d+)*$' -and
+                                    -not ($OwnDomainSIDPrefix -and $MemberIdentity.StartsWith($OwnDomainSIDPrefix, [System.StringComparison]::OrdinalIgnoreCase))) {
+                                $MemberDN = "<SID=$MemberIdentity>"
+                                $ViaSID = $true
+                            }
+                            else {
+                                $notFound = "Member '$MemberIdentity' not found"
+                                if ($MemberIdentity -match '^[^\\]+\\.+$' -and $MemberIdentity -notmatch '^(CN|OU|DC)=') {
+                                    $notFound += " - a principal of a trusted domain outside the forest is added by its SID"
+                                }
+                                throw $notFound
+                            }
                             if ($ExistingMembersLower -contains $MemberDN.ToLower()) {
                                 Write-Log "[Set-DomainGroup] $MemberIdentity is already a member - skipping"
                                 $SkippedMembers += $MemberIdentity
@@ -37247,36 +37283,39 @@ function Set-DomainGroup {
                             }
                             $AddedMembers += $MemberIdentity
                             $AddedMemberDNs += $MemberDN
-                            Write-Log "[Set-DomainGroup] Queued member for add: $MemberIdentity"
+                            if ($ViaSID) { $AddedBySID += $MemberIdentity }
+                            Write-Log "[Set-DomainGroup] Queued member for add: $MemberIdentity ($MemberDN)"
                         } catch {
                             Write-Warning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
                             $FailedMembers += $MemberIdentity
                         }
                     }
                     if ($AddedMembers.Count -gt 0) {
-                        try {
-                            $ModifyRequest = New-Object System.DirectoryServices.Protocols.ModifyRequest
-                            $ModifyRequest.DistinguishedName = $GroupDN
-                            foreach ($dn in $AddedMemberDNs) {
-                                $Modification = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification
-                                $Modification.Name = "member"
-                                $Modification.Operation = [System.DirectoryServices.Protocols.DirectoryAttributeOperation]::Add
-                                $Modification.Add($dn) | Out-Null
-                                $ModifyRequest.Modifications.Add($Modification) | Out-Null
+                        if ($AddedBySID.Count -gt 0 -and -not ([int]$TargetGroup.groupType -band 0x4)) {
+                            $ruleHint = "A principal of a trusted domain outside the forest can only join a Domain Local group - change the scope first: -SetScope DomainLocal"
+                        }
+                        $ModifyRequest = New-Object System.DirectoryServices.Protocols.ModifyRequest
+                        $ModifyRequest.DistinguishedName = $GroupDN
+                        foreach ($dn in $AddedMemberDNs) {
+                            $Modification = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification
+                            $Modification.Name = "member"
+                            $Modification.Operation = [System.DirectoryServices.Protocols.DirectoryAttributeOperation]::Add
+                            $Modification.Add($dn) | Out-Null
+                            $ModifyRequest.Modifications.Add($Modification) | Out-Null
+                        }
+                        $Response = $Script:LdapConnection.SendRequest($ModifyRequest)
+                        if ($Response.ResultCode -ne [System.DirectoryServices.Protocols.ResultCode]::Success) {
+                            throw "LDAP ModifyRequest failed: $($Response.ResultCode) - $($Response.ErrorMessage)"
+                        }
+                        if (-not $PassThru) {
+                            $msg = "Successfully added $($AddedMembers.Count) member(s) to: $($TargetGroup.sAMAccountName)"
+                            if ($SkippedMembers.Count -gt 0) {
+                                $msg += " ($($SkippedMembers.Count) already existed)"
                             }
-                            $Response = $Script:LdapConnection.SendRequest($ModifyRequest)
-                            if ($Response.ResultCode -ne [System.DirectoryServices.Protocols.ResultCode]::Success) {
-                                throw "LDAP ModifyRequest failed: $($Response.ResultCode) - $($Response.ErrorMessage)"
+                            Show-Line $msg -Class Hint
+                            if ($AddedBySID.Count -gt 0) {
+                                Show-Line "Added by SID, which the DC does not check: $($AddedBySID -join ', ')" -Class Note
                             }
-                            if (-not $PassThru) {
-                                $msg = "Successfully added $($AddedMembers.Count) member(s) to: $($TargetGroup.sAMAccountName)"
-                                if ($SkippedMembers.Count -gt 0) {
-                                    $msg += " ($($SkippedMembers.Count) already existed)"
-                                }
-                                Show-Line $msg -Class Hint
-                            }
-                        } catch {
-                            throw "Failed to commit changes: $_"
                         }
                     } elseif ($SkippedMembers.Count -gt 0 -and $FailedMembers.Count -eq 0) {
                         if (-not $PassThru) {
@@ -37289,6 +37328,7 @@ function Set-DomainGroup {
                             Group = $TargetGroup.sAMAccountName
                             DistinguishedName = $GroupDN
                             AddedMembers = $AddedMembers
+                            AddedBySID = $AddedBySID
                             SkippedMembers = $SkippedMembers
                             FailedMembers = $FailedMembers
                             Success = ($FailedMembers.Count -eq 0)
@@ -37630,6 +37670,110 @@ function Set-DomainGroup {
                         throw "Failed to convert to Distribution group: $_"
                     }
                 }
+                'SetScope' {
+                    Write-Log "[Set-DomainGroup] Changing scope of $($TargetGroup.sAMAccountName) to $SetScope"
+                    $OriginalGroupType = [int]$TargetGroup.groupType
+                    Write-Log "[Set-DomainGroup] Current groupType: $OriginalGroupType (0x$($OriginalGroupType.ToString('X8')))"
+                    $GROUP_TYPE_BUILTIN_LOCAL = 0x1
+                    $GROUP_TYPE_SCOPE_MASK = 0xE
+                    $ScopeFlags = [ordered]@{ Global = 0x2; DomainLocal = 0x4; Universal = 0x8 }
+                    if ($OriginalGroupType -band $GROUP_TYPE_BUILTIN_LOCAL) {
+                        throw "Group '$($TargetGroup.sAMAccountName)' is a builtin group - its scope is fixed"
+                    }
+                    $CurrentScope = $null
+                    foreach ($scopeName in $ScopeFlags.Keys) {
+                        if ($OriginalGroupType -band $ScopeFlags[$scopeName]) { $CurrentScope = $scopeName }
+                    }
+                    if (-not $CurrentScope) {
+                        throw "Group '$($TargetGroup.sAMAccountName)' has no scope bit in groupType 0x$($OriginalGroupType.ToString('X8'))"
+                    }
+                    if ($CurrentScope -eq $SetScope) {
+                        if ($PassThru) {
+                            return [PSCustomObject]@{
+                                Operation = "SetScope"
+                                Group = $TargetGroup.sAMAccountName
+                                DistinguishedName = $GroupDN
+                                OldScope = $CurrentScope
+                                NewScope = $SetScope
+                                Success = $true
+                                Message = "Group is already $SetScope (no change)"
+                            }
+                        } else {
+                            Show-Line "Group is already $($SetScope): $($TargetGroup.sAMAccountName)" -Class Note
+                        }
+                    }
+                    else {
+                        $ScopePath = @($SetScope)
+                        if (($CurrentScope -eq 'Global' -and $SetScope -eq 'DomainLocal') -or
+                            ($CurrentScope -eq 'DomainLocal' -and $SetScope -eq 'Global')) {
+                            $ScopePath = @('Universal', $SetScope)
+                        }
+                        $ScopeRules = @{
+                            Universal   = 'A universal group cannot contain a domain local group and cannot be a member of a global group.'
+                            Global      = 'A global group cannot contain a universal group or a member of another domain.'
+                            DomainLocal = 'A domain local group can only be a member of domain local groups of its own domain.'
+                        }
+                        $SendGroupType = {
+                            param([int]$Value)
+                            $ModifyRequest = New-Object System.DirectoryServices.Protocols.ModifyRequest
+                            $ModifyRequest.DistinguishedName = $GroupDN
+                            $Modification = New-Object System.DirectoryServices.Protocols.DirectoryAttributeModification
+                            $Modification.Name = "groupType"
+                            $Modification.Operation = [System.DirectoryServices.Protocols.DirectoryAttributeOperation]::Replace
+                            $Modification.Add([string]$Value) | Out-Null
+                            $ModifyRequest.Modifications.Add($Modification) | Out-Null
+                            $Response = $Script:LdapConnection.SendRequest($ModifyRequest)
+                            if ($Response.ResultCode -ne [System.DirectoryServices.Protocols.ResultCode]::Success) {
+                                throw "LDAP ModifyRequest failed: $($Response.ResultCode) - $($Response.ErrorMessage)"
+                            }
+                        }
+                        $AppliedGroupType = $OriginalGroupType
+                        $AppliedScope = $CurrentScope
+                        for ($step = 0; $step -lt $ScopePath.Count; $step++) {
+                            $StepScope = $ScopePath[$step]
+                            $NewGroupType = ($AppliedGroupType -band (-bnot $GROUP_TYPE_SCOPE_MASK)) -bor $ScopeFlags[$StepScope]
+                            Write-Log "[Set-DomainGroup] Step $($step + 1): $AppliedScope -> $StepScope, groupType 0x$($NewGroupType.ToString('X8'))"
+                            $ruleHint = $ScopeRules[$StepScope]
+                            try {
+                                & $SendGroupType $NewGroupType
+                            } catch {
+                                $stepError = $_
+                                if ($step -gt 0) {
+                                    $refusedStep = "Step $($step + 1) of $($ScopePath.Count) ($AppliedScope -> $StepScope) was refused"
+                                    try {
+                                        & $SendGroupType $OriginalGroupType
+                                        $failureNote = "$refusedStep; the group was set back to $CurrentScope."
+                                    } catch {
+                                        $failureNote = "$refusedStep, and setting it back to $CurrentScope failed too - the group is now $AppliedScope."
+                                    }
+                                }
+                                throw $stepError.Exception
+                            }
+                            $AppliedGroupType = $NewGroupType
+                            $AppliedScope = $StepScope
+                        }
+                        $PathText = (@($CurrentScope) + $ScopePath) -join ' -> '
+                        if ($PassThru) {
+                            return [PSCustomObject]@{
+                                Operation = "SetScope"
+                                Group = $TargetGroup.sAMAccountName
+                                DistinguishedName = $GroupDN
+                                OldScope = $CurrentScope
+                                NewScope = $SetScope
+                                Path = $PathText
+                                OldGroupType = $OriginalGroupType
+                                NewGroupType = $AppliedGroupType
+                                Success = $true
+                                Message = "Scope changed: $PathText"
+                            }
+                        } else {
+                            Show-Line "Successfully changed scope of $($TargetGroup.sAMAccountName): $PathText" -Class Hint
+                            if ($SetScope -eq 'DomainLocal') {
+                                Show-Line "Group now accepts principals of trusted domains outside the forest: -AddMember <SID>" -Class Hint
+                            }
+                        }
+                    }
+                }
                 'SetOwner' {
                     Write-Log "[Set-DomainGroup] Setting owner for: $($TargetGroup.sAMAccountName)"
                     try {
@@ -37698,7 +37842,15 @@ function Set-DomainGroup {
             }
         } catch {
             $writeError = Resolve-LDAPWriteError -Exception $_.Exception -Operation "modify group '$Identity'"
-            Write-Log ("[Set-DomainGroup] Error: " + $writeError.Formatted)
+            $errorText = $writeError.Formatted
+            $accessDenied = ($writeError.ResultCode -eq 50 -or $writeError.ExtendedCode -eq 0x00002098 -or $writeError.ExtendedCode -eq 0x00000005)
+            if ($ruleHint -and -not $accessDenied) {
+                $errorText += [Environment]::NewLine + '  ' + "Rule: $ruleHint"
+            }
+            if ($failureNote) {
+                $errorText += [Environment]::NewLine + '  ' + $failureNote
+            }
+            Write-Log ("[Set-DomainGroup] Error: " + $errorText)
             if ($PassThru) {
                 return [PSCustomObject]@{
                     Operation  = $PSCmdlet.ParameterSetName
@@ -37706,10 +37858,10 @@ function Set-DomainGroup {
                     Success    = $false
                     ResultCode = $writeError.ResultCode
                     ResultName = $writeError.ResultName
-                    Message    = $writeError.Formatted
+                    Message    = $errorText
                 }
             } else {
-                Write-Error ("[Set-DomainGroup] Failed to modify group '$Identity'." + [Environment]::NewLine + '  ' + $writeError.Formatted)
+                Write-Error ("[Set-DomainGroup] Failed to modify group '$Identity'." + [Environment]::NewLine + '  ' + $errorText)
             }
         } finally {
         }
@@ -107570,7 +107722,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.13.0"
+$Script:adPEASVersion = "2.13.0+20261129-1422"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
