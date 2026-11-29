@@ -1528,9 +1528,12 @@ function Get-adPEASDisclaimer {
 # The logo, the license line and the quick start. A scan started right after this shows
 # neither logo nor license line again on the console - Show-ScanLogo reads the flag set
 # here, which any other output clears, and the license line recorded with it.
-$_importDisclaimer = Get-adPEASDisclaimer
-Show-Logo -Version $Script:adPEASVersion
-Show-Line $_importDisclaimer.Text -Class $_importDisclaimer.Class
-Get-adPEASHelp -Section QuickStart
-$Script:adPEASLogoDisclaimer = $_importDisclaimer.Text
-$Script:adPEASLogoOnScreen = $true
+# In & { } so that $_importDisclaimer stays out of the caller's scope, which adPEAS loads into.
+& {
+    $_importDisclaimer = Get-adPEASDisclaimer
+    Show-Logo -Version $Script:adPEASVersion
+    Show-Line $_importDisclaimer.Text -Class $_importDisclaimer.Class
+    Get-adPEASHelp -Section QuickStart
+    $Script:adPEASLogoDisclaimer = $_importDisclaimer.Text
+    $Script:adPEASLogoOnScreen = $true
+}

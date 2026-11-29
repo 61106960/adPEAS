@@ -1374,19 +1374,22 @@ $Script:SIDToName = @{}
 # Includes: canonical names and short forms
 $Script:NameToSID = @{}
 
-# Build lookup tables from single source of truth
-foreach ($identity in $Script:WellKnownIdentities) {
-    $sid = $identity.SID
-    $name = $identity.Name
+# Build lookup tables from single source of truth. In & { }: adPEAS loads into the caller's
+# scope, and a loop variable here would overwrite the caller's $sid, $name and $identity.
+& {
+    foreach ($identity in $Script:WellKnownIdentities) {
+        $sid = $identity.SID
+        $name = $identity.Name
 
-    # SID -> Name (always the canonical name)
-    $Script:SIDToName[$sid] = $name
+        # SID -> Name (always the canonical name)
+        $Script:SIDToName[$sid] = $name
 
-    # Name -> SID (canonical name)
-    $Script:NameToSID[$name] = $sid
+        # Name -> SID (canonical name)
+        $Script:NameToSID[$name] = $sid
 
-    # Short form -> SID (if defined)
-    if ($identity.Short) {
-        $Script:NameToSID[$identity.Short] = $sid
+        # Short form -> SID (if defined)
+        if ($identity.Short) {
+            $Script:NameToSID[$identity.Short] = $sid
+        }
     }
 }

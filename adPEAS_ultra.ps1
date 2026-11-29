@@ -686,13 +686,15 @@ $Script:WellKnownIdentities = @(
 )
 $Script:SIDToName = @{}
 $Script:NameToSID = @{}
-foreach ($identity in $Script:WellKnownIdentities) {
-	$sid = $identity.SID
-	$name = $identity.Name
-	$Script:SIDToName[$sid] = $name
-	$Script:NameToSID[$name] = $sid
-	if ($identity.Short) {
-	    $Script:NameToSID[$identity.Short] = $sid
+& {
+	foreach ($identity in $Script:WellKnownIdentities) {
+	    $sid = $identity.SID
+	    $name = $identity.Name
+	    $Script:SIDToName[$sid] = $name
+	    $Script:NameToSID[$name] = $sid
+	    if ($identity.Short) {
+	        $Script:NameToSID[$identity.Short] = $sid
+	    }
 	}
 }
 $Script:OIDMap = @{
@@ -4105,12 +4107,13 @@ $Script:PrimaryAttributes = @{
 	    'Queries', 'Results', 'EstimatedTraffic'
 	)
 }
-$tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('tier0Groups') + 1, 'authenticationPolicySilo')
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('authenticationPolicySilo') + 1, 'authenticationPolicy')
-$Script:PrimaryAttributes['Tier0Account'] = @($tier0AccountRows) + @('excludedReason')
-Remove-Variable -Name tier0AccountRows
+& {
+	$tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
+	$tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
+	$tier0AccountRows.Insert($tier0AccountRows.IndexOf('tier0Groups') + 1, 'authenticationPolicySilo')
+	$tier0AccountRows.Insert($tier0AccountRows.IndexOf('authenticationPolicySilo') + 1, 'authenticationPolicy')
+	$Script:PrimaryAttributes['Tier0Account'] = @($tier0AccountRows) + @('excludedReason')
+}
 $Script:StrictAttributeTypes = @(
 	'SMBSigning',
 	'LDAPConfigGPO',
@@ -11556,14 +11559,14 @@ Get-ADObject -SearchBase $schema `
 	    )
 	    Tools = @("PowerView", "ADRecon", "LDAP queries")
 	    MITRE = "T1552.001"
-	    Triggers = @(
+	    Triggers = @(& {
 	        foreach ($attribute in @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)) {
 	            @{ Attribute = $attribute; Pattern = $Script:CredentialAssignmentPattern; Severity = 'Finding' }
 	            if ($Script:CredentialTextUrlAttributes -notcontains $attribute) {
 	                @{ Attribute = $attribute; Pattern = $Script:CredentialMentionPattern; ExcludePattern = $Script:CredentialNoMentionPattern; Severity = 'Hint' }
 	            }
 	        }
-	    )
+	    })
 	}
 	'DELETED_OBJECT_CREDENTIAL' = @{
 	    Title = "Credential Kept by a Deleted Object"
@@ -11603,14 +11606,14 @@ Get-ADObject -SearchBase $schema `
 	    )
 	    Tools = @("PowerShell AD module", "ldp.exe", "LDAP queries")
 	    MITRE = "T1552"
-	    Triggers = @(
+	    Triggers = @(& {
 	        foreach ($attribute in @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)) {
 	            @{ Attribute = $attribute; Custom = 'is_deleted_object'; Pattern = $Script:CredentialAssignmentPattern; Severity = 'Finding' }
 	            if ($Script:CredentialTextUrlAttributes -notcontains $attribute) {
 	                @{ Attribute = $attribute; Custom = 'is_deleted_object'; Pattern = $Script:CredentialMentionPattern; ExcludePattern = $Script:CredentialNoMentionPattern; Severity = 'Hint' }
 	            }
 	        }
-	    )
+	    })
 	}
 	'DELETED_OBJECTS_READ_DELEGATED' = @{
 	    Title = "Deleted Objects Readable Outside Tier 0"
@@ -18452,7 +18455,7 @@ $acl.Access | Where-Object {
 	    )
 	    Attack = @(
 	        "1. Request a service ticket for the account (Kerberoasting) - the encryption type of the ticket follows this attribute"
-	        "2. Extract the RC4 hash ($krb5tgs$23$...) and crack it offline at RC4 speed"
+	        '2. Extract the RC4 hash ($krb5tgs$23$...) and crack it offline at RC4 speed'
 	        "3. The recovered password is the account's, with whatever the account may reach"
 	    )
 	    Remediation = @(
@@ -20542,35 +20545,36 @@ function Export-FindingDefinitionsJson {
 	}
 }
 $Script:FindingTriggerIndex = @{}
-$triggerLists = @{}
-foreach ($findingId in $Script:FindingDefinitions.Keys) {
-	$definition = $Script:FindingDefinitions[$findingId]
-	if (-not $definition.ContainsKey('Triggers') -or $null -eq $definition.Triggers) {
-	    continue
-	}
-	foreach ($trigger in $definition.Triggers) {
-	    if (-not $trigger.Attribute) { continue }
-	    $attrName = $trigger.Attribute.ToLower()
-	    if (-not $triggerLists.ContainsKey($attrName)) {
-	        $triggerLists[$attrName] = [System.Collections.Generic.List[object]]::new()
+& {
+	$triggerLists = @{}
+	foreach ($findingId in $Script:FindingDefinitions.Keys) {
+	    $definition = $Script:FindingDefinitions[$findingId]
+	    if (-not $definition.ContainsKey('Triggers') -or $null -eq $definition.Triggers) {
+	        continue
 	    }
-	    $triggerLists[$attrName].Add(@{
-	        FindingId      = $findingId
-	        Pattern        = $trigger.Pattern
-	        ExcludePattern = $trigger.ExcludePattern
-	        Context        = $trigger.Context
-	        Custom         = $trigger.Custom
-	        Severity       = $trigger.Severity
-	        SeverityOnly   = $trigger.SeverityOnly
-	        ParentRisk     = $definition.Risk
-	        BaseScore      = if ($definition.ContainsKey('BaseScore')) { [int]$definition.BaseScore } else { 0 }
-	    })
+	    foreach ($trigger in $definition.Triggers) {
+	        if (-not $trigger.Attribute) { continue }
+	        $attrName = $trigger.Attribute.ToLower()
+	        if (-not $triggerLists.ContainsKey($attrName)) {
+	            $triggerLists[$attrName] = [System.Collections.Generic.List[object]]::new()
+	        }
+	        $triggerLists[$attrName].Add(@{
+	            FindingId      = $findingId
+	            Pattern        = $trigger.Pattern
+	            ExcludePattern = $trigger.ExcludePattern
+	            Context        = $trigger.Context
+	            Custom         = $trigger.Custom
+	            Severity       = $trigger.Severity
+	            SeverityOnly   = $trigger.SeverityOnly
+	            ParentRisk     = $definition.Risk
+	            BaseScore      = if ($definition.ContainsKey('BaseScore')) { [int]$definition.BaseScore } else { 0 }
+	        })
+	    }
+	}
+	foreach ($key in $triggerLists.Keys) {
+	    $Script:FindingTriggerIndex[$key] = $triggerLists[$key].ToArray()
 	}
 }
-foreach ($key in $triggerLists.Keys) {
-	$Script:FindingTriggerIndex[$key] = $triggerLists[$key].ToArray()
-}
-Remove-Variable -Name triggerLists -ErrorAction SilentlyContinue
 function Get-FindingIdForAttribute {
 	[CmdletBinding()]
 	param(
@@ -22348,8 +22352,10 @@ $Script:AttributeTransformers['WebEnrollmentEndpoints']      = ${function:Conver
 $Script:AttributeTransformers['msDS-KeyCredentialLink']      = ${function:Convert-KeyCredentialLinkToRenderValues}
 $Script:AttributeTransformers['scriptPath']                  = ${function:Convert-ScriptPathToRenderValues}
 $Script:AttributeTransformers['msDS-SupportedEncryptionTypes'] = ${function:Convert-EncryptionTypesToRenderValues}
-foreach ($fileTimeName in @('pwdLastSet', 'accountExpires', 'lastLogon', 'lastLogonTimestamp', 'badPasswordTime', 'lockoutTime')) {
-	$Script:AttributeTransformers[$fileTimeName] = ${function:Convert-FileTimeSentinelToRenderValues}
+& {
+	foreach ($fileTimeName in @('pwdLastSet', 'accountExpires', 'lastLogon', 'lastLogonTimestamp', 'badPasswordTime', 'lockoutTime')) {
+	    $Script:AttributeTransformers[$fileTimeName] = ${function:Convert-FileTimeSentinelToRenderValues}
+	}
 }
 $Script:AttributeTransformers['LinkedOUs']                   = ${function:Convert-LinkedOUsToRenderValues}
 $Script:AttributeTransformers['GPOStatus']                   = ${function:Convert-GPOStatusToRenderValues}
@@ -104503,7 +104509,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.13.0+20261129-1422"
+$Script:adPEASVersion = "2.13.0+20261129-1453"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
@@ -105194,9 +105200,11 @@ function Get-adPEASDisclaimer {
 	$_lm="GCQlP2w+KTwjPjhsOy0/bCspIik+LTgpKGw5PyUiK2wtbDgjIyBsOCQtOGw+KT05JT4pP2wtbDotICUobC8jISEpPi8lLSBsICUvKSI/KWwqIz5sLyMiPzkgOCUiK2wjPmwhLSItKykobD8pPjolLylsOT8pYg==";$_lk=0x4C
 	return [PSCustomObject]@{ Text = (-join([Convert]::FromBase64String($_lm)|ForEach-Object{[char]($_-bxor$_lk)})); Class = 'Finding' }
 }
-$_importDisclaimer = Get-adPEASDisclaimer
-Show-Logo -Version $Script:adPEASVersion
-Show-Line $_importDisclaimer.Text -Class $_importDisclaimer.Class
-Get-adPEASHelp -Section QuickStart
-$Script:adPEASLogoDisclaimer = $_importDisclaimer.Text
-$Script:adPEASLogoOnScreen = $true
+& {
+	$_importDisclaimer = Get-adPEASDisclaimer
+	Show-Logo -Version $Script:adPEASVersion
+	Show-Line $_importDisclaimer.Text -Class $_importDisclaimer.Class
+	Get-adPEASHelp -Section QuickStart
+	$Script:adPEASLogoDisclaimer = $_importDisclaimer.Text
+	$Script:adPEASLogoOnScreen = $true
+}

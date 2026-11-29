@@ -822,15 +822,17 @@ $Script:PrimaryAttributes = @{
 # entry here it would fall back to the User list, and tier0Groups - the answer to "why is
 # this account Tier-0" - and excludedReason would go to the Extended block, which the
 # console never shows. Whether Protected Users covers it is no row: the line above the accounts says it.
-# Built from the User list so that the two cannot drift apart.
-$tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
-# Whether an authentication policy silo or policy applies to it - the other half of the
-# protection Protected Users gives. Only present where the account is linked to one.
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('tier0Groups') + 1, 'authenticationPolicySilo')
-$tier0AccountRows.Insert($tier0AccountRows.IndexOf('authenticationPolicySilo') + 1, 'authenticationPolicy')
-$Script:PrimaryAttributes['Tier0Account'] = @($tier0AccountRows) + @('excludedReason')
-Remove-Variable -Name tier0AccountRows
+# Built from the User list so that the two cannot drift apart. In & { } so that the helper
+# list stays out of the caller's scope, which adPEAS loads into.
+& {
+    $tier0AccountRows = [System.Collections.ArrayList]$Script:PrimaryAttributes['User']
+    $tier0AccountRows.Insert($tier0AccountRows.IndexOf('privilegedGroups') + 1, 'tier0Groups')
+    # Whether an authentication policy silo or policy applies to it - the other half of the
+    # protection Protected Users gives. Only present where the account is linked to one.
+    $tier0AccountRows.Insert($tier0AccountRows.IndexOf('tier0Groups') + 1, 'authenticationPolicySilo')
+    $tier0AccountRows.Insert($tier0AccountRows.IndexOf('authenticationPolicySilo') + 1, 'authenticationPolicy')
+    $Script:PrimaryAttributes['Tier0Account'] = @($tier0AccountRows) + @('excludedReason')
+}
 
 # Object types with strict attribute display: ONLY PrimaryAttributes are shown, no Extended overflow.
 # Use this for specialized views of shared objects (e.g., same GPO object used by both LDAP and SMB checks)

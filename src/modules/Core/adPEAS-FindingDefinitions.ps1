@@ -7515,15 +7515,15 @@ Get-ADObject -SearchBase $schema `
         # The hint triggers exclude the assignment, so at most one of the two matches.
         # Every attribute the check reads, not description and info alone - see the lists
         # at the top of this file. The link and path attributes take the assignment only,
-        # as the check does.
-        Triggers = @(
+        # as the check does. In & { } so that $attribute stays out of the caller's scope.
+        Triggers = @(& {
             foreach ($attribute in @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)) {
                 @{ Attribute = $attribute; Pattern = $Script:CredentialAssignmentPattern; Severity = 'Finding' }
                 if ($Script:CredentialTextUrlAttributes -notcontains $attribute) {
                     @{ Attribute = $attribute; Pattern = $Script:CredentialMentionPattern; ExcludePattern = $Script:CredentialNoMentionPattern; Severity = 'Hint' }
                 }
             }
-        )
+        })
     }
 
     'DELETED_OBJECT_CREDENTIAL' = @{
@@ -7566,15 +7566,16 @@ Get-ADObject -SearchBase $schema `
         MITRE = "T1552"
         # The triggers of CREDENTIAL_IN_DESCRIPTION, on a deleted object only. The ties with
         # those - same attribute, same score - go to these, which are the more specific: a
-        # Custom predicate and a Pattern.
-        Triggers = @(
+        # Custom predicate and a Pattern. In & { } so that $attribute stays out of the
+        # caller's scope.
+        Triggers = @(& {
             foreach ($attribute in @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)) {
                 @{ Attribute = $attribute; Custom = 'is_deleted_object'; Pattern = $Script:CredentialAssignmentPattern; Severity = 'Finding' }
                 if ($Script:CredentialTextUrlAttributes -notcontains $attribute) {
                     @{ Attribute = $attribute; Custom = 'is_deleted_object'; Pattern = $Script:CredentialMentionPattern; ExcludePattern = $Script:CredentialNoMentionPattern; Severity = 'Hint' }
                 }
             }
-        )
+        })
     }
 
     'DELETED_OBJECTS_READ_DELEGATED' = @{
@@ -15129,7 +15130,7 @@ $acl.Access | Where-Object {
         )
         Attack = @(
             "1. Request a service ticket for the account (Kerberoasting) - the encryption type of the ticket follows this attribute"
-            "2. Extract the RC4 hash ($krb5tgs$23$...) and crack it offline at RC4 speed"
+            '2. Extract the RC4 hash ($krb5tgs$23$...) and crack it offline at RC4 speed'
             "3. The recovered password is the account's, with whatever the account may reach"
         )
         Remediation = @(
@@ -17468,46 +17469,49 @@ function Export-FindingDefinitionsJson {
 #   2. FindingDefinition.Risk (parent definition risk level, e.g. "Finding")
 
 $Script:FindingTriggerIndex = @{}
-$triggerLists = @{}  # Temporary List<object> per attribute for O(1) append
+# In & { }: adPEAS loads into the caller's scope, and these loop variables would
+# overwrite the caller's $findingId, $definition, $trigger, $key and the like.
+& {
+    $triggerLists = @{}  # Temporary List<object> per attribute for O(1) append
 
-foreach ($findingId in $Script:FindingDefinitions.Keys) {
-    $definition = $Script:FindingDefinitions[$findingId]
+    foreach ($findingId in $Script:FindingDefinitions.Keys) {
+        $definition = $Script:FindingDefinitions[$findingId]
 
-    # Skip if no Triggers defined
-    if (-not $definition.ContainsKey('Triggers') -or $null -eq $definition.Triggers) {
-        continue
-    }
-
-    foreach ($trigger in $definition.Triggers) {
-        if (-not $trigger.Attribute) { continue }
-
-        $attrName = $trigger.Attribute.ToLower()
-
-        if (-not $triggerLists.ContainsKey($attrName)) {
-            $triggerLists[$attrName] = [System.Collections.Generic.List[object]]::new()
+        # Skip if no Triggers defined
+        if (-not $definition.ContainsKey('Triggers') -or $null -eq $definition.Triggers) {
+            continue
         }
 
-        $triggerLists[$attrName].Add(@{
-            FindingId      = $findingId
-            Pattern        = $trigger.Pattern
-            ExcludePattern = $trigger.ExcludePattern
-            Context        = $trigger.Context
-            Custom         = $trigger.Custom
-            Severity       = $trigger.Severity      # Optional: per-trigger severity override
-            SeverityOnly   = $trigger.SeverityOnly   # If $true, Get-FindingIdForAttribute skips this
-            ParentRisk     = $definition.Risk        # Parent definition risk level
-            # Needed so Get-TriggerMatch can pick the most severe match instead of the
-            # first one this list happens to hold - see the comment there.
-            BaseScore      = if ($definition.ContainsKey('BaseScore')) { [int]$definition.BaseScore } else { 0 }
-        })
+        foreach ($trigger in $definition.Triggers) {
+            if (-not $trigger.Attribute) { continue }
+
+            $attrName = $trigger.Attribute.ToLower()
+
+            if (-not $triggerLists.ContainsKey($attrName)) {
+                $triggerLists[$attrName] = [System.Collections.Generic.List[object]]::new()
+            }
+
+            $triggerLists[$attrName].Add(@{
+                FindingId      = $findingId
+                Pattern        = $trigger.Pattern
+                ExcludePattern = $trigger.ExcludePattern
+                Context        = $trigger.Context
+                Custom         = $trigger.Custom
+                Severity       = $trigger.Severity      # Optional: per-trigger severity override
+                SeverityOnly   = $trigger.SeverityOnly   # If $true, Get-FindingIdForAttribute skips this
+                ParentRisk     = $definition.Risk        # Parent definition risk level
+                # Needed so Get-TriggerMatch can pick the most severe match instead of the
+                # first one this list happens to hold - see the comment there.
+                BaseScore      = if ($definition.ContainsKey('BaseScore')) { [int]$definition.BaseScore } else { 0 }
+            })
+        }
+    }
+
+    # Convert Lists to arrays for the final index (arrays are faster to iterate)
+    foreach ($key in $triggerLists.Keys) {
+        $Script:FindingTriggerIndex[$key] = $triggerLists[$key].ToArray()
     }
 }
-
-# Convert Lists to arrays for the final index (arrays are faster to iterate)
-foreach ($key in $triggerLists.Keys) {
-    $Script:FindingTriggerIndex[$key] = $triggerLists[$key].ToArray()
-}
-Remove-Variable -Name triggerLists -ErrorAction SilentlyContinue
 
 <#
 .SYNOPSIS

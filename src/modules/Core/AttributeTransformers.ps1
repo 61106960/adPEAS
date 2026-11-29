@@ -1617,8 +1617,11 @@ $Script:AttributeTransformers['WebEnrollmentEndpoints']      = ${function:Conver
 $Script:AttributeTransformers['msDS-KeyCredentialLink']      = ${function:Convert-KeyCredentialLinkToRenderValues}
 $Script:AttributeTransformers['scriptPath']                  = ${function:Convert-ScriptPathToRenderValues}
 $Script:AttributeTransformers['msDS-SupportedEncryptionTypes'] = ${function:Convert-EncryptionTypesToRenderValues}
-foreach ($fileTimeName in @('pwdLastSet', 'accountExpires', 'lastLogon', 'lastLogonTimestamp', 'badPasswordTime', 'lockoutTime')) {
-    $Script:AttributeTransformers[$fileTimeName] = ${function:Convert-FileTimeSentinelToRenderValues}
+# In & { } so that the loop variable stays out of the caller's scope, which adPEAS loads into
+& {
+    foreach ($fileTimeName in @('pwdLastSet', 'accountExpires', 'lastLogon', 'lastLogonTimestamp', 'badPasswordTime', 'lockoutTime')) {
+        $Script:AttributeTransformers[$fileTimeName] = ${function:Convert-FileTimeSentinelToRenderValues}
+    }
 }
 $Script:AttributeTransformers['LinkedOUs']                   = ${function:Convert-LinkedOUsToRenderValues}
 $Script:AttributeTransformers['GPOStatus']                   = ${function:Convert-GPOStatusToRenderValues}
