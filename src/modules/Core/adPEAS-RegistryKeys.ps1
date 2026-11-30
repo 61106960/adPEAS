@@ -20,7 +20,10 @@
       Equals        - DWORD value equals MatchValue
       LessOrEqual   - DWORD value <= MatchValue
       GreaterThan   - DWORD value > MatchValue
-      Present       - value exists at all (used for REG_SD allow-lists)
+      SddlAllows    - REG_SZ security descriptor in SDDL that lets at least one account in:
+                      an allow entry, or no DACL at all. An empty string, an empty DACL and
+                      a DACL of deny entries only let nobody in. A value that is no string or
+                      no readable SDDL is matched, because it cannot be judged.
       UrlNotHttps   - REG_SZ value starts with http:// (cleartext, not https)
       BitSet        - every bit of MatchValue is set
       AnyBitSet     - at least one bit of MatchValue is set
@@ -116,7 +119,10 @@ $Script:DangerousRegistryKeys = @(
         Hive              = 'HKLM'
         Key               = 'System\CurrentControlSet\Services\Netlogon\Parameters'
         ValueName         = 'VulnerableChannelAllowList'
-        Match             = 'Present'
+        # The Security Option "Domain controller: Allow vulnerable Netlogon secure channel
+        # connections" writes it to GptTmpl.inf as =1,"<SDDL>"; defined without an account
+        # it is =1,"" (seen in a hardening policy), which lets nobody in.
+        Match             = 'SddlAllows'
         MatchValue        = $null
         Severity          = 'Critical'
         ConsoleClass      = 'Finding'

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-29 14:53:25
-    Version: 2.13.0+20261129-1453
+    Build: 2026-11-30 13:07:28
+    Version: 2.13.0+20261130-1307
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -3886,7 +3886,10 @@ $Script:LogonDenyRights = [ordered]@{
       Equals        - DWORD value equals MatchValue
       LessOrEqual   - DWORD value <= MatchValue
       GreaterThan   - DWORD value > MatchValue
-      Present       - value exists at all (used for REG_SD allow-lists)
+      SddlAllows    - REG_SZ security descriptor in SDDL that lets at least one account in:
+                      an allow entry, or no DACL at all. An empty string, an empty DACL and
+                      a DACL of deny entries only let nobody in. A value that is no string or
+                      no readable SDDL is matched, because it cannot be judged.
       UrlNotHttps   - REG_SZ value starts with http:// (cleartext, not https)
       BitSet        - every bit of MatchValue is set
       AnyBitSet     - at least one bit of MatchValue is set
@@ -3982,7 +3985,10 @@ $Script:DangerousRegistryKeys = @(
         Hive              = 'HKLM'
         Key               = 'System\CurrentControlSet\Services\Netlogon\Parameters'
         ValueName         = 'VulnerableChannelAllowList'
-        Match             = 'Present'
+        # The Security Option "Domain controller: Allow vulnerable Netlogon secure channel
+        # connections" writes it to GptTmpl.inf as =1,"<SDDL>"; defined without an account
+        # it is =1,"" (seen in a hardening policy), which lets nobody in.
+        Match             = 'SddlAllows'
         MatchValue        = $null
         Severity          = 'Critical'
         ConsoleClass      = 'Finding'
@@ -7288,7 +7294,7 @@ $Script:PrimaryAttributes = @{
 
     # GPO-deployed dangerous registry settings (Get-GPORegistrySettings)
     GPORegistrySetting = @(
-        'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue',
+        'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue', 'AllowedAccounts',
         'VulnerabilityName', 'RiskReason', 'itemDescription',
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
@@ -142766,8 +142772,15 @@ function Test-DangerousRegistryRecord {
         # Value name matched - now evaluate the dangerous condition
         $isMatch = $false
         switch ($entry.Match) {
-            'Present' {
-                $isMatch = $true
+            'SddlAllows' {
+                # A value without a string - a binary type in Registry.pol - cannot be read as
+                # SDDL, and is reported rather than passed over.
+                if ($null -eq $Record.ValueString) {
+                    $isMatch = $true
+                } else {
+                    $grant = Get-SddlGrantees -Sddl ([string]$Record.ValueString)
+                    $isMatch = ((-not $grant.Readable) -or $grant.Everyone -or (@($grant.SIDs).Count -gt 0))
+                }
             }
             'Equals' {
                 if ($null -ne $number) { $isMatch = ($number -eq [int64]$entry.MatchValue) }
@@ -142840,6 +142853,105 @@ function Test-RegistryEntryKey {
 }
 
 # =============================================================================
+# Helper: SDDL with the scanned domain's SIDs in place of domain-relative aliases
+# =============================================================================
+function Resolve-SddlDomainAlias {
+    <#
+    .SYNOPSIS
+        SDDL with the domain-relative aliases of owner, group and trustees written out as
+        SIDs of the scanned domain.
+    .DESCRIPTION
+        A domain-relative alias names a group of the domain the SDDL was written in, and .NET
+        resolves it against the scanning host's own domain - (A;;RC;;;DC) reads as Domain
+        Computers of the host's domain (measured on a domain-joined host). The forest-root
+        groups (EA, SA, EK, RO) are left as they are: their SID is the root domain's. Without
+        a session domain SID the text is returned unchanged.
+    .PARAMETER Sddl
+        The descriptor as SDDL.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$Sddl
+    )
+
+    $domainSID = if ($Script:LDAPContext) { [string]$Script:LDAPContext['DomainSID'] } else { '' }
+    if (-not $domainSID) { return $Sddl }
+
+    $domainRids = [ordered]@{
+        'LA' = 500; 'LG' = 501; 'DA' = 512; 'DU' = 513; 'DG' = 514; 'DC' = 515; 'DD' = 516
+        'CA' = 517; 'PA' = 520; 'CN' = 522; 'AP' = 525; 'KA' = 526; 'RS' = 553
+    }
+    $text = $Sddl
+    foreach ($alias in $domainRids.Keys) {
+        # Owner and group (O:DA, G:DA) and the trustee, the last field of an ACE. A right
+        # spelled like an alias - DC is "delete child" - sits in another field.
+        $aliasPattern = '(?<=;|O:|G:)' + $alias + '(?=\)|;\(|[GDS]:|$)'
+        $text = $text -creplace $aliasPattern, "$domainSID-$($domainRids[$alias])"
+    }
+    return $text
+}
+
+# =============================================================================
+# Helper: The accounts a security descriptor in SDDL lets in
+# =============================================================================
+function Get-SddlGrantees {
+    <#
+    .SYNOPSIS
+        The accounts a security descriptor written as SDDL lets in - for a registry value
+        that holds one, such as the Netlogon VulnerableChannelAllowList.
+    .DESCRIPTION
+        Returns an object with three properties:
+          Readable - $false when the text is no SDDL that can be read
+          Everyone - $true when the descriptor has no DACL, which grants every account
+          SIDs     - the trustees of the allow entries, in order, each once
+        An empty string is a descriptor without owner, group and DACL; AccessCheck refuses
+        it with ERROR_INVALID_SECURITY_DESCR (1338) and grants nobody (measured). It is
+        therefore Readable with no grantee, not Everyone. An empty DACL ("D:") grants nobody.
+        Deny entries are not set against the allow entries: the allow entries are what the
+        list names.
+    .PARAMETER Sddl
+        The descriptor as SDDL.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$Sddl
+    )
+
+    $result = [PSCustomObject]@{ Readable = $true; Everyone = $false; SIDs = @() }
+    $text = $Sddl.Trim()
+    if ($text.Length -eq 0) { return $result }
+
+    $text = Resolve-SddlDomainAlias -Sddl $text
+    try {
+        $descriptor = New-Object System.Security.AccessControl.RawSecurityDescriptor($text)
+    } catch {
+        $result.Readable = $false
+        return $result
+    }
+
+    # No DACL - no "D:" part, or D:NO_ACCESS_CONTROL - grants every access to everyone.
+    if ($null -eq $descriptor.DiscretionaryAcl) {
+        $result.Everyone = $true
+        return $result
+    }
+
+    $sids = New-Object System.Collections.Generic.List[string]
+    foreach ($ace in $descriptor.DiscretionaryAcl) {
+        if ($ace -isnot [System.Security.AccessControl.QualifiedAce]) { continue }
+        if ($ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) { continue }
+        $sid = $ace.SecurityIdentifier.Value
+        if (-not $sids.Contains($sid)) { $sids.Add($sid) }
+    }
+    $result.SIDs = @($sids)
+    return $result
+}
+
+# =============================================================================
 # Helper: Whether a registry record writes a value at all
 # =============================================================================
 function Test-RegistryRecordApplies {
@@ -142874,24 +142986,30 @@ function Test-RegistryRecordApplies {
 function Format-RegistryRecordValue {
     <#
     .SYNOPSIS
-        The value a registry record writes, for a row of -IncludeUnknown.
+        The value a registry record writes, for a finding and for a row of -IncludeUnknown.
     .DESCRIPTION
-        A number as a number, a string as it is - quoted when empty, cut at 100 characters,
-        because a Preferences item can carry a script or a certificate. Registry.pol hands on
-        no data for a binary value, so that reads "(binary)".
+        A number as a number, a string as it is - quoted when empty, cut at MaxLength
+        characters, because a Preferences item can carry a script or a certificate.
+        Registry.pol hands on no data for a binary value, so that reads "(binary)".
+    .PARAMETER MaxLength
+        Where a string is cut; 0 keeps it whole. A finding keeps it whole: its value is the
+        evidence, and a rule matches only short values or a security descriptor.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory=$true)]
-        $Record
+        $Record,
+
+        [Parameter(Mandatory=$false)]
+        [int]$MaxLength = 100
     )
 
     if ($null -ne $Record.ValueInt) { return [string]$Record.ValueInt }
     if ($null -ne $Record.ValueString) {
         $text = [string]$Record.ValueString
         if ($text.Length -eq 0) { return '""' }
-        if ($text.Length -gt 100) { return $text.Substring(0, 100) + '...' }
+        if ($MaxLength -gt 0 -and $text.Length -gt $MaxLength) { return $text.Substring(0, $MaxLength) + '...' }
         return $text
     }
     return '(binary)'
@@ -143007,13 +143125,7 @@ function New-RegistryFinding {
     $entry = $RegMatch.Entry
     $record = $RegMatch.Record
 
-    # Human-readable configured value
-    $configured = '(value present)'
-    if ($null -ne $record.ValueInt) {
-        $configured = [string]$record.ValueInt
-    } elseif ($record.ValueString) {
-        $configured = [string]$record.ValueString
-    }
+    $configured = Format-RegistryRecordValue -Record $record -MaxLength 0
 
     # The key and the value name as the table writes them - or as the policy does, where
     # the entry covers a family of keys (KeyPattern) or every value of one ('*').
@@ -143035,6 +143147,21 @@ function New-RegistryFinding {
         # Carried through so the caller can render the row in the class the central table
         # defines for it.
         ConsoleClass      = $entry.ConsoleClass
+    }
+
+    # An allow-list as the accounts it names; a value that cannot be read as SDDL shows only
+    # as ConfiguredValue.
+    if ($entry.Match -eq 'SddlAllows') {
+        $grant = Get-SddlGrantees -Sddl ([string]$record.ValueString)
+        $allowed = $null
+        if ($grant.Everyone) {
+            $allowed = 'every account (no DACL)'
+        } elseif (@($grant.SIDs).Count -gt 0) {
+            $allowed = @($grant.SIDs | ForEach-Object { ConvertFrom-SID -SID $_ })
+        }
+        if ($null -ne $allowed) {
+            $finding | Add-Member -NotePropertyName 'AllowedAccounts' -NotePropertyValue $allowed -Force
+        }
     }
 
     # A preference item (Registry.xml) carries the Description of its Common tab; a value
@@ -168223,7 +168350,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.13.0+20261129-1453"
+$Script:adPEASVersion = "2.13.0+20261130-1307"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

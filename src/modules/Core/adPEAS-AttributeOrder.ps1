@@ -202,7 +202,7 @@ $Script:PrimaryAttributes = @{
 
     # GPO-deployed dangerous registry settings (Get-GPORegistrySettings)
     GPORegistrySetting = @(
-        'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue',
+        'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue', 'AllowedAccounts',
         'VulnerabilityName', 'RiskReason', 'itemDescription',
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )

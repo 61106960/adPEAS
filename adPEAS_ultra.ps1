@@ -1706,7 +1706,7 @@ $Script:DangerousRegistryKeys = @(
 	    Hive              = 'HKLM'
 	    Key               = 'System\CurrentControlSet\Services\Netlogon\Parameters'
 	    ValueName         = 'VulnerableChannelAllowList'
-	    Match             = 'Present'
+	    Match             = 'SddlAllows'
 	    MatchValue        = $null
 	    Severity          = 'Critical'
 	    ConsoleClass      = 'Finding'
@@ -3749,7 +3749,7 @@ $Script:PrimaryAttributes = @{
 	    'principalNameUniqueness'
 	)
 	GPORegistrySetting = @(
-	    'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue',
+	    'GPOName', 'GPOGUID', 'GPOPath', 'RegistryKey', 'ConfiguredValue', 'AllowedAccounts',
 	    'VulnerabilityName', 'RiskReason', 'itemDescription',
 	    'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
 	)
@@ -86700,8 +86700,13 @@ function Test-DangerousRegistryRecord {
 	    }
 	    $isMatch = $false
 	    switch ($entry.Match) {
-	        'Present' {
-	            $isMatch = $true
+	        'SddlAllows' {
+	            if ($null -eq $Record.ValueString) {
+	                $isMatch = $true
+	            } else {
+	                $grant = Get-SddlGrantees -Sddl ([string]$Record.ValueString)
+	                $isMatch = ((-not $grant.Readable) -or $grant.Everyone -or (@($grant.SIDs).Count -gt 0))
+	            }
 	        }
 	        'Equals' {
 	            if ($null -ne $number) { $isMatch = ($number -eq [int64]$entry.MatchValue) }
@@ -86750,6 +86755,58 @@ function Test-RegistryEntryKey {
 	if ($Entry.KeyPattern) { return ($Key -match [string]$Entry.KeyPattern) }
 	return ((([string]$Entry.Key) -replace '^\\+', '').TrimEnd('\') -ieq $Key)
 }
+function Resolve-SddlDomainAlias {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory=$true)]
+	    [AllowEmptyString()]
+	    [string]$Sddl
+	)
+	$domainSID = if ($Script:LDAPContext) { [string]$Script:LDAPContext['DomainSID'] } else { '' }
+	if (-not $domainSID) { return $Sddl }
+	$domainRids = [ordered]@{
+	    'LA' = 500; 'LG' = 501; 'DA' = 512; 'DU' = 513; 'DG' = 514; 'DC' = 515; 'DD' = 516
+	    'CA' = 517; 'PA' = 520; 'CN' = 522; 'AP' = 525; 'KA' = 526; 'RS' = 553
+	}
+	$text = $Sddl
+	foreach ($alias in $domainRids.Keys) {
+	    $aliasPattern = '(?<=;|O:|G:)' + $alias + '(?=\)|;\(|[GDS]:|$)'
+	    $text = $text -creplace $aliasPattern, "$domainSID-$($domainRids[$alias])"
+	}
+	return $text
+}
+function Get-SddlGrantees {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory=$true)]
+	    [AllowEmptyString()]
+	    [string]$Sddl
+	)
+	$result = [PSCustomObject]@{ Readable = $true; Everyone = $false; SIDs = @() }
+	$text = $Sddl.Trim()
+	if ($text.Length -eq 0) { return $result }
+	$text = Resolve-SddlDomainAlias -Sddl $text
+	try {
+	    $descriptor = New-Object System.Security.AccessControl.RawSecurityDescriptor($text)
+	} catch {
+	    $result.Readable = $false
+	    return $result
+	}
+	if ($null -eq $descriptor.DiscretionaryAcl) {
+	    $result.Everyone = $true
+	    return $result
+	}
+	$sids = New-Object System.Collections.Generic.List[string]
+	foreach ($ace in $descriptor.DiscretionaryAcl) {
+	    if ($ace -isnot [System.Security.AccessControl.QualifiedAce]) { continue }
+	    if ($ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) { continue }
+	    $sid = $ace.SecurityIdentifier.Value
+	    if (-not $sids.Contains($sid)) { $sids.Add($sid) }
+	}
+	$result.SIDs = @($sids)
+	return $result
+}
 function Test-RegistryRecordApplies {
 	[CmdletBinding()]
 	[OutputType([bool])]
@@ -86768,13 +86825,15 @@ function Format-RegistryRecordValue {
 	[OutputType([string])]
 	param(
 	    [Parameter(Mandatory=$true)]
-	    $Record
+	    $Record,
+	    [Parameter(Mandatory=$false)]
+	    [int]$MaxLength = 100
 	)
 	if ($null -ne $Record.ValueInt) { return [string]$Record.ValueInt }
 	if ($null -ne $Record.ValueString) {
 	    $text = [string]$Record.ValueString
 	    if ($text.Length -eq 0) { return '""' }
-	    if ($text.Length -gt 100) { return $text.Substring(0, 100) + '...' }
+	    if ($MaxLength -gt 0 -and $text.Length -gt $MaxLength) { return $text.Substring(0, $MaxLength) + '...' }
 	    return $text
 	}
 	return '(binary)'
@@ -86848,12 +86907,7 @@ function New-RegistryFinding {
 	)
 	$entry = $RegMatch.Entry
 	$record = $RegMatch.Record
-	$configured = '(value present)'
-	if ($null -ne $record.ValueInt) {
-	    $configured = [string]$record.ValueInt
-	} elseif ($record.ValueString) {
-	    $configured = [string]$record.ValueString
-	}
+	$configured = Format-RegistryRecordValue -Record $record -MaxLength 0
 	$keyText = [string]$entry.Key
 	if ($entry.KeyPattern) { $keyText = ([string]$record.Key -replace '^\\+', '').TrimEnd('\') }
 	$valueNameText = [string]$entry.ValueName
@@ -86869,6 +86923,18 @@ function New-RegistryFinding {
 	    RiskReason        = $entry.RiskReason
 	    Severity          = $entry.Severity
 	    ConsoleClass      = $entry.ConsoleClass
+	}
+	if ($entry.Match -eq 'SddlAllows') {
+	    $grant = Get-SddlGrantees -Sddl ([string]$record.ValueString)
+	    $allowed = $null
+	    if ($grant.Everyone) {
+	        $allowed = 'every account (no DACL)'
+	    } elseif (@($grant.SIDs).Count -gt 0) {
+	        $allowed = @($grant.SIDs | ForEach-Object { ConvertFrom-SID -SID $_ })
+	    }
+	    if ($null -ne $allowed) {
+	        $finding | Add-Member -NotePropertyName 'AllowedAccounts' -NotePropertyValue $allowed -Force
+	    }
 	}
 	if ($record.PSObject.Properties['Description']) {
 	    $itemDescription = ConvertTo-GPOTextRow -Text ([string]$record.Description)
@@ -104509,7 +104575,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.13.0+20261129-1453"
+$Script:adPEASVersion = "2.13.0+20261130-1307"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
