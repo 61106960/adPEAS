@@ -42,7 +42,7 @@ adPEAS is a PowerShell-based security assessment tool that identifies misconfigu
 | **Offensive Ops** | Kerberoasting, AS-REP Roasting, Golden/Silver/Diamond Tickets, RBCD, Shadow Credentials, Pass-the-Ticket |
 | **BloodHound** | Built-in BloodHound CE collector (ZIP export) |
 | **OPSEC Mode** | Domain controllers only: no roasting tickets (Kerberoast/ASREPRoast list the accounts), no logons to CA or Exchange web endpoints, no scripts on other servers, no share hunting, no DNS lookups |
-| **NoSecrets Mode** | No secrets in the output: no roasting tickets, found credentials (GPP, LAPS, gMSA, BitLocker, passwords in descriptions and scripts) reported and rated, their values withheld in every format |
+| **NoSecrets Mode** | No secrets in the reports: no roasting tickets, found credentials (GPP, LAPS, gMSA, BitLocker, passwords in descriptions and scripts) reported and rated, their values withheld on the console and in the text, HTML and JSON reports |
 | **Deployment** | Single `.ps1` file, no RSAT, no external modules, works offline and air-gapped |
 
 ---
