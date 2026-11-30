@@ -24,8 +24,15 @@ function Get-KerberoastableAccounts {
     If specified, skips active testing (TGS ticket requests) for stealth.
     By default, performs active testing to prove vulnerability.
 
+    .PARAMETER NoSecrets
+    Requests no service ticket, so no hash is extracted: the accounts are listed and rated
+    as without it.
+
     .EXAMPLE
     Get-KerberoastableAccounts
+
+    .EXAMPLE
+    Get-KerberoastableAccounts -NoSecrets
 
     .EXAMPLE
     Get-KerberoastableAccounts -Domain "contoso.com" -Credential (Get-Credential)
@@ -47,7 +54,10 @@ function Get-KerberoastableAccounts {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
 
     begin {
@@ -56,7 +66,7 @@ function Get-KerberoastableAccounts {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
+            # Connection parameters only - Ensure-LDAPConnection takes neither -OPSEC nor -NoSecrets
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -95,10 +105,12 @@ function Get-KerberoastableAccounts {
                 # What was left out goes above the headline, which stays directly over the
                 # accounts: in the HTML report the line above the first object is the
                 # headline, the ones before it the fine print.
-                $canTestKerberoasting = -not $OPSEC
+                $canTestKerberoasting = -not ($OPSEC -or $NoSecrets)
 
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
 
                 # Check if credentials are available for in-memory Kerberoasting (non-Kerberos auth)

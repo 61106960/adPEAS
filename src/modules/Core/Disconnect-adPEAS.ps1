@@ -352,6 +352,9 @@ function Clear-SessionState {
         $Script:adPEASScanStart = $null
         $Script:adPEASReportConverted = $false
 
+        # Invoke-adPEAS -NoSecrets, lowered in its own finally as well
+        $Script:adPEAS_NoSecrets = $false
+
         # Output file (set by Invoke-adPEAS -Outputfile)
         $Script:adPEAS_Outputfile = $null
         $Script:HTMLOutputPath = $null

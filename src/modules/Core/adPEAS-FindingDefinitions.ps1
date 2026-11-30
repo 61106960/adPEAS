@@ -247,13 +247,22 @@ $Script:CredentialTextExclusionPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s+replicat')
 )
 
+# What Invoke-adPEAS -NoSecrets shows in place of a secret (ConvertTo-NoSecretsObject): a
+# value, a free-text attribute that assigns a password, one that mentions a password.
+$Script:NoSecretsWithheldText   = '(withheld by -NoSecrets)'
+$Script:NoSecretsAssignmentText = '(withheld by -NoSecrets: holds a password)'
+$Script:NoSecretsMentionText    = '(withheld by -NoSecrets: mentions a password)'
+
 # The two tiers of Get-PasswordInDescription as one regex each, for the triggers.
 # An assignment is a password word with "=" or ":" and a real value, or credentials in the
-# userinfo part of a URL.
+# userinfo part of a URL - or the text -NoSecrets puts in place of one, so that a report
+# rebuilt from the JSON of such a scan rates the attribute as the scan did.
 $Script:CredentialAssignmentPattern = '(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?|' +
     $Script:CredentialTextForeignPasswordToken + ')\s*[=:]\s*' + $Script:CredentialTextRealValue +
-    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@'
-# A mention, as the check's tier 2 has it.
+    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@' +
+    '|' + [regex]::Escape($Script:NoSecretsAssignmentText)
+# A mention, as the check's tier 2 has it. The text -NoSecrets puts in place of one says
+# "password" and is a mention as it stands.
 $Script:CredentialMentionPattern = $Script:CredentialTextPasswordToken + '|\bparol[ae]?\b|\bcred(ential)?s?\b|\b(secret|token)\s*[=:]\s*\S{5,}'
 # What the mention triggers leave alone, as the check does: an assignment, which the finding
 # triggers take; a masked or placeholder value; and policy or help wording.

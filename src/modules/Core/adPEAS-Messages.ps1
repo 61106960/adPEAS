@@ -959,6 +959,12 @@ function Show-Output {
     # This enables HTML/JSON export without modifying Check-Modules
     # Skip collection if -NoCollect is specified (used for console-only output)
     # =========================================================================
+    # Invoke-adPEAS -NoSecrets: from here on the object is the copy with its secrets
+    # withheld - the console, the text report and the collection for HTML and JSON alike.
+    if ($Object -and $Script:adPEAS_NoSecrets) {
+        $Object = ConvertTo-NoSecretsObject -Object $Object
+    }
+
     # Build RenderModel for objects (used by both console rendering and findings collection)
     $renderModel = $null
     if ($Object) {

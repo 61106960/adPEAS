@@ -47,6 +47,11 @@
     Import-Module .\adPEAS.ps1
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
+.EXAMPLE
+    # No secrets in the output (no roasting tickets, found credentials withheld)
+    Import-Module .\adPEAS.ps1
+    Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+
 .NOTES
     Author: Alexander Sturz (@_61106960_)
 
@@ -207,6 +212,7 @@ if ($Script:ScriptPath) {
     . "$Script:ScriptPath\modules\Helpers\Get-LAPSSchemaPresence.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-UnixPasswordFormat.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-CredentialTextMatch.ps1"
+    . "$Script:ScriptPath\modules\Helpers\ConvertTo-NoSecretsObject.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-PrivilegedAccountFilter.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-PrincipalContainer.ps1"
     . "$Script:ScriptPath\modules\Helpers\Resolve-GroupNesting.ps1"
@@ -390,6 +396,16 @@ function Invoke-adPEAS {
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
+.PARAMETER NoSecrets
+    Shows no secret the scan comes across. Kerberoasting and AS-REP roasting request no
+    ticket, so no hash is extracted; the accounts are still listed. Every credential a check
+    finds - a GPP, VNC, Winlogon or unattend password, a LAPS password, a gMSA hash, a
+    BitLocker recovery password, a Unix password, a script line with a password - is
+    reported and rated as without the switch, its value withheld on the console and in the
+    text, HTML and JSON reports. A free-text attribute (description, info, ...) or a command
+    line that holds a password is withheld as a whole. With -OutputAppend, the findings kept
+    from the previous run are withheld as well.
+
 .PARAMETER NoColor
     Disables colored console output. Useful for logging or terminals that don't support ANSI colors.
 
@@ -483,6 +499,10 @@ function Invoke-adPEAS {
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
 .EXAMPLE
+    # No secrets in the output (no roasting tickets, found credentials withheld)
+    Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+
+.EXAMPLE
     # Incremental scan: Run modules separately and build up one combined report
     Connect-adPEAS -Domain "contoso.com" -UseWindowsAuth
     Invoke-adPEAS -Module Domain -Outputfile .\report -OutputAppend
@@ -536,6 +556,9 @@ function Invoke-adPEAS {
 
         [Parameter(Mandatory=$false)]
         [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets,
 
         [Parameter(Mandatory=$false)]
         [switch]$NoColor,
@@ -714,6 +737,9 @@ $Script:adPEASTimeZone = $null
 $Script:adPEASReferenceTime = $null
 $Script:adPEASScanStart = $StartTime
 $Script:adPEASReportConverted = $false
+# -NoSecrets for this scan only: Show-Output withholds every secret while it is set
+# (ConvertTo-NoSecretsObject). Lowered in the finally below.
+$Script:adPEAS_NoSecrets = [bool]$NoSecrets
 try {
     # ===== License Validation and Banner =====
     # Priority: runtime -License param > Connect-adPEAS stored license > embedded license
@@ -737,6 +763,9 @@ try {
 
     if ($OPSEC) {
         Write-Log "[adPEAS] OPSEC mode enabled: domain controllers only, no roasting tickets, no DNS lookups"
+    }
+    if ($NoSecrets) {
+        Write-Log "[adPEAS] NoSecrets mode enabled: no roasting tickets, found credentials withheld"
     }
 
     # ===== Connection Handling =====
@@ -972,6 +1001,19 @@ try {
                 -CurrentFindings @() `
                 -ReplacedCategories @($Module))
 
+            # The previous run may not have withheld anything; this one shows no secret,
+            # whichever run found it. The render model is rebuilt from the object.
+            if ($NoSecrets) {
+                foreach ($kept in $keptFindings) {
+                    if (-not $kept.Object) { continue }
+                    $withheld = ConvertTo-NoSecretsObject -Object $kept.Object
+                    if (-not [object]::ReferenceEquals($withheld, $kept.Object)) {
+                        $kept.Object = $withheld
+                        $kept.RenderModel = $null
+                    }
+                }
+            }
+
             Set-FindingsCollection -Findings $keptFindings
             Show-Line "Appending to existing report: kept $($keptFindings.Count) of $($previousFindings.Count) previous findings, re-running $($Module -join ', ')" -Class Note
         }
@@ -1000,10 +1042,10 @@ try {
     #
     # Without this a scan that dies - an unhandled error, a closed window, a killed
     # process - takes the whole JSON with it, and the HTML with that, since both are
-    # generated from this one collection at the very end. The text report never had the
-    # problem: Write-adPEASOutput appends it line by line as it is produced. This closes
-    # the gap for the other two, because Convert-adPEASReport rebuilds an HTML report
-    # from a JSON export without needing a connection.
+    # generated from this one collection at the very end. The text report is safe:
+    # Write-adPEASOutput appends it line by line as it is produced. The checkpoint gives
+    # the other two the same, because Convert-adPEASReport rebuilds an HTML report from
+    # a JSON export without needing a connection.
     #
     # Per module, not per check: ten writes instead of forty-odd, and what a crash costs
     # is at most the module that was running. A failing checkpoint must never take the
@@ -1147,8 +1189,8 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialExposure' -Title 'Credential Exposure' -Check { Get-CredentialExposure }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-DeletedObjectAccess' -Title 'Deleted Object Access' -Check { Get-DeletedObjectAccess -IncludePrivileged:$IncludePrivileged }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-UnixPasswordAccounts' -Title 'Unix Password Accounts' -Check { Get-UnixPasswordAccounts }
         } catch {
             Write-Warning "[adPEAS] Error executing Creds Module: $_"
@@ -1457,6 +1499,8 @@ finally {
     # -UTC is for this scan only; what follows shows local time again
     $Script:adPEASTimeUtc = $false
     $Script:adPEASScanStart = $null
+    # -NoSecrets as well: a check run on its own afterwards shows what it finds
+    $Script:adPEAS_NoSecrets = $false
 
     # Session is always kept alive after Invoke-adPEAS completes.
     # This allows users to run Get-adPEASSession, Get-Domain* queries, or additional scans.

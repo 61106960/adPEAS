@@ -452,7 +452,7 @@ Get-DeletedObjectAccess -IncludePrivileged
 
 **Security Impact**: Service tickets can be requested for any SPN and cracked offline. Weak passwords are cracked within hours. Output includes Hashcat-compatible hashes.
 
-**OPSEC Note**: This check requests TGS tickets from the KDC. Use `-OPSEC` to list the accounts without requesting them.
+**OPSEC Note**: This check requests TGS tickets from the KDC. Use `-OPSEC` or `-NoSecrets` to list the accounts without requesting them.
 
 **Usage**:
 ```powershell
@@ -471,7 +471,7 @@ Get-KerberoastableAccounts
 
 **Security Impact**: AS-REP can be requested without credentials and cracked offline. Output includes Hashcat-compatible hashes.
 
-**OPSEC Note**: This check requests AS-REP from the KDC. Use `-OPSEC` to list the accounts without requesting them.
+**OPSEC Note**: This check requests AS-REP from the KDC. Use `-OPSEC` or `-NoSecrets` to list the accounts without requesting them.
 
 **Usage**:
 ```powershell

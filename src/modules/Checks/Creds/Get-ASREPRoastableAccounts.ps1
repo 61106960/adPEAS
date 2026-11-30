@@ -21,8 +21,15 @@ function Get-ASREPRoastableAccounts {
     Detection of vulnerable accounts via LDAP query is always performed (passive).
     Use this in environments where Kerberos traffic is monitored.
 
+    .PARAMETER NoSecrets
+    Sends no AS-REQ, so no hash is extracted: the accounts are listed and rated as without
+    it.
+
     .EXAMPLE
     Get-ASREPRoastableAccounts
+
+    .EXAMPLE
+    Get-ASREPRoastableAccounts -NoSecrets
 
     .EXAMPLE
     Get-ASREPRoastableAccounts -Domain "contoso.com" -Credential (Get-Credential)
@@ -44,7 +51,10 @@ function Get-ASREPRoastableAccounts {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
 
     begin {
@@ -53,7 +63,7 @@ function Get-ASREPRoastableAccounts {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
+            # Connection parameters only - Ensure-LDAPConnection takes neither -OPSEC nor -NoSecrets
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -132,13 +142,14 @@ function Get-ASREPRoastableAccounts {
                     Show-Line "Protected Users membership could not be read - members are not marked below" -Class "Note"
                 }
 
-                # Determine if we should extract hashes (not in OPSEC mode)
-                $canTestASREPRoast = -not $OPSEC
+                $canTestASREPRoast = -not ($OPSEC -or $NoSecrets)
 
                 # Above the headline, with the Protected Users line: in the HTML report the
                 # line directly over the first object is the headline.
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
 
                 $rows = @()

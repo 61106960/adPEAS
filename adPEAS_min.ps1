@@ -4917,9 +4917,13 @@ $Script:CredentialTextExclusionPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s+prompt'),
     ($Script:CredentialTextPasswordToken + '\s+replicat')
 )
+$Script:NoSecretsWithheldText   = '(withheld by -NoSecrets)'
+$Script:NoSecretsAssignmentText = '(withheld by -NoSecrets: holds a password)'
+$Script:NoSecretsMentionText    = '(withheld by -NoSecrets: mentions a password)'
 $Script:CredentialAssignmentPattern = '(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?|' +
     $Script:CredentialTextForeignPasswordToken + ')\s*[=:]\s*' + $Script:CredentialTextRealValue +
-    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@'
+    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@' +
+    '|' + [regex]::Escape($Script:NoSecretsAssignmentText)
 $Script:CredentialMentionPattern = $Script:CredentialTextPasswordToken + '|\bparol[ae]?\b|\bcred(ential)?s?\b|\b(secret|token)\s*[=:]\s*\S{5,}'
 $Script:CredentialNoMentionPattern = $Script:CredentialAssignmentPattern +
     '|(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?)\s*[=:]\s*(?:\*+(?:\s|$)|<[^>]+>)' +
@@ -25856,6 +25860,9 @@ function Show-Output {
         [Parameter(Mandatory=$false)]
         [switch]$Damped
     )
+    if ($Object -and $Script:adPEAS_NoSecrets) {
+        $Object = ConvertTo-NoSecretsObject -Object $Object
+    }
     $renderModel = $null
     if ($Object) {
         $renderModel = Get-RenderModel -Object $Object -CapAt $(if ($Damped) { $Class } else { '' })
@@ -29629,6 +29636,7 @@ function Clear-SessionState {
         $Script:adPEASReferenceTime = $null
         $Script:adPEASScanStart = $null
         $Script:adPEASReportConverted = $false
+        $Script:adPEAS_NoSecrets = $false
         $Script:adPEAS_Outputfile = $null
         $Script:HTMLOutputPath = $null
         $Script:JSONOutputPath = $null
@@ -59244,6 +59252,77 @@ function Get-CredentialTextMatch {
         Tier      = $bestTier
         Attribute = $bestAttrName
     }
+}
+$Script:NoSecretsValueProperties = @(
+    'KerberoastingHash', 'ASREPRoastingHash',
+    'Password', 'MatchedLine',
+    'ms-Mcs-AdmPwd', 'msLAPS-Password',
+    'ntHash', 'previousNTHash', 'msDS-ManagedPassword',
+    'msFVE-RecoveryPassword',
+    'unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword'
+)
+$Script:NoSecretsFreeTextProperties = @($Script:CredentialTextBaseAttributes) +
+    @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes) +
+    @('itemDescription')
+$Script:NoSecretsCommandProperties = @('Command', 'Arguments', 'Parameters', 'FullCommand')
+function ConvertTo-NoSecretsObject {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        $Object
+    )
+    if ($null -eq $Object -or $Object -is [string] -or $Object -is [System.ValueType]) { return $Object }
+    $replacements = [ordered]@{}
+    $parameterCredential = [bool]$Object.PSObject.Properties['scriptParameterCredential']
+    foreach ($property in @($Object.PSObject.Properties)) {
+        $name = [string]$property.Name
+        $text = Get-NoSecretsText -Value $property.Value
+        if ($null -eq $text) { continue }
+        if ($text.StartsWith('(withheld by -NoSecrets', [System.StringComparison]::Ordinal)) { continue }
+        if ($Script:NoSecretsValueProperties -contains $name) {
+            $replacements[$name] = $Script:NoSecretsWithheldText
+        }
+        elseif ($Script:NoSecretsFreeTextProperties -contains $name) {
+            $match = Get-CredentialTextMatch -Attributes @(@{ Name = $name; Value = $text }) -Label 'NoSecrets'
+            if ($match.Tier -eq 1) { $replacements[$name] = $Script:NoSecretsAssignmentText }
+            elseif ($match.Tier -eq 2) { $replacements[$name] = $Script:NoSecretsMentionText }
+        }
+        elseif ($Script:NoSecretsCommandProperties -contains $name) {
+            if (($parameterCredential -and $name -in @('Parameters', 'FullCommand')) -or (Test-NoSecretsCommandLine -Text $text)) {
+                $replacements[$name] = $Script:NoSecretsWithheldText
+            }
+        }
+    }
+    if ($replacements.Count -eq 0) { return $Object }
+    $copy = $Object.PSObject.Copy()
+    foreach ($name in $replacements.Keys) {
+        $copy.PSObject.Properties[$name].Value = $replacements[$name]
+    }
+    return $copy
+}
+function Get-NoSecretsText {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $valueText = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($valueText)) { return $null }
+    return $valueText
+}
+function Test-NoSecretsCommandLine {
+    param([string]$Text)
+    foreach ($placeholder in @($Script:CredentialPlaceholderPatterns)) {
+        if ($Text -imatch $placeholder) { return $false }
+    }
+    foreach ($pattern in @($Script:CredentialTier1Patterns)) {
+        if ($Text -match $pattern.Pattern) { return $true }
+    }
+    if ($Script:CredentialNetUsePattern) {
+        foreach ($match in [regex]::Matches($Text, $Script:CredentialNetUsePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+            $netUsePassword = $match.Groups['password'].Value
+            if ($netUsePassword -and $netUsePassword -ne '*') { return $true }
+        }
+    }
+    return $false
 }
 function Get-PrivilegedAccountFilter {
     [CmdletBinding()]
@@ -94309,7 +94388,9 @@ function Get-KerberoastableAccounts {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
     begin {
         Write-Log "[Get-KerberoastableAccounts] Starting check"
@@ -94333,9 +94414,11 @@ function Get-KerberoastableAccounts {
             }
             $kerberoastableUsers = @(Get-DomainUser -SPN -Enabled -LDAPFilter $krbtgtExclusion -ShowOwner @connectionParams)
             if (@($kerberoastableUsers).Count -gt 0) {
-                $canTestKerberoasting = -not $OPSEC
+                $canTestKerberoasting = -not ($OPSEC -or $NoSecrets)
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
                 $authMethod = if ($Script:LDAPContext -and $Script:LDAPContext['AuthMethod']) {
                     $Script:LDAPContext['AuthMethod']
@@ -94419,7 +94502,9 @@ function Get-ASREPRoastableAccounts {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
     begin {
         Write-Log "[Get-ASREPRoastableAccounts] Starting AS-REP Roastable accounts check"
@@ -94464,9 +94549,11 @@ function Get-ASREPRoastableAccounts {
                     Write-Log "[Get-ASREPRoastableAccounts] Protected Users membership could not be read: $_" -Level Warning
                     Show-Line "Protected Users membership could not be read - members are not marked below" -Class "Note"
                 }
-                $canTestASREPRoast = -not $OPSEC
+                $canTestASREPRoast = -not ($OPSEC -or $NoSecrets)
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
                 $rows = @()
                 $totalUsers = @($asrepRoastableUsers).Count
@@ -107785,7 +107872,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.13.0+20261130-1422"
+$Script:adPEASVersion = "2.13.0+20261130-1638"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
@@ -107828,6 +107915,8 @@ function Invoke-adPEAS {
         [string[]]$ExcludeModule,
         [Parameter(Mandatory=$false)]
         [switch]$OPSEC,
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets,
         [Parameter(Mandatory=$false)]
         [switch]$NoColor,
         [Parameter(Mandatory=$false)]
@@ -107933,6 +108022,7 @@ $Script:adPEASTimeZone = $null
 $Script:adPEASReferenceTime = $null
 $Script:adPEASScanStart = $StartTime
 $Script:adPEASReportConverted = $false
+$Script:adPEAS_NoSecrets = [bool]$NoSecrets
 try {
     $_licJson = $null
     if ($PSBoundParameters.ContainsKey('License') -and $License -and (Test-Path $License -ErrorAction SilentlyContinue)) {
@@ -107946,6 +108036,9 @@ try {
     Write-Log "[adPEAS] Version: $Script:adPEASVersion"
     if ($OPSEC) {
         Write-Log "[adPEAS] OPSEC mode enabled: domain controllers only, no roasting tickets, no DNS lookups"
+    }
+    if ($NoSecrets) {
+        Write-Log "[adPEAS] NoSecrets mode enabled: no roasting tickets, found credentials withheld"
     }
     $HasConnectionParams = $PSBoundParameters.ContainsKey('Domain') -or
                           $PSBoundParameters.ContainsKey('Server') -or
@@ -108094,6 +108187,16 @@ try {
                 -PreviousFindings $previousFindings `
                 -CurrentFindings @() `
                 -ReplacedCategories @($Module))
+            if ($NoSecrets) {
+                foreach ($kept in $keptFindings) {
+                    if (-not $kept.Object) { continue }
+                    $withheld = ConvertTo-NoSecretsObject -Object $kept.Object
+                    if (-not [object]::ReferenceEquals($withheld, $kept.Object)) {
+                        $kept.Object = $withheld
+                        $kept.RenderModel = $null
+                    }
+                }
+            }
             Set-FindingsCollection -Findings $keptFindings
             Show-Line "Appending to existing report: kept $($keptFindings.Count) of $($previousFindings.Count) previous findings, re-running $($Module -join ', ')" -Class Note
         }
@@ -108209,8 +108312,8 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialExposure' -Title 'Credential Exposure' -Check { Get-CredentialExposure }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-DeletedObjectAccess' -Title 'Deleted Object Access' -Check { Get-DeletedObjectAccess -IncludePrivileged:$IncludePrivileged }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-UnixPasswordAccounts' -Title 'Unix Password Accounts' -Check { Get-UnixPasswordAccounts }
         } catch {
             Write-Warning "[adPEAS] Error executing Creds Module: $_"
@@ -108462,6 +108565,7 @@ finally {
     Clear-FindingsCollection
     $Script:adPEASTimeUtc = $false
     $Script:adPEASScanStart = $null
+    $Script:adPEAS_NoSecrets = $false
     Write-Log "[adPEAS] Session kept alive - use Disconnect-adPEAS to close"
     Write-Log "[adPEAS] adPEAS v2 completed"
 }

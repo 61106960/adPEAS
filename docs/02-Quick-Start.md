@@ -133,6 +133,21 @@ beyond its own logon, no DNS query beyond finding them. In detail:
 The checks that read every object - owners, descriptions, outdated computers, LAPS, the
 BloodHound collection - still run: they only read the directory.
 
+### Scenario 5a: A Report Without Secrets
+
+```powershell
+# No roasting tickets, found credentials withheld
+Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+```
+
+`-NoSecrets` is for a report that is passed on, or a scan where nobody is to see a password:
+- Kerberoasting and AS-REP Roasting list the affected accounts but request no ticket, so no hash is extracted
+- Every credential a check finds - GPP, VNC, Winlogon and unattend passwords, LAPS passwords, gMSA hashes, BitLocker recovery passwords, Unix passwords, script lines with a password - is reported and rated as without the switch; its value reads `(withheld by -NoSecrets)` on the console and in the text, HTML and JSON reports
+- A description or other free-text attribute that holds a password is withheld as a whole, and so is a command line (scheduled task, GPO script) that carries one
+- With `-OutputAppend`, the findings kept from the previous run are withheld as well
+
+It combines with `-OPSEC`.
+
 ### Scenario 5b: Include Privileged Accounts
 
 ```powershell

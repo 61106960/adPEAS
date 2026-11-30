@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-30 14:22:53
-    Version: 2.13.0+20261130-1422
+    Build: 2026-11-30 16:38:05
+    Version: 2.13.0+20261130-1638
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -9426,13 +9426,22 @@ $Script:CredentialTextExclusionPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s+replicat')
 )
 
+# What Invoke-adPEAS -NoSecrets shows in place of a secret (ConvertTo-NoSecretsObject): a
+# value, a free-text attribute that assigns a password, one that mentions a password.
+$Script:NoSecretsWithheldText   = '(withheld by -NoSecrets)'
+$Script:NoSecretsAssignmentText = '(withheld by -NoSecrets: holds a password)'
+$Script:NoSecretsMentionText    = '(withheld by -NoSecrets: mentions a password)'
+
 # The two tiers of Get-PasswordInDescription as one regex each, for the triggers.
 # An assignment is a password word with "=" or ":" and a real value, or credentials in the
-# userinfo part of a URL.
+# userinfo part of a URL - or the text -NoSecrets puts in place of one, so that a report
+# rebuilt from the JSON of such a scan rates the attribute as the scan did.
 $Script:CredentialAssignmentPattern = '(?:' + $Script:CredentialTextPasswordToken + '|pwd|pw|\bpass|kennwort|\bparol[ae]?|' +
     $Script:CredentialTextForeignPasswordToken + ')\s*[=:]\s*' + $Script:CredentialTextRealValue +
-    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@'
-# A mention, as the check's tier 2 has it.
+    '|[a-z][a-z0-9+.-]*://[^\s/:@]+:(?!\*+@)(?!<[^>]+>@)[^\s/@]+@' +
+    '|' + [regex]::Escape($Script:NoSecretsAssignmentText)
+# A mention, as the check's tier 2 has it. The text -NoSecrets puts in place of one says
+# "password" and is a mention as it stands.
 $Script:CredentialMentionPattern = $Script:CredentialTextPasswordToken + '|\bparol[ae]?\b|\bcred(ential)?s?\b|\b(secret|token)\s*[=:]\s*\S{5,}'
 # What the mention triggers leave alone, as the check does: an assignment, which the finding
 # triggers take; a masked or placeholder value; and policy or help wording.
@@ -34834,6 +34843,12 @@ function Show-Output {
     # This enables HTML/JSON export without modifying Check-Modules
     # Skip collection if -NoCollect is specified (used for console-only output)
     # =========================================================================
+    # Invoke-adPEAS -NoSecrets: from here on the object is the copy with its secrets
+    # withheld - the console, the text report and the collection for HTML and JSON alike.
+    if ($Object -and $Script:adPEAS_NoSecrets) {
+        $Object = ConvertTo-NoSecretsObject -Object $Object
+    }
+
     # Build RenderModel for objects (used by both console rendering and findings collection)
     $renderModel = $null
     if ($Object) {
@@ -41280,6 +41295,9 @@ function Clear-SessionState {
         $Script:adPEASReferenceTime = $null
         $Script:adPEASScanStart = $null
         $Script:adPEASReportConverted = $false
+
+        # Invoke-adPEAS -NoSecrets, lowered in its own finally as well
+        $Script:adPEAS_NoSecrets = $false
 
         # Output file (set by Invoke-adPEAS -Outputfile)
         $Script:adPEAS_Outputfile = $null
@@ -91359,6 +91377,153 @@ function Get-CredentialTextMatch {
         Tier      = $bestTier
         Attribute = $bestAttrName
     }
+}
+
+
+
+# ----- ConvertTo-NoSecretsObject.ps1 -----
+
+# What Invoke-adPEAS -NoSecrets withholds. Constant lookup tables, defined once when the
+# module loads - not session state. The three placeholder texts are defined in
+# adPEAS-FindingDefinitions.ps1, whose credential triggers read them and which loads first.
+
+# A secret whenever it holds a value: a roasting hash, a password a check decrypted or read,
+# an NT hash, a BitLocker recovery password, a script line found to hold a credential.
+$Script:NoSecretsValueProperties = @(
+    'KerberoastingHash', 'ASREPRoastingHash',
+    'Password', 'MatchedLine',
+    'ms-Mcs-AdmPwd', 'msLAPS-Password',
+    'ntHash', 'previousNTHash', 'msDS-ManagedPassword',
+    'msFVE-RecoveryPassword',
+    'unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword'
+)
+
+# Free text a human types into, judged as Get-PasswordInDescription judges it: the
+# attributes that check reads, and the description of a Group Policy preference item.
+$Script:NoSecretsFreeTextProperties = @($Script:CredentialTextBaseAttributes) +
+    @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes) +
+    @('itemDescription')
+
+# Command lines, judged as Get-CredentialExposure judges a script line.
+$Script:NoSecretsCommandProperties = @('Command', 'Arguments', 'Parameters', 'FullCommand')
+
+function ConvertTo-NoSecretsObject {
+    <#
+    .SYNOPSIS
+    The object as -NoSecrets shows it: every secret it carries withheld.
+
+    .DESCRIPTION
+    Show-Output hands every object through this while $Script:adPEAS_NoSecrets is set, before
+    it is rendered or collected - the console, the text, HTML and JSON reports all get the
+    same copy. The check has judged the object by then: a finding stays a finding, only the
+    value is not shown.
+
+    - A property in $Script:NoSecretsValueProperties that holds a value is replaced by
+      $Script:NoSecretsWithheldText.
+    - A free-text attribute that holds a password by the rules of Get-PasswordInDescription
+      (Get-CredentialTextMatch) is replaced whole (user decision: the whole text, not the
+      matched part) - by $Script:NoSecretsAssignmentText for an assignment, by
+      $Script:NoSecretsMentionText for a mention. The credential triggers take each as the
+      tier it stands for, so a report rebuilt from the JSON rates the row as the scan did.
+    - A command line is replaced whole when it assigns a password the way
+      Get-CredentialExposure finds one in a script line, or when Get-GPOScriptPaths found a
+      credential in the parameters of the script.
+
+    A value already withheld is left as it is, so an object can pass through twice.
+
+    .PARAMETER Object
+    The object a check shows.
+
+    .OUTPUTS
+    A copy with the secrets withheld, or the object itself when it carries none. The object
+    passed in is never changed.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowNull()]
+        $Object
+    )
+
+    if ($null -eq $Object -or $Object -is [string] -or $Object -is [System.ValueType]) { return $Object }
+
+    $replacements = [ordered]@{}
+    $parameterCredential = [bool]$Object.PSObject.Properties['scriptParameterCredential']
+    foreach ($property in @($Object.PSObject.Properties)) {
+        $name = [string]$property.Name
+        $text = Get-NoSecretsText -Value $property.Value
+        if ($null -eq $text) { continue }
+        if ($text.StartsWith('(withheld by -NoSecrets', [System.StringComparison]::Ordinal)) { continue }
+
+        if ($Script:NoSecretsValueProperties -contains $name) {
+            $replacements[$name] = $Script:NoSecretsWithheldText
+        }
+        elseif ($Script:NoSecretsFreeTextProperties -contains $name) {
+            $match = Get-CredentialTextMatch -Attributes @(@{ Name = $name; Value = $text }) -Label 'NoSecrets'
+            if ($match.Tier -eq 1) { $replacements[$name] = $Script:NoSecretsAssignmentText }
+            elseif ($match.Tier -eq 2) { $replacements[$name] = $Script:NoSecretsMentionText }
+        }
+        elseif ($Script:NoSecretsCommandProperties -contains $name) {
+            if (($parameterCredential -and $name -in @('Parameters', 'FullCommand')) -or (Test-NoSecretsCommandLine -Text $text)) {
+                $replacements[$name] = $Script:NoSecretsWithheldText
+            }
+        }
+    }
+
+    if ($replacements.Count -eq 0) { return $Object }
+
+    $copy = $Object.PSObject.Copy()
+    foreach ($name in $replacements.Keys) {
+        $copy.PSObject.Properties[$name].Value = $replacements[$name]
+    }
+    return $copy
+}
+
+function Get-NoSecretsText {
+    <#
+    .SYNOPSIS
+    A property value as one string, $null when it holds nothing.
+
+    .DESCRIPTION
+    The cast joins the values of a multi-valued attribute - or the bytes of an octet
+    string - with a space, as Get-PasswordInDescription joins them.
+    #>
+    param($Value)
+
+    if ($null -eq $Value) { return $null }
+    $valueText = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($valueText)) { return $null }
+    return $valueText
+}
+
+function Test-NoSecretsCommandLine {
+    <#
+    .SYNOPSIS
+    Whether a command line holds a credential, by the script-line rules of
+    Get-CredentialExposure.
+
+    .DESCRIPTION
+    A tier 1 assignment, or net use with a password - with or without a user, unlike the
+    check, which reports a credential only with both: the password is the secret. A masked
+    or bracketed value is none, as there, and neither is the * that has net use prompt for
+    one. A bare mention ("-Credential $cred") is not withheld: a command names a credential
+    parameter far more often than it carries one.
+    #>
+    param([string]$Text)
+
+    foreach ($placeholder in @($Script:CredentialPlaceholderPatterns)) {
+        if ($Text -imatch $placeholder) { return $false }
+    }
+    foreach ($pattern in @($Script:CredentialTier1Patterns)) {
+        if ($Text -match $pattern.Pattern) { return $true }
+    }
+    if ($Script:CredentialNetUsePattern) {
+        foreach ($match in [regex]::Matches($Text, $Script:CredentialNetUsePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+            $netUsePassword = $match.Groups['password'].Value
+            if ($netUsePassword -and $netUsePassword -ne '*') { return $true }
+        }
+    }
+    return $false
 }
 
 
@@ -150482,8 +150647,15 @@ function Get-KerberoastableAccounts {
     If specified, skips active testing (TGS ticket requests) for stealth.
     By default, performs active testing to prove vulnerability.
 
+    .PARAMETER NoSecrets
+    Requests no service ticket, so no hash is extracted: the accounts are listed and rated
+    as without it.
+
     .EXAMPLE
     Get-KerberoastableAccounts
+
+    .EXAMPLE
+    Get-KerberoastableAccounts -NoSecrets
 
     .EXAMPLE
     Get-KerberoastableAccounts -Domain "contoso.com" -Credential (Get-Credential)
@@ -150505,7 +150677,10 @@ function Get-KerberoastableAccounts {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
 
     begin {
@@ -150514,7 +150689,7 @@ function Get-KerberoastableAccounts {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
+            # Connection parameters only - Ensure-LDAPConnection takes neither -OPSEC nor -NoSecrets
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -150553,10 +150728,12 @@ function Get-KerberoastableAccounts {
                 # What was left out goes above the headline, which stays directly over the
                 # accounts: in the HTML report the line above the first object is the
                 # headline, the ones before it the fine print.
-                $canTestKerberoasting = -not $OPSEC
+                $canTestKerberoasting = -not ($OPSEC -or $NoSecrets)
 
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
 
                 # Check if credentials are available for in-memory Kerberoasting (non-Kerberos auth)
@@ -150699,8 +150876,15 @@ function Get-ASREPRoastableAccounts {
     Detection of vulnerable accounts via LDAP query is always performed (passive).
     Use this in environments where Kerberos traffic is monitored.
 
+    .PARAMETER NoSecrets
+    Sends no AS-REQ, so no hash is extracted: the accounts are listed and rated as without
+    it.
+
     .EXAMPLE
     Get-ASREPRoastableAccounts
+
+    .EXAMPLE
+    Get-ASREPRoastableAccounts -NoSecrets
 
     .EXAMPLE
     Get-ASREPRoastableAccounts -Domain "contoso.com" -Credential (Get-Credential)
@@ -150722,7 +150906,10 @@ function Get-ASREPRoastableAccounts {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets
     )
 
     begin {
@@ -150731,7 +150918,7 @@ function Get-ASREPRoastableAccounts {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
+            # Connection parameters only - Ensure-LDAPConnection takes neither -OPSEC nor -NoSecrets
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -150810,13 +150997,14 @@ function Get-ASREPRoastableAccounts {
                     Show-Line "Protected Users membership could not be read - members are not marked below" -Class "Note"
                 }
 
-                # Determine if we should extract hashes (not in OPSEC mode)
-                $canTestASREPRoast = -not $OPSEC
+                $canTestASREPRoast = -not ($OPSEC -or $NoSecrets)
 
                 # Above the headline, with the Protected Users line: in the HTML report the
                 # line directly over the first object is the headline.
                 if ($OPSEC) {
                     Show-Line "Skipping hash extraction (OPSEC mode)" -Class "Note"
+                } elseif ($NoSecrets) {
+                    Show-Line "Skipping hash extraction (NoSecrets mode)" -Class "Note"
                 }
 
                 $rows = @()
@@ -168328,6 +168516,11 @@ function Collect-BHIssuancePolicies {
     Import-Module .\adPEAS.ps1
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
+.EXAMPLE
+    # No secrets in the output (no roasting tickets, found credentials withheld)
+    Import-Module .\adPEAS.ps1
+    Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+
 .NOTES
     Author: Alexander Sturz (@_61106960_)
 
@@ -168338,7 +168531,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.13.0+20261130-1422"
+$Script:adPEASVersion = "2.13.0+20261130-1638"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
@@ -168450,6 +168643,16 @@ function Invoke-adPEAS {
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
+.PARAMETER NoSecrets
+    Shows no secret the scan comes across. Kerberoasting and AS-REP roasting request no
+    ticket, so no hash is extracted; the accounts are still listed. Every credential a check
+    finds - a GPP, VNC, Winlogon or unattend password, a LAPS password, a gMSA hash, a
+    BitLocker recovery password, a Unix password, a script line with a password - is
+    reported and rated as without the switch, its value withheld on the console and in the
+    text, HTML and JSON reports. A free-text attribute (description, info, ...) or a command
+    line that holds a password is withheld as a whole. With -OutputAppend, the findings kept
+    from the previous run are withheld as well.
+
 .PARAMETER NoColor
     Disables colored console output. Useful for logging or terminals that don't support ANSI colors.
 
@@ -168543,6 +168746,10 @@ function Invoke-adPEAS {
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
 .EXAMPLE
+    # No secrets in the output (no roasting tickets, found credentials withheld)
+    Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+
+.EXAMPLE
     # Incremental scan: Run modules separately and build up one combined report
     Connect-adPEAS -Domain "contoso.com" -UseWindowsAuth
     Invoke-adPEAS -Module Domain -Outputfile .\report -OutputAppend
@@ -168596,6 +168803,9 @@ function Invoke-adPEAS {
 
         [Parameter(Mandatory=$false)]
         [switch]$OPSEC,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$NoSecrets,
 
         [Parameter(Mandatory=$false)]
         [switch]$NoColor,
@@ -168774,6 +168984,9 @@ $Script:adPEASTimeZone = $null
 $Script:adPEASReferenceTime = $null
 $Script:adPEASScanStart = $StartTime
 $Script:adPEASReportConverted = $false
+# -NoSecrets for this scan only: Show-Output withholds every secret while it is set
+# (ConvertTo-NoSecretsObject). Lowered in the finally below.
+$Script:adPEAS_NoSecrets = [bool]$NoSecrets
 try {
     # ===== License Validation and Banner =====
     # Priority: runtime -License param > Connect-adPEAS stored license > embedded license
@@ -168797,6 +169010,9 @@ try {
 
     if ($OPSEC) {
         Write-Log "[adPEAS] OPSEC mode enabled: domain controllers only, no roasting tickets, no DNS lookups"
+    }
+    if ($NoSecrets) {
+        Write-Log "[adPEAS] NoSecrets mode enabled: no roasting tickets, found credentials withheld"
     }
 
     # ===== Connection Handling =====
@@ -169032,6 +169248,19 @@ try {
                 -CurrentFindings @() `
                 -ReplacedCategories @($Module))
 
+            # The previous run may not have withheld anything; this one shows no secret,
+            # whichever run found it. The render model is rebuilt from the object.
+            if ($NoSecrets) {
+                foreach ($kept in $keptFindings) {
+                    if (-not $kept.Object) { continue }
+                    $withheld = ConvertTo-NoSecretsObject -Object $kept.Object
+                    if (-not [object]::ReferenceEquals($withheld, $kept.Object)) {
+                        $kept.Object = $withheld
+                        $kept.RenderModel = $null
+                    }
+                }
+            }
+
             Set-FindingsCollection -Findings $keptFindings
             Show-Line "Appending to existing report: kept $($keptFindings.Count) of $($previousFindings.Count) previous findings, re-running $($Module -join ', ')" -Class Note
         }
@@ -169060,10 +169289,10 @@ try {
     #
     # Without this a scan that dies - an unhandled error, a closed window, a killed
     # process - takes the whole JSON with it, and the HTML with that, since both are
-    # generated from this one collection at the very end. The text report never had the
-    # problem: Write-adPEASOutput appends it line by line as it is produced. This closes
-    # the gap for the other two, because Convert-adPEASReport rebuilds an HTML report
-    # from a JSON export without needing a connection.
+    # generated from this one collection at the very end. The text report is safe:
+    # Write-adPEASOutput appends it line by line as it is produced. The checkpoint gives
+    # the other two the same, because Convert-adPEASReport rebuilds an HTML report from
+    # a JSON export without needing a connection.
     #
     # Per module, not per check: ten writes instead of forty-odd, and what a crash costs
     # is at most the module that was running. A failing checkpoint must never take the
@@ -169207,8 +169436,8 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialExposure' -Title 'Credential Exposure' -Check { Get-CredentialExposure }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-DeletedObjectAccess' -Title 'Deleted Object Access' -Check { Get-DeletedObjectAccess -IncludePrivileged:$IncludePrivileged }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-UnixPasswordAccounts' -Title 'Unix Password Accounts' -Check { Get-UnixPasswordAccounts }
         } catch {
             Write-Warning "[adPEAS] Error executing Creds Module: $_"
@@ -169517,6 +169746,8 @@ finally {
     # -UTC is for this scan only; what follows shows local time again
     $Script:adPEASTimeUtc = $false
     $Script:adPEASScanStart = $null
+    # -NoSecrets as well: a check run on its own afterwards shows what it finds
+    $Script:adPEAS_NoSecrets = $false
 
     # Session is always kept alive after Invoke-adPEAS completes.
     # This allows users to run Get-adPEASSession, Get-Domain* queries, or additional scans.

@@ -443,6 +443,14 @@ what it left out:
 Volume is not part of the rule: the checks that read every object (owners, descriptions,
 outdated computers, LAPS, the BloodHound collection) run under `-OPSEC` too.
 
+### NoSecrets Mode
+
+`-NoSecrets` keeps every secret out of the output; the checks judge as without it.
+- Get-KerberoastableAccounts and Get-ASREPRoastableAccounts take `-NoSecrets` and request no ticket
+- `Invoke-adPEAS` sets `$Script:adPEAS_NoSecrets` for the scan, and `Show-Output` hands every object through `ConvertTo-NoSecretsObject` before it is rendered or collected - console, text, HTML and JSON get the same copy, the object of the check is not changed
+- Withheld are the properties that are a secret whenever they hold a value (hashes, decrypted passwords, LAPS, BitLocker, Unix passwords, `MatchedLine`), free-text attributes that hold a password by the rules of `Get-CredentialTextMatch` (as a whole), and command lines that carry one
+- The free-text placeholders are read by the credential triggers as the tier they stand for, so a report rebuilt from the JSON with `Convert-adPEASReport` rates the rows as the scan did
+
 ### Credential Handling
 
 - Credentials are held in `$Script:LDAPContext['Credential']` (and the related auth-info state) for the life of the session

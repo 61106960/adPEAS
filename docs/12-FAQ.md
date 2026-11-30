@@ -182,6 +182,23 @@ Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
 ---
 
+### Can I get a report without passwords and hashes?
+
+Yes, with `-NoSecrets`. Kerberoasting and AS-REP Roasting list the accounts but request no
+ticket, so no hash is extracted. Every credential a check finds is still reported and rated -
+the finding stays - but its value reads `(withheld by -NoSecrets)` on the console and in the
+text, HTML and JSON reports. A description or a command line that holds a password is withheld
+as a whole.
+
+```powershell
+Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -NoSecrets
+```
+
+`-NoSecrets` and `-OPSEC` are independent: one decides what is shown, the other whom adPEAS
+talks to.
+
+---
+
 ### Can I run only specific checks?
 
 Yes. Use the `-Module` parameter:

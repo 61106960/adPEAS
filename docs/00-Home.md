@@ -22,6 +22,7 @@ adPEAS (Active Directory Privilege Escalation Awesome Scripts) is a PowerShell-b
 - **Incremental Scanning**: The JSON cache is written after every module, so an interrupted scan can still be turned into a report
 - **BloodHound CE Export**: Built-in collector for attack path analysis in BloodHound Community Edition
 - **OPSEC Mode**: Optional stealth mode that talks to the domain controllers only - no roasting tickets, no logons to CA or Exchange web endpoints, no scripts on other servers, no DNS lookups
+- **NoSecrets Mode**: A report without secrets - no roasting tickets, and every credential a check finds is reported and rated with its value withheld
 
 ### Use Cases
 
