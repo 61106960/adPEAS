@@ -53053,7 +53053,7 @@ function Invoke-Kerberoast {
         }
         else {
             $apiResult = Invoke-KerberoastWindowsAPI -SAMAccountName $effectiveSAMAccountName -SPN $effectiveSPN -CleanupTickets:$CleanupTickets
-            if (-not $apiResult.Success -and $apiResult.Error -match 'NetworkCredentials|TGT in cache|Re-authenticate') {
+            if (-not $apiResult.Success -and $apiResult.Error -match '^(No valid Kerberos TGT|No service ticket for) ') {
                 if ($Script:LDAPContext -and $Script:LDAPContext['Credential']) {
                     Write-Log "[Invoke-Kerberoast] Windows API failed (NetworkCredentials), falling back to in-memory method using session credentials"
                     return Invoke-KerberoastInMemory -SAMAccountName $effectiveSAMAccountName -SPN $effectiveSPN -Domain $Domain -Server $Server -Credential $Script:LDAPContext['Credential']
@@ -53092,19 +53092,6 @@ function Invoke-KerberoastWindowsAPI {
             }
         } catch {
             Write-Log "[Invoke-KerberoastWindowsAPI] Failed to request/extract ticket: $_"
-            $errorMessage = $_.Exception.Message
-            $innerMessage = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $null }
-            $fullError = if ($innerMessage) { "$errorMessage - $innerMessage" } else { $errorMessage }
-            $userFriendlyError = $null
-            if ($fullError -match 'NetworkCredentials|unable to create.*Kerberos credential|No credentials are available') {
-                $userFriendlyError = "No valid Kerberos TGT in cache. Re-authenticate with Connect-adPEAS or use -Credential parameter for in-memory Kerberoasting."
-            }
-            elseif ($fullError -match 'target principal name is incorrect|cannot find') {
-                $userFriendlyError = "SPN not found or unreachable: $SPN"
-            }
-            elseif ($fullError -match 'KDC.*unavailable|cannot contact|network path') {
-                $userFriendlyError = "Cannot contact KDC. Check network connectivity and DNS."
-            }
             return [PSCustomObject]@{
                 SAMAccountName = $SAMAccountName
                 SPN = $SPN
@@ -53114,7 +53101,7 @@ function Invoke-KerberoastWindowsAPI {
                 Severity = $null
                 HashcatMode = $null
                 Hash = $null
-                Error = if ($userFriendlyError) { $userFriendlyError } else { "TGS request failed: $fullError" }
+                Error = Get-KerberoastApiErrorText -Exception $_.Exception -SPN $SPN
             }
         }
         $EncryptionType = $null
@@ -53182,6 +53169,43 @@ function Invoke-KerberoastWindowsAPI {
             Error = $_.Exception.Message
         }
     }
+}
+function Get-KerberoastApiErrorText {
+    param(
+        [System.Exception]$Exception,
+        [string]$SPN
+    )
+    $win32 = $null
+    $messages = @()
+    for ($link = $Exception; $link; $link = $link.InnerException) {
+        if ($link.Message) { $messages += [string]$link.Message }
+        if (-not $win32 -and $link -is [System.ComponentModel.Win32Exception]) { $win32 = $link }
+    }
+    if (-not $win32) {
+        $kept = for ($i = 0; $i -lt $messages.Count; $i++) {
+            if ($i + 1 -lt $messages.Count -and $messages[$i].Contains($messages[$i + 1])) { continue }
+            $messages[$i]
+        }
+        return "TGS request failed: $(@($kept) -join ' - ')"
+    }
+    $sspiText = "SSPI 0x{0:X8}: {1}" -f $win32.NativeErrorCode, $win32.Message
+    if ($win32.NativeErrorCode -ne -2146893042) {
+        return "No service ticket for $SPN ($sspiText)"
+    }
+    $tgtCached = $null
+    try {
+        $ticketCheck = Test-KerberosTGTExists -Detailed -Force
+        if ($ticketCheck) { $tgtCached = [bool]($ticketCheck.TGTPresent -and -not $ticketCheck.Expired) }
+    } catch {
+        Write-Log "[Get-KerberoastApiErrorText] The ticket cache could not be read: $_"
+    }
+    if ($tgtCached -eq $true) {
+        return "No service ticket for $SPN although a TGT is in the ticket cache ($sspiText)"
+    }
+    if ($tgtCached -eq $false) {
+        return "No valid Kerberos TGT in cache ($sspiText). Re-authenticate with Connect-adPEAS or use -Credential parameter for in-memory Kerberoasting."
+    }
+    return "No service ticket for $SPN ($sspiText)"
 }
 function Get-TicketFromApReq {
     param([byte[]]$ApReqBytes)
@@ -94457,11 +94481,9 @@ function Get-KerberoastableAccounts {
                                 $user | Add-Member -NotePropertyName 'KerberoastEncryption' -NotePropertyValue $kerberoastResult.EncryptionType -Force
                             }
                             elseif ($kerberoastResult -and $kerberoastResult.Error) {
-                                if ($kerberoastResult.Error -match 'NetworkCredentials|Kerberos credential|unable to create|No credentials') {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed - no valid Kerberos credentials available" -Force
-                                } else {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed: $($kerberoastResult.Error)" -Force
-                                }
+                                $kerberoastError = [string]$kerberoastResult.Error
+                                if ($kerberoastError -notmatch '^TGS request failed') { $kerberoastError = "TGS request failed: $kerberoastError" }
+                                $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue $kerberoastError -Force
                             }
                         } catch {
                             $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "Error: $($_.Exception.Message)" -Force
@@ -107872,7 +107894,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.13.0+20261130-1638"
+$Script:adPEASVersion = "2.13.0+20261130-1818"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

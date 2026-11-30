@@ -165,12 +165,13 @@ function Get-KerberoastableAccounts {
                                 $user | Add-Member -NotePropertyName 'KerberoastEncryption' -NotePropertyValue $kerberoastResult.EncryptionType -Force
                             }
                             elseif ($kerberoastResult -and $kerberoastResult.Error) {
-                                # Check if it's a credential/Kerberos issue
-                                if ($kerberoastResult.Error -match 'NetworkCredentials|Kerberos credential|unable to create|No credentials') {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed - no valid Kerberos credentials available" -Force
-                                } else {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed: $($kerberoastResult.Error)" -Force
-                                }
+                                # Verbatim: Invoke-Kerberoast says whether a TGT was cached and
+                                # keeps the SSPI status - the one account the KDC gives no
+                                # ticket for, in a run that roasts all the others, is told
+                                # apart by nothing else.
+                                $kerberoastError = [string]$kerberoastResult.Error
+                                if ($kerberoastError -notmatch '^TGS request failed') { $kerberoastError = "TGS request failed: $kerberoastError" }
+                                $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue $kerberoastError -Force
                             }
                         } catch {
                             $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "Error: $($_.Exception.Message)" -Force

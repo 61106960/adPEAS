@@ -427,6 +427,32 @@ Connect-adPEAS -Domain "contoso.com" -TimeoutSeconds 600 -Username "john.doe" -P
 
 ---
 
+### Kerberoasting: "No service ticket for <SPN>"
+
+**Symptoms**:
+- A kerberoastable account shows `KerberoastError` instead of a hash, while other accounts of the same run have theirs
+
+**Cause**: The Windows ticket request (SSPI) got no service ticket for this SPN. The text says which case it is and ends with the SSPI status and its message, in the language of the host:
+- `although a TGT is in the ticket cache` - the logon ticket is fine; the KDC issued no ticket for this one SPN
+- `No valid Kerberos TGT in cache (SSPI 0x8009030E ...)` - the session holds no usable TGT; re-authenticate with `Connect-adPEAS`
+- any other status (`0x80090311`: no KDC reachable, ...) - the SSPI message names it
+
+**Solutions**:
+
+1. **Request the ticket by hand** - `klist get` prints the same status for the same SPN
+   ```powershell
+   klist get MSSQLSvc/sql01.contoso.com:1433
+   ```
+
+2. **Check the SPN** - an SPN registered on more than one account is one reason the KDC issues no ticket
+   ```powershell
+   setspn -X
+   ```
+
+3. **Run adPEAS with credentials** - with `Connect-adPEAS -Credential`, Kerberoasting falls back to adPEAS' own Kerberos client, and a refusal comes back with the KDC error code (`KDC_ERR_...`)
+
+---
+
 ## Performance Issues
 
 ### Queries Taking Too Long

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-30 16:38:05
-    Version: 2.13.0+20261130-1638
+    Build: 2026-11-30 18:18:40
+    Version: 2.13.0+20261130-1818
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -81077,9 +81077,10 @@ function Invoke-Kerberoast {
         else {
             $apiResult = Invoke-KerberoastWindowsAPI -SAMAccountName $effectiveSAMAccountName -SPN $effectiveSPN -CleanupTickets:$CleanupTickets
 
-            # If Windows API failed with a credentials/NetworkCredentials error AND the session has
-            # stored credentials (e.g. PTT session from non-domain-member), fall back to in-memory method
-            if (-not $apiResult.Success -and $apiResult.Error -match 'NetworkCredentials|TGT in cache|Re-authenticate') {
+            # SSPI gave no service ticket (Get-KerberoastApiErrorText) and the session holds
+            # credentials, e.g. a PTT session from a host outside the domain: the in-memory method
+            # asks the KDC itself, and a refusal comes back with its KDC error code.
+            if (-not $apiResult.Success -and $apiResult.Error -match '^(No valid Kerberos TGT|No service ticket for) ') {
                 if ($Script:LDAPContext -and $Script:LDAPContext['Credential']) {
                     Write-Log "[Invoke-Kerberoast] Windows API failed (NetworkCredentials), falling back to in-memory method using session credentials"
                     return Invoke-KerberoastInMemory -SAMAccountName $effectiveSAMAccountName -SPN $effectiveSPN -Domain $Domain -Server $Server -Credential $Script:LDAPContext['Credential']
@@ -81138,27 +81139,6 @@ function Invoke-KerberoastWindowsAPI {
         } catch {
             Write-Log "[Invoke-KerberoastWindowsAPI] Failed to request/extract ticket: $_"
 
-            # Analyze error to provide user-friendly message
-            $errorMessage = $_.Exception.Message
-            $innerMessage = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $null }
-            $fullError = if ($innerMessage) { "$errorMessage - $innerMessage" } else { $errorMessage }
-
-            # Check for common error patterns and provide helpful guidance
-            $userFriendlyError = $null
-
-            # No TGT in cache (most common after klist purge or expired tickets)
-            if ($fullError -match 'NetworkCredentials|unable to create.*Kerberos credential|No credentials are available') {
-                $userFriendlyError = "No valid Kerberos TGT in cache. Re-authenticate with Connect-adPEAS or use -Credential parameter for in-memory Kerberoasting."
-            }
-            # Target principal not found (SPN doesn't exist)
-            elseif ($fullError -match 'target principal name is incorrect|cannot find') {
-                $userFriendlyError = "SPN not found or unreachable: $SPN"
-            }
-            # KDC unreachable
-            elseif ($fullError -match 'KDC.*unavailable|cannot contact|network path') {
-                $userFriendlyError = "Cannot contact KDC. Check network connectivity and DNS."
-            }
-
             return [PSCustomObject]@{
                 SAMAccountName = $SAMAccountName
                 SPN = $SPN
@@ -81168,7 +81148,7 @@ function Invoke-KerberoastWindowsAPI {
                 Severity = $null
                 HashcatMode = $null
                 Hash = $null
-                Error = if ($userFriendlyError) { $userFriendlyError } else { "TGS request failed: $fullError" }
+                Error = Get-KerberoastApiErrorText -Exception $_.Exception -SPN $SPN
             }
         }
 
@@ -81180,13 +81160,7 @@ function Invoke-KerberoastWindowsAPI {
         $TicketHash = $null
         $TicketFound = $false
 
-        # Get realm name with proper null check and uppercase for Kerberos.
-        #
-        # There used to be a branch in front of this one that built the realm out of
-        # $Script:LDAPContext.distinguishedName. The context has no such key - the
-        # domain DN is DomainDN - so the branch never ran, and what it would have
-        # produced is what the line below produces anyway: DC=contoso,DC=com with the
-        # labels joined is the domain name.
+        # The realm: the DNS name of the session's domain, in upper case.
         $RealmName = "UNKNOWN"
         if ($Script:LDAPContext -and $Script:LDAPContext.Domain) {
             $RealmName = $Script:LDAPContext.Domain.ToUpper()
@@ -81263,6 +81237,74 @@ function Invoke-KerberoastWindowsAPI {
             Error = $_.Exception.Message
         }
     }
+}
+
+function Get-KerberoastApiErrorText {
+    <#
+    .SYNOPSIS
+    The error a service ticket request through the Windows API failed with, as reported.
+
+    .DESCRIPTION
+    The SSPI status decides, not the message text. New-Object throws a
+    MethodInvocationException around a SecurityTokenValidationException around a
+    SecurityTokenException around the Win32Exception that carries the status, every message
+    localized; the outer two say "NetworkCredentials ... unable to create a Kerberos
+    credential" whatever the status is - measured with 0x80090311, no KDC reachable. Read as
+    "no TGT", that text turned every refused ticket into a missing TGT.
+
+    SEC_E_NO_CREDENTIALS (0x8009030E) comes both when the logon session holds no TGT and when
+    it holds one and no service ticket comes back for the SPN; the ticket cache tells the two
+    apart. Any other status is a ticket the KDC did not issue, said with the SSPI message,
+    which names the reason in the language of the host.
+
+    .PARAMETER Exception
+    The exception the ticket request threw.
+
+    .PARAMETER SPN
+    The service principal name the ticket was requested for.
+    #>
+    param(
+        [System.Exception]$Exception,
+        [string]$SPN
+    )
+
+    $win32 = $null
+    $messages = @()
+    for ($link = $Exception; $link; $link = $link.InnerException) {
+        if ($link.Message) { $messages += [string]$link.Message }
+        if (-not $win32 -and $link -is [System.ComponentModel.Win32Exception]) { $win32 = $link }
+    }
+
+    if (-not $win32) {
+        # Not SSPI: a message that only repeats the next one is left out.
+        $kept = for ($i = 0; $i -lt $messages.Count; $i++) {
+            if ($i + 1 -lt $messages.Count -and $messages[$i].Contains($messages[$i + 1])) { continue }
+            $messages[$i]
+        }
+        return "TGS request failed: $(@($kept) -join ' - ')"
+    }
+
+    $sspiText = "SSPI 0x{0:X8}: {1}" -f $win32.NativeErrorCode, $win32.Message
+    if ($win32.NativeErrorCode -ne -2146893042) {
+        return "No service ticket for $SPN ($sspiText)"
+    }
+
+    # SEC_E_NO_CREDENTIALS. Three answers: a TGT is cached, none is, or the cache could not
+    # be read.
+    $tgtCached = $null
+    try {
+        $ticketCheck = Test-KerberosTGTExists -Detailed -Force
+        if ($ticketCheck) { $tgtCached = [bool]($ticketCheck.TGTPresent -and -not $ticketCheck.Expired) }
+    } catch {
+        Write-Log "[Get-KerberoastApiErrorText] The ticket cache could not be read: $_"
+    }
+    if ($tgtCached -eq $true) {
+        return "No service ticket for $SPN although a TGT is in the ticket cache ($sspiText)"
+    }
+    if ($tgtCached -eq $false) {
+        return "No valid Kerberos TGT in cache ($sspiText). Re-authenticate with Connect-adPEAS or use -Credential parameter for in-memory Kerberoasting."
+    }
+    return "No service ticket for $SPN ($sspiText)"
 }
 
 # Helper function to extract Ticket from GSS-API wrapped AP-REQ or raw AP-REQ
@@ -150788,12 +150830,13 @@ function Get-KerberoastableAccounts {
                                 $user | Add-Member -NotePropertyName 'KerberoastEncryption' -NotePropertyValue $kerberoastResult.EncryptionType -Force
                             }
                             elseif ($kerberoastResult -and $kerberoastResult.Error) {
-                                # Check if it's a credential/Kerberos issue
-                                if ($kerberoastResult.Error -match 'NetworkCredentials|Kerberos credential|unable to create|No credentials') {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed - no valid Kerberos credentials available" -Force
-                                } else {
-                                    $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "TGS request failed: $($kerberoastResult.Error)" -Force
-                                }
+                                # Verbatim: Invoke-Kerberoast says whether a TGT was cached and
+                                # keeps the SSPI status - the one account the KDC gives no
+                                # ticket for, in a run that roasts all the others, is told
+                                # apart by nothing else.
+                                $kerberoastError = [string]$kerberoastResult.Error
+                                if ($kerberoastError -notmatch '^TGS request failed') { $kerberoastError = "TGS request failed: $kerberoastError" }
+                                $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue $kerberoastError -Force
                             }
                         } catch {
                             $user | Add-Member -NotePropertyName 'KerberoastError' -NotePropertyValue "Error: $($_.Exception.Message)" -Force
@@ -168531,7 +168574,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.13.0+20261130-1638"
+$Script:adPEASVersion = "2.13.0+20261130-1818"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
