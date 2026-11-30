@@ -35,6 +35,11 @@ function Get-ADCSVulnerabilities {
     for them and is no ESC4. Without it they are left out. Who may enroll and the rights on
     the CA objects are judged the same either way.
 
+    .PARAMETER OPSEC
+    Connect to no CA server: web enrollment (the ESC8 surface) and its EPA are not probed,
+    and each CA says so. Without it every active CA is logged on to over NTLM, up to four
+    times per HTTPS endpoint, as the session's account.
+
     .EXAMPLE
     Get-ADCSVulnerabilities
     Performs AD CS security analysis using current session.
@@ -65,7 +70,10 @@ function Get-ADCSVulnerabilities {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$IncludePrivileged
+        [switch]$IncludePrivileged,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$OPSEC
     )
 
     begin {
@@ -125,7 +133,8 @@ function Get-ADCSVulnerabilities {
     }
 
     process {
-        # Not $PSBoundParameters: IncludePrivileged is no parameter of Ensure-LDAPConnection.
+        # Not $PSBoundParameters: IncludePrivileged and OPSEC are no parameters of
+        # Ensure-LDAPConnection.
         # The same hashtable is passed on to the inner calls.
         $CredParams = @{}
         if ($PSBoundParameters.ContainsKey('Domain')) { $CredParams['Domain'] = $Domain }
@@ -375,7 +384,7 @@ function Get-ADCSVulnerabilities {
                     }
                     # No computer object (cross-domain) - still attempt HTTP check since we have the hostname
 
-                    if (-not $skipHttpCheck) {
+                    if (-not $skipHttpCheck -and -not $OPSEC) {
                         Write-Log "[Get-ADCSVulnerabilities] Checking web enrollment for $($ca.DNSHostName) (CA: $($ca.Name))..."
 
                         try {
@@ -845,7 +854,11 @@ function Get-ADCSVulnerabilities {
                     # explicitly, so a missing WebEnrollmentEndpoints row is not read as "no web
                     # enrollment". Skipped for inactivity stays silent - INACTIVE covers it.
                     if (-not $skipHttpCheck) {
-                        Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        if ($OPSEC) {
+                            Show-WebEndpointNotProbed -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        } else {
+                            Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        }
                     }
                 } else {
                     # No DNS host name to read the CA computer by: the CA as the enrollment

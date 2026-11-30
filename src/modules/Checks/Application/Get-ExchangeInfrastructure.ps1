@@ -25,6 +25,12 @@ function Get-ExchangeInfrastructure {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
+    .PARAMETER OPSEC
+    Connect to no Exchange server: the web endpoints, their authentication methods and EPA
+    are not probed, and the version comes from the directory. Without it every active
+    server is reached on port 443 and logged on to over NTLM, up to four times per
+    endpoint, as the session's account.
+
     .EXAMPLE
     Get-ExchangeInfrastructure
     Performs Exchange infrastructure detection and security analysis.
@@ -47,7 +53,10 @@ function Get-ExchangeInfrastructure {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$OPSEC
     )
 
     begin {
@@ -100,7 +109,14 @@ function Get-ExchangeInfrastructure {
         }
 
         try {
-            if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
+            # Connection parameters only: -OPSEC belongs to this check and binds on none of
+            # the calls below.
+            $connectionParams = @{}
+            if ($Domain)     { $connectionParams['Domain']     = $Domain }
+            if ($Server)     { $connectionParams['Server']     = $Server }
+            if ($Credential) { $connectionParams['Credential'] = $Credential }
+
+            if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
 
@@ -111,7 +127,7 @@ function Get-ExchangeInfrastructure {
             $organizationName = $null
 
             try {
-                $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @PSBoundParameters
+                $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @connectionParams
 
                 if ($exchangeOrgs) {
                     $exchangeOrgExists = $true
@@ -151,7 +167,7 @@ function Get-ExchangeInfrastructure {
                 # Exchange Servers: msExchExchangeServer includes role containers (Mailbox, Frontend).
                 # Real servers have DN: CN=<name>,CN=Servers,CN=... (direct children of CN=Servers)
                 # Role containers have DN: CN=Mailbox,CN=Transport Configuration,CN=<name>,CN=Servers,...
-                $configServers = @(Get-DomainObject -LDAPFilter "(objectClass=msExchExchangeServer)" -SearchBase $exchangeBase @PSBoundParameters)
+                $configServers = @(Get-DomainObject -LDAPFilter "(objectClass=msExchExchangeServer)" -SearchBase $exchangeBase @connectionParams)
                 $realServers = @($configServers | Where-Object {
                     $_.distinguishedName -match "CN=$([regex]::Escape($_.name)),CN=Servers,"
                 })
@@ -167,25 +183,25 @@ function Get-ExchangeInfrastructure {
                     "(objectClass=msExchPowerShellVirtualDirectory)", "(objectClass=msExchRpcHttpVirtualDirectory)"
                 )
                 $vdirFilter = '(|' + ($vdirParts -join '') + ')'
-                $allVDirs = @(Get-DomainObject -LDAPFilter $vdirFilter -SearchBase $exchangeBase @PSBoundParameters)
+                $allVDirs = @(Get-DomainObject -LDAPFilter $vdirFilter -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying Virtual Directories: $_" -Level Error
             }
 
             try {
-                $allRecvConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allRecvConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying SMTP Receive Connectors: $_" -Level Error
             }
 
             try {
-                $allSendConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchRoutingSMTPConnector)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allSendConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchRoutingSMTPConnector)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying SMTP Send Connectors: $_" -Level Error
             }
 
             try {
-                $allAcceptedDomains = @(Get-DomainObject -LDAPFilter "(objectClass=msExchAcceptedDomain)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allAcceptedDomains = @(Get-DomainObject -LDAPFilter "(objectClass=msExchAcceptedDomain)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying Accepted Domains: $_" -Level Error
             }
@@ -196,7 +212,7 @@ function Get-ExchangeInfrastructure {
             $hybridRelationships = @()
             $hybridQueryFailed = $false
             try {
-                $hybridRelationships = @(Get-DomainObject -LDAPFilter "(objectClass=msExchCoexistenceRelationship)" -SearchBase $exchangeBase @PSBoundParameters)
+                $hybridRelationships = @(Get-DomainObject -LDAPFilter "(objectClass=msExchCoexistenceRelationship)" -SearchBase $exchangeBase @connectionParams)
             }
             catch {
                 $hybridQueryFailed = $true
@@ -384,15 +400,15 @@ function Get-ExchangeInfrastructure {
 
             try {
                 # Filter requires msExchCurrentServerRoles to have a value > 0 (valid Exchange role)
-                $servers = Get-DomainComputer -LDAPFilter "(msExchCurrentServerRoles>=1)" @PSBoundParameters
+                $servers = Get-DomainComputer -LDAPFilter "(msExchCurrentServerRoles>=1)" @connectionParams
 
                 # Also check for Exchange Servers group membership
                 $groupMembers = @()
-                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @PSBoundParameters)[0]
+                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)[0]
 
                 if ($exchangeServersGroup -and $exchangeServersGroup.member) {
                     foreach ($memberDN in $exchangeServersGroup.member) {
-                        $memberObj = @(Get-DomainObject -Identity $memberDN @PSBoundParameters)[0]
+                        $memberObj = @(Get-DomainObject -Identity $memberDN @connectionParams)[0]
                         if ($memberObj -and $memberObj.objectClass -icontains "computer") {
                             $groupMembers += $memberObj
                         }
@@ -499,6 +515,8 @@ function Get-ExchangeInfrastructure {
                                 # Deliberately silent: the INACTIVE activity marker on the card
                                 # already explains why no endpoints were probed.
                                 Write-Log "[Get-ExchangeInfrastructure] Skipping HTTP check for $($exServer.DNSHostName) - server inactive"
+                            } elseif ($OPSEC) {
+                                Show-WebEndpointNotProbed -Hostname $exServer.DNSHostName -CheckLabel 'Exchange endpoint check'
                             } else {
                                 # Fast TCP reachability check before expensive HTTP tests
                                 # This avoids multiple 3-second timeouts for unreachable servers
@@ -810,7 +828,7 @@ function Get-ExchangeInfrastructure {
                 try {
                     $rightNameFilters = @($smtpRightMeaning.Keys | ForEach-Object { "(displayName=$_)" })
                     $rightsFilter = '(&(objectClass=controlAccessRight)(|' + ($rightNameFilters -join '') + '))'
-                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'displayName','rightsGuid' @PSBoundParameters)
+                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'displayName','rightsGuid' @connectionParams)
                     foreach ($right in $smtpRights) {
                         if ($right.rightsGuid -and $right.displayName) {
                             $smtpRightsByGuid[([string]$right.rightsGuid).ToLower()] = ([string]$right.displayName).ToLower()
@@ -830,7 +848,7 @@ function Get-ExchangeInfrastructure {
                 # trip instead of one per connector.
                 $connectorDescriptors = @{}
                 try {
-                    $rawConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase -Properties 'distinguishedName','nTSecurityDescriptor' -Raw @PSBoundParameters)
+                    $rawConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase -Properties 'distinguishedName','nTSecurityDescriptor' -Raw @connectionParams)
                     foreach ($rawConnector in $rawConnectors) {
                         if ($rawConnector.distinguishedName -and $rawConnector.nTSecurityDescriptor) {
                             $connectorDescriptors[[string]$rawConnector.distinguishedName] = $rawConnector.nTSecurityDescriptor
@@ -859,7 +877,7 @@ function Get-ExchangeInfrastructure {
                         try {
                             # Allow and Deny alike, no -AllowOnly: a Deny of relay for
                             # ANONYMOUS LOGON hardens the connector.
-                            $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @PSBoundParameters
+                            $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @connectionParams
                             if ($connectorACL) {
                                 $descriptorRead = $true
 
@@ -1117,7 +1135,7 @@ function Get-ExchangeInfrastructure {
             $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
-                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @PSBoundParameters)[0]
+                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @connectionParams)[0]
                     if ($modelGroup -and $modelGroup.objectSid) {
                         $modelGroups += [PSCustomObject]@{
                             Name = $modelGroupName
@@ -1164,7 +1182,7 @@ function Get-ExchangeInfrastructure {
             # of Exchange itself. Its presence corroborates the ACE reading below.
             $protectedGroupsOU = $null
             try {
-                $protectedGroupsOU = @(Get-DomainObject -Identity "OU=Microsoft Exchange Protected Groups,$domainDN" @PSBoundParameters)[0]
+                $protectedGroupsOU = @(Get-DomainObject -Identity "OU=Microsoft Exchange Protected Groups,$domainDN" @connectionParams)[0]
             }
             catch {
                 Write-Log "[Get-ExchangeInfrastructure] Microsoft Exchange Protected Groups OU not present: $_"
@@ -1198,7 +1216,7 @@ function Get-ExchangeInfrastructure {
                 $domainACEs = @()
                 $domainACLReadable = $false
                 try {
-                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @PSBoundParameters
+                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @connectionParams
                     if ($domainACL) {
                         $domainACLReadable = $true
                         $domainACEs = @($domainACL.ACEs)
@@ -1253,7 +1271,7 @@ function Get-ExchangeInfrastructure {
                             # its own classes here (publicFolder, msExchActiveSyncDevices),
                             # and no table adPEAS ships can hold those.
                             $targetClass = if ($ace.InheritedObjectType) {
-                                $resolved = Resolve-SchemaClassName -GUID $ace.InheritedObjectType @PSBoundParameters
+                                $resolved = Resolve-SchemaClassName -GUID $ace.InheritedObjectType @connectionParams
                                 if ($resolved) { $resolved } else { [string]$ace.InheritedObjectType }
                             } else {
                                 'all classes'
@@ -1402,7 +1420,7 @@ function Get-ExchangeInfrastructure {
                 Show-SubHeader $serviceGroup.Title -ObjectType $serviceGroup.ObjectType
 
                 try {
-                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @PSBoundParameters)[0]
+                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)[0]
 
                     if (-not $groupObject) {
                         # Exchange creates these groups at install time, so in an existing
@@ -1433,7 +1451,7 @@ function Get-ExchangeInfrastructure {
                     # there. Internal: only the DNs are needed.
                     $primaryMembers = @()
                     if ([string]$groupObject.objectSid -match '^S-1-5-21-\d+-\d+-\d+-(\d+)$') {
-                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @PSBoundParameters |
+                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @connectionParams |
                             Where-Object { $_ -and $_.distinguishedName } | ForEach-Object { [string]$_.distinguishedName })
                     }
                     if ($primaryMembers.Count -gt 0) {

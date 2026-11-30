@@ -269,7 +269,6 @@ Connect-adPEAS -Domain "contoso.com" -TimeoutSeconds 600 -Username "john.doe" -P
 
 **Additional tips for slow connections:**
 - Run only specific modules: `-Module Domain,Accounts` (skip heavy ACL checks)
-- Use OPSEC mode: `-OPSEC` (fewer queries)
 - Rights checks (ACLs) are the most timeout-prone — consider running specific modules with `-Module Domain,Accounts,Creds` instead
 
 ---

@@ -43,7 +43,7 @@
     Invoke-adPEAS -Module Domain,Accounts,GPO
 
 .EXAMPLE
-    # OPSEC mode (stealth - no Kerberoast, ASREPRoast, BloodHound collection)
+    # OPSEC mode (domain controllers only, no roasting tickets)
     Import-Module .\adPEAS.ps1
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
@@ -380,9 +380,15 @@ function Invoke-adPEAS {
     With -OutputAppend, a skipped module keeps the findings the previous run collected for it.
 
 .PARAMETER OPSEC
-    Skips OPSEC-critical and heavy-load checks (Kerberoast, ASREPRoast, BloodHound collection, PasswordInDescription, NonDefaultOwners, OutdatedComputers).
-    These checks enumerate thousands of objects and generate significant LDAP traffic.
-    Also makes no SMB connection to the file servers a GPO script names, or to NETLOGON for the logon scripts of accounts: without -OPSEC, the NTFS permissions of a script a policy runs from NETLOGON or a share, and of the logon script an account's scriptPath names are read, on computers of the domain only.
+    Connects to no host but the domain controllers, and asks them for nothing but LDAP and
+    SMB to SYSVOL and NETLOGON - no Kerberos ticket beyond adPEAS' own logon, no DNS query
+    beyond finding them.
+    Left out: the ticket requests of Kerberoasting and AS-REP roasting (the accounts are
+    still listed), the logons to the web enrollment of the CAs and to the web endpoints of
+    Exchange, the permissions of scripts on servers other than the domain controllers, the
+    Shares module, and DNS lookups for the network map. Each check says what it left out.
+    The checks that read every object - owners, descriptions, outdated computers, LAPS,
+    BloodHound collection - still run: they only read the directory.
 
 .PARAMETER NoColor
     Disables colored console output. Useful for logging or terminals that don't support ANSI colors.
@@ -473,7 +479,7 @@ function Invoke-adPEAS {
     Invoke-adPEAS -ExcludeModule Bloodhound,Computer
 
 .EXAMPLE
-    # OPSEC mode (stealth - no Kerberoast, ASREPRoast, BloodHound collection)
+    # OPSEC mode (domain controllers only, no roasting tickets)
     Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 
 .EXAMPLE
@@ -730,7 +736,7 @@ try {
     Write-Log "[adPEAS] Version: $Script:adPEASVersion"
 
     if ($OPSEC) {
-        Write-Log "[adPEAS] OPSEC mode enabled: No ASREPRoast/Kerberoast/BloodHound"
+        Write-Log "[adPEAS] OPSEC mode enabled: domain controllers only, no roasting tickets, no DNS lookups"
     }
 
     # ===== Connection Handling =====
@@ -923,22 +929,6 @@ try {
         Show-Line "Scan was aborted due to invalid LDAP session. No reports were generated." -Class Finding
         Show-Line "Re-authenticate with Connect-adPEAS and try again." -Class Hint
         return
-    }
-
-    # 2. Apply OPSEC to the module list resolved above
-    #
-    # OPSEC mode excludes BloodHound collection entirely - drop it from the list
-    # so the displayed module list and progress counter reflect what will actually run.
-    if ($OPSEC) {
-        $Module = @($Module | Where-Object { $_ -ne 'Bloodhound' })
-
-        # -Module Bloodhound -OPSEC asks for the one module OPSEC removes. Without this
-        # the run announces an empty module list and produces a report with nothing in
-        # it, which reads like the domain came back clean.
-        if ($Module.Count -eq 0) {
-            Write-Warning "[adPEAS] -OPSEC excludes BloodHound collection, which was the only module selected. Nothing to do."
-            return
-        }
     }
 
     Write-Log "[adPEAS] Executing Modules: $($Module -join ', ')"
@@ -1155,7 +1145,7 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-BitLockerRecoveryKeyAccess' -Title 'BitLocker Recovery Key Access' -Check { Get-BitLockerRecoveryKeyAccess -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialRoaming' -Title 'Credential Roaming' -Check { Get-CredentialRoaming -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialExposure' -Title 'Credential Exposure' -Check { Get-CredentialExposure }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-DeletedObjectAccess' -Title 'Deleted Object Access' -Check { Get-DeletedObjectAccess -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC }
@@ -1210,7 +1200,7 @@ try {
         Enter-StatisticsModule 'ADCS'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['ADCS'])"
         try {
-            Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged }
+            Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-WeakCertificateMapping' -Title 'Explicit Certificate Mappings' -Check { Get-WeakCertificateMapping -IncludePrivileged:$IncludePrivileged }
         } catch {
             Write-Warning "[adPEAS] Error executing ADCS Module: $_"
@@ -1235,7 +1225,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminPasswordNeverExpires' -Title 'Admin Password Never Expires' -Check { Get-AdminPasswordNeverExpires }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminReversibleEncryption' -Title 'Admin Reversible Encryption' -Check { Get-AdminReversibleEncryption }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-PasswordNotRequired' -Title 'Password Not Required Accounts' -Check { Get-PasswordNotRequired }
-            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-LogonScriptPermissions' -Title 'Logon Script Permissions' -Check { Get-LogonScriptPermissions -OPSEC:$OPSEC }
         } catch {
             Write-Warning "[adPEAS] Error executing Accounts Module: $_"
@@ -1270,9 +1260,9 @@ try {
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['Computer'])"
         try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-InfrastructureServers' -Title 'Infrastructure Servers' -Check { Get-InfrastructureServers }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC -InactiveDays $InactiveDays }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerPasswordAge' -Title 'Machine Account Password Age' -Check { Get-ComputerPasswordAge }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }
@@ -1289,7 +1279,7 @@ try {
         Enter-StatisticsModule 'Application'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['Application'])"
         try {
-            Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeInfrastructure' -Title 'Exchange Infrastructure' -Check { Get-ExchangeInfrastructure }
+            Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeInfrastructure' -Title 'Exchange Infrastructure' -Check { Get-ExchangeInfrastructure -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeRBACAssignments' -Title 'Exchange Role Assignments' -Check { Get-ExchangeRBACAssignments }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCCMInfrastructure' -Title 'SCCM Infrastructure' -Check { Get-SCCMInfrastructure }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCOMInfrastructure' -Title 'SCOM Infrastructure' -Check { Get-SCOMInfrastructure }
@@ -1314,7 +1304,7 @@ try {
         Save-FindingsCheckpoint -ModuleName 'Shares'
     }
 
-    # Bloodhound Module (excluded from $Module above when -OPSEC is set)
+    # Bloodhound Module
     if ($Module -contains 'Bloodhound') {
         $moduleCounter++
         Enter-StatisticsModule 'Bloodhound'
@@ -1343,11 +1333,9 @@ try {
     # Check if session became invalid during check execution (e.g., expired Kerberos TGT)
     $sessionAborted = $Script:LDAPContext -and $Script:LDAPContext['SessionInvalid']
 
-    # 4. -OutputAppend used to merge the previous run in here, after the checks. It cannot
-    # stay: the checkpoints write $basePath.json during the run, so by this point the file
-    # the merge reads has been overwritten with this run's own data. The merge moved to
-    # before the first check, where it also survives an interrupted run instead of being
-    # lost with it.
+    # 4. -OutputAppend merges the previous run before the first check, not here: the
+    # checkpoints write $basePath.json during the run, so by this point the file holds this
+    # run's own data. Merged early, it also survives an interrupted run.
 
     # 5. Generate HTML Report if requested
     if ($Script:HTMLOutputPath -and -not $sessionAborted) {

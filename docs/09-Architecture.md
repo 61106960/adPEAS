@@ -430,12 +430,18 @@ function Get-SecurityCheck {
 
 ### OPSEC Mode
 
-When `-OPSEC` is specified:
+`-OPSEC` is one rule rather than a list of checks: adPEAS connects to no host but the domain
+controllers, and asks them for nothing but LDAP and SMB to SYSVOL and NETLOGON - no Kerberos
+ticket beyond its own logon, no DNS query beyond finding them. Each check that follows it says
+what it left out:
 - Kerberoasting and AS-REP Roasting still list the affected accounts but do not request the tickets / extract the hashes
-- BloodHound collection is skipped (generates many LDAP queries)
-- The enumeration-heavy checks are skipped: Get-PasswordInDescription, Get-NonDefaultUserOwners, Get-NonDefaultComputerOwners, Get-LAPSConfiguration, Get-OutdatedComputers and the opt-in Invoke-ShareHunt
+- Get-ADCSVulnerabilities and Get-ExchangeInfrastructure probe no web endpoint (Show-WebEndpointNotProbed names each host)
+- Get-UNCWriteAccess reads SYSVOL and NETLOGON under the domain's name on the session's domain controller and reports every other path as not checked (Get-GPOScriptPaths, Get-LogonScriptPermissions)
 - Get-NetworkMap resolves names only from the AD-integrated DNS zones (no direct DNS lookups)
-- No SMB connection is made to the file servers a GPO script names, or to NETLOGON for the logon scripts of accounts
+- The opt-in Invoke-ShareHunt does not run
+
+Volume is not part of the rule: the checks that read every object (owners, descriptions,
+outdated computers, LAPS, the BloodHound collection) run under `-OPSEC` too.
 
 ### Credential Handling
 

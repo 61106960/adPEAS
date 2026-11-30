@@ -33,7 +33,8 @@ function Get-LogonScriptPermissions {
     PSCredential object for authentication (optional, uses current user if not specified)
 
     .PARAMETER OPSEC
-    Make no SMB connection: the logon scripts are not read.
+    Connect to no host but the domain controllers: a script in NETLOGON is read, one on
+    another server is listed as not checked.
 
     .EXAMPLE
     Get-LogonScriptPermissions
@@ -80,11 +81,6 @@ function Get-LogonScriptPermissions {
 
             Show-SubHeader "Checking who may change the logon scripts accounts run..." -ObjectType "LogonScriptPermission"
 
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the logon scripts of accounts (reading their permissions takes an SMB connection to NETLOGON)" -Class "Hint"
-                return
-            }
-
             # The hosts and paths read in this run - see Get-UNCWriteAccess. Cleared below.
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
 
@@ -124,7 +120,7 @@ function Get-LogonScriptPermissions {
             $readClean = 0
             foreach ($scriptKey in @($byScript.Keys)) {
                 $entry = $byScript[$scriptKey]
-                $access = Get-UNCWriteAccess -Path @($entry.Path) -Caller 'Get-LogonScriptPermissions' -Runner 'the logon script'
+                $access = Get-UNCWriteAccess -Path @($entry.Path) -OPSEC:$OPSEC -Caller 'Get-LogonScriptPermissions' -Runner 'the logon script'
                 if (@($access.Writers).Count -gt 0) {
                     $writable += [PSCustomObject]@{ Entry = $entry; Access = $access }
                 } elseif (@($access.Unchecked).Count -gt 0) {

@@ -165,14 +165,16 @@ This only needs port 636 (LDAPS). The certificate must be CA-issued (Shadow Cred
 
 ### What does OPSEC mode do?
 
-OPSEC mode skips checks that generate active traffic or request tickets:
+OPSEC mode keeps adPEAS on the domain controllers: no connection to any other host, and
+nothing but LDAP and SMB to SYSVOL and NETLOGON on the domain controllers. Left out:
 
-- **Kerberoasting** - Requests TGS tickets for service accounts
-- **AS-REP Roasting** - Requests AS-REP without pre-authentication
-- **BloodHound Collection** - Generates many LDAP queries across the domain
-- **File servers named by GPO scripts, and NETLOGON** - No SMB connection to read the NTFS permissions of a script a policy runs from NETLOGON or a share, or of the logon script an account's scriptPath names
+- **Kerberoasting and AS-REP Roasting** - the accounts are listed, but no ticket is requested
+- **Web endpoints of CAs and Exchange** - no NTLM logons to probe web enrollment (ESC8), Exchange endpoints or EPA
+- **Scripts on other servers** - the permissions of GPO and logon scripts outside SYSVOL and NETLOGON are not read
+- **DNS lookups** - the network map uses the AD-integrated zones only
+- **Share hunting** - the opt-in Shares module does not run
 
-All other enumeration continues normally. OPSEC mode is recommended when stealth is critical.
+All directory reads continue normally, the BloodHound collection and the checks that read every object included. OPSEC mode is recommended when stealth is critical.
 
 ```powershell
 Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC

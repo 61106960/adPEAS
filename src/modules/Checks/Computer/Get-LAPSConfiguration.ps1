@@ -714,12 +714,6 @@ function Get-LAPSConfiguration {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
-    .PARAMETER OPSEC
-    Skips the check. It is the loudest one in the Computer module: every enabled computer,
-    a second query for the LAPS-carrying ones, the domain controllers, and a full SYSVOL
-    walk over every Registry.pol. Like Get-OutdatedComputers and Get-NonDefaultComputerOwners
-    under -OPSEC, it abstains and says so in the report.
-
     .EXAMPLE
     Get-LAPSConfiguration
 
@@ -743,10 +737,7 @@ function Get-LAPSConfiguration {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
 
     begin {
@@ -764,9 +755,6 @@ function Get-LAPSConfiguration {
 
     process {
         try {
-            # Not $PSBoundParameters: neither Ensure-LDAPConnection nor
-            # Get-LAPSSchemaPresence nor Get-DomainComputer has a parameter named OPSEC, and
-            # the binding error would end the check in its own catch block.
             $connectionParams = @{}
             if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
             if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
@@ -778,14 +766,6 @@ function Get-LAPSConfiguration {
 
             # ===== Step 1: Schema Detection =====
             Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
-
-            # The loudest check in the module: every enabled computer, a second query for
-            # the ones carrying LAPS, the domain controllers, and a SYSVOL walk over every
-            # Registry.pol. Said under its own header, not on the card of the check before.
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
-                return
-            }
 
             # One definition of "does this domain run LAPS", shared with
             # Get-LAPSCredentialAccess and Get-LAPSPermissions and cached for the session.

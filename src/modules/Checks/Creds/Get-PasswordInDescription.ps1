@@ -26,9 +26,6 @@ function Get-PasswordInDescription {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
-    .PARAMETER OPSEC
-    Skips the check: it searches the free-text attributes of every object.
-
     .EXAMPLE
     Get-PasswordInDescription
 
@@ -49,10 +46,7 @@ function Get-PasswordInDescription {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
 
     begin {
@@ -61,7 +55,6 @@ function Get-PasswordInDescription {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -73,12 +66,6 @@ function Get-PasswordInDescription {
             }
 
             Show-SubHeader "Searching for credentials in description/info attributes..." -ObjectType "PasswordInDescription"
-
-            # OPSEC mode: Skip heavy-load enumeration
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the search of the free-text attributes of every object" -Class "Note"
-                return
-            }
 
             # Collected first and shown after the search: the lines about what could not be
             # read go above the headline, which stays directly over the objects - in the

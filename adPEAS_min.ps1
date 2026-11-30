@@ -25971,6 +25971,16 @@ function Show-WebEndpointUnreachable {
     if ($ProbeResult -and $ProbeResult.Success) { return }
     Show-Line "$CheckLabel could not reach $Hostname (HTTP/HTTPS unreachable)" -Class Note
 }
+function Show-WebEndpointNotProbed {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Hostname,
+        [Parameter(Mandatory=$false)]
+        [string]$CheckLabel = 'Web endpoint check'
+    )
+    Show-Line "OPSEC mode: $CheckLabel skipped for $Hostname - no connection to hosts other than the domain controllers" -Class Note
+}
 function Show-Object {
     [CmdletBinding()]
     param(
@@ -48620,9 +48630,6 @@ function Read-UNCPathAccess {
     )
     $findings = @()
     try {
-        if ($OPSEC) {
-            return [PSCustomObject]@{ Findings = @(); Reason = '-OPSEC connects to no host a policy names' }
-        }
         if ($Path -match '%') {
             return [PSCustomObject]@{ Findings = @(); Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
         }
@@ -48638,9 +48645,13 @@ function Read-UNCPathAccess {
         }
         $uncParentRest = ''
         if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
+        $onDomainController = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server)
+        if ($OPSEC -and -not $onDomainController) {
+            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON under the domain's name" }
+        }
         $connectHost = [string]$target.Host
-        if ($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server) {
+        if ($onDomainController) {
             $connectHost = [string]$Script:LDAPContext.Server
         }
         $uncShareRoot = "\\$connectHost\$share"
@@ -81034,9 +81045,7 @@ function Get-NonDefaultUserOwners {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
         [Parameter(Mandatory=$false)]
-        [switch]$IncludeHealthMailboxes,
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$IncludeHealthMailboxes
     )
     begin {
         Write-Log "[Get-NonDefaultUserOwners] Starting check"
@@ -81051,10 +81060,6 @@ function Get-NonDefaultUserOwners {
                 return
             }
             Show-SubHeader "Searching for users with non-default owners..." -ObjectType "NonDefaultOwner"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the owners of user accounts (reading them takes the security descriptor of every user)" -Class Note
-                return
-            }
             $usersWithOwner = @(Get-DomainUser -ShowOwner -Properties 'distinguishedName' @connectionParams)
             Write-Log "[Get-NonDefaultUserOwners] Found $($usersWithOwner.Count) users, filtering non-default owners clientside..."
             $nonDefaultOwnerUsers = @()
@@ -81290,10 +81295,6 @@ function Get-LogonScriptPermissions {
                 return
             }
             Show-SubHeader "Checking who may change the logon scripts accounts run..." -ObjectType "LogonScriptPermission"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the logon scripts of accounts (reading their permissions takes an SMB connection to NETLOGON)" -Class "Hint"
-                return
-            }
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
             $accounts = @(Get-DomainUser -Enabled -LDAPFilter '(scriptPath=*)' -Properties 'sAMAccountName', 'scriptPath', 'objectSid' @connectionParams)
             if ($accounts.Count -eq 0) {
@@ -81322,7 +81323,7 @@ function Get-LogonScriptPermissions {
             $readClean = 0
             foreach ($scriptKey in @($byScript.Keys)) {
                 $entry = $byScript[$scriptKey]
-                $access = Get-UNCWriteAccess -Path @($entry.Path) -Caller 'Get-LogonScriptPermissions' -Runner 'the logon script'
+                $access = Get-UNCWriteAccess -Path @($entry.Path) -OPSEC:$OPSEC -Caller 'Get-LogonScriptPermissions' -Runner 'the logon script'
                 if (@($access.Writers).Count -gt 0) {
                     $writable += [PSCustomObject]@{ Entry = $entry; Access = $access }
                 } elseif (@($access.Unchecked).Count -gt 0) {
@@ -84853,9 +84854,7 @@ function Get-LAPSConfiguration {
         [Parameter(Mandatory=$false)]
         [string]$Server,
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
     begin {
         Write-Log "[Get-LAPSConfiguration] Starting check"
@@ -84877,10 +84876,6 @@ function Get-LAPSConfiguration {
                 return
             }
             Show-SubHeader "Checking for LAPS schema attributes..." -ObjectType "LAPSConfiguration"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping LAPS configuration check (would query every computer and walk SYSVOL)" -Class "Hint"
-                return
-            }
             $lapsSchema = Get-LAPSSchemaPresence @connectionParams
             $lapsLegacySchemaPresent = $lapsSchema.LegacyPresent
             $windowsLAPSSchemaPresent = $lapsSchema.NativePresent
@@ -85130,9 +85125,7 @@ function Get-OutdatedComputers {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
         [Parameter(Mandatory=$false)]
-        [int]$InactiveDays = 90,
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [int]$InactiveDays = 90
     )
     begin {
         Write-Log "[Get-OutdatedComputers] Starting check"
@@ -85148,10 +85141,6 @@ function Get-OutdatedComputers {
                 return
             }
             Show-SubHeader "Searching for computers with outdated Microsoft operating systems..." -ObjectType "OutdatedComputer"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping outdated computer check (would check all enabled computers)" -Class "Hint"
-                return
-            }
             $computers = @(Get-DomainComputer -Enabled -Properties $FilterProperties @connectionParams)
             $inactiveFilteredCount = 0
             $outdatedComputerDNs = @()
@@ -85714,9 +85703,7 @@ function Get-NonDefaultComputerOwners {
         [Parameter(Mandatory=$false)]
         [string]$Server,
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
     begin {
         Write-Log "[Get-NonDefaultComputerOwners] Starting check"
@@ -85732,10 +85719,6 @@ function Get-NonDefaultComputerOwners {
                 return
             }
             Show-SubHeader "Searching for computers with non-default owners..." -ObjectType "NonDefaultComputerOwner"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the owners of computer accounts (reading them takes the security descriptor of every computer)" -Class Note
-                return
-            }
             $computersWithOwner = @(
                 @(Get-DomainComputer -ShowOwner -Properties $FilterProperties @connectionParams) +
                 @(Get-DomainUser -GMSA -ShowOwner -Properties $FilterProperties @connectionParams) |
@@ -90669,7 +90652,9 @@ function Get-ADCSVulnerabilities {
         [Parameter(Mandatory=$false)]
         [System.Management.Automation.PSCredential]$Credential,
         [Parameter(Mandatory=$false)]
-        [switch]$IncludePrivileged
+        [switch]$IncludePrivileged,
+        [Parameter(Mandatory=$false)]
+        [switch]$OPSEC
     )
     begin {
         function Get-EnrollmentPrivilegeState {
@@ -90891,7 +90876,7 @@ function Get-ADCSVulnerabilities {
                             $skipHttpCheck = $true
                         }
                     }
-                    if (-not $skipHttpCheck) {
+                    if (-not $skipHttpCheck -and -not $OPSEC) {
                         Write-Log "[Get-ADCSVulnerabilities] Checking web enrollment for $($ca.DNSHostName) (CA: $($ca.Name))..."
                         try {
                             $webEnrollmentResult = Invoke-HTTPRequest -ScanADCS -Uri $ca.DNSHostName -CAName $ca.Name -TestEPA -UseSession
@@ -91230,7 +91215,11 @@ function Get-ADCSVulnerabilities {
                         Show-Object $syntheticCA -Class Hint
                     }
                     if (-not $skipHttpCheck) {
-                        Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        if ($OPSEC) {
+                            Show-WebEndpointNotProbed -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        } else {
+                            Show-WebEndpointUnreachable -ProbeResult $webEnrollmentResult -Hostname $ca.DNSHostName -CheckLabel 'Web enrollment check'
+                        }
                     }
                 } else {
                     $hostlessCA = [PSCustomObject]@{
@@ -92458,7 +92447,9 @@ function Get-ExchangeInfrastructure {
         [Parameter(Mandatory=$false)]
         [string]$Server,
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+        [Parameter(Mandatory=$false)]
+        [switch]$OPSEC
     )
     begin {
         Write-Log "[Get-ExchangeInfrastructure] Starting check"
@@ -92493,14 +92484,18 @@ function Get-ExchangeInfrastructure {
             return $merged
         }
         try {
-            if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
+            $connectionParams = @{}
+            if ($Domain)     { $connectionParams['Domain']     = $Domain }
+            if ($Server)     { $connectionParams['Server']     = $Server }
+            if ($Credential) { $connectionParams['Credential'] = $Credential }
+            if (-not (Ensure-LDAPConnection @connectionParams)) {
                 return
             }
             $configDN = $Script:LDAPContext.ConfigurationNamingContext
             $exchangeOrgExists = $false
             $organizationName = $null
             try {
-                $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @PSBoundParameters
+                $exchangeOrgs = Get-DomainObject -LDAPFilter "(objectClass=msExchOrganizationContainer)" -SearchBase "CN=Microsoft Exchange,CN=Services,$configDN" @connectionParams
                 if ($exchangeOrgs) {
                     $exchangeOrgExists = $true
                     if ($exchangeOrgs -is [Array]) {
@@ -92526,7 +92521,7 @@ function Get-ExchangeInfrastructure {
             $allSendConnectors = @()
             $allAcceptedDomains = @()
             try {
-                $configServers = @(Get-DomainObject -LDAPFilter "(objectClass=msExchExchangeServer)" -SearchBase $exchangeBase @PSBoundParameters)
+                $configServers = @(Get-DomainObject -LDAPFilter "(objectClass=msExchExchangeServer)" -SearchBase $exchangeBase @connectionParams)
                 $realServers = @($configServers | Where-Object {
                     $_.distinguishedName -match "CN=$([regex]::Escape($_.name)),CN=Servers,"
                 })
@@ -92541,29 +92536,29 @@ function Get-ExchangeInfrastructure {
                     "(objectClass=msExchPowerShellVirtualDirectory)", "(objectClass=msExchRpcHttpVirtualDirectory)"
                 )
                 $vdirFilter = '(|' + ($vdirParts -join '') + ')'
-                $allVDirs = @(Get-DomainObject -LDAPFilter $vdirFilter -SearchBase $exchangeBase @PSBoundParameters)
+                $allVDirs = @(Get-DomainObject -LDAPFilter $vdirFilter -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying Virtual Directories: $_" -Level Error
             }
             try {
-                $allRecvConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allRecvConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying SMTP Receive Connectors: $_" -Level Error
             }
             try {
-                $allSendConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchRoutingSMTPConnector)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allSendConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchRoutingSMTPConnector)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying SMTP Send Connectors: $_" -Level Error
             }
             try {
-                $allAcceptedDomains = @(Get-DomainObject -LDAPFilter "(objectClass=msExchAcceptedDomain)" -SearchBase $exchangeBase @PSBoundParameters)
+                $allAcceptedDomains = @(Get-DomainObject -LDAPFilter "(objectClass=msExchAcceptedDomain)" -SearchBase $exchangeBase @connectionParams)
             } catch {
                 Write-Log "[Get-ExchangeInfrastructure] Error querying Accepted Domains: $_" -Level Error
             }
             $hybridRelationships = @()
             $hybridQueryFailed = $false
             try {
-                $hybridRelationships = @(Get-DomainObject -LDAPFilter "(objectClass=msExchCoexistenceRelationship)" -SearchBase $exchangeBase @PSBoundParameters)
+                $hybridRelationships = @(Get-DomainObject -LDAPFilter "(objectClass=msExchCoexistenceRelationship)" -SearchBase $exchangeBase @connectionParams)
             }
             catch {
                 $hybridQueryFailed = $true
@@ -92700,12 +92695,12 @@ function Get-ExchangeInfrastructure {
             $exchangeServers = @()
             $serverQueryFailed = $false
             try {
-                $servers = Get-DomainComputer -LDAPFilter "(msExchCurrentServerRoles>=1)" @PSBoundParameters
+                $servers = Get-DomainComputer -LDAPFilter "(msExchCurrentServerRoles>=1)" @connectionParams
                 $groupMembers = @()
-                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @PSBoundParameters)[0]
+                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)[0]
                 if ($exchangeServersGroup -and $exchangeServersGroup.member) {
                     foreach ($memberDN in $exchangeServersGroup.member) {
-                        $memberObj = @(Get-DomainObject -Identity $memberDN @PSBoundParameters)[0]
+                        $memberObj = @(Get-DomainObject -Identity $memberDN @connectionParams)[0]
                         if ($memberObj -and $memberObj.objectClass -icontains "computer") {
                             $groupMembers += $memberObj
                         }
@@ -92777,6 +92772,8 @@ function Get-ExchangeInfrastructure {
                             $isInactive = $null -ne ($serverObject | Test-AccountActivity -IsInactive)
                             if ($isInactive) {
                                 Write-Log "[Get-ExchangeInfrastructure] Skipping HTTP check for $($exServer.DNSHostName) - server inactive"
+                            } elseif ($OPSEC) {
+                                Show-WebEndpointNotProbed -Hostname $exServer.DNSHostName -CheckLabel 'Exchange endpoint check'
                             } else {
                                 $tcpReachable = $false
                                 $tcpClient = $null
@@ -92988,7 +92985,7 @@ function Get-ExchangeInfrastructure {
                 try {
                     $rightNameFilters = @($smtpRightMeaning.Keys | ForEach-Object { "(displayName=$_)" })
                     $rightsFilter = '(&(objectClass=controlAccessRight)(|' + ($rightNameFilters -join '') + '))'
-                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'displayName','rightsGuid' @PSBoundParameters)
+                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'displayName','rightsGuid' @connectionParams)
                     foreach ($right in $smtpRights) {
                         if ($right.rightsGuid -and $right.displayName) {
                             $smtpRightsByGuid[([string]$right.rightsGuid).ToLower()] = ([string]$right.displayName).ToLower()
@@ -93002,7 +92999,7 @@ function Get-ExchangeInfrastructure {
                 $smtpRightsUnread = ($smtpRightsByGuid.Count -eq 0)
                 $connectorDescriptors = @{}
                 try {
-                    $rawConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase -Properties 'distinguishedName','nTSecurityDescriptor' -Raw @PSBoundParameters)
+                    $rawConnectors = @(Get-DomainObject -LDAPFilter "(objectClass=msExchSmtpReceiveConnector)" -SearchBase $exchangeBase -Properties 'distinguishedName','nTSecurityDescriptor' -Raw @connectionParams)
                     foreach ($rawConnector in $rawConnectors) {
                         if ($rawConnector.distinguishedName -and $rawConnector.nTSecurityDescriptor) {
                             $connectorDescriptors[[string]$rawConnector.distinguishedName] = $rawConnector.nTSecurityDescriptor
@@ -93022,7 +93019,7 @@ function Get-ExchangeInfrastructure {
                     $descriptorBytes = $connectorDescriptors[$connectorDN]
                     if ($descriptorBytes) {
                         try {
-                            $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @PSBoundParameters
+                            $connectorACL = Get-ObjectACL -DistinguishedName $connectorDN -SecurityDescriptor $descriptorBytes @connectionParams
                             if ($connectorACL) {
                                 $descriptorRead = $true
                                 $smtpRightsOfACE = {
@@ -93198,7 +93195,7 @@ function Get-ExchangeInfrastructure {
             $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
-                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @PSBoundParameters)[0]
+                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @connectionParams)[0]
                     if ($modelGroup -and $modelGroup.objectSid) {
                         $modelGroups += [PSCustomObject]@{
                             Name = $modelGroupName
@@ -93237,7 +93234,7 @@ function Get-ExchangeInfrastructure {
             }
             $protectedGroupsOU = $null
             try {
-                $protectedGroupsOU = @(Get-DomainObject -Identity "OU=Microsoft Exchange Protected Groups,$domainDN" @PSBoundParameters)[0]
+                $protectedGroupsOU = @(Get-DomainObject -Identity "OU=Microsoft Exchange Protected Groups,$domainDN" @connectionParams)[0]
             }
             catch {
                 Write-Log "[Get-ExchangeInfrastructure] Microsoft Exchange Protected Groups OU not present: $_"
@@ -93262,7 +93259,7 @@ function Get-ExchangeInfrastructure {
                 $domainACEs = @()
                 $domainACLReadable = $false
                 try {
-                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @PSBoundParameters
+                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @connectionParams
                     if ($domainACL) {
                         $domainACLReadable = $true
                         $domainACEs = @($domainACL.ACEs)
@@ -93294,7 +93291,7 @@ function Get-ExchangeInfrastructure {
                         $grantText = "$($matchedGroup.Name): $($grantedRights -join ', ')"
                         if ($isInheritOnly) {
                             $targetClass = if ($ace.InheritedObjectType) {
-                                $resolved = Resolve-SchemaClassName -GUID $ace.InheritedObjectType @PSBoundParameters
+                                $resolved = Resolve-SchemaClassName -GUID $ace.InheritedObjectType @connectionParams
                                 if ($resolved) { $resolved } else { [string]$ace.InheritedObjectType }
                             } else {
                                 'all classes'
@@ -93385,7 +93382,7 @@ function Get-ExchangeInfrastructure {
             foreach ($serviceGroup in $exchangeServiceGroups) {
                 Show-SubHeader $serviceGroup.Title -ObjectType $serviceGroup.ObjectType
                 try {
-                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @PSBoundParameters)[0]
+                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)[0]
                     if (-not $groupObject) {
                         if ($rootNC -and $rootNC -ne $domainDN) {
                             if (-not $rootServiceGroupsAsked) {
@@ -93403,7 +93400,7 @@ function Get-ExchangeInfrastructure {
                     $groupMembers = @($groupObject.member | Where-Object { $_ })
                     $primaryMembers = @()
                     if ([string]$groupObject.objectSid -match '^S-1-5-21-\d+-\d+-\d+-(\d+)$') {
-                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @PSBoundParameters |
+                        $primaryMembers = @(Get-DomainObject -LDAPFilter "(primaryGroupID=$($Matches[1]))" -Properties 'distinguishedName' @connectionParams |
                             Where-Object { $_ -and $_.distinguishedName } | ForEach-Object { [string]$_.distinguishedName })
                     }
                     if ($primaryMembers.Count -gt 0) {
@@ -96654,9 +96651,7 @@ function Get-PasswordInDescription {
         [Parameter(Mandatory=$false)]
         [string]$Server,
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
     begin {
         Write-Log "[Get-PasswordInDescription] Starting check"
@@ -96671,10 +96666,6 @@ function Get-PasswordInDescription {
                 return
             }
             Show-SubHeader "Searching for credentials in description/info attributes..." -ObjectType "PasswordInDescription"
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the search of the free-text attributes of every object" -Class "Note"
-                return
-            }
             $rows = @()
             $unreadableDNs = @()
             $baseAttributes     = $Script:CredentialTextBaseAttributes
@@ -107794,7 +107785,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.13.0+20261130-1307"
+$Script:adPEASVersion = "2.13.0+20261130-1422"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
@@ -107954,7 +107945,7 @@ try {
     Write-Log "[adPEAS] Script started: $(Format-adPEASDate $StartTime 'o')"
     Write-Log "[adPEAS] Version: $Script:adPEASVersion"
     if ($OPSEC) {
-        Write-Log "[adPEAS] OPSEC mode enabled: No ASREPRoast/Kerberoast/BloodHound"
+        Write-Log "[adPEAS] OPSEC mode enabled: domain controllers only, no roasting tickets, no DNS lookups"
     }
     $HasConnectionParams = $PSBoundParameters.ContainsKey('Domain') -or
                           $PSBoundParameters.ContainsKey('Server') -or
@@ -108077,13 +108068,6 @@ try {
         Show-Line "Scan was aborted due to invalid LDAP session. No reports were generated." -Class Finding
         Show-Line "Re-authenticate with Connect-adPEAS and try again." -Class Hint
         return
-    }
-    if ($OPSEC) {
-        $Module = @($Module | Where-Object { $_ -ne 'Bloodhound' })
-        if ($Module.Count -eq 0) {
-            Write-Warning "[adPEAS] -OPSEC excludes BloodHound collection, which was the only module selected. Nothing to do."
-            return
-        }
     }
     Write-Log "[adPEAS] Executing Modules: $($Module -join ', ')"
     Show-Line "Executing Modules: $($Module -join ', ')"
@@ -108223,7 +108207,7 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-BitLockerRecoveryKeyAccess' -Title 'BitLocker Recovery Key Access' -Check { Get-BitLockerRecoveryKeyAccess -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialRoaming' -Title 'Credential Roaming' -Check { Get-CredentialRoaming -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-CredentialExposure' -Title 'Credential Exposure' -Check { Get-CredentialExposure }
-            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-PasswordInDescription' -Title 'Passwords in Description/Info' -Check { Get-PasswordInDescription }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-DeletedObjectAccess' -Title 'Deleted Object Access' -Check { Get-DeletedObjectAccess -IncludePrivileged:$IncludePrivileged }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-KerberoastableAccounts' -Title 'Kerberoastable Accounts' -Check { Get-KerberoastableAccounts -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC }
@@ -108272,7 +108256,7 @@ try {
         Enter-StatisticsModule 'ADCS'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['ADCS'])"
         try {
-            Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged }
+            Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-WeakCertificateMapping' -Title 'Explicit Certificate Mappings' -Check { Get-WeakCertificateMapping -IncludePrivileged:$IncludePrivileged }
         } catch {
             Write-Warning "[adPEAS] Error executing ADCS Module: $_"
@@ -108295,7 +108279,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminPasswordNeverExpires' -Title 'Admin Password Never Expires' -Check { Get-AdminPasswordNeverExpires }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-AdminReversibleEncryption' -Title 'Admin Reversible Encryption' -Check { Get-AdminReversibleEncryption }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-PasswordNotRequired' -Title 'Password Not Required Accounts' -Check { Get-PasswordNotRequired }
-            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners -OPSEC:$OPSEC }
+            Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-LogonScriptPermissions' -Title 'Logon Script Permissions' -Check { Get-LogonScriptPermissions -OPSEC:$OPSEC }
         } catch {
             Write-Warning "[adPEAS] Error executing Accounts Module: $_"
@@ -108326,9 +108310,9 @@ try {
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['Computer'])"
         try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-InfrastructureServers' -Title 'Infrastructure Servers' -Check { Get-InfrastructureServers }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration -OPSEC:$OPSEC }
-            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -OPSEC:$OPSEC -InactiveDays $InactiveDays }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NonDefaultComputerOwners' -Title 'Non-Default Computer Owners' -Check { Get-NonDefaultComputerOwners }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-LAPSConfiguration' -Title 'LAPS Configuration' -Check { Get-LAPSConfiguration }
+            Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-OutdatedComputers' -Title 'Outdated Computers' -Check { Get-OutdatedComputers -InactiveDays $InactiveDays }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerPasswordAge' -Title 'Machine Account Password Age' -Check { Get-ComputerPasswordAge }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }
@@ -108343,7 +108327,7 @@ try {
         Enter-StatisticsModule 'Application'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['Application'])"
         try {
-            Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeInfrastructure' -Title 'Exchange Infrastructure' -Check { Get-ExchangeInfrastructure }
+            Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeInfrastructure' -Title 'Exchange Infrastructure' -Check { Get-ExchangeInfrastructure -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-ExchangeRBACAssignments' -Title 'Exchange Role Assignments' -Check { Get-ExchangeRBACAssignments }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCCMInfrastructure' -Title 'SCCM Infrastructure' -Check { Get-SCCMInfrastructure }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCOMInfrastructure' -Title 'SCOM Infrastructure' -Check { Get-SCOMInfrastructure }

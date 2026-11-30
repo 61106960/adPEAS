@@ -413,9 +413,6 @@ Get-CredentialExposure -Path "\\server\share"
 **Usage**:
 ```powershell
 Get-PasswordInDescription
-
-# Skip it: the search reads the free-text attributes of every object
-Get-PasswordInDescription -OPSEC
 ```
 
 ---
@@ -455,7 +452,7 @@ Get-DeletedObjectAccess -IncludePrivileged
 
 **Security Impact**: Service tickets can be requested for any SPN and cracked offline. Weak passwords are cracked within hours. Output includes Hashcat-compatible hashes.
 
-**OPSEC Note**: This check requests TGS tickets from the KDC. Use `-OPSEC` flag to skip.
+**OPSEC Note**: This check requests TGS tickets from the KDC. Use `-OPSEC` to list the accounts without requesting them.
 
 **Usage**:
 ```powershell
@@ -474,7 +471,7 @@ Get-KerberoastableAccounts
 
 **Security Impact**: AS-REP can be requested without credentials and cracked offline. Output includes Hashcat-compatible hashes.
 
-**OPSEC Note**: This check requests AS-REP from the KDC. Use `-OPSEC` flag to skip.
+**OPSEC Note**: This check requests AS-REP from the KDC. Use `-OPSEC` to list the accounts without requesting them.
 
 **Usage**:
 ```powershell
@@ -1233,7 +1230,7 @@ A local path exists on each computer and is not read; a path that could not be r
 ```powershell
 Get-LogonScriptPermissions
 
-# Make no SMB connection - the scripts are not read
+# Domain controllers only - scripts in NETLOGON are read, others listed as not checked
 Get-LogonScriptPermissions -OPSEC
 ```
 
@@ -1527,7 +1524,7 @@ Get-GPOScheduledTasks -IncludeInactive
 ```powershell
 Get-GPOScriptPaths
 
-# Make no SMB connection to the hosts a script path names
+# Domain controllers only - scripts outside SYSVOL and NETLOGON are listed as not checked
 Get-GPOScriptPaths -OPSEC
 ```
 
@@ -1841,6 +1838,10 @@ the password or NT hash given to `Connect-adPEAS`, or the current Windows logon 
 AD. A session authenticated with an AES key, a certificate or a ticket has nothing to answer
 an NTLM challenge with; its endpoints are reported as `[EPA: Undetermined]`.
 
+**Under `-OPSEC`** the probe does not run - adPEAS connects to no host but the domain
+controllers. Each CA and each active Exchange server is named as not probed, and an Exchange
+server's version comes from the directory.
+
 Run by hand, `Invoke-HTTPRequest -TestEPA` needs the identity named - one of:
 
 ```powershell
@@ -1860,6 +1861,9 @@ sends a binding, so it cannot tell `Required` from `Accept`; both read `[EPA: En
 **Usage**:
 ```powershell
 Get-ExchangeInfrastructure
+
+# No connection to the Exchange servers: the directory only
+Get-ExchangeInfrastructure -OPSEC
 ```
 
 ---

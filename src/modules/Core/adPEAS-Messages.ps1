@@ -1224,6 +1224,35 @@ function Show-WebEndpointUnreachable {
 
 <#
 .SYNOPSIS
+    Emits the note for a web endpoint probe that -OPSEC leaves out.
+
+.DESCRIPTION
+    The counterpart of Show-WebEndpointUnreachable for a probe that is not made: under
+    -OPSEC adPEAS connects to no host but the domain controllers, so the web endpoints of a
+    CA or an Exchange server are not probed. Said per host, so a missing endpoint row is
+    not read as "the service exposes no web endpoint".
+
+.PARAMETER Hostname
+    The host that would have been probed.
+
+.PARAMETER CheckLabel
+    Short label describing the probe, prefixed to the message (e.g. 'Web enrollment check').
+#>
+function Show-WebEndpointNotProbed {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Hostname,
+
+        [Parameter(Mandatory=$false)]
+        [string]$CheckLabel = 'Web endpoint check'
+    )
+
+    Show-Line "OPSEC mode: $CheckLabel skipped for $Hostname - no connection to hosts other than the domain controllers" -Class Note
+}
+
+<#
+.SYNOPSIS
     Outputs an AD object with all relevant properties formatted.
 
 .DESCRIPTION

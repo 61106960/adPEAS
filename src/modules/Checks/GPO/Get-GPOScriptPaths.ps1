@@ -20,8 +20,8 @@ function Get-GPOScriptPaths {
     Requires SMB access to \\domain\SYSVOL.
 
     .PARAMETER OPSEC
-    Connect to no host a policy names: the permissions of a script outside the policy
-    store are then reported as not checked.
+    Connect to no host but the domain controllers: a script in NETLOGON or SYSVOL is read,
+    the permissions of a script on another server are reported as not checked.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -543,8 +543,8 @@ function Parse-ScriptIni {
     a GPO folder or on a file share follows the NTFS permissions of the file and of the
     folder it is in, and Parse-ScriptIni can only say they were not checked.
     Get-UNCWriteAccess reads them where adPEAS may connect - the domain's own name and the
-    enabled computers of the domain, never under -OPSEC - past the identity gates a GPO is
-    judged by.
+    enabled computers of the domain, under -OPSEC SYSVOL and NETLOGON of the domain
+    controllers only - past the identity gates a GPO is judged by.
 
     Three outcomes:
       a principal beyond the administrators may write the script or its folder
@@ -564,7 +564,8 @@ function Parse-ScriptIni {
     One script as Parse-ScriptIni returns it.
 
 .PARAMETER OPSEC
-    Connect to nothing; the path is reported as not checked.
+    Connect to no host but the domain controllers; a path elsewhere is reported as not
+    checked.
 #>
 function Set-GPOScriptWriteAccess {
     [CmdletBinding()]

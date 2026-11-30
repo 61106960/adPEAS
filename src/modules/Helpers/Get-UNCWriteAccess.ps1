@@ -26,7 +26,8 @@
     The UNC paths to read, each naming at least \\host\share.
 
 .PARAMETER OPSEC
-    Connect to nothing; every path is reported as not checked.
+    Connect to no host but the domain controllers: SYSVOL and NETLOGON under the domain's
+    own name are read, every other path is reported as not checked.
 
 .PARAMETER Caller
     The check name the log lines carry.
@@ -132,10 +133,6 @@ function Read-UNCPathAccess {
     $findings = @()
 
     try {
-        if ($OPSEC) {
-            return [PSCustomObject]@{ Findings = @(); Reason = '-OPSEC connects to no host a policy names' }
-        }
-
         # Resolved on the computer that runs it, and nowhere else.
         if ($Path -match '%') {
             return [PSCustomObject]@{ Findings = @(); Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
@@ -160,14 +157,18 @@ function Read-UNCPathAccess {
         # SYSVOL and NETLOGON under the domain's own name are read on the domain controller
         # the session uses. \\<domain>\SYSVOL asks for a ticket to cifs/<domain>, which no
         # account carries: a domain member's DFS client turns the name into a domain
-        # controller first, adPEAS - often on a computer outside the domain, and with a
-        # ticket rather than a password - fell back to NTLM or read nothing. Both shares are
-        # on every domain controller, and DFS Replication carries the NTFS permissions with
-        # the files. Any other share under the domain's name is a namespace whose servers
-        # need not be domain controllers, and is left as it is.
+        # controller first, while adPEAS - often on a computer outside the domain, and with a
+        # ticket rather than a password - would fall back to NTLM or read nothing. Both shares
+        # are on every domain controller, and DFS Replication carries the NTFS permissions
+        # with the files. Any other share under the domain's name is a namespace whose servers
+        # need not be domain controllers, and is left as it is - and under -OPSEC not read.
+        $onDomainController = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server)
+        if ($OPSEC -and -not $onDomainController) {
+            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON under the domain's name" }
+        }
         $connectHost = [string]$target.Host
-        if ($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server) {
+        if ($onDomainController) {
             $connectHost = [string]$Script:LDAPContext.Server
         }
 

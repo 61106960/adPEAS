@@ -8,7 +8,7 @@ Export Active Directory data in BloodHound Community Edition (CE) compatible for
 
 The `Invoke-adPEASCollector` function collects AD data and exports it as BloodHound CE compatible JSON files. This enables attack path analysis in BloodHound without requiring SharpHound.
 
-A full `Invoke-adPEAS` run collects BloodHound data by default, as the `Bloodhound` module: with `-Outputfile` the ZIP is written next to the reports, otherwise into the current directory, and the completion line prints its full path. `-ExcludeModule Bloodhound` turns it off, and `-OPSEC` removes it. You only call `Invoke-adPEASCollector` directly when you want the collection on its own.
+A full `Invoke-adPEAS` run collects BloodHound data by default, as the `Bloodhound` module: with `-Outputfile` the ZIP is written next to the reports, otherwise into the current directory, and the completion line prints its full path. `-ExcludeModule Bloodhound` turns it off; `-OPSEC` keeps it, since the collection only reads the directory. You only call `Invoke-adPEASCollector` directly when you want the collection on its own.
 
 **Key Features:**
 

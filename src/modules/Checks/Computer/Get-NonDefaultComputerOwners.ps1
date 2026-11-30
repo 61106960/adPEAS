@@ -153,9 +153,6 @@ function Get-NonDefaultComputerOwners {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
-    .PARAMETER OPSEC
-    Skip this check - it enumerates every computer account in the domain.
-
     .EXAMPLE
     Get-NonDefaultComputerOwners
 
@@ -176,10 +173,7 @@ function Get-NonDefaultComputerOwners {
         [string]$Server,
 
         [Parameter(Mandatory=$false)]
-        [System.Management.Automation.PSCredential]$Credential,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [System.Management.Automation.PSCredential]$Credential
     )
 
     begin {
@@ -191,7 +185,6 @@ function Get-NonDefaultComputerOwners {
 
     process {
         try {
-            # Build connection parameters (exclude OPSEC which Ensure-LDAPConnection doesn't accept)
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -203,12 +196,6 @@ function Get-NonDefaultComputerOwners {
             }
 
             Show-SubHeader "Searching for computers with non-default owners..." -ObjectType "NonDefaultComputerOwner"
-
-            # OPSEC mode: Skip heavy-load enumeration
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the owners of computer accounts (reading them takes the security descriptor of every computer)" -Class Note
-                return
-            }
 
             # Step 1: Bulk-load every computer with owner info in a single LDAP query.
             # -ShowOwner adds nTSecurityDescriptor to the query and extracts Owner/OwnerSID

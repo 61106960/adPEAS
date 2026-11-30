@@ -20,9 +20,6 @@ function Get-NonDefaultUserOwners {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
-    .PARAMETER OPSEC
-    Skips the check: reading the owners takes the security descriptor of every user account.
-
     .PARAMETER IncludeHealthMailboxes
     Include Exchange Health Mailboxes in output. By default, the accounts in CN=Monitoring
     Mailboxes,CN=Microsoft Exchange System Objects are filtered out: Exchange creates its health
@@ -55,10 +52,7 @@ function Get-NonDefaultUserOwners {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$IncludeHealthMailboxes,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [switch]$IncludeHealthMailboxes
     )
 
     begin {
@@ -79,12 +73,6 @@ function Get-NonDefaultUserOwners {
             }
 
             Show-SubHeader "Searching for users with non-default owners..." -ObjectType "NonDefaultOwner"
-
-            # OPSEC mode: Skip heavy-load enumeration
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping the owners of user accounts (reading them takes the security descriptor of every user)" -Class Note
-                return
-            }
 
             # Step 1: Bulk-load all users with owner info in a single LDAP query
             # -ShowOwner adds nTSecurityDescriptor to the query and extracts Owner/OwnerSID clientside

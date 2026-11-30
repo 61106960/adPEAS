@@ -117,16 +117,21 @@ Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -UseLDAPS
 ### Scenario 5: OPSEC Mode (Stealth)
 
 ```powershell
-# Skip Kerberoast, ASREPRoast, and BloodHound collection
+# Domain controllers only: no roasting tickets, no probes of CAs and Exchange
 Invoke-adPEAS -Domain "contoso.com" -UseWindowsAuth -OPSEC
 ```
 
-OPSEC mode changes these checks:
+OPSEC mode keeps adPEAS on the domain controllers: it connects to no other host, and asks the
+domain controllers for nothing but LDAP and SMB to SYSVOL and NETLOGON - no Kerberos ticket
+beyond its own logon, no DNS query beyond finding them. In detail:
 - Kerberoasting and AS-REP Roasting still list the affected accounts, but do **not** request the tickets / extract the hashes
-- BloodHound collection is skipped entirely (many LDAP queries)
-- The enumeration-heavy checks are skipped: `Get-PasswordInDescription`, `Get-NonDefaultUserOwners`, `Get-NonDefaultComputerOwners`, `Get-LAPSConfiguration`, `Get-OutdatedComputers` and the opt-in `Invoke-ShareHunt`
+- The web enrollment of the CAs (ESC8) and the web endpoints of Exchange are not probed - no NTLM logons to them; each host is named as not probed
+- Scripts on servers other than the domain controllers (GPO scripts, logon scripts) are listed as not checked; scripts in SYSVOL and NETLOGON are read
 - `Get-NetworkMap` resolves names only from the AD-integrated DNS zones (no direct DNS lookups)
-- No SMB connection is made to the file servers a GPO script names, or to NETLOGON for the logon scripts of accounts (so the NTFS permissions of those scripts are not read)
+- The opt-in `Invoke-ShareHunt` does not run
+
+The checks that read every object - owners, descriptions, outdated computers, LAPS, the
+BloodHound collection - still run: they only read the directory.
 
 ### Scenario 5b: Include Privileged Accounts
 
@@ -226,7 +231,7 @@ Invoke-adPEAS -Module ADCS,Delegation -Outputfile .\audit -OutputAppend
 ```
 
 **How it works:**
-- A default run with `-Outputfile` creates up to 4 files: `audit.txt`, `audit.html`, `audit.json` and the BloodHound ZIP (unless `-OPSEC` or `-ExcludeModule Bloodhound`)
+- A default run with `-Outputfile` creates up to 4 files: `audit.txt`, `audit.html`, `audit.json` and the BloodHound ZIP (unless `-ExcludeModule Bloodhound`)
 - `-OutputAppend` needs `-Format All` or `-Format JSON`; with `Text` or `HTML` only it is ignored with a warning (the merge is driven by the JSON cache)
 - With `-OutputAppend`, the findings of the modules you re-run replace their earlier findings in the JSON, and the modules you do not run keep theirs
 - The HTML report is regenerated from all combined findings; the text report is appended

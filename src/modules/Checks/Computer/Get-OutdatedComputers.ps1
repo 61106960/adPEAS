@@ -21,9 +21,6 @@ function Get-OutdatedComputers {
     .PARAMETER Credential
     PSCredential object for authentication (optional, uses current user if not specified)
 
-    .PARAMETER OPSEC
-    Skips the check: it reads every enabled computer account.
-
     .PARAMETER InactiveDays
     Number of days since last logon to consider a computer as inactive (default: 90)
 
@@ -51,10 +48,7 @@ function Get-OutdatedComputers {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [int]$InactiveDays = 90,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$OPSEC
+        [int]$InactiveDays = 90
     )
 
     begin {
@@ -81,12 +75,6 @@ function Get-OutdatedComputers {
             }
 
             Show-SubHeader "Searching for computers with outdated Microsoft operating systems..." -ObjectType "OutdatedComputer"
-
-            # OPSEC mode: Skip heavy-load enumeration
-            if ($OPSEC) {
-                Show-Line "OPSEC mode: Skipping outdated computer check (would check all enabled computers)" -Class "Hint"
-                return
-            }
 
             # Step 1: Get computers with minimal attributes for filtering
             $computers = @(Get-DomainComputer -Enabled -Properties $FilterProperties @connectionParams)
