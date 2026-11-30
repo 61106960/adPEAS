@@ -26,8 +26,9 @@
     The UNC paths to read, each naming at least \\host\share.
 
 .PARAMETER OPSEC
-    Connect to no host but the domain controllers: SYSVOL and NETLOGON under the domain's
-    own name are read, every other path is reported as not checked.
+    Connect to no host but the domain controllers: SYSVOL and NETLOGON are read under the
+    domain's own name and on a domain controller a path names by its own name, every other
+    path is reported as not checked.
 
 .PARAMETER Caller
     The check name the log lines carry.
@@ -162,13 +163,18 @@ function Read-UNCPathAccess {
         # are on every domain controller, and DFS Replication carries the NTFS permissions
         # with the files. Any other share under the domain's name is a namespace whose servers
         # need not be domain controllers, and is left as it is - and under -OPSEC not read.
-        $onDomainController = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server)
-        if ($OPSEC -and -not $onDomainController) {
-            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON under the domain's name" }
+        $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
+        $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+            $dcShare -and $Script:LDAPContext.Server)
+        # -OPSEC connects to the domain controllers for SYSVOL and NETLOGON only: under the
+        # domain's name on the session's one, or on a domain controller the path names by its
+        # own name, read there.
+        $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
+        if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
+            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
         }
         $connectHost = [string]$target.Host
-        if ($onDomainController) {
+        if ($onSessionDC) {
             $connectHost = [string]$Script:LDAPContext.Server
         }
 
@@ -254,7 +260,8 @@ function Read-UNCPathAccess {
       an enabled computer of the domain - looked up by dNSHostName for a dotted name and
         by sAMAccountName for a short one, and connected to by the dNSHostName the
         directory records, so that a short name is never left to LLMNR or NetBIOS
-        broadcast resolution
+        broadcast resolution. IsDomainController marks a domain controller among them:
+        -OPSEC reads SYSVOL and NETLOGON there (Read-UNCPathAccess)
 
     An address, a name the domain does not know, a disabled computer and a computer
     without a DNS name are not connected to.
@@ -299,7 +306,15 @@ function Get-UNCConnectHost {
             if ($computer) {
                 $dnsName = [string]$computer.dNSHostName
                 if ($dnsName) {
-                    $answer = [PSCustomObject]@{ Host = $dnsName; Reason = $null }
+                    # Whether it is a domain controller, by Get-DomainComputer's own definition:
+                    # -OPSEC reads SYSVOL and NETLOGON on one (Read-UNCPathAccess).
+                    $isDomainController = $false
+                    try {
+                        $isDomainController = [bool]@(Get-DomainComputer -LDAPFilter $filter -Enabled -DomainController -Properties 'dNSHostName')[0]
+                    } catch {
+                        Write-Log "[Get-UNCConnectHost] Could not tell whether $HostName is a domain controller: $_"
+                    }
+                    $answer = [PSCustomObject]@{ Host = $dnsName; Reason = $null; IsDomainController = $isDomainController }
                 } else {
                     $answer = [PSCustomObject]@{ Host = $null; Reason = "the computer $HostName has no DNS host name in the directory, and adPEAS connects by no other name" }
                 }

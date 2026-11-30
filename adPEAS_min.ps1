@@ -48653,13 +48653,15 @@ function Read-UNCPathAccess {
         }
         $uncParentRest = ''
         if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
-        $onDomainController = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $share -match '^(SYSVOL|NETLOGON)$' -and $Script:LDAPContext.Server)
-        if ($OPSEC -and -not $onDomainController) {
-            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON under the domain's name" }
+        $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
+        $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+            $dcShare -and $Script:LDAPContext.Server)
+        $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
+        if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
+            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
         }
         $connectHost = [string]$target.Host
-        if ($onDomainController) {
+        if ($onSessionDC) {
             $connectHost = [string]$Script:LDAPContext.Server
         }
         $uncShareRoot = "\\$connectHost\$share"
@@ -48745,7 +48747,13 @@ function Get-UNCConnectHost {
             if ($computer) {
                 $dnsName = [string]$computer.dNSHostName
                 if ($dnsName) {
-                    $answer = [PSCustomObject]@{ Host = $dnsName; Reason = $null }
+                    $isDomainController = $false
+                    try {
+                        $isDomainController = [bool]@(Get-DomainComputer -LDAPFilter $filter -Enabled -DomainController -Properties 'dNSHostName')[0]
+                    } catch {
+                        Write-Log "[Get-UNCConnectHost] Could not tell whether $HostName is a domain controller: $_"
+                    }
+                    $answer = [PSCustomObject]@{ Host = $dnsName; Reason = $null; IsDomainController = $isDomainController }
                 } else {
                     $answer = [PSCustomObject]@{ Host = $null; Reason = "the computer $HostName has no DNS host name in the directory, and adPEAS connects by no other name" }
                 }
@@ -107894,7 +107902,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.13.0+20261130-1818"
+$Script:adPEASVersion = "2.13.0+20261130-1922"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

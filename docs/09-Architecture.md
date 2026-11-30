@@ -436,7 +436,7 @@ ticket beyond its own logon, no DNS query beyond finding them. Each check that f
 what it left out:
 - Kerberoasting and AS-REP Roasting still list the affected accounts but do not request the tickets / extract the hashes
 - Get-ADCSVulnerabilities and Get-ExchangeInfrastructure probe no web endpoint (Show-WebEndpointNotProbed names each host)
-- Get-UNCWriteAccess reads SYSVOL and NETLOGON under the domain's name on the session's domain controller and reports every other path as not checked (Get-GPOScriptPaths, Get-LogonScriptPermissions)
+- Get-UNCWriteAccess reads SYSVOL and NETLOGON under the domain's name on the session's domain controller, and on a domain controller a path names by its own host name (`Get-DomainComputer -DomainController` decides), and reports every other path as not checked (Get-GPOScriptPaths, Get-LogonScriptPermissions)
 - Get-NetworkMap resolves names only from the AD-integrated DNS zones (no direct DNS lookups)
 - The opt-in Invoke-ShareHunt does not run
 
