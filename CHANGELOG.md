@@ -6,6 +6,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [2.14.0] - 2026-11-30
+
+### Added
+
+- **`-NoSecrets` keeps hashes and passwords out of the reports** (#18). `Invoke-adPEAS
+  -NoSecrets` requests no Kerberoasting or AS-REP roasting ticket, so no hash is extracted; the
+  accounts are listed and rated as before. Every credential a check finds - GPP, VNC, Winlogon,
+  unattend and registry passwords, script lines, LAPS passwords, gMSA NT hashes, BitLocker
+  recovery passwords, Unix passwords - is reported and rated as without the switch, its value
+  `(withheld by -NoSecrets)` on the console and in the text, HTML and JSON reports. A free-text
+  attribute or a command line that holds a password is withheld as a whole, and a report rebuilt
+  from the JSON rates as the scan did. With `-OutputAppend` the findings kept from the previous
+  run are withheld too; the BloodHound collection is left as it is. `Get-KerberoastableAccounts`
+  and `Get-ASREPRoastableAccounts` take `-NoSecrets` on their own.
+- **`Set-DomainGroup` changes the scope and adds members by SID.** `-SetScope
+  Global|Universal|DomainLocal` converts through Universal where AD requires it and sets the
+  group back when the second write is refused; `-AddMember` takes the SID of a trusted domain,
+  and the domain controller creates the foreign security principal. A refused change names the
+  membership rule of the target scope.
+
+### Changed
+
+- **`-OPSEC` is one rule instead of a list of checks** (#18): adPEAS connects to no host but the
+  domain controllers and asks them for nothing but LDAP and SMB to SYSVOL and NETLOGON - no
+  Kerberos ticket beyond its own logon, no DNS query beyond finding them. The checks that read
+  every object - owners, descriptions, outdated computers, LAPS configuration, the BloodHound
+  collection - run under `-OPSEC`, since they only read the directory. Scripts in SYSVOL and
+  NETLOGON are read on the domain controllers, under the domain's name or a domain controller's
+  own (logon scripts were skipped altogether); a script on any other server is listed as not
+  checked.
+
+### Fixed
+
+- **`-OPSEC` logged on to CAs and Exchange servers.** The web enrollment of every active CA and
+  the HTTPS endpoints of every active Exchange server were probed, up to four NTLM logons per
+  endpoint. Under `-OPSEC` each host is named as not probed.
+- **A refused Kerberoast ticket was reported as a missing TGT** (#18). Every failure of the
+  Windows ticket request arrives under the same .NET text, which was read as "No valid Kerberos
+  TGT in cache" - also for an SPN the KDC does not know (SSPI `0x80090303`) and for a KDC nobody
+  could reach. The error now follows the SSPI status, says whether a TGT is in the ticket cache,
+  and keeps the status and the SSPI message.
+- **An empty Netlogon allow-list was a Critical finding.** "Domain controller: Allow vulnerable
+  Netlogon secure channel connections" defined without an account (`=1,""`) lets nobody in; the
+  security descriptor is read now, and a finding shows the SDDL and the accounts it allows
+  (`AllowedAccounts`). Domain-relative SDDL aliases are resolved against the scanned domain, not
+  the scanning host's.
+- **Loading adPEAS overwrote the caller's variables.** After `Import-Module .\adPEAS.ps1`,
+  dot-sourcing or `IEX`, `$sid`, `$name`, `$key` and a dozen others held values from adPEAS'
+  lookup tables; they are left alone now. The attack steps of "Account Supports Only RC4 for
+  Kerberos" lost the `$krb5tgs$23` hash prefix.
+
+### Removed
+
+- **The `-OPSEC` switch of `Get-PasswordInDescription`, `Get-NonDefaultUserOwners`,
+  `Get-NonDefaultComputerOwners`, `Get-OutdatedComputers` and `Get-LAPSConfiguration`.** They run
+  under `-OPSEC` now; a standalone call that still passes `-OPSEC` fails with a parameter error -
+  drop the switch.
+
 ## [2.13.0] - 2026-11-28
 
 ### Added

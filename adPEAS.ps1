@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-11-30 19:22:41
-    Version: 2.13.0+20261130-1922
+    Build: 2026-11-30 19:49:47
+    Version: 2.14.0
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -168589,7 +168589,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.13.0+20261130-1922"
+$Script:adPEASVersion = "2.14.0"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
