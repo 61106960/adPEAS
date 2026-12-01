@@ -398,8 +398,15 @@ function Show-ConnectionError {
                 # Without a KDC error code nothing says the credentials were wrong: these are the
                 # flow's own failures (cross-realm, a ticket Windows did not use, a certificate the
                 # KDC did not answer), and "Invalid credentials" sent the reader after the password.
+                # KDC_ERR_KEY_EXPIRED (23) is the opposite case: the KDC returns it only after it
+                # has validated the pre-authentication, so the credentials are correct - only the
+                # password is expired or must change at next logon.
                 $kerberosTitle = if ($null -ne $ErrorCode -and $ErrorCodeType -eq "Kerberos") {
-                    "Authentication failed: Invalid credentials"
+                    if ($ErrorCode -eq 23) {
+                        "Authentication failed: password change required (credentials are valid)"
+                    } else {
+                        "Authentication failed: Invalid credentials"
+                    }
                 } else {
                     "Kerberos authentication failed"
                 }
