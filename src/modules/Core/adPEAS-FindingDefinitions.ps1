@@ -6223,23 +6223,23 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
     # =========================================================================
 
     'GPO_TIER0_LOGON_NOT_DENIED' = @{
-        Title = "No Policy Keeps Domain Admins Off Member Computers"
+        Title = "No Policy Keeps Tier-0 Accounts Off Member Computers"
         Risk = "Hint"
         BaseScore = 25
-        Description = "No Group Policy that reaches member computers denies Domain Admins the local or Remote Desktop logon (Deny log on locally, Deny log on through Remote Desktop Services) - neither by naming the group nor a group Domain Admins is a member of. Windows denies only the Guest account by default, so a Domain Admin may sign in to every workstation and member server, and each sign-in leaves credential material on the machine: in LSASS, as a Kerberos ticket, as a cached logon. Whoever holds administrator rights on any one of those machines can take it. Microsoft's guidance for securing Active Directory is to deny Domain Admins these two logons, and the network, batch and service logon, in policies linked to the OUs of member servers and workstations. A machine's local policy is not visible here."
+        Description = "No Group Policy that reaches member computers denies these tier-0 accounts the local or Remote Desktop logon (Deny log on locally, Deny log on through Remote Desktop Services) - neither by naming the account nor a group it is a member of. Tier 0 are the members of Domain Admins, Enterprise Admins, Schema Admins and the domain's Administrators, and the built-in Administrator. Windows lets every domain account sign in locally to a member computer by default, through the Users group, and denies only the Guest account; each sign-in leaves credential material on the machine: in LSASS, as a Kerberos ticket, as a cached logon. Whoever holds administrator rights on any one of those machines can take it. Microsoft's guidance for securing Active Directory is to deny these accounts the two logons, and the network, batch and service logon, in policies linked to the OUs of member servers and workstations. The domain's Administrators group cannot be denied there: on a member computer its SID is that machine's own Administrators group. A machine's local policy is not visible here."
         Impact = @(
-            "A Domain Admin who signs in to a workstation or member server - by habit, for a quick fix - leaves credentials behind that a local administrator of that machine can extract"
+            "A tier-0 account that signs in to a workstation or member server - by habit, for a quick fix - leaves credentials behind that a local administrator of that machine can extract"
             "One compromised workstation is then one support call away from the domain"
         )
         Attack = @(
             "1. Gain administrator rights on any workstation or member server - a local privilege escalation, a reused local administrator password"
-            "2. Wait for, or provoke, a Domain Admin sign-in to that machine - a support ticket, a scheduled task, a service"
-            "3. Extract the Domain Admin's credentials from LSASS or the Kerberos ticket cache"
+            "2. Wait for, or provoke, a tier-0 sign-in to that machine - a support ticket, a scheduled task, a service"
+            "3. Extract the tier-0 account's credentials from LSASS or the Kerberos ticket cache"
         )
         Remediation = @(
-            "Add Domain Admins to Deny access to this computer from the network, Deny log on as a batch job, Deny log on as a service, Deny log on locally and Deny log on through Remote Desktop Services in a policy linked to every OU that holds workstations or member servers"
+            "Add Domain Admins, and the groups that hold the other tier-0 accounts - a group nested in Administrators, Enterprise Admins or Schema Admins - to Deny access to this computer from the network, Deny log on as a batch job, Deny log on as a service, Deny log on locally and Deny log on through Remote Desktop Services in a policy linked to every OU that holds workstations or member servers"
             "Keep the jump servers used to administer the domain controllers out of those OUs"
-            "Administer member computers with accounts that are not Domain Admins"
+            "Administer member computers with accounts that are not tier-0 accounts"
         )
         References = @(
             @{ Title = "Appendix F: Securing Domain Admins Groups in Active Directory - Microsoft"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-f--securing-domain-admins-groups-in-active-directory" }
@@ -6279,7 +6279,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Title = "Policy Denies a Logon to the Accounts That Need It"
         Risk = "Hint"
         BaseScore = 10
-        Description = "This Group Policy denies a logon to a principal that covers most or all accounts - Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK or INTERACTIVE - or denies Domain Admins a logon on the domain controllers it reaches. A deny right wins over every right that would allow the logon, so every account the principal covers loses that kind of logon on every machine in scope, administrators included; on a domain controller every Active Directory operation is a network logon. A configuration mistake rather than an exposure: it either breaks what the policy reaches, or the policy does not reach what its author assumes."
+        Description = "This Group Policy denies a logon to a principal that covers most or all accounts - Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK or INTERACTIVE - or denies tier-0 accounts a logon on the domain controllers it reaches. A deny right wins over every right that would allow the logon, so every account the principal covers loses that kind of logon on every machine in scope, administrators included; on a domain controller every Active Directory operation is a network logon. A configuration mistake rather than an exposure: it either breaks what the policy reaches, or the policy does not reach what its author assumes."
         Impact = @(
             "Every account the principal covers loses that kind of logon on every machine the policy reaches"
             "Denied on a domain controller, the network logon takes Active Directory itself away from those accounts"
@@ -6287,7 +6287,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Attack = @()
         Remediation = @(
             "Replace the broad group with the accounts that are meant to be denied - Guests, Local account, service accounts"
-            "Link a policy that denies Domain Admins a logon to the OUs of member computers only, never to the Domain Controllers OU or the domain"
+            "Link a policy that denies tier-0 accounts a logon to the OUs of member computers only, never to the Domain Controllers OU or the domain"
         )
         References = @(
             @{ Title = "Deny access to this computer from the network - Microsoft"; Url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/deny-access-to-this-computer-from-the-network" }
@@ -6303,7 +6303,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Title = "Policy Keeps Privileged Credentials Off Member Computers"
         Risk = "Secure"
         BaseScore = 0
-        Description = "This Group Policy denies Domain Admins, or local administrator accounts, a logon on the member computers it reaches. A deny right wins over every right that would allow the logon, so their credentials cannot be used there in that way and leave nothing behind for a local administrator to take. Not evaluated: which of several policies setting the same right wins on a machine - a policy of higher precedence that sets the right again without these principals replaces the list."
+        Description = "This Group Policy denies tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - or local administrator accounts a logon on the member computers it reaches. Its verdict counts the tier-0 accounts it denies, by their own name or a group they are a member of. A deny right wins over every right that would allow the logon, so their credentials cannot be used there in that way and leave nothing behind for a local administrator to take. Not evaluated: which of several policies setting the same right wins on a machine - a policy of higher precedence that sets the right again without these principals replaces the list."
         Impact = @()
         Attack = @()
         Remediation = @(

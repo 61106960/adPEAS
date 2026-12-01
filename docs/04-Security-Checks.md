@@ -670,22 +670,22 @@ Get-GPOUserRightsAssignment -IncludeDefaults
 
 ### Get-GPOLogonRestrictions
 
-**Purpose**: Reports which logons Group Policy denies, to whom and on which machines — and whether any policy keeps Domain Admins and local administrator accounts off member computers.
+**Purpose**: Reports which logons Group Policy denies, to whom and on which machines — and whether the policies keep every tier-0 account and the local administrator accounts off member computers.
 
 **Why separate from the user rights comparison**: a deny right grants nothing. It takes one kind of logon away from the principals it names and wins over every right that would allow it. Its presence is the hardening and its absence the gap, so "a holder beyond the Windows default" is the wrong question for it.
 
 **What it checks**:
 - `SeDenyNetworkLogonRight`, `SeDenyInteractiveLogonRight`, `SeDenyRemoteInteractiveLogonRight`, `SeDenyBatchLogonRight` and `SeDenyServiceLogonRight` in `GptTmpl.inf` of every GPO, per policy with the machines it reaches
-- **Domain Admins kept off member computers** — the group itself, or a group Domain Admins is a member of (not the BUILTIN groups, which are machine-local on a member computer). Secure. Microsoft, Best Practices for Securing Active Directory, Appendix F
+- **Tier-0 accounts kept off member computers** — counted per account. Tier 0 are the enabled members of Domain Admins, Enterprise Admins, Schema Admins and the domain's Administrators, nested membership included, and the built-in Administrator; the same definition Get-ProtectedUsersStatus uses. A deny entry keeps an account off when it names the account or a group the account is a member of, so a domain that builds Tier 0 on its own group inside Administrators (`Tier0-Admins`) is credited for denying that group. The BUILTIN groups do not count: on a member computer they are that machine's own groups. The verdict counts the accounts: `Keeps 3 of 7 tier-0 account(s) off member computers: local, remote desktop`. Secure. Microsoft, Best Practices for Securing Active Directory, Appendix F
 - **Local administrator accounts kept off member computers** — `Local account and member of Administrators group` (S-1-5-114), `Local account` (S-1-5-113), or the local `Administrator` account entered by its name, as Appendix H does. Secure
-- **Lockouts** — a broad group denied (Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK, INTERACTIVE), or Domain Admins denied a logon on domain controllers. Hint
-- **Across the policies that apply**: a Hint when none denies Domain Admins the local or Remote Desktop logon on member computers, and one when none denies local administrator accounts the network logon there. Neither is the Windows default, which denies the Guest account alone. Where part of SYSVOL could not be read, the absence is reported as a Note instead
+- **Lockouts** — a broad group denied (Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK, INTERACTIVE), or tier-0 accounts denied a logon on domain controllers. Hint. A broad group keeps no tier-0 account off in the count
+- **Across the policies that apply**: a Hint naming the tier-0 accounts no policy denies the local or Remote Desktop logon on member computers (`No policy denies 4 of 7 tier-0 account(s) ...: adm-dc1, ...`), and one when none denies local administrator accounts the network logon there. Neither is the Windows default, which denies the Guest account alone. Where part of SYSVOL could not be read, the absence is reported as a Note instead
 - Policies that are not linked or disabled are named, and do not count towards the conclusions
 - **How many member computers a conclusion holds for**: the enabled computers that are no domain controller, counted below the links of the policies - a domain link reaches all of them, an OU that blocks inheritance stops a link that is not enforced. Secure only where every member computer is reached; otherwise a Hint with the count (`on 40 of 52 member computers`) and a Note on the rest. A link on a site is not counted - which site a computer sits in is not in the directory
 
 **Not evaluated**: which of several policies setting the same right wins on a machine, a machine's own local policy, and the security filtering and WMI filter of a policy when the member computers are counted.
 
-**Security Impact**: A Domain Admin who may sign in to every workstation leaves credentials wherever a support call takes them, and one compromised workstation is then one call away from the domain. A local administrator password shared across machines opens every one of them over the network once it is taken from one.
+**Security Impact**: A tier-0 account that may sign in to every workstation leaves credentials wherever a support call takes it, and one compromised workstation is then one call away from the domain. A local administrator password shared across machines opens every one of them over the network once it is taken from one.
 
 **Usage**:
 ```powershell

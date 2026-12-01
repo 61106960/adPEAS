@@ -1879,15 +1879,15 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Rights"
         SectionTitle = "Logons Denied via GPO"
         Summary = "Reports which logons Group Policy denies, to whom and on which machines."
-        WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
+        WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying tier-0 accounts the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
-            "Domain Admins - or a group Domain Admins is a member of - denied a logon on member computers"
+            "Tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - denied a logon on member computers by their own name or a group they are a member of, counted per account"
             "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
-            "A broad group denied, and Domain Admins denied on domain controllers - a lockout"
+            "A broad group denied, and tier-0 accounts denied on domain controllers - a lockout"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
-        SecureMessage = "The policies that deny a logon keep Domain Admins or local administrator accounts off member computers, and none locks out a broad group."
+        SecureMessage = "The policies that deny a logon keep tier-0 accounts or local administrator accounts off member computers, and none locks out a broad group."
     }
 
     'GPOLogonTiering' = @{
@@ -1895,14 +1895,14 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Privileged Logons on Member Computers"
-        Summary = "Whether any policy that applies keeps Domain Admins and local administrator accounts off member computers."
-        WhyItMatters = "Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
+        Summary = "Whether the policies that apply keep every tier-0 account and the local administrator accounts off member computers."
+        WhyItMatters = "Denying tier-0 accounts the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
         WhatWeCheck = @(
-            "Whether a linked and enabled policy denies Domain Admins - or a group Domain Admins is a member of - the local or Remote Desktop logon on member computers"
+            "Per tier-0 account - a member of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators, or the built-in Administrator - whether a linked and enabled policy denies it the local or Remote Desktop logon on member computers, by its own name or a group it is a member of, and on how many of them"
             "Whether a linked and enabled policy denies local administrator accounts the network logon on member computers"
-            "Not evaluated: which machines a policy linked to an OU reaches, which of several policies setting the same right wins, and a machine's local policy"
+            "Not evaluated: security filtering and WMI filters of a policy, which of several policies setting the same right wins, and a machine's local policy"
         )
-        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers."
+        SecureMessage = "Policies keep every tier-0 account and the local administrator accounts off member computers."
         PrimaryFindingId = 'GPO_TIER0_LOGON_NOT_DENIED'
     }
 

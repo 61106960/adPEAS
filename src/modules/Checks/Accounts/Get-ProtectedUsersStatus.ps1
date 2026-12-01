@@ -123,74 +123,18 @@ function Get-ProtectedUsersStatus {
             Write-Log "[Get-ProtectedUsersStatus] Found $($protectedMemberSIDs.Count) members in Protected Users group"
 
             # ===== Step 2: Collect all Tier-0 account members =====
-            # Get Tier-0 group SIDs from central definition
-            $tier0GroupSIDs = Get-Tier0GroupSIDs -DomainSID $domainSID
-
-            $tier0Accounts = @{}  # SID -> Account object (deduplicated)
-            $tier0AccountGroups = @{}  # SID -> Array of group names (for display)
+            $connectionParams = @{}
+            foreach ($connectionKey in @('Domain', 'Server', 'Credential')) {
+                if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
+            }
+            # The definition every check shares (Get-Tier0Account). The exclusions below say
+            # why a computer or a gMSA among them cannot be protected.
+            $tier0 = Get-Tier0Account -ConnectionParams $connectionParams
+            $tier0Accounts = $tier0.Accounts          # SID -> Account object (deduplicated)
+            $tier0AccountGroups = $tier0.Groups       # SID -> Array of group names (for display)
             # Members the group named but whose object could not be read: neither protected
             # nor unprotected as far as this check knows.
-            $unreadTier0Members = @()
-
-            foreach ($groupSID in $tier0GroupSIDs) {
-                $groupObj = @(Get-DomainGroup -Identity $groupSID @PSBoundParameters)[0]
-
-                if (-not $groupObj) {
-                    # One entry of the Tier-0 list is an account: RID 500, the built-in
-                    # Administrator. Asked for as a group it was never found - measured,
-                    # "Group not found: <domain SID>-500" in every scan - so the account
-                    # counted as Tier-0 only through a group it belongs to, and not at all
-                    # once it belongs to none.
-                    $builtinAdmin = $null
-                    if ($groupSID -like "$domainSID-500") {
-                        $builtinAdmin = @(Get-DomainUser -Identity $groupSID @PSBoundParameters)[0]
-                    }
-                    if ($builtinAdmin -and $builtinAdmin.objectSid) {
-                        $adminSID = $builtinAdmin.objectSid
-                        if (-not $tier0Accounts.ContainsKey($adminSID)) {
-                            $tier0Accounts[$adminSID] = $builtinAdmin
-                            $tier0AccountGroups[$adminSID] = @()
-                        }
-                        if ('Built-in Administrator (RID 500)' -notin $tier0AccountGroups[$adminSID]) {
-                            $tier0AccountGroups[$adminSID] += 'Built-in Administrator (RID 500)'
-                        }
-                        continue
-                    }
-                    Write-Log "[Get-ProtectedUsersStatus] Group not found: $groupSID"
-                    continue
-                }
-
-                $groupName = $groupObj.sAMAccountName
-                Write-Log "[Get-ProtectedUsersStatus] Processing Tier-0 group: $groupName ($groupSID)"
-
-                # Every member, as Get-DomainGroup -Recurse resolves it: direct, through nested
-                # groups, and by primary group - of the group or of a group nested in it. Over
-                # every object class: a computer or a gMSA in Domain Admins is Tier-0 as well,
-                # and the exclusions below say why it cannot be protected.
-                foreach ($memberEntry in @(Get-DomainGroup -Identity $groupSID -Recurse @PSBoundParameters)) {
-                    if (-not $memberEntry -or -not $memberEntry.SID -or -not $memberEntry.DistinguishedName) { continue }
-                    # A nested group is the path, not an account. A member of another domain
-                    # is an account of that domain, which this one cannot read in full.
-                    if ([string]$memberEntry.ObjectClass -eq 'group' -or $memberEntry.Domain) { continue }
-
-                    $memberSID = [string]$memberEntry.SID
-                    if (-not $tier0Accounts.ContainsKey($memberSID)) {
-                        # The whole object: it is shown, and Show-Object decides the rows.
-                        $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @PSBoundParameters)[0]
-                        if (-not $member -or -not $member.objectSid) {
-                            $unreadTier0Members += [string]$memberEntry.DistinguishedName
-                            continue
-                        }
-                        $tier0Accounts[$memberSID] = $member
-                        $tier0AccountGroups[$memberSID] = @()
-                    }
-                    if ($groupName -notin $tier0AccountGroups[$memberSID]) {
-                        $tier0AccountGroups[$memberSID] += $groupName
-                    }
-                }
-            }
-
-            Write-Log "[Get-ProtectedUsersStatus] Found $($tier0Accounts.Count) unique Tier-0 accounts"
+            $unreadTier0Members = @($tier0.Unread)
 
             # ===== Step 3: Filter out excluded accounts (krbtgt, DCs, gMSAs) =====
             $eligibleAccounts = @{}
@@ -257,10 +201,6 @@ function Get-ProtectedUsersStatus {
             # the KDC needs the assignment, the membership and the silo's own enforcement -
             # so the rows say it. Nothing changes for an account without a link to a silo or
             # a policy, and without one the silos are not even read.
-            $connectionParams = @{}
-            foreach ($connectionKey in @('Domain', 'Server', 'Credential')) {
-                if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
-            }
             $authNRows = Get-Tier0AuthNPolicyRows -Account @($tier0Accounts.Values) -ConnectionParams $connectionParams
 
             # ===== Step 5: Calculate coverage and determine severity =====

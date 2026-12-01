@@ -10397,23 +10397,23 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         )
     }
     'GPO_TIER0_LOGON_NOT_DENIED' = @{
-        Title = "No Policy Keeps Domain Admins Off Member Computers"
+        Title = "No Policy Keeps Tier-0 Accounts Off Member Computers"
         Risk = "Hint"
         BaseScore = 25
-        Description = "No Group Policy that reaches member computers denies Domain Admins the local or Remote Desktop logon (Deny log on locally, Deny log on through Remote Desktop Services) - neither by naming the group nor a group Domain Admins is a member of. Windows denies only the Guest account by default, so a Domain Admin may sign in to every workstation and member server, and each sign-in leaves credential material on the machine: in LSASS, as a Kerberos ticket, as a cached logon. Whoever holds administrator rights on any one of those machines can take it. Microsoft's guidance for securing Active Directory is to deny Domain Admins these two logons, and the network, batch and service logon, in policies linked to the OUs of member servers and workstations. A machine's local policy is not visible here."
+        Description = "No Group Policy that reaches member computers denies these tier-0 accounts the local or Remote Desktop logon (Deny log on locally, Deny log on through Remote Desktop Services) - neither by naming the account nor a group it is a member of. Tier 0 are the members of Domain Admins, Enterprise Admins, Schema Admins and the domain's Administrators, and the built-in Administrator. Windows lets every domain account sign in locally to a member computer by default, through the Users group, and denies only the Guest account; each sign-in leaves credential material on the machine: in LSASS, as a Kerberos ticket, as a cached logon. Whoever holds administrator rights on any one of those machines can take it. Microsoft's guidance for securing Active Directory is to deny these accounts the two logons, and the network, batch and service logon, in policies linked to the OUs of member servers and workstations. The domain's Administrators group cannot be denied there: on a member computer its SID is that machine's own Administrators group. A machine's local policy is not visible here."
         Impact = @(
-            "A Domain Admin who signs in to a workstation or member server - by habit, for a quick fix - leaves credentials behind that a local administrator of that machine can extract"
+            "A tier-0 account that signs in to a workstation or member server - by habit, for a quick fix - leaves credentials behind that a local administrator of that machine can extract"
             "One compromised workstation is then one support call away from the domain"
         )
         Attack = @(
             "1. Gain administrator rights on any workstation or member server - a local privilege escalation, a reused local administrator password"
-            "2. Wait for, or provoke, a Domain Admin sign-in to that machine - a support ticket, a scheduled task, a service"
-            "3. Extract the Domain Admin's credentials from LSASS or the Kerberos ticket cache"
+            "2. Wait for, or provoke, a tier-0 sign-in to that machine - a support ticket, a scheduled task, a service"
+            "3. Extract the tier-0 account's credentials from LSASS or the Kerberos ticket cache"
         )
         Remediation = @(
-            "Add Domain Admins to Deny access to this computer from the network, Deny log on as a batch job, Deny log on as a service, Deny log on locally and Deny log on through Remote Desktop Services in a policy linked to every OU that holds workstations or member servers"
+            "Add Domain Admins, and the groups that hold the other tier-0 accounts - a group nested in Administrators, Enterprise Admins or Schema Admins - to Deny access to this computer from the network, Deny log on as a batch job, Deny log on as a service, Deny log on locally and Deny log on through Remote Desktop Services in a policy linked to every OU that holds workstations or member servers"
             "Keep the jump servers used to administer the domain controllers out of those OUs"
-            "Administer member computers with accounts that are not Domain Admins"
+            "Administer member computers with accounts that are not tier-0 accounts"
         )
         References = @(
             @{ Title = "Appendix F: Securing Domain Admins Groups in Active Directory - Microsoft"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-f--securing-domain-admins-groups-in-active-directory" }
@@ -10451,7 +10451,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Title = "Policy Denies a Logon to the Accounts That Need It"
         Risk = "Hint"
         BaseScore = 10
-        Description = "This Group Policy denies a logon to a principal that covers most or all accounts - Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK or INTERACTIVE - or denies Domain Admins a logon on the domain controllers it reaches. A deny right wins over every right that would allow the logon, so every account the principal covers loses that kind of logon on every machine in scope, administrators included; on a domain controller every Active Directory operation is a network logon. A configuration mistake rather than an exposure: it either breaks what the policy reaches, or the policy does not reach what its author assumes."
+        Description = "This Group Policy denies a logon to a principal that covers most or all accounts - Everyone, Authenticated Users, Users, Domain Users, Domain Computers, NETWORK or INTERACTIVE - or denies tier-0 accounts a logon on the domain controllers it reaches. A deny right wins over every right that would allow the logon, so every account the principal covers loses that kind of logon on every machine in scope, administrators included; on a domain controller every Active Directory operation is a network logon. A configuration mistake rather than an exposure: it either breaks what the policy reaches, or the policy does not reach what its author assumes."
         Impact = @(
             "Every account the principal covers loses that kind of logon on every machine the policy reaches"
             "Denied on a domain controller, the network logon takes Active Directory itself away from those accounts"
@@ -10459,7 +10459,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Attack = @()
         Remediation = @(
             "Replace the broad group with the accounts that are meant to be denied - Guests, Local account, service accounts"
-            "Link a policy that denies Domain Admins a logon to the OUs of member computers only, never to the Domain Controllers OU or the domain"
+            "Link a policy that denies tier-0 accounts a logon to the OUs of member computers only, never to the Domain Controllers OU or the domain"
         )
         References = @(
             @{ Title = "Deny access to this computer from the network - Microsoft"; Url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/deny-access-to-this-computer-from-the-network" }
@@ -10474,7 +10474,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Title = "Policy Keeps Privileged Credentials Off Member Computers"
         Risk = "Secure"
         BaseScore = 0
-        Description = "This Group Policy denies Domain Admins, or local administrator accounts, a logon on the member computers it reaches. A deny right wins over every right that would allow the logon, so their credentials cannot be used there in that way and leave nothing behind for a local administrator to take. Not evaluated: which of several policies setting the same right wins on a machine - a policy of higher precedence that sets the right again without these principals replaces the list."
+        Description = "This Group Policy denies tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - or local administrator accounts a logon on the member computers it reaches. Its verdict counts the tier-0 accounts it denies, by their own name or a group they are a member of. A deny right wins over every right that would allow the logon, so their credentials cannot be used there in that way and leave nothing behind for a local administrator to take. Not evaluated: which of several policies setting the same right wins on a machine - a policy of higher precedence that sets the right again without these principals replaces the list."
         Impact = @()
         Attack = @()
         Remediation = @(
@@ -24510,29 +24510,29 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Rights"
         SectionTitle = "Logons Denied via GPO"
         Summary = "Reports which logons Group Policy denies, to whom and on which machines."
-        WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
+        WhyItMatters = "A deny logon right takes one kind of logon away and wins over every right that would allow it. Denying tier-0 accounts the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone. Denying a broad group instead locks out everyone it covers."
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
-            "Domain Admins - or a group Domain Admins is a member of - denied a logon on member computers"
+            "Tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - denied a logon on member computers by their own name or a group they are a member of, counted per account"
             "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
-            "A broad group denied, and Domain Admins denied on domain controllers - a lockout"
+            "A broad group denied, and tier-0 accounts denied on domain controllers - a lockout"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
-        SecureMessage = "The policies that deny a logon keep Domain Admins or local administrator accounts off member computers, and none locks out a broad group."
+        SecureMessage = "The policies that deny a logon keep tier-0 accounts or local administrator accounts off member computers, and none locks out a broad group."
     }
     'GPOLogonTiering' = @{
         TitleFormat = "Privileged Logons on Member Computers"
         Module = "Rights"
         Category = "Rights"
         SectionTitle = "Privileged Logons on Member Computers"
-        Summary = "Whether any policy that applies keeps Domain Admins and local administrator accounts off member computers."
-        WhyItMatters = "Denying Domain Admins the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
+        Summary = "Whether the policies that apply keep every tier-0 account and the local administrator accounts off member computers."
+        WhyItMatters = "Denying tier-0 accounts the logon on workstations and member servers keeps their credentials off the machines an attacker reaches first; denying local administrator accounts the network logon stops one machine's local password from opening the next. Neither is the Windows default, which denies the Guest account alone."
         WhatWeCheck = @(
-            "Whether a linked and enabled policy denies Domain Admins - or a group Domain Admins is a member of - the local or Remote Desktop logon on member computers"
+            "Per tier-0 account - a member of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators, or the built-in Administrator - whether a linked and enabled policy denies it the local or Remote Desktop logon on member computers, by its own name or a group it is a member of, and on how many of them"
             "Whether a linked and enabled policy denies local administrator accounts the network logon on member computers"
-            "Not evaluated: which machines a policy linked to an OU reaches, which of several policies setting the same right wins, and a machine's local policy"
+            "Not evaluated: security filtering and WMI filters of a policy, which of several policies setting the same right wins, and a machine's local policy"
         )
-        SecureMessage = "Policies keep Domain Admins and local administrator accounts off member computers."
+        SecureMessage = "Policies keep every tier-0 account and the local administrator accounts off member computers."
         PrimaryFindingId = 'GPO_TIER0_LOGON_NOT_DENIED'
     }
     'GPOUserRightValue' = @{
@@ -44571,6 +44571,65 @@ function Test-IsExpectedInScope {
             }
         }
         return 'Finding'
+    }
+}
+function Get-Tier0Account {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [hashtable]$ConnectionParams = @{}
+    )
+    $domainSID = [string]$Script:LDAPContext.DomainSID
+    $accounts = @{}
+    $groups = @{}
+    $unread = @()
+    foreach ($groupSID in @(Get-Tier0GroupSIDs -DomainSID $domainSID)) {
+        $groupObj = @(Get-DomainGroup -Identity $groupSID @ConnectionParams)[0]
+        if (-not $groupObj) {
+            $builtinAdmin = $null
+            if ($groupSID -like "$domainSID-500") {
+                $builtinAdmin = @(Get-DomainUser -Identity $groupSID @ConnectionParams)[0]
+            }
+            if ($builtinAdmin -and $builtinAdmin.objectSid) {
+                $adminSID = [string]$builtinAdmin.objectSid
+                if (-not $accounts.ContainsKey($adminSID)) {
+                    $accounts[$adminSID] = $builtinAdmin
+                    $groups[$adminSID] = @()
+                }
+                if ('Built-in Administrator (RID 500)' -notin $groups[$adminSID]) {
+                    $groups[$adminSID] += 'Built-in Administrator (RID 500)'
+                }
+                continue
+            }
+            Write-Log "[Get-Tier0Account] Group not found: $groupSID"
+            continue
+        }
+        $groupName = $groupObj.sAMAccountName
+        Write-Log "[Get-Tier0Account] Processing Tier-0 group: $groupName ($groupSID)"
+        foreach ($memberEntry in @(Get-DomainGroup -Identity $groupSID -Recurse @ConnectionParams)) {
+            if (-not $memberEntry -or -not $memberEntry.SID -or -not $memberEntry.DistinguishedName) { continue }
+            if ([string]$memberEntry.ObjectClass -eq 'group' -or $memberEntry.Domain) { continue }
+            $memberSID = [string]$memberEntry.SID
+            if (-not $accounts.ContainsKey($memberSID)) {
+                $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @ConnectionParams)[0]
+                if (-not $member -or -not $member.objectSid) {
+                    $unread += [string]$memberEntry.DistinguishedName
+                    continue
+                }
+                $accounts[$memberSID] = $member
+                $groups[$memberSID] = @()
+            }
+            if ($groupName -notin $groups[$memberSID]) {
+                $groups[$memberSID] += $groupName
+            }
+        }
+    }
+    Write-Log "[Get-Tier0Account] Found $($accounts.Count) unique Tier-0 accounts"
+    return [PSCustomObject]@{
+        Accounts = $accounts
+        Groups   = $groups
+        Unread   = @($unread | Select-Object -Unique)
     }
 }
 function Get-UnresolvedSIDState {
@@ -78878,52 +78937,14 @@ function Get-ProtectedUsersStatus {
                 $protectedMemberSIDs[[string]$protectedEntry.SID] = $protectedName
             }
             Write-Log "[Get-ProtectedUsersStatus] Found $($protectedMemberSIDs.Count) members in Protected Users group"
-            $tier0GroupSIDs = Get-Tier0GroupSIDs -DomainSID $domainSID
-            $tier0Accounts = @{}
-            $tier0AccountGroups = @{}
-            $unreadTier0Members = @()
-            foreach ($groupSID in $tier0GroupSIDs) {
-                $groupObj = @(Get-DomainGroup -Identity $groupSID @PSBoundParameters)[0]
-                if (-not $groupObj) {
-                    $builtinAdmin = $null
-                    if ($groupSID -like "$domainSID-500") {
-                        $builtinAdmin = @(Get-DomainUser -Identity $groupSID @PSBoundParameters)[0]
-                    }
-                    if ($builtinAdmin -and $builtinAdmin.objectSid) {
-                        $adminSID = $builtinAdmin.objectSid
-                        if (-not $tier0Accounts.ContainsKey($adminSID)) {
-                            $tier0Accounts[$adminSID] = $builtinAdmin
-                            $tier0AccountGroups[$adminSID] = @()
-                        }
-                        if ('Built-in Administrator (RID 500)' -notin $tier0AccountGroups[$adminSID]) {
-                            $tier0AccountGroups[$adminSID] += 'Built-in Administrator (RID 500)'
-                        }
-                        continue
-                    }
-                    Write-Log "[Get-ProtectedUsersStatus] Group not found: $groupSID"
-                    continue
-                }
-                $groupName = $groupObj.sAMAccountName
-                Write-Log "[Get-ProtectedUsersStatus] Processing Tier-0 group: $groupName ($groupSID)"
-                foreach ($memberEntry in @(Get-DomainGroup -Identity $groupSID -Recurse @PSBoundParameters)) {
-                    if (-not $memberEntry -or -not $memberEntry.SID -or -not $memberEntry.DistinguishedName) { continue }
-                    if ([string]$memberEntry.ObjectClass -eq 'group' -or $memberEntry.Domain) { continue }
-                    $memberSID = [string]$memberEntry.SID
-                    if (-not $tier0Accounts.ContainsKey($memberSID)) {
-                        $member = @(Get-DomainObject -Identity ([string]$memberEntry.DistinguishedName) @PSBoundParameters)[0]
-                        if (-not $member -or -not $member.objectSid) {
-                            $unreadTier0Members += [string]$memberEntry.DistinguishedName
-                            continue
-                        }
-                        $tier0Accounts[$memberSID] = $member
-                        $tier0AccountGroups[$memberSID] = @()
-                    }
-                    if ($groupName -notin $tier0AccountGroups[$memberSID]) {
-                        $tier0AccountGroups[$memberSID] += $groupName
-                    }
-                }
+            $connectionParams = @{}
+            foreach ($connectionKey in @('Domain', 'Server', 'Credential')) {
+                if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
             }
-            Write-Log "[Get-ProtectedUsersStatus] Found $($tier0Accounts.Count) unique Tier-0 accounts"
+            $tier0 = Get-Tier0Account -ConnectionParams $connectionParams
+            $tier0Accounts = $tier0.Accounts
+            $tier0AccountGroups = $tier0.Groups
+            $unreadTier0Members = @($tier0.Unread)
             $eligibleAccounts = @{}
             $excludedAccounts = @{}
             $disabledAccounts = @{}
@@ -78970,10 +78991,6 @@ function Get-ProtectedUsersStatus {
                         IsProtected = $false
                     }
                 }
-            }
-            $connectionParams = @{}
-            foreach ($connectionKey in @('Domain', 'Server', 'Credential')) {
-                if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
             }
             $authNRows = Get-Tier0AuthNPolicyRows -Account @($tier0Accounts.Values) -ConnectionParams $connectionParams
             $totalEligible = $eligibleAccounts.Count
@@ -83879,7 +83896,7 @@ function Get-GPOLogonRestrictions {
                 return
             }
             Show-SubHeader "Checking which logons Group Policy denies..." -ObjectType "GPOLogonRestriction"
-            $showTieringHeader = { Show-SubHeader "Checking whether Domain Admins and local administrators are kept off member computers..." -ObjectType "GPOLogonTiering" }
+            $showTieringHeader = { Show-SubHeader "Checking whether tier-0 accounts and local administrators are kept off member computers..." -ObjectType "GPOLogonTiering" }
             $gpos = @(Get-DomainGPO @CredParams)
             if ($gpos.Count -eq 0) {
                 Show-Line "No GPOs found" -Class "Note"
@@ -83896,13 +83913,15 @@ function Get-GPOLogonRestrictions {
             $linkage = $gpoLinkage
             $statusMap = $gpoStatusMap
             $dcOU = if ($domainDN) { "OU=Domain Controllers,$domainDN" } else { $null }
-            $tier0SIDs = @{}
-            if ($domainSID) {
-                $domainAdminsSID = "$domainSID-512"
-                $tier0SIDs[$domainAdminsSID] = $true
-                foreach ($groupSID in @(Get-RecursiveGroupMembership -IdentitySID $domainAdminsSID)) {
-                    if ($groupSID -and -not ([string]$groupSID).StartsWith('S-1-5-32-')) { $tier0SIDs[[string]$groupSID] = $true }
-                }
+            $tier0Subjects = $null
+            $tier0Unread = @()
+            try {
+                $tier0 = Get-Tier0Account -ConnectionParams $CredParams
+                $tier0Subjects = @(Get-GPOTier0Subject -Account $tier0.Accounts -DomainSID $domainSID)
+                $tier0Unread = @($tier0.Unread)
+            } catch {
+                Write-Log "[Get-GPOLogonRestrictions] Tier-0 accounts not read: $_" -Level Warning
+                $tier0Subjects = $null
             }
             $Script:gpoLogonRestrictions = @()
             $Script:gpoLogonRestrictionsScanned = $false
@@ -83941,7 +83960,7 @@ function Get-GPOLogonRestrictions {
                     $activeLinks = @()
                     if ($links) { $activeLinks = @($links | Where-Object { $_.LinkStatus -ne 'Disabled' }) }
                     $reach = Get-GPOMachineScope -GPOGUID $gpoGUIDKey -ActiveLink $activeLinks -DomainControllersOU $dcOU
-                    $verdict = Get-GPOLogonDenialVerdict -Denial $denials -Reach $reach -Tier0SID $tier0SIDs
+                    $verdict = Get-GPOLogonDenialVerdict -Denial $denials -Reach $reach -Tier0Subject @($tier0Subjects)
                     $restriction = [ordered]@{
                         GPOName    = $gpo.displayName
                         GPOGUID    = $gpo.Name
@@ -83964,6 +83983,7 @@ function Get-GPOLogonRestrictions {
                     if ($gpoStatus) { $object | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force }
                     $object | Add-Member -NotePropertyName '_severity' -NotePropertyValue $verdict.Severity -Force
                     $object | Add-Member -NotePropertyName '_tier0Logons' -NotePropertyValue @($verdict.Tier0Logons) -Force
+                    $object | Add-Member -NotePropertyName '_tier0Denied' -NotePropertyValue $verdict.Tier0Denied -Force
                     $object | Add-Member -NotePropertyName '_localAdminLogons' -NotePropertyValue @($verdict.LocalAdminLogons) -Force
                     $Script:gpoLogonRestrictions += $object
                 }
@@ -84048,14 +84068,23 @@ function Get-GPOLogonRestrictions {
                     Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to, or below an OU that blocks inheritance" -Class Note
                 }
             }
-            $tier0Policies = @($active | Where-Object { @($_._tier0Logons | Where-Object { @('local', 'remote desktop') -contains $_ }).Count -gt 0 })
-            if ($tier0Policies.Count -gt 0) {
-                $logons = @($tier0Policies | ForEach-Object { $_._tier0Logons } | Select-Object -Unique)
-                & $showCoverage 'Domain Admins' ($logons -join ', ') $tier0Policies
-            } elseif ($partial) {
-                Show-Line "No readable policy denies Domain Admins the local or Remote Desktop logon on member computers" -Class Note
+            if ($null -eq $tier0Subjects) {
+                Show-Line "Not evaluated for tier-0 accounts - their accounts could not be read" -Class Note
+            } elseif (@($tier0Subjects).Count -eq 0) {
+                Show-Line "No enabled tier-0 account was found" -Class Note
             } else {
-                Show-Line "No policy denies Domain Admins the local or Remote Desktop logon on member computers" -Class Hint -FindingId 'GPO_TIER0_LOGON_NOT_DENIED'
+                $tier0ConclusionArgs = @{
+                    Subject        = @($tier0Subjects)
+                    Policy         = $active
+                    Partial        = $partial
+                    MemberComputer = $memberComputers
+                    GPOLinkage     = $gpoLinkage
+                    BlockingOU     = $blockingOUs
+                }
+                Show-GPOTier0LogonConclusion @tier0ConclusionArgs
+            }
+            if (@($tier0Unread).Count -gt 0) {
+                Show-Line "$(@($tier0Unread).Count) tier-0 member(s) could not be read - not counted: $(@($tier0Unread) -join ', ')" -Class Note
             }
             $localPolicies = @($active | Where-Object { @($_._localAdminLogons) -contains 'network' })
             if ($localPolicies.Count -gt 0) {
@@ -84158,37 +84187,107 @@ function Test-GPOLogonLockoutSID {
     if (@('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-2', 'S-1-5-4') -contains $SID) { return $true }
     return ($SID -match '^S-1-5-21-\d+-\d+-\d+-(513|515)$')
 }
+function Get-GPOTier0Subject {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$false)]
+        [hashtable]$Account = @{},
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyString()]
+        [string]$DomainSID
+    )
+    $subjects = foreach ($sid in @($Account.Keys)) {
+        $object = $Account[$sid]
+        if ((Test-IsExcludedFromProtectedUsers -Account $object).IsExcluded) { continue }
+        if (@($object.userAccountControl) -contains 'ACCOUNTDISABLE') { continue }
+        $groupSIDs = @(Get-RecursiveGroupMembership -IdentitySID ([string]$sid) -IdentityDN ([string]$object.distinguishedName))
+        $primaryRID = [string]$object.primaryGroupID
+        if ($DomainSID -and $primaryRID -match '^\d+$') {
+            $primarySID = "$DomainSID-$primaryRID"
+            $groupSIDs += $primarySID
+            $groupSIDs += @(Get-RecursiveGroupMembership -IdentitySID $primarySID)
+        }
+        $token = @{ ([string]$sid) = $true }
+        foreach ($groupSID in $groupSIDs) {
+            $groupText = [string]$groupSID
+            if ($groupText -and -not $groupText.StartsWith('S-1-5-32-')) { $token[$groupText] = $true }
+        }
+        $name = [string]$object.sAMAccountName
+        if (-not $name) { $name = [string]$sid }
+        [PSCustomObject]@{ SID = [string]$sid; Name = $name; TokenSID = $token }
+    }
+    return @($subjects | Sort-Object Name)
+}
+function Format-GPOTier0LogonText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)] [string]$Lead,
+        [Parameter(Mandatory=$true)] [string]$Where,
+        [Parameter(Mandatory=$true)] [System.Collections.IDictionary]$ByLogon,
+        [Parameter(Mandatory=$true)] [int]$Total
+    )
+    $sets = [ordered]@{}
+    foreach ($logon in @($ByLogon.Keys)) {
+        $accountSIDs = @($ByLogon[$logon] | Select-Object -Unique | Sort-Object)
+        $key = $accountSIDs -join ','
+        if (-not $sets.Contains($key)) { $sets[$key] = @{ Count = $accountSIDs.Count; Logons = @() } }
+        $sets[$key].Logons += [string]$logon
+    }
+    if ($sets.Count -eq 1) {
+        $only = @($sets.Values)[0]
+        return "$Lead $($only.Count) of $Total tier-0 account(s) ${Where}: $($only.Logons -join ', ')"
+    }
+    $parts = @(foreach ($set in $sets.Values) { "$($set.Logons -join ', ') ($($set.Count) of $Total)" })
+    return "$Lead tier-0 account(s) ${Where}: $($parts -join '; ')"
+}
 function Get-GPOLogonDenialVerdict {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)] $Denial,
         [Parameter(Mandatory=$true)] $Reach,
-        [Parameter(Mandatory=$false)] [hashtable]$Tier0SID = @{}
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [object[]]$Tier0Subject = @()
     )
     $lockouts = @()
-    $tier0OnMembers = @()
-    $tier0OnDCs = @()
+    $tier0OnMembers = [ordered]@{}
+    $tier0OnDCs = [ordered]@{}
     $localAdmin = @()
+    $subjects = @($Tier0Subject | Where-Object { $_ })
     foreach ($right in $Denial.Keys) {
-        $logon = $Script:LogonDenyRights[$right].Logon
+        $logon = [string]$Script:LogonDenyRights[$right].Logon
         foreach ($entry in @($Denial[$right])) {
             $sid = [string]$entry.SID
-            if (Test-GPOLogonLockoutSID -SID $sid) { $lockouts += "$($entry.Name) ($logon)" }
-            if ($sid -and $Tier0SID.ContainsKey($sid)) {
-                if ($Reach.ReachesMember) { $tier0OnMembers += $logon }
-                if ($Reach.ReachesDC) { $tier0OnDCs += $logon }
+            if (Test-GPOLogonLockoutSID -SID $sid) {
+                $lockouts += "$($entry.Name) ($logon)"
+            } elseif ($sid) {
+                foreach ($subject in $subjects) {
+                    if (-not $subject.TokenSID.ContainsKey($sid)) { continue }
+                    if ($Reach.ReachesMember) {
+                        if (-not $tier0OnMembers.Contains($logon)) { $tier0OnMembers[$logon] = @() }
+                        $tier0OnMembers[$logon] += [string]$subject.SID
+                    }
+                    if ($Reach.ReachesDC) {
+                        if (-not $tier0OnDCs.Contains($logon)) { $tier0OnDCs[$logon] = @() }
+                        $tier0OnDCs[$logon] += [string]$subject.SID
+                    }
+                }
             }
             $isLocalAdmin = ($sid -eq 'S-1-5-114') -or ($sid -eq 'S-1-5-113') -or ($entry.Local -and [string]$entry.RawName -eq 'Administrator')
             if ($isLocalAdmin -and $Reach.ReachesMember) { $localAdmin += $logon }
         }
     }
-    $tier0OnMembers = @($tier0OnMembers | Select-Object -Unique)
-    $tier0OnDCs = @($tier0OnDCs | Select-Object -Unique)
     $localAdmin = @($localAdmin | Select-Object -Unique)
+    $tier0Denied = @{}
+    foreach ($logon in @($tier0OnMembers.Keys)) {
+        foreach ($accountSID in @($tier0OnMembers[$logon] | Select-Object -Unique)) {
+            if (-not $tier0Denied.ContainsKey($accountSID)) { $tier0Denied[$accountSID] = @() }
+            if ($tier0Denied[$accountSID] -notcontains $logon) { $tier0Denied[$accountSID] += $logon }
+        }
+    }
     $text = @()
     if ($lockouts.Count -gt 0) { $text += "Locks out every account of $(@($lockouts | Select-Object -Unique) -join ', ')" }
-    if ($tier0OnDCs.Count -gt 0) { $text += "Locks out Domain Admins on domain controllers: $($tier0OnDCs -join ', ')" }
-    if ($tier0OnMembers.Count -gt 0) { $text += "Keeps Domain Admins off member computers: $($tier0OnMembers -join ', ')" }
+    if ($tier0OnDCs.Count -gt 0) { $text += Format-GPOTier0LogonText -Lead 'Locks out' -Where 'on domain controllers' -ByLogon $tier0OnDCs -Total $subjects.Count }
+    if ($tier0OnMembers.Count -gt 0) { $text += Format-GPOTier0LogonText -Lead 'Keeps' -Where 'off member computers' -ByLogon $tier0OnMembers -Total $subjects.Count }
     if ($localAdmin.Count -gt 0) { $text += "Keeps local administrators off member computers: $($localAdmin -join ', ')" }
     $severity = 'Standard'
     if ($tier0OnMembers.Count -gt 0 -or $localAdmin.Count -gt 0) { $severity = 'Secure' }
@@ -84196,8 +84295,94 @@ function Get-GPOLogonDenialVerdict {
     return [PSCustomObject]@{
         Text             = $text
         Severity         = $severity
-        Tier0Logons      = $tier0OnMembers
+        Tier0Logons      = @($tier0OnMembers.Keys)
+        Tier0Denied      = $tier0Denied
         LocalAdminLogons = $localAdmin
+    }
+}
+function Show-GPOTier0LogonConclusion {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)] [object[]]$Subject,
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [object[]]$Policy = @(),
+        [Parameter(Mandatory=$false)] [bool]$Partial = $false,
+        [Parameter(Mandatory=$false)] [AllowNull()] $MemberComputer,
+        [Parameter(Mandatory=$false)] [AllowNull()] $GPOLinkage,
+        [Parameter(Mandatory=$false)] [AllowEmptyCollection()] [string[]]$BlockingOU = @()
+    )
+    $total = @($Subject).Count
+    $keptOffBy = @('local', 'remote desktop')
+    $counted = ($null -ne $MemberComputer) -and ($null -ne $GPOLinkage)
+    $logonOrder = @($Script:LogonDenyRights.Values | ForEach-Object { $_.Logon })
+    $none = @()
+    $groups = [ordered]@{}
+    $coverageBySet = @{}
+    foreach ($account in @($Subject)) {
+        $policies = @($Policy | Where-Object {
+            $denied = $_._tier0Denied
+            $denied -and $denied.ContainsKey($account.SID) -and
+                @($denied[$account.SID] | Where-Object { $keptOffBy -contains $_ }).Count -gt 0
+        })
+        if ($policies.Count -eq 0) { $none += $account; continue }
+        $kind = 'Uncounted'
+        $coverage = $null
+        if ($counted) {
+            $setKey = @($policies | ForEach-Object { ([string]$_.GPOGUID).ToUpper() } | Sort-Object) -join ','
+            if (-not $coverageBySet.ContainsKey($setKey)) {
+                $coverageBySet[$setKey] = Get-GPOMemberCoverage -Policy $policies -GPOLinkage $GPOLinkage -Computer @($MemberComputer) -BlockingOU $BlockingOU
+            }
+            $coverage = $coverageBySet[$setKey]
+            $kind = if ($coverage.Covered -ge $coverage.Total) { 'Full' } else { 'Partial' }
+        }
+        $groupKey = if ($kind -eq 'Partial') { "Partial|$($coverage.Covered)|$($coverage.Total)" } else { $kind }
+        if (-not $groups.Contains($groupKey)) {
+            $groups[$groupKey] = @{ Kind = $kind; Coverage = $coverage; Names = @(); Policies = @{}; Logons = @{}; SiteLinked = $false }
+        }
+        $group = $groups[$groupKey]
+        $group.Names += $account.Name
+        foreach ($p in $policies) {
+            $group.Policies[([string]$p.GPOGUID).ToUpper()] = $true
+            foreach ($logon in @($p._tier0Denied[$account.SID])) { $group.Logons[[string]$logon] = $true }
+        }
+        if ($coverage -and $coverage.SiteLinked) { $group.SiteLinked = $true }
+    }
+    $describe = {
+        param([string[]]$Names, [string]$AllForm)
+        if (@($Names).Count -ge $total) { return @{ Subject = ($AllForm -f $total); Suffix = '' } }
+        return @{ Subject = "$(@($Names).Count) of $total tier-0 account(s)"; Suffix = ": $(@($Names) -join ', ')" }
+    }
+    if ($none.Count -gt 0) {
+        $d = & $describe @($none | ForEach-Object { $_.Name }) '{0} tier-0 account(s)'
+        if ($Partial) {
+            Show-Line "No readable policy denies $($d.Subject) the local or Remote Desktop logon on member computers$($d.Suffix)" -Class Note
+        } else {
+            Show-Line "No policy denies $($d.Subject) the local or Remote Desktop logon on member computers$($d.Suffix)" -Class Hint -FindingId 'GPO_TIER0_LOGON_NOT_DENIED'
+        }
+    }
+    $ordered = @($groups.Values | Sort-Object @{ Expression = { switch ($_.Kind) { 'Partial' { 0 } 'Uncounted' { 1 } default { 2 } } } },
+        @{ Expression = { if ($_.Coverage) { [int]$_.Coverage.Covered } else { 0 } }; Descending = $true })
+    foreach ($group in $ordered) {
+        $d = & $describe $group.Names 'All {0} tier-0 account(s)'
+        $logons = @($logonOrder | Where-Object { $group.Logons.ContainsKey($_) }) -join ', '
+        $policyCount = $group.Policies.Count
+        switch ($group.Kind) {
+            'Partial' {
+                Show-Line "$($d.Subject) are denied the $logons logon on $($group.Coverage.Covered) of $($group.Coverage.Total) member computers by $policyCount policy(s)$($d.Suffix)" -Class Hint
+                $outside = $group.Coverage.Total - $group.Coverage.Covered
+                if ($group.SiteLinked) {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to - a link on a site is not counted" -Class Note
+                } else {
+                    Show-Line "$outside member computer(s) sit outside the OUs the policies are linked to, or below an OU that blocks inheritance" -Class Note
+                }
+            }
+            'Uncounted' {
+                Show-Line "$($d.Subject) are denied the $logons logon by $policyCount policy(s) - the member computers they reach could not be counted$($d.Suffix)" -Class Note
+            }
+            default {
+                $class = if (@($group.Names).Count -ge $total) { 'Secure' } else { 'Note' }
+                Show-Line "$($d.Subject) are denied the $logons logon on member computers by $policyCount policy(s)$($d.Suffix)" -Class $class
+            }
+        }
     }
 }
 function Get-LAPSPermissions {
@@ -107902,7 +108087,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.14.0"
+$Script:adPEASVersion = "2.14.0+20261201-1015"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
