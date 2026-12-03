@@ -14,7 +14,7 @@ The following checks filter high-privileged accounts by default:
 
 | Check | What's Filtered | Override Parameter |
 |-------|-----------------|-------------------|
-| **Get-DangerousACLs** | Domain Admins, Enterprise Admins, SYSTEM with GenericAll/WriteDACL/WriteOwner/DCSync rights | `-IncludePrivileged` |
+| **Get-DangerousACLs** | Domain Admins, Enterprise Admins, SYSTEM with GenericAll/WriteDACL/WriteOwner/DCSync rights. In the second section, the principals that control a holder by design - Account Operators (without the switch counted in one line), the Exchange service groups, a grant to a member of an expected group | `-IncludePrivileged` |
 | **Get-PrivilegedGroupMembers** | The expected holders in the ACL reviews of AdminSDHolder, the privileged groups and the privileged accounts - the default holders, Account Operators, the Exchange service groups. The members of the groups are listed either way | `-IncludePrivileged` |
 | **Get-PasswordResetRights** | Privileged principals and the Exchange service groups with reset rights on OUs - by design | `-IncludePrivileged` |
 | **Get-LAPSPermissions** | Privileged principals and the Exchange service groups that may read the LAPS password - Domain Admins may by default | `-IncludePrivileged` |
@@ -516,6 +516,17 @@ Analyzes Access Control Lists and permissions.
 - WriteOwner
 
 **Security Impact**: Non-privileged accounts with these rights can escalate to Domain Admin through DCSync attacks or by modifying privileged objects.
+
+**Who controls the holders** (second section): an account outside Tier-0 that holds DCSync, full control, WriteDacl, WriteOwner or ownership of the domain object - in a hybrid domain usually the `MSOL_` account of Entra ID Connect - is Tier 0 in all but name, and so is whoever controls it. The section reads the ACL of:
+- each such holder (broad groups left out);
+- for a holder group, every member down the nesting, nested groups included;
+- for an account Entra ID Connect created, the server its description names (`running on computer ...`) - its sync engine stores the account's password.
+
+Counted on each, inherited ACEs included: the owner, GenericAll, GenericWrite, WriteDacl, WriteOwner, unrestricted WriteProperty; on accounts all extended rights, the password reset, WriteProperty on `msDS-KeyCredentialLink` and `servicePrincipalName`; on computers also WriteProperty on `msDS-AllowedToActOnBehalfOfOtherIdentity` (by name or through `User-Account-Restrictions`) and `dNSHostName`; on groups WriteProperty on `member` and Self-Membership. Tier-0 and the holders themselves are left out. Account Operators hold full control over every account and group AdminSDHolder does not protect, by the default security descriptor of those classes: they are counted in one line - a hint while the group has members, a note while it is empty; `-IncludePrivileged` lists them per object instead of the line. The Exchange service groups (on a stock Exchange installation they hold the password reset and WriteDacl on every user) are listed only with `-IncludePrivileged`.
+
+The DCSync row of an `MSOL_` account carries the Entra Connect server and tenant parsed from its description.
+
+**Not covered**: explicit Deny ACEs are not evaluated; altSecurityIdentities and the property sets that contain it are not counted; a holder or a group member in another domain is named and not examined.
 
 **Usage**:
 ```powershell

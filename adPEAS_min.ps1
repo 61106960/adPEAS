@@ -4052,6 +4052,9 @@ $Script:PrimaryAttributes = @{
     CriticalObjectACL = @(
         'Trustee', 'TrusteeSID', 'criticalObject', 'criticalObjectRights'
     )
+    DomainTakeoverControl = @(
+        'Trustee', 'TrusteeSID', 'controlledObject', 'takeoverPath', 'controlRights'
+    )
     DeletedObject = @(
         'sAMAccountName', 'name', 'distinguishedName', 'lastKnownParent', 'whenChanged',
         'objectSid', 'description', 'info'
@@ -15924,6 +15927,53 @@ foreach ($oid in $linkedOIDs) {
             @{ Attribute = 'caNote'; Severity = 'Hint'; SeverityOnly = $true }
         )
     }
+    'DOMAIN_TAKEOVER_HOLDER_CONTROL' = @{
+        Title = "Control Over an Account That Can Take Over the Domain"
+        Risk = "Finding"
+        BaseScore = 75
+        Description = "A principal outside Tier-0 controls an account that can take over the domain: one holding DCSync, full control, WriteDacl, WriteOwner or ownership of the domain object without being in a Tier-0 group. In a hybrid domain that account is usually MSOL_, the connector account of Entra ID Connect, which needs the replication rights to synchronise password hashes. Whoever owns such an account, may reset its password, write its msDS-KeyCredentialLink or servicePrincipalName, or rewrite its DACL can become it and then use its right. The same goes for a member of a group that holds the right - and for a group nested into it, whose member list adds the holder - and for the Entra ID Connect server named in the MSOL_ description: its sync engine stores that account's password, and whoever controls the computer object can take the server through resource-based constrained delegation or shadow credentials."
+        Impact = @(
+            "The trustee takes over the holder and with its DCSync right reads every password hash of the domain, the krbtgt key included"
+            "No Tier-0 group membership is needed at any step, so a review of the Tier-0 groups does not show it"
+            "A helpdesk delegation on the OU the MSOL_ account sits in is enough"
+        )
+        Attack = @(
+            "1. As the trustee, reset the holder's password, or add a key credential to it and request a certificate-based ticket (shadow credentials)"
+            "2. Authenticate as the holder"
+            "3. Run DCSync against a domain controller and read the krbtgt key and every account's hash"
+            "Entra ID Connect server: write msDS-AllowedToActOnBehalfOfOtherIdentity on its computer object, take local administrator through resource-based constrained delegation, and read the MSOL_ password from the sync engine's database"
+        )
+        Remediation = @(
+            "Treat every account that holds DCSync or control of the domain object as Tier 0: move it into an OU only Tier 0 administrators control, so no OU delegation reaches it"
+            "Remove the ACE or the ownership from the trustee; an inherited ACE has to go at the OU it comes from"
+            "Treat the Entra ID Connect server as Tier 0 as well - the same OU for its computer object, and administration only from Tier 0"
+            "Keep Account Operators empty - the default security descriptor of the user, computer and group classes gives them full control over every account and group AdminSDHolder does not protect"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the owner and the access rules of an account that holds DCSync"
+                Command = @'
+$acl = Get-Acl "AD:\<account DN>"
+$acl.Owner
+$acl.Access | Where-Object {
+    $_.AccessControlType -eq 'Allow' -and
+    $_.ActiveDirectoryRights -match 'GenericAll|GenericWrite|WriteDacl|WriteOwner|WriteProperty|ExtendedRight'
+} | Select-Object IdentityReference, ActiveDirectoryRights, ObjectType, IsInherited
+'@
+            }
+        )
+        References = @(
+            @{ Title = "Microsoft Entra Connect: Accounts and permissions"; Url = "https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/reference-connect-accounts-permissions" }
+            @{ Title = "Securing Microsoft Azure AD Connect"; Url = "https://www.hub.trimarcsecurity.com/post/securing-microsoft-azure-ad-connect" }
+            @{ Title = "Enterprise access model - Tier 0 (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model" }
+        )
+        Tools = @("BloodHound", "PowerView", "Whisker", "Rubeus", "AADInternals")
+        MITRE = "T1098"
+        Triggers = @(
+            @{ Attribute = 'controlRights'; Pattern = '.'; ExcludePattern = ' - expected: '; Severity = 'Finding' }
+            @{ Attribute = 'controlRights'; Pattern = ' - expected: '; Severity = 'Hint' }
+        )
+    }
     'PRIVILEGED_GROUP_ACL' = @{
         Title = "Control Over a Privileged Group That AdminSDHolder Does Not Protect"
         Risk = "Finding"
@@ -24409,6 +24459,26 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         FilteringNote = "High-privileged accounts (Domain Admins, Enterprise Admins, SYSTEM) are filtered from output as they are expected to have these rights."
         SecureMessage = "No dangerous ACLs detected on the domain root. Only expected privileged accounts have sensitive permissions like DCSync or write access."
         PrimaryFindingId = 'DANGEROUS_ACL_DCSYNC'
+    }
+    'DomainTakeoverControl' = @{
+        TitleFormat = "Takeover Holder Control: {Trustee}"
+        Module = "Rights"
+        Category = "Rights"
+        SectionTitle = "Control Over the Accounts That Can Take Over the Domain"
+        Summary = "Finds principals outside Tier-0 that control an account holding DCSync or control of the domain object, a member of such a group, or the Entra ID Connect server that stores such an account's password."
+        WhyItMatters = "An account outside the Tier-0 groups that holds DCSync - in a hybrid domain the MSOL_ account of Entra ID Connect - can read every password hash of the domain, the krbtgt key included. Whoever can reset its password, write its msDS-KeyCredentialLink or rewrite its DACL becomes that account, and so is Tier 0 without being in any Tier-0 group. The same holds for a member of a group with the right, and for the Entra ID Connect server, whose sync engine stores the MSOL_ password."
+        WhatWeCheck = @(
+            "The holders outside Tier-0 of DCSync, full control, WriteDacl, WriteOwner or ownership of the domain object - broad groups left out"
+            "For a holder group every member down the nesting; for an account Entra ID Connect created, the server its description names"
+            "On each: the owner, GenericAll, GenericWrite, WriteDacl, WriteOwner and unrestricted WriteProperty - inherited ACEs included"
+            "On accounts: all extended rights, the password reset, WriteProperty on msDS-KeyCredentialLink and servicePrincipalName"
+            "On computers also: WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity, by name or through User-Account-Restrictions, and on dNSHostName"
+            "On groups: WriteProperty on member and Self-Membership"
+            "Only principals outside Tier-0 and outside what the domain root scope expects - an operator group counts"
+        )
+        FilteringNote = "Account Operators hold full control over every account and group AdminSDHolder does not protect, through the default security descriptor of those classes; they are counted in one line - a hint while the group has members - rather than listed per object, and -IncludePrivileged lists them per object instead. Exchange service groups and a redundant grant to a member of an expected group are listed only with -IncludePrivileged."
+        SecureMessage = "No principal outside Tier-0 controls an account that can take over the domain."
+        PrimaryFindingId = 'DOMAIN_TAKEOVER_HOLDER_CONTROL'
     }
     'DangerousOUPermission' = @{
         TitleFormat = "Dangerous OU Permission: {Name}"
@@ -46738,6 +46808,24 @@ function ConvertFrom-DSHeuristics {
         UniquenessCharacter    = $character[21]
         UniquenessMask         = $uniquenessMask
         UncheckedUniqueness    = $uncheckedNames
+    }
+}
+function ConvertFrom-EntraConnectDescription {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        $Description
+    )
+    $text = [string]@($Description)[0]
+    if ($text -notmatch 'running on computer\s+(\S+)\s+configured to synchronize to tenant\s+(\S+)') {
+        return $null
+    }
+    return [PSCustomObject]@{
+        Server = [string]$Matches[1]
+        Tenant = ([string]$Matches[2]).TrimEnd('.')
     }
 }
 function Get-CurrentUserTokenGroups {
@@ -81996,6 +82084,263 @@ function Get-RBCDPrincipalKind {
     if ($classes -contains 'user') { return 'User' }
     return 'Unknown'
 }
+function Get-TakeoverHolderControl {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [array]$Holders,
+        [Parameter(Mandatory = $false)]
+        [hashtable]$ConnectionParams = @{},
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludePrivileged
+    )
+    $noGuid = '00000000-0000-0000-0000-000000000000'
+    $accountOperatorsSID = 'S-1-5-32-548'
+    $placeholderSIDs = @('S-1-3-0', 'S-1-5-10')
+    $passwordResetGuid = '00299570-246d-11d0-a768-00aa006e0529'
+    $memberGuid = 'bf9679c0-0de6-11d0-a285-00aa003049e2'
+    $accountAttributes = @{
+        '5b47d60f-6090-40b2-9f37-2a4de88f3063' = 'msDS-KeyCredentialLink'
+        'f3a64788-5306-11d1-a9c5-0000f80367c1' = 'servicePrincipalName'
+    }
+    $computerAttributes = @{
+        '3f78c3e5-f79a-46bd-a0b8-9d18116ddc79' = 'msDS-AllowedToActOnBehalfOfOtherIdentity'
+        '4c164200-20c0-11d0-a768-00aa006e0529' = 'User-Account-Restrictions - carries msDS-AllowedToActOnBehalfOfOtherIdentity'
+        '72e39547-7b18-11d1-adef-00c04fd8d5cd' = 'dNSHostName'
+    }
+    $targets = [ordered]@{}
+    $notExamined = New-Object 'System.Collections.Generic.List[string]'
+    function Add-TakeoverTarget {
+        param($Object, [string]$Path)
+        $dn = [string]@($Object.distinguishedName)[0]
+        if (-not $dn) { return }
+        if (-not $targets.Contains($dn)) {
+            $classes = @($Object.objectClass | ForEach-Object { [string]$_ })
+            $kind = 'user'
+            if ($classes -contains 'computer') { $kind = 'computer' }
+            elseif ($classes -contains 'group') { $kind = 'group' }
+            $name = [string]@($Object.sAMAccountName)[0]
+            if (-not $name) { $name = [string]@($Object.name)[0] }
+            if (-not $name) { $name = $dn }
+            $targets[$dn] = [PSCustomObject]@{
+                DN    = $dn
+                Name  = $name
+                SID   = [string]@($Object.objectSid)[0]
+                Kind  = $kind
+                Paths = @()
+            }
+        }
+        if ($targets[$dn].Paths -notcontains $Path) { $targets[$dn].Paths += $Path }
+    }
+    function Add-EntraConnectServer {
+        param($Account, [string]$Path)
+        $parsed = ConvertFrom-EntraConnectDescription -Description $Account.description
+        if (-not $parsed) { return }
+        $accountName = [string]@($Account.sAMAccountName)[0]
+        $serverName = @($parsed.Server -split '\.')[0]
+        $escaped = Escape-LDAPFilterValue -Value $serverName
+        $server = $null
+        try {
+            $server = @(Get-DomainObject -LDAPFilter "(&(objectCategory=computer)(|(sAMAccountName=$escaped`$)(name=$escaped)))" @ConnectionParams)[0]
+        } catch {
+            Write-Log "[Get-TakeoverHolderControl] Lookup of Entra Connect server $serverName failed: $_"
+        }
+        if (-not $server) {
+            $notExamined.Add("The Entra Connect server $($parsed.Server) that $accountName names was not found in this domain - not checked")
+            return
+        }
+        Add-TakeoverTarget -Object $server -Path "Entra Connect server of $accountName - $Path"
+    }
+    foreach ($holder in @($Holders)) {
+        if (-not $holder -or -not $holder.SID) { continue }
+        $holderObject = $null
+        $sidHex = ConvertTo-LDAPSIDHex -SID ([string]$holder.SID)
+        if ($sidHex) {
+            try {
+                $holderObject = @(Get-DomainObject -LDAPFilter "(objectSid=$sidHex)" @ConnectionParams)[0]
+            } catch {
+                Write-Log "[Get-TakeoverHolderControl] Lookup of $($holder.Name) failed: $_"
+            }
+        }
+        $holderClasses = @($holderObject.objectClass | ForEach-Object { [string]$_ })
+        if (-not $holderObject -or $holderClasses -contains 'foreignSecurityPrincipal') {
+            $notExamined.Add("$($holder.Name) is not an object of this domain - who controls it was not checked")
+            continue
+        }
+        Add-TakeoverTarget -Object $holderObject -Path ([string]$holder.Label)
+        if ($holderClasses -contains 'group') {
+            $holderName = [string]@($holderObject.sAMAccountName)[0]
+            $members = $null
+            try {
+                $members = @(Get-DomainGroup -Identity ([string]$holder.SID) -Recurse @ConnectionParams)
+            } catch {
+                Write-Log "[Get-TakeoverHolderControl] Members of $holderName could not be read: $_"
+            }
+            if ($null -eq $members) {
+                $notExamined.Add("The members of $holderName could not be read - not checked")
+                continue
+            }
+            $foreignMembers = 0
+            foreach ($member in $members) {
+                if (-not $member -or -not $member.DistinguishedName) { continue }
+                if ($member.Domain) { $foreignMembers++; continue }
+                $memberObject = $null
+                try {
+                    $memberObject = @(Get-DomainObject -Identity ([string]$member.DistinguishedName) @ConnectionParams)[0]
+                } catch {
+                    Write-Log "[Get-TakeoverHolderControl] Member $($member.DistinguishedName) could not be read: $_"
+                }
+                if (-not $memberObject) {
+                    $notExamined.Add("The member $($member.Name) of $holderName could not be read - not checked")
+                    continue
+                }
+                $memberPath = "Member of $holderName - $($holder.Label)"
+                Add-TakeoverTarget -Object $memberObject -Path $memberPath
+                Add-EntraConnectServer -Account $memberObject -Path $memberPath
+            }
+            if ($foreignMembers -gt 0) {
+                $notExamined.Add("$foreignMembers member(s) of $holderName belong to another domain - not checked")
+            }
+        } else {
+            Add-EntraConnectServer -Account $holderObject -Path ([string]$holder.Label)
+        }
+    }
+    $targetSIDs = @{}
+    foreach ($target in $targets.Values) {
+        if ($target.SID) { $targetSIDs[$target.SID] = $true }
+    }
+    $verdictBySID = @{}
+    function Get-TakeoverTrusteeVerdict {
+        param([string]$SID)
+        if ($verdictBySID.ContainsKey($SID)) { return $verdictBySID[$SID] }
+        $verdict = [PSCustomObject]@{ Kind = 'Finding'; Reason = $null }
+        if (-not $SID -or $placeholderSIDs -contains $SID -or $targetSIDs.ContainsKey($SID)) {
+            $verdict.Kind = 'Skip'
+        } elseif ($SID -eq $accountOperatorsSID) {
+            $verdict.Kind = 'AccountOperators'
+            $verdict.Reason = 'the default of every new account and group'
+        } elseif ((Test-IsPrivileged -Identity $SID).Category -eq 'Privileged') {
+            $verdict.Kind = 'Skip'
+        } else {
+            $scopeResult = Test-IsExpectedInScope -Identity $SID -Scope 'DomainRootACL' -ReturnDetails
+            switch ([string]$scopeResult.Severity) {
+                'Expected' { $verdict.Kind = 'Skip' }
+                'Attention' {
+                    $verdict.Kind = 'Attention'
+                    $verdict.Reason = 'expected in this scope'
+                    if ($scopeResult.IsExchangeService) { $verdict.Reason = 'granted by Exchange setup' }
+                    elseif ($scopeResult.MemberOfExpectedGroup) { $verdict.Reason = "redundant for a member of $($scopeResult.MemberOfExpectedGroup)" }
+                }
+            }
+        }
+        $verdictBySID[$SID] = $verdict
+        return $verdict
+    }
+    function Get-TakeoverControlRight {
+        param($ACE, [string]$Kind)
+        $raw = @($ACE.RightsRaw | ForEach-Object { [string]$_ })
+        $objectType = ([string]$ACE.ObjectType).ToLowerInvariant()
+        $granted = @()
+        if (-not $objectType -or $objectType -eq $noGuid) {
+            $granted += @($raw | Where-Object { $_ -in @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner', 'WriteProperty') })
+            if ($raw -notcontains 'GenericAll') {
+                if ($Kind -ne 'group' -and $raw -contains 'ExtendedRight') { $granted += 'All extended rights' }
+                if ($Kind -eq 'group' -and $raw -contains 'Self') { $granted += 'Self-Membership' }
+            }
+            return ,$granted
+        }
+        $writes = $raw -contains 'WriteProperty'
+        if ($Kind -eq 'group') {
+            if ($objectType -eq $memberGuid) {
+                if ($writes) { $granted += 'WriteProperty (member)' }
+                if ($raw -contains 'Self') { $granted += 'Self-Membership' }
+            }
+            return ,$granted
+        }
+        if ($objectType -eq $passwordResetGuid -and ($raw -contains 'ExtendedRight' -or $raw -contains 'User-Force-Change-Password')) {
+            $granted += 'Password reset'
+        }
+        if ($writes -and $accountAttributes.ContainsKey($objectType)) {
+            $granted += "WriteProperty ($($accountAttributes[$objectType]))"
+        }
+        if ($writes -and $Kind -eq 'computer' -and $computerAttributes.ContainsKey($objectType)) {
+            $granted += "WriteProperty ($($computerAttributes[$objectType]))"
+        }
+        return ,$granted
+    }
+    $entries = @()
+    $unread = @()
+    $objectCount = 0
+    $accountOperatorObjects = 0
+    foreach ($target in $targets.Values) {
+        $aclResult = $null
+        try {
+            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @ConnectionParams
+        } catch {
+            Write-Log "[Get-TakeoverHolderControl] ACL of $($target.DN) could not be read: $_"
+        }
+        if (-not $aclResult) {
+            $unread += $target.Name
+            continue
+        }
+        $objectCount++
+        $rightsBySID = [ordered]@{}
+        $nameBySID = @{}
+        if ($aclResult.OwnerSID) {
+            $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
+            $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
+        }
+        foreach ($ace in @($aclResult.ACEs)) {
+            if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
+            $granted = Get-TakeoverControlRight -ACE $ace -Kind $target.Kind
+            if (@($granted).Count -eq 0) { continue }
+            $sid = [string]$ace.TrusteeSID
+            if (-not $rightsBySID.Contains($sid)) {
+                $rightsBySID[$sid] = @()
+                $nameBySID[$sid] = $(if ($ace.Trustee) { [string]$ace.Trustee } else { $sid })
+            }
+            $rightsBySID[$sid] = @($rightsBySID[$sid]) + @($granted)
+        }
+        foreach ($sid in @($rightsBySID.Keys)) {
+            $verdict = Get-TakeoverTrusteeVerdict -SID $sid
+            if ($verdict.Kind -eq 'Skip') { continue }
+            if ($verdict.Kind -eq 'AccountOperators') { $accountOperatorObjects++ }
+            if ($verdict.Kind -ne 'Finding' -and -not $IncludePrivileged) {
+                Write-Log "[Get-TakeoverHolderControl] $($nameBySID[$sid]) on $($target.Name): $($verdict.Reason) - skipped (use -IncludePrivileged to include)"
+                continue
+            }
+            $rights = @($rightsBySID[$sid] | Select-Object -Unique)
+            if ($rights -contains 'GenericAll') {
+                $rights = @($rights | Where-Object { $_ -in @('Owner', 'GenericAll') })
+            } elseif ($rights -contains 'GenericWrite') {
+                $rights = @($rights | Where-Object { $_ -ne 'WriteProperty' -and $_ -notlike 'WriteProperty (*' -and $_ -ne 'Self-Membership' })
+            }
+            $rightsText = $rights -join ', '
+            if (Test-IsBroadTrustee -SID $sid) { $rightsText += ' - granted to a broad group so every member holds it' }
+            if ($verdict.Kind -ne 'Finding') { $rightsText += " - expected: $($verdict.Reason)" }
+            $row = [PSCustomObject]@{
+                Trustee          = $nameBySID[$sid]
+                TrusteeSID       = $sid
+                controlledObject = $target.Name
+                takeoverPath     = ($target.Paths -join '; ')
+                controlRights    = $rightsText
+            }
+            $row | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainTakeoverControl' -Force
+            $entries += [PSCustomObject]@{
+                Object = $row
+                Class  = $(if ($verdict.Kind -eq 'Finding') { 'Finding' } else { 'Hint' })
+            }
+        }
+    }
+    return [PSCustomObject]@{
+        Entries                = @($entries)
+        ObjectCount            = $objectCount
+        AccountOperatorObjects = $accountOperatorObjects
+        Unread                 = @($unread)
+        NotExamined            = @($notExamined)
+    }
+}
 function Get-DangerousACLs {
     [CmdletBinding()]
     param(
@@ -82133,6 +82478,8 @@ function Get-DangerousACLs {
             }
             $dcsyncFindings = @()
             $dangerousRightsFindings = @()
+            $takeoverHolders = [ordered]@{}
+            $takeoverRootRights = @('GenericAll', 'WriteDacl', 'WriteOwner', 'Owner of the domain object')
             $broadGroupNote = ' - granted to a broad group so every member holds it'
             function Test-TrusteeIsBroad {
                 param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$SID)
@@ -82196,6 +82543,12 @@ function Get-DangerousACLs {
                             Rights = $rightsDisplay
                             Severity = $severity
                         }
+                        if ($severity -eq 'Finding' -and -not (Test-TrusteeIsBroad -SID $sid)) {
+                            if (-not $takeoverHolders.Contains($sid)) {
+                                $takeoverHolders[$sid] = [PSCustomObject]@{ SID = $sid; Name = $accountName; DCSync = $false; RootRights = @() }
+                            }
+                            $takeoverHolders[$sid].DCSync = $true
+                        }
                     }
                 }
             }
@@ -82226,6 +82579,13 @@ function Get-DangerousACLs {
                         }
                         $keptRights += $scopeRights
                         $keptSeverities += [string]$scopeResult.Severity
+                        $heldRootRights = @($scopeRights | Where-Object { $takeoverRootRights -contains $_ })
+                        if ([string]$scopeResult.Severity -eq 'Finding' -and $heldRootRights.Count -gt 0 -and -not (Test-TrusteeIsBroad -SID $sid)) {
+                            if (-not $takeoverHolders.Contains($sid)) {
+                                $takeoverHolders[$sid] = [PSCustomObject]@{ SID = $sid; Name = $accountName; DCSync = $false; RootRights = @() }
+                            }
+                            $takeoverHolders[$sid].RootRights = @(@($takeoverHolders[$sid].RootRights) + $heldRootRights | Select-Object -Unique)
+                        }
                     }
                     if (@($keptRights).Count -eq 0) { continue }
                     $rightsDisplay = @($keptRights | Select-Object -Unique) -join ', '
@@ -82256,6 +82616,11 @@ function Get-DangerousACLs {
                 if ($adObject) {
                     $adObject | Add-Member -NotePropertyName 'dangerousRights' -NotePropertyValue $Finding.Rights -Force
                     $adObject | Add-Member -NotePropertyName 'dangerousRightsSeverity' -NotePropertyValue $Finding.Severity -Force
+                    $entraParsed = ConvertFrom-EntraConnectDescription -Description $adObject.description
+                    if ($entraParsed) {
+                        $adObject | Add-Member -NotePropertyName 'entraConnectServer' -NotePropertyValue $entraParsed.Server -Force
+                        $adObject | Add-Member -NotePropertyName 'entraM365Tenant' -NotePropertyValue $entraParsed.Tenant -Force
+                    }
                 } else {
                     $adObject = [PSCustomObject]@{
                         sAMAccountName = $Finding.Name
@@ -82285,6 +82650,62 @@ function Get-DangerousACLs {
             }
             if (@($dcsyncFindings).Count -eq 0 -and @($dangerousRightsFindings).Count -eq 0) {
                 Show-Line "No dangerous ACLs detected on domain root" -Class Secure
+            }
+            Show-SubHeader "Analyzing who controls the accounts that can take over the domain..." -ObjectType "DomainTakeoverControl"
+            try {
+                if ($takeoverHolders.Count -eq 0) {
+                    Show-Line "No account outside Tier-0 can take over the domain - there is no holder to examine" -Class Secure
+                    return
+                }
+                $holderList = @(foreach ($holder in $takeoverHolders.Values) {
+                    $labels = @()
+                    if ($holder.DCSync) { $labels += 'DCSync' }
+                    $rootRights = @($holder.RootRights | Where-Object { $_ -ne 'Owner of the domain object' })
+                    if ($rootRights -contains 'GenericAll') { $rootRights = @('GenericAll') }
+                    if ($rootRights.Count -gt 0) { $labels += "$($rootRights -join ' and ') on the domain object" }
+                    if (@($holder.RootRights) -contains 'Owner of the domain object') { $labels += 'Owner of the domain object' }
+                    [PSCustomObject]@{ SID = $holder.SID; Name = $holder.Name; Label = ($labels -join ' and ') }
+                })
+                $control = Get-TakeoverHolderControl -Holders $holderList -ConnectionParams $connectionParams -IncludePrivileged:$IncludePrivileged
+                foreach ($line in @($control.NotExamined)) {
+                    Show-Line $line -Class Note
+                }
+                foreach ($name in @($control.Unread)) {
+                    Show-Line "The ACL of $name could not be read - not checked" -Class Note
+                }
+                $controlEntries = @($control.Entries)
+                if ($controlEntries.Count -gt 0) {
+                    $principalCount = @($controlEntries | ForEach-Object { [string]$_.Object.TrusteeSID } | Sort-Object -Unique).Count
+                    $whoText = if ($IncludePrivileged) { "$principalCount principal(s)" } else { "$principalCount principal(s) outside Tier-0" }
+                    Show-Line "Found $whoText with control over an account that can take over the domain:" -Class (Get-ObjectListClass -Entry $controlEntries -Default 'Hint')
+                    foreach ($entry in $controlEntries) { Show-Object $entry.Object -Class $entry.Class }
+                }
+                $accountOperatorClass = $null
+                if ($control.AccountOperatorObjects -gt 0 -and -not $IncludePrivileged) {
+                    $accountOperatorMembers = $null
+                    try {
+                        $accountOperatorMembers = @(Get-DomainGroup -Identity 'S-1-5-32-548' -Recurse @connectionParams |
+                            Where-Object { $_ -and [string]$_.ObjectClass -ne 'group' }).Count
+                    } catch {
+                        Write-Log "[Get-DangerousACLs] Members of Account Operators could not be read: $_"
+                    }
+                    $reach = if ($control.AccountOperatorObjects -eq $control.ObjectCount) { "all $($control.ObjectCount)" } else { "$($control.AccountOperatorObjects) of $($control.ObjectCount)" }
+                    $membersText = ''
+                    $accountOperatorClass = 'Note'
+                    if ($null -ne $accountOperatorMembers -and $accountOperatorMembers -gt 0) {
+                        $membersText = " ($accountOperatorMembers member(s))"
+                        $accountOperatorClass = 'Hint'
+                    } elseif ($null -ne $accountOperatorMembers) {
+                        $membersText = ' (no members)'
+                    }
+                    Show-Line "Account Operators$membersText control $reach of the objects examined - the default of every new account and group" -Class $accountOperatorClass -FindingId 'DOMAIN_TAKEOVER_HOLDER_CONTROL'
+                }
+                if ($controlEntries.Count -eq 0 -and @($control.Unread).Count -eq 0 -and @($control.NotExamined).Count -eq 0 -and $accountOperatorClass -ne 'Hint') {
+                    Show-Line "No principal outside Tier-0 controls an account that can take over the domain" -Class Secure
+                }
+            } catch {
+                Write-Log "[Get-DangerousACLs] Holder control error: $_" -Level Error
+                Show-Line "Error during check - who controls the accounts that can take over the domain could not be evaluated: $(Format-adPEASError $_)" -Class Finding
             }
         } catch {
             Write-Log "[Get-DangerousACLs] Error: $_" -Level Error
@@ -85922,11 +86343,10 @@ function Get-InfrastructureServers {
             if ($entraConnectIndicators.Count -gt 0) {
                 Show-Line "Found $($entraConnectIndicators.Count) Entra ID Connect indicator(s):" -Class "Hint"
                 foreach ($indicator in $entraConnectIndicators) {
-                    if ($indicator.description -match 'running on computer\s+(\S+)\s+configured to synchronize to tenant\s+(\S+)') {
-                        $entraServerName = $Matches[1]
-                        $entraTenant = ([string]$Matches[2]).TrimEnd('.')
-                        $indicator | Add-Member -NotePropertyName 'entraConnectServer' -NotePropertyValue $entraServerName -Force
-                        $indicator | Add-Member -NotePropertyName 'entraM365Tenant' -NotePropertyValue $entraTenant -Force
+                    $entraParsed = ConvertFrom-EntraConnectDescription -Description $indicator.description
+                    if ($entraParsed) {
+                        $indicator | Add-Member -NotePropertyName 'entraConnectServer' -NotePropertyValue $entraParsed.Server -Force
+                        $indicator | Add-Member -NotePropertyName 'entraM365Tenant' -NotePropertyValue $entraParsed.Tenant -Force
                     }
                     $indicator | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EntraConnect' -Force
                     $indicator | Show-Object -Class Hint
@@ -108108,7 +108528,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.14.0+20261201-1721"
+$Script:adPEASVersion = "2.14.0+20261203-1929"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -12297,6 +12297,56 @@ foreach ($oid in $linkedOIDs) {
     # PKI INFRASTRUCTURE CERTIFICATE FINDINGS (Root CAs, NTAuth, AIA)
     # ============================================================================
 
+    'DOMAIN_TAKEOVER_HOLDER_CONTROL' = @{
+        Title = "Control Over an Account That Can Take Over the Domain"
+        Risk = "Finding"
+        BaseScore = 75
+        Description = "A principal outside Tier-0 controls an account that can take over the domain: one holding DCSync, full control, WriteDacl, WriteOwner or ownership of the domain object without being in a Tier-0 group. In a hybrid domain that account is usually MSOL_, the connector account of Entra ID Connect, which needs the replication rights to synchronise password hashes. Whoever owns such an account, may reset its password, write its msDS-KeyCredentialLink or servicePrincipalName, or rewrite its DACL can become it and then use its right. The same goes for a member of a group that holds the right - and for a group nested into it, whose member list adds the holder - and for the Entra ID Connect server named in the MSOL_ description: its sync engine stores that account's password, and whoever controls the computer object can take the server through resource-based constrained delegation or shadow credentials."
+        Impact = @(
+            "The trustee takes over the holder and with its DCSync right reads every password hash of the domain, the krbtgt key included"
+            "No Tier-0 group membership is needed at any step, so a review of the Tier-0 groups does not show it"
+            "A helpdesk delegation on the OU the MSOL_ account sits in is enough"
+        )
+        Attack = @(
+            "1. As the trustee, reset the holder's password, or add a key credential to it and request a certificate-based ticket (shadow credentials)"
+            "2. Authenticate as the holder"
+            "3. Run DCSync against a domain controller and read the krbtgt key and every account's hash"
+            "Entra ID Connect server: write msDS-AllowedToActOnBehalfOfOtherIdentity on its computer object, take local administrator through resource-based constrained delegation, and read the MSOL_ password from the sync engine's database"
+        )
+        Remediation = @(
+            "Treat every account that holds DCSync or control of the domain object as Tier 0: move it into an OU only Tier 0 administrators control, so no OU delegation reaches it"
+            "Remove the ACE or the ownership from the trustee; an inherited ACE has to go at the OU it comes from"
+            "Treat the Entra ID Connect server as Tier 0 as well - the same OU for its computer object, and administration only from Tier 0"
+            "Keep Account Operators empty - the default security descriptor of the user, computer and group classes gives them full control over every account and group AdminSDHolder does not protect"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the owner and the access rules of an account that holds DCSync"
+                Command = @'
+$acl = Get-Acl "AD:\<account DN>"
+$acl.Owner
+$acl.Access | Where-Object {
+    $_.AccessControlType -eq 'Allow' -and
+    $_.ActiveDirectoryRights -match 'GenericAll|GenericWrite|WriteDacl|WriteOwner|WriteProperty|ExtendedRight'
+} | Select-Object IdentityReference, ActiveDirectoryRights, ObjectType, IsInherited
+'@
+            }
+        )
+        References = @(
+            @{ Title = "Microsoft Entra Connect: Accounts and permissions"; Url = "https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/reference-connect-accounts-permissions" }
+            @{ Title = "Securing Microsoft Azure AD Connect"; Url = "https://www.hub.trimarcsecurity.com/post/securing-microsoft-azure-ad-connect" }
+            @{ Title = "Enterprise access model - Tier 0 (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-access-model" }
+        )
+        Tools = @("BloodHound", "PowerView", "Whisker", "Rubeus", "AADInternals")
+        MITRE = "T1098"
+        Triggers = @(
+            # An expected grant - Account Operators, an Exchange group, a member of an
+            # expected group - is listed only with -IncludePrivileged and says so.
+            @{ Attribute = 'controlRights'; Pattern = '.'; ExcludePattern = ' - expected: '; Severity = 'Finding' }
+            @{ Attribute = 'controlRights'; Pattern = ' - expected: '; Severity = 'Hint' }
+        )
+    }
+
     'PRIVILEGED_GROUP_ACL' = @{
         Title = "Control Over a Privileged Group That AdminSDHolder Does Not Protect"
         Risk = "Finding"

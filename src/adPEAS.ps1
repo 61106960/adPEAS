@@ -180,6 +180,7 @@ if ($Script:ScriptPath) {
     . "$Script:ScriptPath\modules\Helpers\ConvertFrom-TSProperties.ps1"
     . "$Script:ScriptPath\modules\Helpers\ConvertFrom-TSClientLicense.ps1"
     . "$Script:ScriptPath\modules\Helpers\ConvertFrom-DSHeuristics.ps1"
+    . "$Script:ScriptPath\modules\Helpers\ConvertFrom-EntraConnectDescription.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-CurrentUserTokenGroups.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-adPEASSession.ps1"
     . "$Script:ScriptPath\modules\Helpers\Select-KerberosTGT.ps1"

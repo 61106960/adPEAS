@@ -697,6 +697,10 @@ $Script:PrimaryAttributes = @{
         'Trustee', 'TrusteeSID', 'criticalObject', 'criticalObjectRights'
     )
 
+    DomainTakeoverControl = @(
+        'Trustee', 'TrusteeSID', 'controlledObject', 'takeoverPath', 'controlRights'
+    )
+
     # Where it was and when it was deleted (whenChanged) before what it holds.
     DeletedObject = @(
         'sAMAccountName', 'name', 'distinguishedName', 'lastKnownParent', 'whenChanged',

@@ -1770,6 +1770,27 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         PrimaryFindingId = 'DANGEROUS_ACL_DCSYNC'
     }
 
+    'DomainTakeoverControl' = @{
+        TitleFormat = "Takeover Holder Control: {Trustee}"
+        Module = "Rights"
+        Category = "Rights"
+        SectionTitle = "Control Over the Accounts That Can Take Over the Domain"
+        Summary = "Finds principals outside Tier-0 that control an account holding DCSync or control of the domain object, a member of such a group, or the Entra ID Connect server that stores such an account's password."
+        WhyItMatters = "An account outside the Tier-0 groups that holds DCSync - in a hybrid domain the MSOL_ account of Entra ID Connect - can read every password hash of the domain, the krbtgt key included. Whoever can reset its password, write its msDS-KeyCredentialLink or rewrite its DACL becomes that account, and so is Tier 0 without being in any Tier-0 group. The same holds for a member of a group with the right, and for the Entra ID Connect server, whose sync engine stores the MSOL_ password."
+        WhatWeCheck = @(
+            "The holders outside Tier-0 of DCSync, full control, WriteDacl, WriteOwner or ownership of the domain object - broad groups left out"
+            "For a holder group every member down the nesting; for an account Entra ID Connect created, the server its description names"
+            "On each: the owner, GenericAll, GenericWrite, WriteDacl, WriteOwner and unrestricted WriteProperty - inherited ACEs included"
+            "On accounts: all extended rights, the password reset, WriteProperty on msDS-KeyCredentialLink and servicePrincipalName"
+            "On computers also: WriteProperty on msDS-AllowedToActOnBehalfOfOtherIdentity, by name or through User-Account-Restrictions, and on dNSHostName"
+            "On groups: WriteProperty on member and Self-Membership"
+            "Only principals outside Tier-0 and outside what the domain root scope expects - an operator group counts"
+        )
+        FilteringNote = "Account Operators hold full control over every account and group AdminSDHolder does not protect, through the default security descriptor of those classes; they are counted in one line - a hint while the group has members - rather than listed per object, and -IncludePrivileged lists them per object instead. Exchange service groups and a redundant grant to a member of an expected group are listed only with -IncludePrivileged."
+        SecureMessage = "No principal outside Tier-0 controls an account that can take over the domain."
+        PrimaryFindingId = 'DOMAIN_TAKEOVER_HOLDER_CONTROL'
+    }
+
     'DangerousOUPermission' = @{
         TitleFormat = "Dangerous OU Permission: {Name}"
         Module = "Rights"
