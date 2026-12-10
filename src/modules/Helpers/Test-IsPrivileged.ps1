@@ -633,8 +633,11 @@ function Get-RecursiveGroupMembership {
     try {
         Write-Log "[Get-RecursiveGroupMembership] Querying all group memberships for: $IdentityDN"
 
-        # Escape DN for LDAP filter (special characters in DN)
-        $escapedDN = Escape-LDAPFilterValue -Value $IdentityDN
+        # A DN from the directory carries RFC 4514 escapes ("CN=Doe\, Jane"). The in-chain
+        # rule finds nothing when that backslash is escaped again as \5c, although a plain
+        # (member=...) still matches (measured on a domain controller); an account named
+        # "Last, First" would read as a member of no group.
+        $escapedDN = Escape-LDAPFilterDN -DistinguishedName $IdentityDN
 
         $filter = "(member:1.2.840.113556.1.4.1941:=$escapedDN)"
         $groups = @(Get-DomainGroup -LDAPFilter $filter -Properties 'objectSid','sAMAccountName')

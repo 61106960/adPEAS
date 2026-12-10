@@ -44332,7 +44332,7 @@ function Get-RecursiveGroupMembership {
     $groupSIDs = @()
     try {
         Write-Log "[Get-RecursiveGroupMembership] Querying all group memberships for: $IdentityDN"
-        $escapedDN = Escape-LDAPFilterValue -Value $IdentityDN
+        $escapedDN = Escape-LDAPFilterDN -DistinguishedName $IdentityDN
         $filter = "(member:1.2.840.113556.1.4.1941:=$escapedDN)"
         $groups = @(Get-DomainGroup -LDAPFilter $filter -Properties 'objectSid','sAMAccountName')
         if ($groups) {
@@ -109095,7 +109095,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261210-1310"
+$Script:adPEASVersion = "2.15.0+20261210-1608"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

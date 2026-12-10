@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 13:10:33
-    Version: 2.15.0+20261210-1310
+    Build: 2026-12-10 16:08:20
+    Version: 2.15.0+20261210-1608
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -65558,8 +65558,11 @@ function Get-RecursiveGroupMembership {
     try {
         Write-Log "[Get-RecursiveGroupMembership] Querying all group memberships for: $IdentityDN"
 
-        # Escape DN for LDAP filter (special characters in DN)
-        $escapedDN = Escape-LDAPFilterValue -Value $IdentityDN
+        # A DN from the directory carries RFC 4514 escapes ("CN=Doe\, Jane"). The in-chain
+        # rule finds nothing when that backslash is escaped again as \5c, although a plain
+        # (member=...) still matches (measured on a domain controller); an account named
+        # "Last, First" would read as a member of no group.
+        $escapedDN = Escape-LDAPFilterDN -DistinguishedName $IdentityDN
 
         $filter = "(member:1.2.840.113556.1.4.1941:=$escapedDN)"
         $groups = @(Get-DomainGroup -LDAPFilter $filter -Properties 'objectSid','sAMAccountName')
@@ -170262,7 +170265,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261210-1310"
+$Script:adPEASVersion = "2.15.0+20261210-1608"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
