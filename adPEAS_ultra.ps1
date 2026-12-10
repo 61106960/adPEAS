@@ -2210,6 +2210,19 @@ $Script:DangerousRegistryKeys = @(
 	    RiskReason        = 'With an http:// update server, the scan of the update service, which runs as SYSTEM, can go through a proxy the logged-on user chooses'
 	}
 	@{
+	    Id                = 'WSUS_TRUSTED_PUBLISHERS'
+	    Hive              = 'HKLM'
+	    Key               = 'Software\Policies\Microsoft\Windows\WindowsUpdate'
+	    ValueName         = 'AcceptTrustedPublisherCerts'
+	    Match             = 'Equals'
+	    MatchValue        = 1
+	    Severity          = 'Medium'
+	    ConsoleClass      = 'Hint'
+	    FindingId         = 'REGISTRY_WSUS_TRUSTED_PUBLISHERS'
+	    VulnerabilityName = 'Intranet updates also accepted with a non-Microsoft signature'
+	    RiskReason        = 'An update from the intranet update server passes with any certificate in the Trusted Publishers store, not only with Microsoft''s signature'
+	}
+	@{
 	    Id                = 'MACHINE_PW_AGE'
 	    Hive              = 'HKLM'
 	    Key               = 'System\CurrentControlSet\Services\Netlogon\Parameters'
@@ -19685,6 +19698,39 @@ $acl.Access | Where-Object {
 	        @{ Attribute = 'VulnerabilityName'; Pattern = '^Update scan may fall back to the user proxy'; Severity = 'Hint' }
 	    )
 	}
+	'REGISTRY_WSUS_TRUSTED_PUBLISHERS' = @{
+	    Title = "Intranet Updates Accepted with Non-Microsoft Signatures via GPO"
+	    Risk = "Hint"
+	    BaseScore = 20
+	    Description = "A Group Policy enables 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update the computer receives from its intranet update server - WSUS, or a Configuration Manager software update point - then passes not only with Microsoft's signature, but, in Microsoft's words, 'if they're signed by a certificate found in the local computer's Trusted Publishers certificate store'. Without the setting such updates 'must be signed by Microsoft'. Publishing third-party or own updates through WSUS (System Center Updates Publisher, Patch My PC and similar products) needs it, together with the WSUS signing certificate in that store - and the store may hold other certificates, placed there for drivers or signed scripts; the policy text names no further condition. The setting opens no way in by itself: it widens what an update path that is already open can deliver."
+	    Impact = @(
+	        "With an update server reached over http://, an attacker in the network path can already deliver any Microsoft-signed program with arbitrary arguments, PsExec for one; the setting adds every program signed with a certificate from Trusted Publishers. The finding 'WSUS configured over HTTP' says whether the server is reached that way"
+	        "Whoever can put an update on that path, or on the update server itself, and holds the private key of a certificate in Trusted Publishers can deliver a program of their own instead of a Microsoft-signed tool. The update service runs it as SYSTEM on every computer in scope"
+	    )
+	    Remediation = @(
+	        "Where no third-party or own updates are published through the update server, disable 'Allow signed updates from an intranet Microsoft update service location' or remove it from the policy"
+	        "Where they are, keep the computers' Trusted Publishers store to the WSUS signing certificate, and protect its private key and every exported copy of it (PFX files)"
+	        "Reach the update server over https"
+	    )
+	    RemediationCommands = @(
+	        @{
+	            Description = "Show the update server and the setting on a computer"
+	            Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' | Select-Object WUServer, AcceptTrustedPublisherCerts"
+	        }
+	        @{
+	            Description = "List the certificates in the computer's Trusted Publishers store"
+	            Command = "Get-ChildItem -Path Cert:\LocalMachine\TrustedPublisher | Select-Object Subject, Issuer, NotAfter, Thumbprint"
+	        }
+	    )
+	    References = @(
+	        @{ Title = "Configure Group Policy settings for automatic updates"; Url = "https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates" }
+	        @{ Title = "Manage certificates and security for Updates Publisher"; Url = "https://learn.microsoft.com/en-us/mem/configmgr/sum/tools/updates-publisher-security" }
+	    )
+	    MITRE = "T1072"
+	    Triggers = @(
+	        @{ Attribute = 'VulnerabilityName'; Pattern = '^Intranet updates also accepted with a non-Microsoft signature'; Severity = 'Hint' }
+	    )
+	}
 	'REGISTRY_MACHINE_PASSWORD_AGE' = @{
 	    Title = "Machine Account Password Changed Less Often Than Every 30 Days via GPO"
 	    Risk = "Hint"
@@ -24875,7 +24921,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "Group Policy Preferences (Registry.xml)"
 	        "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
 	        "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Zerologon allow-list)"
-	        "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP)"
+	        "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures)"
 	        "Remote access and name resolution (WinRM unencrypted or Basic, CredSSP delegation to any server, LLMNR, unsolicited Remote Assistance, LDAP client signing off)"
 	        "Kerberos DES or RC4, cached logons above the default, Office macros enabled without a prompt"
 	        "Not tested: every value outside the list - an application's settings, Windows settings without a rule. Counted, not judged; -IncludeUnknown lists them"
@@ -105298,7 +105344,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0"
+$Script:adPEASVersion = "2.15.0+20261210-1045"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -2251,7 +2251,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Group Policy Preferences (Registry.xml)"
             "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
             "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Zerologon allow-list)"
-            "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP)"
+            "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures)"
             "Remote access and name resolution (WinRM unencrypted or Basic, CredSSP delegation to any server, LLMNR, unsolicited Remote Assistance, LDAP client signing off)"
             "Kerberos DES or RC4, cached logons above the default, Office macros enabled without a prompt"
             "Not tested: every value outside the list - an application's settings, Windows settings without a rule. Counted, not judged; -IncludeUnknown lists them"

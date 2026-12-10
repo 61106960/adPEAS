@@ -66,6 +66,8 @@
       - RpcAuthnLevelPrivacyEnabled:       https://support.microsoft.com/help/4599464 (KB4599464, CVE-2021-1678)
       - SetProxyBehaviorForUpdateDetection: https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update
                                            (value name and 0/1 read from WindowsUpdate.admx, policy CorpWuURL)
+      - AcceptTrustedPublisherCerts:       https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates
+                                           (value name and 0/1 read from WindowsUpdate.admx, policy TrustedPublisher_Title)
       - Maximum machine account password age:
                                            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age
       - RestrictNullSessAccess:            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares
@@ -701,6 +703,23 @@ $Script:DangerousRegistryKeys = @(
         FindingId         = 'REGISTRY_WSUS_USER_PROXY'
         VulnerabilityName = 'Update scan may fall back to the user proxy'
         RiskReason        = 'With an http:// update server, the scan of the update service, which runs as SYSTEM, can go through a proxy the logged-on user chooses'
+    }
+    # "Allow signed updates from an intranet Microsoft update service location". 1: an update
+    # from the intranet server also passes with a certificate from the computer's Trusted
+    # Publishers store; 0 or unset: Microsoft's signature only. Third-party patching needs it,
+    # so a hint: it opens no path, it widens what an open one (WSUS_HTTP) can deliver.
+    @{
+        Id                = 'WSUS_TRUSTED_PUBLISHERS'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\WindowsUpdate'
+        ValueName         = 'AcceptTrustedPublisherCerts'
+        Match             = 'Equals'
+        MatchValue        = 1
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_WSUS_TRUSTED_PUBLISHERS'
+        VulnerabilityName = 'Intranet updates also accepted with a non-Microsoft signature'
+        RiskReason        = 'An update from the intranet update server passes with any certificate in the Trusted Publishers store, not only with Microsoft''s signature'
     }
     # Domain member: Maximum machine account password age - 1 to 999 days, 30 by default and
     # by Microsoft's recommendation. MACHINE_PW_NOCHANGE above is the extreme of it.
