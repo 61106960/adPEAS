@@ -2274,6 +2274,23 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         SecureMessage = "No registry value outside the list of the check is deployed."
     }
 
+    'GPOCertificate' = @{
+        TitleFormat = "GPO Certificate: {_certTitle}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "Certificates Deployed via GPO"
+        Summary = "Lists the certificates Group Policy deploys through the Public Key Policies - trusted roots, intermediate certification authorities, trusted publishers, untrusted certificates and the other stores - and rates the ones that grant trust."
+        WhyItMatters = "A certificate a policy puts into Trusted Root Certification Authorities makes every computer in scope trust what is issued under it - server certificates, client certificates, signed code. A certificate in Trusted Publishers is trusted to sign code itself: PowerShell scripts under the AllSigned policy, Office macros, and - with 'Allow signed updates from an intranet Microsoft update service location' - the updates the intranet update server delivers. Whoever holds the private key of such a certificate holds that trust on every computer in scope. Listed so that a certificate nobody recognises can be found."
+        WhatWeCheck = @(
+            "Every certificate a policy writes under Software\Policies\Microsoft\SystemCertificates\<store>\Certificates - Registry.pol or a Preferences registry item, computer and user half"
+            "Trusted roots, intermediate certification authorities and trusted publishers with an RSA or DSA key below 2048 bits, or signed with MD5 or SHA-1 by another certificate"
+            "Self-signed certificates among the Trusted Publishers"
+            "Trusted publishers accepted as signers of intranet updates, where a linked and enabled policy sets AcceptTrustedPublisherCerts"
+            "Not tested: certificates imported on the computers themselves or by autoenrollment, and purposes restricted in the certificate's properties within the policy"
+        )
+        SecureMessage = "No certificate deployed via GPO is rated: no trusted root, intermediate certification authority or trusted publisher has a weak key or signature, and no trusted publisher is self-signed or accepted as a signer of intranet updates."
+    }
+
     'PointAndPrintPolicy' = @{
         TitleFormat = "Point and Print GPO: {Name}"
         Module = "GPO"

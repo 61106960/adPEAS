@@ -1566,6 +1566,13 @@ Get-GPOScriptPaths -OPSEC
 - Against a fixed list of known dangerous settings (`adPEAS-RegistryKeys.ps1`): credential theft (WDigest, LM/NTLMv1, LM hashes, more cached logons than the default of 10, logon credentials delegated by CredSSP to any server), privilege escalation (AlwaysInstallElevated in both hives, UAC), Kerberos and certificates (Zerologon allow-list, ESC10, DES or RC4 among the allowed encryption types), switched-off defenses (Defender, LSA protection, Credential Guard, firewall, script block logging), remote access (RDP, WinRM unencrypted or with Basic authentication, unsolicited Remote Assistance), SMB, the UNC hardening of SYSVOL and NETLOGON taken back (`Hardened UNC Paths` with `RequireMutualAuthentication=0` or `RequireIntegrity=0`), LDAP client signing, LLMNR and legacy protocols, updates over HTTP or accepted from the intranet update server with any certificate in Trusted Publishers instead of Microsoft's signature alone (`AcceptTrustedPublisherCerts`) or without the TLS certificate pinning of the update server (`DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection`), and Office macros enabled without a prompt (every Office version and application)
 - Only values set to the dangerous state. A hardening value that is missing is not a finding: a policy that does not configure a setting does not weaken it. A Preferences item that deletes its value or is switched off deploys nothing
 
+**Certificates deployed via GPO**: a card of its own lists every certificate the Public Key Policies deploy - the `Blob` values under `Software\Policies\Microsoft\SystemCertificates\<store>\Certificates`, from `Registry.pol` or a Preferences item, computer and user half: trusted roots, intermediate certification authorities, Trusted Publishers, Trusted People, untrusted certificates and the other stores. Each one shows its store, subject, issuer, validity, intended purposes, public key, signature algorithm and thumbprint. Most of the list is inventory without a verdict; a certificate is a hint where
+- a certificate of a store that grants trust (trusted roots, intermediate certification authorities, Trusted Publishers) has an RSA or DSA key below 2048 bits, or another certificate signed it with MD5 or SHA-1 - the signature of a self-signed certificate over itself is not rated
+- a certificate in Trusted Publishers is self-signed, such as the signing certificate WSUS creates for itself
+- a certificate in the computers' Trusted Publishers is accepted as a signer of intranet updates, because a linked and enabled policy sets `AcceptTrustedPublisherCerts`; the row names that policy
+
+Certificates a computer imports itself or receives by autoenrollment are not in SYSVOL and not listed.
+
 **What it does not judge**: every other value - the settings of applications, and Windows settings without a rule. The check counts them ("N further registry value(s) from M policies are not on the list of this check - not judged"), and its all-clear reads "No known vulnerable registry setting is deployed via GPO". Values another check judges are not counted: Point and Print (`Get-GPOPointAndPrint`), SMB signing (`Get-SMBSigningStatus`), LDAP signing and channel binding (`Get-LDAPConfiguration`), LAPS (`Get-LAPSConfiguration`), and string values named like a password (`Get-CredentialExposure`). `-IncludeUnknown` lists them, one object per policy file with a row per value - read them with someone who knows the applications. A full scan counts them only; run the check on its own to list them.
 
 **Usage**:
@@ -1585,6 +1592,7 @@ Get-GPORegistrySettings -IncludeUnknown
 - `ConfiguredValue`: the value the policy writes
 - `VulnerabilityName`, `RiskReason`: what the value enables
 - With `-IncludeUnknown`, per policy file: `RegistryValues`, one row `hive\key\value = data` per value not judged, without a severity. Long strings are cut at 100 characters; a binary value of `Registry.pol` reads `(binary)`
+- Per certificate deployed via GPO: `certificateStore`, `subject`, `issuer` (`Self-signed` where it is its own issuer), `validity`, `intendedPurposes`, `publicKey`, `signedWith`, `thumbprint`, and `updateSigning` where it is accepted as a signer of intranet updates
 
 ---
 

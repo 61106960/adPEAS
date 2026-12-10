@@ -16537,7 +16537,7 @@ $acl.Access | Where-Object {
         Title = "Intranet Updates Accepted with Non-Microsoft Signatures via GPO"
         Risk = "Hint"
         BaseScore = 20
-        Description = "A Group Policy enables 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update the computer receives from its intranet update server - WSUS, or a Configuration Manager software update point - then passes not only with Microsoft's signature, but, in Microsoft's words, 'if they're signed by a certificate found in the local computer's Trusted Publishers certificate store'. Without the setting such updates 'must be signed by Microsoft'. Publishing third-party or own updates through WSUS (System Center Updates Publisher, Patch My PC and similar products) needs it, together with the WSUS signing certificate in that store - and the store may hold other certificates, placed there for drivers or signed scripts; the policy text names no further condition. The setting opens no way in by itself: it widens what an update path that is already open can deliver."
+        Description = "A Group Policy enables 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update the computer receives from its intranet update server - WSUS, or a Configuration Manager software update point - then passes not only with Microsoft's signature, but, in Microsoft's words, 'if they're signed by a certificate found in the local computer's Trusted Publishers certificate store'. Without the setting such updates 'must be signed by Microsoft'. Publishing third-party or own updates through WSUS (System Center Updates Publisher, Patch My PC and similar products) needs it, together with the WSUS signing certificate in that store - and the store may hold other certificates, placed there for drivers or signed scripts; the policy text names no further condition. The setting opens no way in by itself: it widens what an update path that is already open can deliver. The certificates a policy deploys into Trusted Publishers are listed under 'Certificates Deployed via GPO', each marked where it is accepted as a signer of intranet updates; certificates imported on the computers themselves are not in SYSVOL."
         Impact = @(
             "With an update server reached over http://, an attacker in the network path can already deliver any Microsoft-signed program with arbitrary arguments, PsExec for one; the setting adds every program signed with a certificate from Trusted Publishers. The finding 'WSUS configured over HTTP' says whether the server is reached that way"
             "Whoever can put an update on that path, or on the update server itself, and holds the private key of a certificate in Trusted Publishers can deliver a program of their own instead of a Microsoft-signed tool. The update service runs it as SYSTEM on every computer in scope"
@@ -16597,6 +16597,102 @@ $acl.Access | Where-Object {
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Update server TLS certificate pinning not enforced'; Severity = 'Hint' }
+        )
+    }
+
+    # The certificates of the Public Key Policies (Get-GPORegistrySettings). The check
+    # rates them; the gpo_cert_* predicates read its verdicts from the object.
+    'GPO_CERT_UPDATE_SIGNER' = @{
+        Title = "Trusted Publisher Accepted as Signer of Intranet Updates via GPO"
+        Risk = "Hint"
+        BaseScore = 25
+        Description = "A Group Policy deploys this certificate into the computers' Trusted Publishers store, and a linked and enabled policy sets 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update from the intranet update server then passes when it is signed with this certificate, not only with Microsoft's signature, and the update service installs it as SYSTEM. That is how third-party and own updates published through WSUS are meant to work: the certificate is then the WSUS signing certificate, which the update server keeps in its WSUS certificate store, and its private key decides what the computers in scope run. The row names the policies that set the value; it applies on the computers both policies reach."
+        Impact = @(
+            "Whoever holds the private key of the certificate - on the update server, in an exported PFX file, in a backup - can sign a program the update service installs as SYSTEM, once it is offered as an update"
+            "With the update server reached over http://, an attacker in the network path can offer such an update without touching the server; the finding 'WSUS configured over HTTP' says whether it is reached that way"
+        )
+        Remediation = @(
+            "Keep the private key of the signing certificate on the update server only, and remove exported copies"
+            "Where no third-party or own updates are published, disable 'Allow signed updates from an intranet Microsoft update service location' and remove the certificate from the policy"
+            "Reach the update server over https"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the signing certificate on the update server"
+                Command = "Get-ChildItem -Path Cert:\LocalMachine\WSUS | Select-Object Subject, NotAfter, Thumbprint, HasPrivateKey"
+            }
+            @{
+                Description = "Show the setting on a computer"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' | Select-Object WUServer, AcceptTrustedPublisherCerts"
+            }
+        )
+        References = @(
+            @{ Title = "Manage certificates and security for Updates Publisher"; Url = "https://learn.microsoft.com/en-us/mem/configmgr/sum/tools/updates-publisher-security" }
+            @{ Title = "Configure Group Policy settings for automatic updates"; Url = "https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates" }
+        )
+        MITRE = "T1072"
+        Triggers = @(
+            @{ Attribute = 'updateSigning'; Severity = 'Hint' }
+        )
+    }
+
+    'GPO_CERT_SELF_SIGNED_PUBLISHER' = @{
+        Title = "Self-Signed Certificate Deployed as Trusted Publisher via GPO"
+        Risk = "Hint"
+        BaseScore = 20
+        Description = "A Group Policy deploys a self-signed certificate into the Trusted Publishers store. A certificate there is trusted to sign code: PowerShell runs scripts it signed under the AllSigned policy without asking, Office runs its macros where the Trust Center allows signed macros, and with AcceptTrustedPublisherCerts the update service installs the updates it signed. A self-signed certificate is its own issuer - no certification authority vouches for it, limits it or can revoke it - and for its signatures to be accepted it has to be among the trusted roots as well. That is how the signing certificate WSUS creates for itself is meant to be deployed, to Trusted Root Certification Authorities and Trusted Publishers. Its private key sits on the system that created it."
+        Impact = @(
+            "Whoever obtains the private key - from the system it was created on, an exported PFX file or a backup - signs code the computers in scope trust as coming from a trusted publisher"
+            "No certification authority can revoke it: taking it out of the policy is the only way to withdraw the trust"
+        )
+        Remediation = @(
+            "Find the system that holds the private key and what is signed with it"
+            "Where a signing certificate is needed, issue it from an internal certification authority, with a validity and a way to revoke it, and protect its private key"
+            "Remove the certificate from the policy where nothing needs it"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the self-signed certificates in the computer's Trusted Publishers store"
+                Command = 'Get-ChildItem -Path Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $_.Issuer } | Select-Object Subject, NotAfter, Thumbprint'
+            }
+        )
+        References = @(
+            @{ Title = "Manage certificates and security for Updates Publisher"; Url = "https://learn.microsoft.com/en-us/mem/configmgr/sum/tools/updates-publisher-security" }
+            @{ Title = "about_Signing"; Url = "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing" }
+        )
+        MITRE = "T1553.002"
+        Triggers = @(
+            @{ Attribute = 'issuer'; Custom = 'gpo_cert_self_signed_publisher'; Severity = 'Hint' }
+        )
+    }
+
+    'GPO_CERT_WEAK_CRYPTO' = @{
+        Title = "Trusted Certificate with Weak Cryptography Deployed via GPO"
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "A Group Policy deploys a certificate into a store that grants trust - Trusted Root Certification Authorities, Third-Party Root Certification Authorities, Intermediate Certification Authorities or Trusted Publishers - and the certificate has an RSA or DSA key below 2048 bits, or another certificate signed it with MD5 or SHA-1; the highlighted row says which. Below 2048 bits a key no longer meets the minimum for signatures, and whoever recovers the private key from the public one issues or signs as the certificate. A signature with SHA-1 or MD5 shows an issuer that signs with a hash function open to chosen-prefix collisions: an attacker who has the issuer sign a certificate request of theirs can carry that signature over to a second certificate prepared for it, with other names and purposes. The signature of a self-signed certificate over itself is not rated - a trust anchor is trusted for being in the store, not for its signature."
+        Impact = @(
+            "With the private key of a weak root or intermediate certification authority, certificates for any name and purpose can be issued that the computers in scope trust; with that of a trusted publisher, code can be signed"
+            "An issuer that still signs with SHA-1 or MD5 can be made to sign a forged certificate through a collision"
+        )
+        Remediation = @(
+            "Replace the certificate with one with an RSA key of at least 2048 bits or an elliptic curve key, signed with SHA-256 or stronger, and remove the old one from the policy"
+            "Move the issuing certification authority to SHA-256 or stronger"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show key length and signature algorithm of the trusted roots on a computer"
+                Command = 'Get-ChildItem -Path Cert:\LocalMachine\Root | Select-Object Subject, @{ n = ''KeyBits''; e = { $_.PublicKey.Key.KeySize } }, @{ n = ''Signature''; e = { $_.SignatureAlgorithm.FriendlyName } }, Thumbprint'
+            }
+        )
+        References = @(
+            @{ Title = "NIST SP 800-131A Rev. 2 - Transitioning the Use of Cryptographic Algorithms and Key Lengths"; Url = "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final" }
+            @{ Title = "SHA-1 is a Shambles - chosen-prefix collision on SHA-1"; Url = "https://sha-mbles.github.io/" }
+        )
+        MITRE = "T1553"
+        Triggers = @(
+            @{ Attribute = 'publicKey'; Custom = 'gpo_cert_weak_key'; Severity = 'Hint' }
+            @{ Attribute = 'signedWith'; Custom = 'gpo_cert_weak_signature'; Severity = 'Hint' }
         )
     }
 
@@ -18738,6 +18834,23 @@ function Test-CustomTrigger {
         'gpo_task_runas_hint' {
             return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOScheduledTask' -and
                 [string]$SourceObject._RunAsSeverity -eq 'Hint')
+        }
+
+        # A certificate Group Policy deploys: Get-GPORegistrySettings rates it, knowing the
+        # store it went into (New-GPOCertificateObject), and marks the object.
+        'gpo_cert_self_signed_publisher' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certSelfSignedPublisher)
+        }
+
+        'gpo_cert_weak_key' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certWeakKey)
+        }
+
+        'gpo_cert_weak_signature' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certWeakSignature)
         }
 
         # Get-PasswordNotRequired: the list it put the account on, as _adPEASContext. Only

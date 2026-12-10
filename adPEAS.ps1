@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 11:46:00
-    Version: 2.15.0+20261210-1146
+    Build: 2026-12-10 13:10:33
+    Version: 2.15.0+20261210-1310
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -5011,6 +5011,32 @@ $Script:RegistryValuesReadElsewhere = @(
                       'PasswordExpirationProtectionEnabled', 'PostAuthenticationActions', 'BackupDsrmPassword') }
 )
 
+# =============================================================================
+# CERTIFICATE STORES OF THE PUBLIC KEY POLICIES
+# =============================================================================
+# Public Key Policies write each certificate to
+# Software\Policies\Microsoft\SystemCertificates\<store>\Certificates\<thumbprint>, value
+# Blob - the Group Policy store CryptoAPI reads beside the computer's and the user's own.
+# Get-GPORegistrySettings lists them on a card of their own. Label is the name the Group
+# Policy Management Editor or the Certificates console gives the store; a store not listed
+# is shown under its registry name alone. Grants names what a certificate in the store is
+# trusted as, for the stores whose certificates the check rates (user decision): a trust
+# anchor, an intermediate certification authority, a publisher of signed code.
+$Script:PolicyCertificateStores = @{
+    'Root'             = @{ Label = 'Trusted Root Certification Authorities';     Grants = 'Root' }
+    'AuthRoot'         = @{ Label = 'Third-Party Root Certification Authorities'; Grants = 'Root' }
+    'CA'               = @{ Label = 'Intermediate Certification Authorities';     Grants = 'CA' }
+    'TrustedPublisher' = @{ Label = 'Trusted Publishers';                         Grants = 'Publisher' }
+    'TrustedPeople'    = @{ Label = 'Trusted People' }
+    'Disallowed'       = @{ Label = 'Untrusted Certificates' }
+    'trust'            = @{ Label = 'Enterprise Trust' }
+    'EFS'              = @{ Label = 'Encrypting File System' }
+    'FVE'              = @{ Label = 'BitLocker Drive Encryption' }
+    'FVE_NKP'          = @{ Label = 'BitLocker Network Unlock' }
+    'ClientAuthIssuer' = @{ Label = 'Client Authentication Issuers' }
+    'ADDRESSBOOK'      = @{ Label = 'Other People' }
+}
+
 
 
 # ----- adPEAS-ErrorCodes.ps1 -----
@@ -7385,6 +7411,15 @@ $Script:PrimaryAttributes = @{
         'GPOName', 'GPOGUID', 'GPOPath', 'RegistryValues'
     )
 
+    # The certificates of the Public Key Policies (Get-GPORegistrySettings). The certificate
+    # first, its policy after it: the card is about what is trusted.
+    GPOCertificate = @(
+        'certificateStore', 'subject', 'issuer', 'validity', 'intendedPurposes', 'publicKey',
+        'signedWith', 'thumbprint', 'updateSigning',
+        'GPOName', 'GPOGUID', 'GPOPath',
+        'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
+    )
+
     # Point and Print printer driver policy per GPO (Get-GPOPointAndPrint).
     # Exploitability comes first: it is the verdict the whole check exists to produce, and
     # the individual values below it are the evidence it was derived from.
@@ -8151,6 +8186,9 @@ $Script:ExcludeAttributes = @(
     # colours of its program path and of the account it runs as (read by the gpo_task_*
     # predicates).
     '_DeletesTask', '_UNCCard', '_CommandSeverity', '_RunAsSeverity',
+    # The card title of a certificate Group Policy deploys, and the verdicts on it that only
+    # Get-GPORegistrySettings can reach (read by the gpo_cert_* predicates).
+    '_certTitle', '_certWeakKey', '_certWeakSignature', '_certSelfSignedPublisher',
     # Roamed credential material. These hold DPAPI master keys and DPAPI-protected private
     # keys, and Get-CredentialRoaming deliberately never retrieves them - presence comes
     # from an LDAP filter instead. Excluded here as well so that another check fetching a
@@ -25800,7 +25838,7 @@ $acl.Access | Where-Object {
         Title = "Intranet Updates Accepted with Non-Microsoft Signatures via GPO"
         Risk = "Hint"
         BaseScore = 20
-        Description = "A Group Policy enables 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update the computer receives from its intranet update server - WSUS, or a Configuration Manager software update point - then passes not only with Microsoft's signature, but, in Microsoft's words, 'if they're signed by a certificate found in the local computer's Trusted Publishers certificate store'. Without the setting such updates 'must be signed by Microsoft'. Publishing third-party or own updates through WSUS (System Center Updates Publisher, Patch My PC and similar products) needs it, together with the WSUS signing certificate in that store - and the store may hold other certificates, placed there for drivers or signed scripts; the policy text names no further condition. The setting opens no way in by itself: it widens what an update path that is already open can deliver."
+        Description = "A Group Policy enables 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update the computer receives from its intranet update server - WSUS, or a Configuration Manager software update point - then passes not only with Microsoft's signature, but, in Microsoft's words, 'if they're signed by a certificate found in the local computer's Trusted Publishers certificate store'. Without the setting such updates 'must be signed by Microsoft'. Publishing third-party or own updates through WSUS (System Center Updates Publisher, Patch My PC and similar products) needs it, together with the WSUS signing certificate in that store - and the store may hold other certificates, placed there for drivers or signed scripts; the policy text names no further condition. The setting opens no way in by itself: it widens what an update path that is already open can deliver. The certificates a policy deploys into Trusted Publishers are listed under 'Certificates Deployed via GPO', each marked where it is accepted as a signer of intranet updates; certificates imported on the computers themselves are not in SYSVOL."
         Impact = @(
             "With an update server reached over http://, an attacker in the network path can already deliver any Microsoft-signed program with arbitrary arguments, PsExec for one; the setting adds every program signed with a certificate from Trusted Publishers. The finding 'WSUS configured over HTTP' says whether the server is reached that way"
             "Whoever can put an update on that path, or on the update server itself, and holds the private key of a certificate in Trusted Publishers can deliver a program of their own instead of a Microsoft-signed tool. The update service runs it as SYSTEM on every computer in scope"
@@ -25860,6 +25898,102 @@ $acl.Access | Where-Object {
         MITRE = "T1557"
         Triggers = @(
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Update server TLS certificate pinning not enforced'; Severity = 'Hint' }
+        )
+    }
+
+    # The certificates of the Public Key Policies (Get-GPORegistrySettings). The check
+    # rates them; the gpo_cert_* predicates read its verdicts from the object.
+    'GPO_CERT_UPDATE_SIGNER' = @{
+        Title = "Trusted Publisher Accepted as Signer of Intranet Updates via GPO"
+        Risk = "Hint"
+        BaseScore = 25
+        Description = "A Group Policy deploys this certificate into the computers' Trusted Publishers store, and a linked and enabled policy sets 'Allow signed updates from an intranet Microsoft update service location' (AcceptTrustedPublisherCerts=1). An update from the intranet update server then passes when it is signed with this certificate, not only with Microsoft's signature, and the update service installs it as SYSTEM. That is how third-party and own updates published through WSUS are meant to work: the certificate is then the WSUS signing certificate, which the update server keeps in its WSUS certificate store, and its private key decides what the computers in scope run. The row names the policies that set the value; it applies on the computers both policies reach."
+        Impact = @(
+            "Whoever holds the private key of the certificate - on the update server, in an exported PFX file, in a backup - can sign a program the update service installs as SYSTEM, once it is offered as an update"
+            "With the update server reached over http://, an attacker in the network path can offer such an update without touching the server; the finding 'WSUS configured over HTTP' says whether it is reached that way"
+        )
+        Remediation = @(
+            "Keep the private key of the signing certificate on the update server only, and remove exported copies"
+            "Where no third-party or own updates are published, disable 'Allow signed updates from an intranet Microsoft update service location' and remove the certificate from the policy"
+            "Reach the update server over https"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the signing certificate on the update server"
+                Command = "Get-ChildItem -Path Cert:\LocalMachine\WSUS | Select-Object Subject, NotAfter, Thumbprint, HasPrivateKey"
+            }
+            @{
+                Description = "Show the setting on a computer"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' | Select-Object WUServer, AcceptTrustedPublisherCerts"
+            }
+        )
+        References = @(
+            @{ Title = "Manage certificates and security for Updates Publisher"; Url = "https://learn.microsoft.com/en-us/mem/configmgr/sum/tools/updates-publisher-security" }
+            @{ Title = "Configure Group Policy settings for automatic updates"; Url = "https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates" }
+        )
+        MITRE = "T1072"
+        Triggers = @(
+            @{ Attribute = 'updateSigning'; Severity = 'Hint' }
+        )
+    }
+
+    'GPO_CERT_SELF_SIGNED_PUBLISHER' = @{
+        Title = "Self-Signed Certificate Deployed as Trusted Publisher via GPO"
+        Risk = "Hint"
+        BaseScore = 20
+        Description = "A Group Policy deploys a self-signed certificate into the Trusted Publishers store. A certificate there is trusted to sign code: PowerShell runs scripts it signed under the AllSigned policy without asking, Office runs its macros where the Trust Center allows signed macros, and with AcceptTrustedPublisherCerts the update service installs the updates it signed. A self-signed certificate is its own issuer - no certification authority vouches for it, limits it or can revoke it - and for its signatures to be accepted it has to be among the trusted roots as well. That is how the signing certificate WSUS creates for itself is meant to be deployed, to Trusted Root Certification Authorities and Trusted Publishers. Its private key sits on the system that created it."
+        Impact = @(
+            "Whoever obtains the private key - from the system it was created on, an exported PFX file or a backup - signs code the computers in scope trust as coming from a trusted publisher"
+            "No certification authority can revoke it: taking it out of the policy is the only way to withdraw the trust"
+        )
+        Remediation = @(
+            "Find the system that holds the private key and what is signed with it"
+            "Where a signing certificate is needed, issue it from an internal certification authority, with a validity and a way to revoke it, and protect its private key"
+            "Remove the certificate from the policy where nothing needs it"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the self-signed certificates in the computer's Trusted Publishers store"
+                Command = 'Get-ChildItem -Path Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $_.Issuer } | Select-Object Subject, NotAfter, Thumbprint'
+            }
+        )
+        References = @(
+            @{ Title = "Manage certificates and security for Updates Publisher"; Url = "https://learn.microsoft.com/en-us/mem/configmgr/sum/tools/updates-publisher-security" }
+            @{ Title = "about_Signing"; Url = "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing" }
+        )
+        MITRE = "T1553.002"
+        Triggers = @(
+            @{ Attribute = 'issuer'; Custom = 'gpo_cert_self_signed_publisher'; Severity = 'Hint' }
+        )
+    }
+
+    'GPO_CERT_WEAK_CRYPTO' = @{
+        Title = "Trusted Certificate with Weak Cryptography Deployed via GPO"
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "A Group Policy deploys a certificate into a store that grants trust - Trusted Root Certification Authorities, Third-Party Root Certification Authorities, Intermediate Certification Authorities or Trusted Publishers - and the certificate has an RSA or DSA key below 2048 bits, or another certificate signed it with MD5 or SHA-1; the highlighted row says which. Below 2048 bits a key no longer meets the minimum for signatures, and whoever recovers the private key from the public one issues or signs as the certificate. A signature with SHA-1 or MD5 shows an issuer that signs with a hash function open to chosen-prefix collisions: an attacker who has the issuer sign a certificate request of theirs can carry that signature over to a second certificate prepared for it, with other names and purposes. The signature of a self-signed certificate over itself is not rated - a trust anchor is trusted for being in the store, not for its signature."
+        Impact = @(
+            "With the private key of a weak root or intermediate certification authority, certificates for any name and purpose can be issued that the computers in scope trust; with that of a trusted publisher, code can be signed"
+            "An issuer that still signs with SHA-1 or MD5 can be made to sign a forged certificate through a collision"
+        )
+        Remediation = @(
+            "Replace the certificate with one with an RSA key of at least 2048 bits or an elliptic curve key, signed with SHA-256 or stronger, and remove the old one from the policy"
+            "Move the issuing certification authority to SHA-256 or stronger"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show key length and signature algorithm of the trusted roots on a computer"
+                Command = 'Get-ChildItem -Path Cert:\LocalMachine\Root | Select-Object Subject, @{ n = ''KeyBits''; e = { $_.PublicKey.Key.KeySize } }, @{ n = ''Signature''; e = { $_.SignatureAlgorithm.FriendlyName } }, Thumbprint'
+            }
+        )
+        References = @(
+            @{ Title = "NIST SP 800-131A Rev. 2 - Transitioning the Use of Cryptographic Algorithms and Key Lengths"; Url = "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final" }
+            @{ Title = "SHA-1 is a Shambles - chosen-prefix collision on SHA-1"; Url = "https://sha-mbles.github.io/" }
+        )
+        MITRE = "T1553"
+        Triggers = @(
+            @{ Attribute = 'publicKey'; Custom = 'gpo_cert_weak_key'; Severity = 'Hint' }
+            @{ Attribute = 'signedWith'; Custom = 'gpo_cert_weak_signature'; Severity = 'Hint' }
         )
     }
 
@@ -28001,6 +28135,23 @@ function Test-CustomTrigger {
         'gpo_task_runas_hint' {
             return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOScheduledTask' -and
                 [string]$SourceObject._RunAsSeverity -eq 'Hint')
+        }
+
+        # A certificate Group Policy deploys: Get-GPORegistrySettings rates it, knowing the
+        # store it went into (New-GPOCertificateObject), and marks the object.
+        'gpo_cert_self_signed_publisher' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certSelfSignedPublisher)
+        }
+
+        'gpo_cert_weak_key' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certWeakKey)
+        }
+
+        'gpo_cert_weak_signature' {
+            return ($SourceObject -and [string]$SourceObject._adPEASObjectType -eq 'GPOCertificate' -and
+                [bool]$SourceObject._certWeakSignature)
         }
 
         # Get-PasswordNotRequired: the list it put the account on, as _adPEASContext. Only
@@ -32984,6 +33135,23 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Not judged: the values are listed as they are, without a severity"
         )
         SecureMessage = "No registry value outside the list of the check is deployed."
+    }
+
+    'GPOCertificate' = @{
+        TitleFormat = "GPO Certificate: {_certTitle}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "Certificates Deployed via GPO"
+        Summary = "Lists the certificates Group Policy deploys through the Public Key Policies - trusted roots, intermediate certification authorities, trusted publishers, untrusted certificates and the other stores - and rates the ones that grant trust."
+        WhyItMatters = "A certificate a policy puts into Trusted Root Certification Authorities makes every computer in scope trust what is issued under it - server certificates, client certificates, signed code. A certificate in Trusted Publishers is trusted to sign code itself: PowerShell scripts under the AllSigned policy, Office macros, and - with 'Allow signed updates from an intranet Microsoft update service location' - the updates the intranet update server delivers. Whoever holds the private key of such a certificate holds that trust on every computer in scope. Listed so that a certificate nobody recognises can be found."
+        WhatWeCheck = @(
+            "Every certificate a policy writes under Software\Policies\Microsoft\SystemCertificates\<store>\Certificates - Registry.pol or a Preferences registry item, computer and user half"
+            "Trusted roots, intermediate certification authorities and trusted publishers with an RSA or DSA key below 2048 bits, or signed with MD5 or SHA-1 by another certificate"
+            "Self-signed certificates among the Trusted Publishers"
+            "Trusted publishers accepted as signers of intranet updates, where a linked and enabled policy sets AcceptTrustedPublisherCerts"
+            "Not tested: certificates imported on the computers themselves or by autoenrollment, and purposes restricted in the certificate's properties within the policy"
+        )
+        SecureMessage = "No certificate deployed via GPO is rated: no trusted root, intermediate certification authority or trusted publisher has a weak key or signature, and no trusted publisher is self-signed or accepted as a signer of intranet updates."
     }
 
     'PointAndPrintPolicy' = @{
@@ -41786,6 +41954,26 @@ function Convert-CertificateToInfo {
         # Signature Algorithm (e.g., sha256RSA, sha1RSA)
         $SigAlgo = $Cert.SignatureAlgorithm.FriendlyName
 
+        # The key algorithm by OID, an elliptic curve key with its named curve. On .NET
+        # Framework PublicKey.Key returns nothing for an elliptic curve key, so its
+        # length stays 0 below (measured).
+        $KeyAlgorithm = [string]$Cert.PublicKey.Oid.Value
+        switch ($KeyAlgorithm) {
+            '1.2.840.113549.1.1.1' { $KeyAlgorithm = 'RSA' }
+            '1.2.840.10040.4.1'    { $KeyAlgorithm = 'DSA' }
+            '1.2.840.10045.2.1'    {
+                $KeyAlgorithm = 'ECC'
+                try {
+                    $curve = [System.BitConverter]::ToString($Cert.PublicKey.EncodedParameters.RawData) -replace '-', ''
+                    switch ($curve) {
+                        '06082A8648CE3D030107' { $KeyAlgorithm = 'ECC P-256' }
+                        '06052B81040022'       { $KeyAlgorithm = 'ECC P-384' }
+                        '06052B81040023'       { $KeyAlgorithm = 'ECC P-521' }
+                    }
+                } catch { }
+            }
+        }
+
         # Public Key Length
         $KeyLength = 0
         try {
@@ -41813,9 +42001,9 @@ function Convert-CertificateToInfo {
         # One URL per line of the multi-line Format($true). Windows prints a URL that needs
         # escaping twice - "URL=<as stored> (<percent-encoded>)" - and the stored form of an
         # LDAP URL has commas and spaces in its DN (CN=Public Key Services), so the URL is
-        # the rest of the line minus that encoded copy. Cutting at the first comma or space,
-        # as this did, turned every AD CS LDAP location into "ldap:///CN=<CA name>", once for
-        # each copy.
+        # the rest of the line minus that encoded copy. Cutting at the first comma or space
+        # would turn every AD CS LDAP location into "ldap:///CN=<CA name>", once for each
+        # copy.
         $urlLinePattern = '^\s*URL=(?<url>.+?)(?:\s\([a-z][a-z0-9+.-]*://[^\s)]*\))?\s*$'
 
         # CRL Distribution Points (OID 2.5.29.31)
@@ -41840,9 +42028,8 @@ function Convert-CertificateToInfo {
                 # Format($true) returns one line per item:
                 # "Access Method=On-line Certificate Status Protocol (1.3.6.1.5.5.7.48.1)\r\nAlternative Name:\r\n  URL=http://ocsp...."
                 # "Access Method=Certification Authority Issuer (1.3.6.1.5.5.7.48.2)\r\nAlternative Name:\r\n  URL=http://..."
-                # Format($false), which this used to call, puts all of it on one line - the
-                # access method matched there and the URL on the same line never did, so
-                # neither list ever held anything.
+                # Format($false) puts all of it on one line, where no URL can be assigned to
+                # its access method.
                 $aiaFormatted = $aiaExt.Format($true)
                 # Process each URL with the access method above it
                 $lines = $aiaFormatted -split '\r?\n'
@@ -41873,15 +42060,16 @@ function Convert-CertificateToInfo {
             SAN          = $SAN
             EKU          = $EKU
             SignatureAlgorithm      = $SigAlgo
+            PublicKeyAlgorithm      = $KeyAlgorithm
             PublicKeyLength         = $KeyLength
             HasBasicConstraints     = $HasBasicConstraints
             BasicConstraintsPathLength = $BasicConstraintsPathLength
             CRLDistributionPoints   = $CRLDistributionPoints
             OCSPURLs                = $OCSPURLs
             AIAURLs                 = $AIAURLs
-            # The line a report shows for this certificate. Without it the HTML card printed
-            # the whole object - "@{Subject=...; CRLDistributionPoints=System.Object[]; ...}"
-            # - under userCertificate; the fields above stay for whoever needs them.
+            # The line a report shows for this certificate; the HTML card would otherwise
+            # print the whole object - "@{Subject=...; CRLDistributionPoints=System.Object[]; ...}"
+            # - under userCertificate. The fields above stay for whoever needs them.
             DisplayText             = "$SubjectCN - issued by $IssuerCN, valid $(Format-adPEASTime $Cert.NotBefore -Precision Minutes) to $(Format-adPEASTime $Cert.NotAfter -Precision Minutes) ($Status)"
         }
 
@@ -41902,6 +42090,7 @@ function Convert-CertificateToInfo {
             SAN          = $null
             EKU          = $null
             SignatureAlgorithm      = $null
+            PublicKeyAlgorithm      = $null
             PublicKeyLength         = 0
             HasBasicConstraints     = $false
             BasicConstraintsPathLength = 0
@@ -143669,6 +143858,13 @@ function Get-GPORegistrySettings {
     -IncludeUnknown lists them, one object per policy file, so that what no list covers can
     be read by the person who knows the applications.
 
+    The certificates the Public Key Policies deploy - trusted roots, intermediate
+    certification authorities, trusted publishers, untrusted certificates and the other
+    stores - are registry values as well. They are decoded and listed on a card of their
+    own, rated as a hint where a certificate of a trust-granting store has a weak key or a
+    weak signature, where a trusted publisher is self-signed, and where a trusted publisher
+    is accepted as a signer of intranet updates.
+
     Note: this check sees only what is DEPLOYED via GPO. Values set locally/directly on a
     host (no Remote Registry) are out of scope by design.
 
@@ -143742,6 +143938,7 @@ function Get-GPORegistrySettings {
 
             $Script:_gpoRegMatches = [System.Collections.ArrayList]::new()
             $Script:_gpoRegUnjudged = [System.Collections.ArrayList]::new()
+            $Script:_gpoRegCertificates = [System.Collections.ArrayList]::new()
 
             Show-SubHeader "Searching for vulnerable registry settings deployed via GPO..." -ObjectType "GPORegistrySetting"
 
@@ -143826,6 +144023,21 @@ function Get-GPORegistrySettings {
                         }
 
                         foreach ($record in $records) {
+                            # A certificate of the Public Key Policies: shown on its own card,
+                            # neither a rule's match nor a value left unjudged.
+                            $certificateStore = Get-GPOCertificateStoreName -Record $record
+                            if ($certificateStore) {
+                                [void]$Script:_gpoRegCertificates.Add([PSCustomObject]@{
+                                    GPOGUID    = $gpoGUID
+                                    GPOName    = $gpoName
+                                    GPOPath    = $gpoPathMap[([string]$gpoGUID).ToUpper()]
+                                    SourceFile = $source
+                                    Hive       = [string]$record.Hive
+                                    Store      = $certificateStore
+                                    Record     = $record
+                                })
+                                continue
+                            }
                             $entry = Test-DangerousRegistryRecord -Record $record
                             if ($entry) {
                                 [void]$Script:_gpoRegMatches.Add([PSCustomObject]@{
@@ -143862,9 +144074,11 @@ function Get-GPORegistrySettings {
             # Retrieve results and clean up Script-scoped temp variables
             $rawMatches = @($Script:_gpoRegMatches)
             $unjudged = @($Script:_gpoRegUnjudged)
+            $rawCertificates = @($Script:_gpoRegCertificates)
             $sysvolAccessible = $Script:sysvolAccessible
             $Script:_gpoRegMatches = $null
             $Script:_gpoRegUnjudged = $null
+            $Script:_gpoRegCertificates = $null
             $Script:sysvolAccessible = $null
 
             if (-not $sysvolAccessible) {
@@ -143930,53 +144144,14 @@ function Get-GPORegistrySettings {
                 # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
-                $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+                $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
 
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
                 $settingEntries = @(foreach ($finding in $shown) {
-                    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
-                    # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
-                    # throws, and the check-wide catch would then drop every row.
-                    $linkedOUs = $null
-                    if ($null -ne $gpoLinkage) {
-                        $linkedOUs = @()
-                        if ($gpoLinkage.ContainsKey($finding.GPOGUID)) {
-                            $linkedOUs = @($gpoLinkage[$finding.GPOGUID])
-                        }
-                    }
-                    # Set unconditionally, including when the list is empty: the transformer
-                    # turns that into an explicit "Not linked" row. Only the unresolved case
-                    # needs a string of its own - "Not linked" would be a claim the failed
-                    # lookup cannot support.
-                    #
-                    # Plain assignment, then an override. An "if" whose branch yields @()
-                    # writes nothing to the output stream, so "$x = if (...) { ... } else
-                    # { $empty }" lands $x as $null - and @() is precisely the value that
-                    # means "linked nowhere".
-                    $linkedOUsDisplay = $linkedOUs
-                    if ($null -eq $linkedOUs) {
-                        $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
-                    }
-                    $finding | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
-                    # Which of those links put a domain controller in the policy's scope -
-                    # marked on LinkedOUs, no verdict.
-                    Add-GPODomainControllerReach -Object $finding -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $finding.GPOGUID)
-                    Add-GPOConditionRow -Object $finding -GPOGUID $finding.GPOGUID
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPORegistrySetting' -Force
-
-                    # A value in a policy whose relevant half is switched off reaches no
-                    # registry. Which half is the one the file came out of - see the comment
-                    # at the _ReachScope assignment above for why the hive does not answer
-                    # this for a Preferences item.
-                    $gpoStatus = Get-GPOEffectiveStatus `
-                        -StatusEntry $gpoStatusMap[$finding.GPOGUID] `
-                        -Scope (Get-GPOHalfFromSource -SourceFile $finding.SourceFile -RegistryKey $finding.RegistryKey) `
-                        -Link $linkedOUs
-                    if ($gpoStatus) {
-                        $finding | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
-                    }
+                    Add-GPORegistryReachRows -Object $finding -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
 
                     # ConsoleClass is the class the central table defines per entry.
                     # A dormant one is printed as a note whatever the table says: the class
@@ -144011,9 +144186,74 @@ function Get-GPORegistrySettings {
                 # Names the GPO folders that could not be read, and the policy files that
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken
                 # for "all settings were examined".
-                $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf')
+                $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
                 # "Known": the table is a list, not the registry.
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
+            }
+
+            # The certificates of the Public Key Policies, on a card of their own: what the
+            # computers and users in scope are told to trust or to distrust. An inventory;
+            # a certificate is rated only where New-GPOCertificateObject says why.
+            Show-SubHeader "Searching for certificates deployed via GPO..." -ObjectType "GPOCertificate"
+
+            # The policies that let a certificate of Trusted Publishers sign intranet
+            # updates, as far as they apply - a policy linked nowhere lets nothing sign.
+            $signerMatches = @(foreach ($rawMatch in $rawMatches) {
+                if ($rawMatch.Entry.Id -ne 'WSUS_TRUSTED_PUBLISHERS') { continue }
+                [PSCustomObject]@{
+                    GPOGUID     = $rawMatch.GPOGUID
+                    GPOName     = $rawMatch.GPOName
+                    _ReachScope = (Get-GPOHalfFromSource -SourceFile $rawMatch.SourceFile -RegistryKey 'HKLM')
+                }
+            })
+            $updateSignerPolicies = @()
+            if ($signerMatches.Count -gt 0) {
+                $signerSplit = Split-GPOFindingByReach -Finding $signerMatches -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $updateSignerPolicies = @(@($signerSplit.Active) | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique)
+            }
+
+            $certificates = @(foreach ($rawCertificate in $rawCertificates) {
+                New-GPOCertificateObject -RawCertificate $rawCertificate -UpdateSignerPolicies $updateSignerPolicies
+            })
+
+            if ($certificates.Count -eq 0) {
+                if ($coverageIncomplete) {
+                    Show-Line "No certificate found in the policy files that could be read" -Class Note
+                } else {
+                    Show-Line "No certificate is deployed via GPO" -Class Note
+                }
+            } else {
+                $certificateSplit = Split-GPOFindingByReach -Finding $certificates -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $certificatesShown = @(if ($IncludeInactive) { $certificates } else { $certificateSplit.Active })
+
+                Show-GPOInactiveSummary -Unlinked $certificateSplit.Unlinked -Disabled $certificateSplit.Disabled `
+                    -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
+
+                $certificateEntries = @(foreach ($certificate in $certificatesShown) {
+                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
+                    $isInactive = @($certificateSplit.Inactive) -contains $certificate
+                    $rowClass = 'Note'
+                    if (-not $isInactive -and (Test-GPOCertificateRated -Certificate $certificate)) { $rowClass = 'Hint' }
+                    [PSCustomObject]@{ Object = $certificate; Class = $rowClass; Damped = $isInactive }
+                })
+                # Rated ones first, then by store and policy.
+                $certificateEntries = @($certificateEntries | Sort-Object -Property `
+                    @{ Expression = { if ($_.Class -eq 'Hint') { 0 } else { 1 } } }, `
+                    @{ Expression = { [string]$_.Object.certificateStore } }, `
+                    @{ Expression = { [string]$_.Object.GPOName } }, `
+                    @{ Expression = { [string]$_.Object.subject } })
+
+                if ($certificatesShown.Count -gt 0) {
+                    Show-Line "Found $($certificatesShown.Count) certificate(s) deployed via GPO:" -Class (Get-ObjectListClass -Entry $certificateEntries -Default 'Note')
+                } else {
+                    Show-Line "No certificate is deployed by a policy that is linked and enabled" -Class Note
+                }
+                foreach ($certificateEntry in $certificateEntries) {
+                    Show-Object $certificateEntry.Object -Class $certificateEntry.Class -Damped:$certificateEntry.Damped
+                }
+                Show-GPOInactiveGroups -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
             }
 
             # The values the count at the top stands for, with -IncludeUnknown: on a card
@@ -144329,7 +144569,8 @@ function Format-RegistryRecordValue {
     .DESCRIPTION
         A number as a number, a string as it is - quoted when empty, cut at MaxLength
         characters, because a Preferences item can carry a script or a certificate.
-        Registry.pol hands on no data for a binary value, so that reads "(binary)".
+        A binary value from Registry.pol has no short readable form and reads "(binary)";
+        the certificates of the Public Key Policies are decoded on a card of their own.
     .PARAMETER MaxLength
         Where a string is cut; 0 keeps it whole. A finding keeps it whole: its value is the
         evidence, and a rule matches only short values or a security descriptor.
@@ -144352,6 +144593,290 @@ function Format-RegistryRecordValue {
         return $text
     }
     return '(binary)'
+}
+
+# =============================================================================
+# Helper: The store a registry record puts a certificate into
+# =============================================================================
+function Get-GPOCertificateStoreName {
+    <#
+    .SYNOPSIS
+        The certificate store a registry record writes a certificate to, or $null.
+    .DESCRIPTION
+        Public Key Policies write each certificate to
+        Software\Policies\Microsoft\SystemCertificates\<store>\Certificates\<thumbprint>,
+        value Blob. Only the certificates: the CRLs and CTLs of a store, and its settings,
+        stay registry values like any other.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record
+    )
+
+    if (-not (Test-RegistryRecordApplies -Record $Record)) { return $null }
+    if ([string]$Record.ValueName -ine 'Blob') { return $null }
+    $key = ([string]$Record.Key -replace '^\\+', '').TrimEnd('\')
+    if ($key -match '^Software\\Policies\\Microsoft\\SystemCertificates\\(?<store>[^\\]+)\\Certificates\\[^\\]+$') {
+        return [string]$Matches['store']
+    }
+    return $null
+}
+
+# =============================================================================
+# Helper: The certificate inside the Blob value of a store entry
+# =============================================================================
+function Get-GPOCertificateBytes {
+    <#
+    .SYNOPSIS
+        The DER-encoded certificate a store entry's Blob value holds, or $null.
+    .DESCRIPTION
+        The Blob is a serialized store element - what X509Certificate2.Export writes as
+        SerializedCert: a run of properties, each a property id, a reserved word, a length
+        and the data, little-endian, the certificate itself under property 0x20
+        (CERT_CERT_PROP_ID). A value that holds no such property but starts like a DER
+        SEQUENCE is taken as the bare certificate. Registry.pol hands the value on as bytes,
+        a Preferences item writes REG_BINARY as hexadecimal text.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record
+    )
+
+    $blob = $null
+    if ($Record.PSObject.Properties['ValueBytes'] -and $Record.ValueBytes -is [byte[]]) {
+        $blob = [byte[]]$Record.ValueBytes
+    } elseif ([string]$Record.ValueString -match '^(?:[0-9A-Fa-f]{2})+$') {
+        $hex = [string]$Record.ValueString
+        $blob = New-Object byte[] ($hex.Length / 2)
+        for ($i = 0; $i -lt $blob.Length; $i++) {
+            $blob[$i] = [System.Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+        }
+    }
+    if ($null -eq $blob -or $blob.Length -eq 0) { return $null }
+
+    $pos = 0
+    while ($pos + 12 -le $blob.Length) {
+        $propertyId = [System.BitConverter]::ToUInt32($blob, $pos)
+        $length = [long][System.BitConverter]::ToUInt32($blob, $pos + 8)
+        $pos += 12
+        if ($length -gt ($blob.Length - $pos)) { break }
+        if ($propertyId -eq 0x20) {
+            $der = New-Object byte[] ([int]$length)
+            [System.Array]::Copy($blob, $pos, $der, 0, [int]$length)
+            return ,$der
+        }
+        $pos += [int]$length
+    }
+    if ($blob[0] -eq 0x30) { return ,$blob }
+    return $null
+}
+
+# =============================================================================
+# Helper: The display object for one certificate a policy deploys
+# =============================================================================
+function New-GPOCertificateObject {
+    <#
+    .SYNOPSIS
+        The object Get-GPORegistrySettings shows for one certificate of the Public Key
+        Policies, with the verdicts the gpo_cert_* trigger predicates read.
+    .DESCRIPTION
+        Rated only in a store whose certificates are trusted for something
+        ($Script:PolicyCertificateStores, Grants), each verdict a Hint (user decision):
+          - weak key: an RSA or DSA key below 2048 bits. Whoever recovers the private key
+            from the public one signs as that certificate.
+          - weak signature: MD2, MD4, MD5 or SHA-1, on a certificate another one issued.
+            Not on a self-signed one: a trust anchor is trusted for being in the store,
+            chain building does not rely on its signature over itself.
+          - self-signed publisher: a self-signed certificate among the Trusted Publishers.
+            No certification authority stands behind it, and none can revoke it.
+        updateSigning names the policies that let a certificate of the computer's Trusted
+        Publishers sign intranet updates (AcceptTrustedPublisherCerts) - the update service
+        runs as SYSTEM and reads the computer's stores, not a user's.
+    .PARAMETER RawCertificate
+        The record as the scan collected it: GPOGUID, GPOName, GPOPath, SourceFile, Hive,
+        Store and Record.
+    .PARAMETER UpdateSignerPolicies
+        The names of the linked and enabled policies that set AcceptTrustedPublisherCerts.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $RawCertificate,
+
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$UpdateSignerPolicies = @()
+    )
+
+    $storeName = [string]$RawCertificate.Store
+    $storeInfo = $null
+    if ($Script:PolicyCertificateStores -and $Script:PolicyCertificateStores.ContainsKey($storeName)) {
+        $storeInfo = $Script:PolicyCertificateStores[$storeName]
+    }
+    $isUserHalf = ([string]$RawCertificate.Hive -eq 'HKCU')
+    $storeText = $storeName
+    if ($isUserHalf) { $storeText = "$storeName, user" }
+    if ($storeInfo) {
+        $storeText = "$($storeInfo.Label) ($storeText)"
+    } elseif ($isUserHalf) {
+        $storeText = "$storeName (user)"
+    }
+    $grants = if ($storeInfo) { [string]$storeInfo.Grants } else { '' }
+
+    # The thumbprint the policy names in its key, for a value that cannot be decoded.
+    $keyThumbprint = ([string]$RawCertificate.Record.Key).TrimEnd('\') -replace '^.*\\', ''
+
+    $info = $null
+    $der = Get-GPOCertificateBytes -Record $RawCertificate.Record
+    if ($null -ne $der) { $info = Convert-CertificateToInfo -CertBytes $der }
+
+    $certificate = [PSCustomObject][ordered]@{
+        GPOName          = $RawCertificate.GPOName
+        GPOGUID          = $RawCertificate.GPOGUID
+        GPOPath          = $RawCertificate.GPOPath
+        SourceFile       = $RawCertificate.SourceFile
+        certificateStore = $storeText
+    }
+
+    $selfSigned = $false
+    $weakKey = $false
+    $weakSignature = $false
+    if ($null -eq $info -or [string]$info.Status -eq 'Parse Error') {
+        $certificate | Add-Member -NotePropertyName 'subject' -NotePropertyValue 'Could not be decoded' -Force
+        $certificate | Add-Member -NotePropertyName 'thumbprint' -NotePropertyValue $keyThumbprint -Force
+        $titleName = $keyThumbprint
+    } else {
+        $selfSigned = ([string]$info.SubjectFull -ne '' -and [string]$info.SubjectFull -eq [string]$info.IssuerFull)
+        $keyAlgorithm = [string]$info.PublicKeyAlgorithm
+        $keyLength = [int]$info.PublicKeyLength
+        $publicKey = if ($keyLength -gt 0) { "$keyAlgorithm $keyLength bit" } elseif ($keyAlgorithm) { $keyAlgorithm } else { 'Unknown' }
+        if ($grants) {
+            $weakKey = (@('RSA', 'DSA') -contains $keyAlgorithm -and $keyLength -gt 0 -and $keyLength -lt 2048)
+            $weakSignature = (-not $selfSigned -and [string]$info.SignatureAlgorithm -match '^(?i)(md[245]|sha1)')
+        }
+
+        # Against the time of the scan, so a report rebuilt from its JSON says what the scan saw.
+        $now = (Get-adPEASReferenceTime).ToUniversalTime()
+        $validity = "$(Format-adPEASTime -Date $info.NotBefore -Precision Minutes) to $(Format-adPEASTime -Date $info.NotAfter -Precision Minutes)"
+        if ($now -gt $info.NotAfter.ToUniversalTime()) {
+            $validity += ' - expired'
+        } elseif ($now -lt $info.NotBefore.ToUniversalTime()) {
+            $validity += ' - not yet valid'
+        }
+
+        $subjectText = [string]$info.SubjectFull
+        if (-not $subjectText) { $subjectText = '(empty)' }
+        $issuerText = if ($selfSigned) { 'Self-signed' } else { [string]$info.IssuerFull }
+        # Without the extension a certificate is valid for every purpose the store allows.
+        $purposes = if ($info.EKU) { [string]$info.EKU } else { 'All (no EKU extension)' }
+
+        $certificate | Add-Member -NotePropertyName 'subject' -NotePropertyValue $subjectText -Force
+        $certificate | Add-Member -NotePropertyName 'issuer' -NotePropertyValue $issuerText -Force
+        $certificate | Add-Member -NotePropertyName 'validity' -NotePropertyValue $validity -Force
+        $certificate | Add-Member -NotePropertyName 'intendedPurposes' -NotePropertyValue $purposes -Force
+        $certificate | Add-Member -NotePropertyName 'publicKey' -NotePropertyValue $publicKey -Force
+        $certificate | Add-Member -NotePropertyName 'signedWith' -NotePropertyValue ([string]$info.SignatureAlgorithm) -Force
+        $certificate | Add-Member -NotePropertyName 'thumbprint' -NotePropertyValue ([string]$info.Thumbprint) -Force
+        $titleName = [string]$info.Subject
+        if (-not $titleName) { $titleName = [string]$info.Thumbprint }
+    }
+
+    $signerPolicies = @(@($UpdateSignerPolicies) | Where-Object { $_ })
+    if ($grants -eq 'Publisher' -and -not $isUserHalf -and $signerPolicies.Count -gt 0) {
+        $policyList = ($signerPolicies | ForEach-Object { "'$_'" }) -join ' or '
+        $certificate | Add-Member -NotePropertyName 'updateSigning' -NotePropertyValue "Accepted for intranet updates where $policyList applies" -Force
+    }
+
+    $certificate | Add-Member -NotePropertyName '_certTitle' -NotePropertyValue "$titleName ($storeName)" -Force
+    $certificate | Add-Member -NotePropertyName '_certWeakKey' -NotePropertyValue $weakKey -Force
+    $certificate | Add-Member -NotePropertyName '_certWeakSignature' -NotePropertyValue $weakSignature -Force
+    $certificate | Add-Member -NotePropertyName '_certSelfSignedPublisher' -NotePropertyValue ($grants -eq 'Publisher' -and $selfSigned) -Force
+    # The half of the policy the certificate depends on, from the folder of its file.
+    $certificate | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue `
+        (Get-GPOHalfFromSource -SourceFile ([string]$RawCertificate.SourceFile) -RegistryKey ([string]$RawCertificate.Hive)) -Force
+    $certificate | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOCertificate' -Force
+    return $certificate
+}
+
+# =============================================================================
+# Helper: Whether a certificate object carries a verdict
+# =============================================================================
+function Test-GPOCertificateRated {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Certificate
+    )
+
+    return ([bool]$Certificate._certWeakKey -or [bool]$Certificate._certWeakSignature -or
+        [bool]$Certificate._certSelfSignedPublisher -or [bool]$Certificate.PSObject.Properties['updateSigning'])
+}
+
+# =============================================================================
+# Helper: The rows that say where a policy reaches, on a finding or a certificate
+# =============================================================================
+function Add-GPORegistryReachRows {
+    <#
+    .SYNOPSIS
+        Adds LinkedOUs, the domain controller reach, the WMI filter and loopback rows and
+        GPOStatus to an object of this check.
+    .DESCRIPTION
+        The object carries GPOGUID and _ReachScope, the half of the policy it depends on.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Object,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOLinkage,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
+    )
+
+    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be resolved, @()
+    # is resolved and linked nowhere. .ContainsKey on $null throws, and the check-wide catch
+    # would then drop every row.
+    $linkedOUs = $null
+    if ($null -ne $GPOLinkage) {
+        $linkedOUs = @()
+        if ($GPOLinkage.ContainsKey($Object.GPOGUID)) {
+            $linkedOUs = @($GPOLinkage[$Object.GPOGUID])
+        }
+    }
+    # Set unconditionally, including when the list is empty: the transformer turns that
+    # into an explicit "Not linked" row. Only the unresolved case needs a string of its own -
+    # "Not linked" would be a claim the failed lookup cannot support.
+    #
+    # Plain assignment, then an override. An "if" whose branch yields @() writes nothing to
+    # the output stream, so "$x = if (...) { ... } else { $empty }" lands $x as $null - and
+    # @() is precisely the value that means "linked nowhere".
+    $linkedOUsDisplay = $linkedOUs
+    if ($null -eq $linkedOUs) {
+        $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
+    }
+    $Object | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
+    # Which of those links put a domain controller in the policy's scope - marked on
+    # LinkedOUs, no verdict.
+    Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    Add-GPOConditionRow -Object $Object -GPOGUID $Object.GPOGUID
+
+    # A value in a policy whose relevant half is switched off reaches no registry. Which
+    # half is the one the file came out of - see the _ReachScope assignment in
+    # Get-GPORegistrySettings for why the hive does not answer this for a Preferences item.
+    $statusEntry = $null
+    if ($GPOStatusMap) { $statusEntry = $GPOStatusMap[$Object.GPOGUID] }
+    $gpoStatus = Get-GPOEffectiveStatus -StatusEntry $statusEntry -Scope ([string]$Object._ReachScope) -Link $linkedOUs
+    if ($gpoStatus) {
+        $Object | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
+    }
 }
 
 # =============================================================================
@@ -169737,7 +170262,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261210-1146"
+$Script:adPEASVersion = "2.15.0+20261210-1310"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

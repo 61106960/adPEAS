@@ -1144,3 +1144,29 @@ $Script:RegistryValuesReadElsewhere = @(
                       'BackupDirectory', 'ADPasswordEncryptionEnabled', 'ADPasswordEncryptionPrincipal',
                       'PasswordExpirationProtectionEnabled', 'PostAuthenticationActions', 'BackupDsrmPassword') }
 )
+
+# =============================================================================
+# CERTIFICATE STORES OF THE PUBLIC KEY POLICIES
+# =============================================================================
+# Public Key Policies write each certificate to
+# Software\Policies\Microsoft\SystemCertificates\<store>\Certificates\<thumbprint>, value
+# Blob - the Group Policy store CryptoAPI reads beside the computer's and the user's own.
+# Get-GPORegistrySettings lists them on a card of their own. Label is the name the Group
+# Policy Management Editor or the Certificates console gives the store; a store not listed
+# is shown under its registry name alone. Grants names what a certificate in the store is
+# trusted as, for the stores whose certificates the check rates (user decision): a trust
+# anchor, an intermediate certification authority, a publisher of signed code.
+$Script:PolicyCertificateStores = @{
+    'Root'             = @{ Label = 'Trusted Root Certification Authorities';     Grants = 'Root' }
+    'AuthRoot'         = @{ Label = 'Third-Party Root Certification Authorities'; Grants = 'Root' }
+    'CA'               = @{ Label = 'Intermediate Certification Authorities';     Grants = 'CA' }
+    'TrustedPublisher' = @{ Label = 'Trusted Publishers';                         Grants = 'Publisher' }
+    'TrustedPeople'    = @{ Label = 'Trusted People' }
+    'Disallowed'       = @{ Label = 'Untrusted Certificates' }
+    'trust'            = @{ Label = 'Enterprise Trust' }
+    'EFS'              = @{ Label = 'Encrypting File System' }
+    'FVE'              = @{ Label = 'BitLocker Drive Encryption' }
+    'FVE_NKP'          = @{ Label = 'BitLocker Network Unlock' }
+    'ClientAuthIssuer' = @{ Label = 'Client Authentication Issuers' }
+    'ADDRESSBOOK'      = @{ Label = 'Other People' }
+}

@@ -111,6 +111,26 @@ function Convert-CertificateToInfo {
         # Signature Algorithm (e.g., sha256RSA, sha1RSA)
         $SigAlgo = $Cert.SignatureAlgorithm.FriendlyName
 
+        # The key algorithm by OID, an elliptic curve key with its named curve. On .NET
+        # Framework PublicKey.Key returns nothing for an elliptic curve key, so its
+        # length stays 0 below (measured).
+        $KeyAlgorithm = [string]$Cert.PublicKey.Oid.Value
+        switch ($KeyAlgorithm) {
+            '1.2.840.113549.1.1.1' { $KeyAlgorithm = 'RSA' }
+            '1.2.840.10040.4.1'    { $KeyAlgorithm = 'DSA' }
+            '1.2.840.10045.2.1'    {
+                $KeyAlgorithm = 'ECC'
+                try {
+                    $curve = [System.BitConverter]::ToString($Cert.PublicKey.EncodedParameters.RawData) -replace '-', ''
+                    switch ($curve) {
+                        '06082A8648CE3D030107' { $KeyAlgorithm = 'ECC P-256' }
+                        '06052B81040022'       { $KeyAlgorithm = 'ECC P-384' }
+                        '06052B81040023'       { $KeyAlgorithm = 'ECC P-521' }
+                    }
+                } catch { }
+            }
+        }
+
         # Public Key Length
         $KeyLength = 0
         try {
@@ -138,9 +158,9 @@ function Convert-CertificateToInfo {
         # One URL per line of the multi-line Format($true). Windows prints a URL that needs
         # escaping twice - "URL=<as stored> (<percent-encoded>)" - and the stored form of an
         # LDAP URL has commas and spaces in its DN (CN=Public Key Services), so the URL is
-        # the rest of the line minus that encoded copy. Cutting at the first comma or space,
-        # as this did, turned every AD CS LDAP location into "ldap:///CN=<CA name>", once for
-        # each copy.
+        # the rest of the line minus that encoded copy. Cutting at the first comma or space
+        # would turn every AD CS LDAP location into "ldap:///CN=<CA name>", once for each
+        # copy.
         $urlLinePattern = '^\s*URL=(?<url>.+?)(?:\s\([a-z][a-z0-9+.-]*://[^\s)]*\))?\s*$'
 
         # CRL Distribution Points (OID 2.5.29.31)
@@ -165,9 +185,8 @@ function Convert-CertificateToInfo {
                 # Format($true) returns one line per item:
                 # "Access Method=On-line Certificate Status Protocol (1.3.6.1.5.5.7.48.1)\r\nAlternative Name:\r\n  URL=http://ocsp...."
                 # "Access Method=Certification Authority Issuer (1.3.6.1.5.5.7.48.2)\r\nAlternative Name:\r\n  URL=http://..."
-                # Format($false), which this used to call, puts all of it on one line - the
-                # access method matched there and the URL on the same line never did, so
-                # neither list ever held anything.
+                # Format($false) puts all of it on one line, where no URL can be assigned to
+                # its access method.
                 $aiaFormatted = $aiaExt.Format($true)
                 # Process each URL with the access method above it
                 $lines = $aiaFormatted -split '\r?\n'
@@ -198,15 +217,16 @@ function Convert-CertificateToInfo {
             SAN          = $SAN
             EKU          = $EKU
             SignatureAlgorithm      = $SigAlgo
+            PublicKeyAlgorithm      = $KeyAlgorithm
             PublicKeyLength         = $KeyLength
             HasBasicConstraints     = $HasBasicConstraints
             BasicConstraintsPathLength = $BasicConstraintsPathLength
             CRLDistributionPoints   = $CRLDistributionPoints
             OCSPURLs                = $OCSPURLs
             AIAURLs                 = $AIAURLs
-            # The line a report shows for this certificate. Without it the HTML card printed
-            # the whole object - "@{Subject=...; CRLDistributionPoints=System.Object[]; ...}"
-            # - under userCertificate; the fields above stay for whoever needs them.
+            # The line a report shows for this certificate; the HTML card would otherwise
+            # print the whole object - "@{Subject=...; CRLDistributionPoints=System.Object[]; ...}"
+            # - under userCertificate. The fields above stay for whoever needs them.
             DisplayText             = "$SubjectCN - issued by $IssuerCN, valid $(Format-adPEASTime $Cert.NotBefore -Precision Minutes) to $(Format-adPEASTime $Cert.NotAfter -Precision Minutes) ($Status)"
         }
 
@@ -227,6 +247,7 @@ function Convert-CertificateToInfo {
             SAN          = $null
             EKU          = $null
             SignatureAlgorithm      = $null
+            PublicKeyAlgorithm      = $null
             PublicKeyLength         = 0
             HasBasicConstraints     = $false
             BasicConstraintsPathLength = 0

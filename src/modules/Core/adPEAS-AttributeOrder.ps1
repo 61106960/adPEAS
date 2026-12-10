@@ -213,6 +213,15 @@ $Script:PrimaryAttributes = @{
         'GPOName', 'GPOGUID', 'GPOPath', 'RegistryValues'
     )
 
+    # The certificates of the Public Key Policies (Get-GPORegistrySettings). The certificate
+    # first, its policy after it: the card is about what is trusted.
+    GPOCertificate = @(
+        'certificateStore', 'subject', 'issuer', 'validity', 'intendedPurposes', 'publicKey',
+        'signedWith', 'thumbprint', 'updateSigning',
+        'GPOName', 'GPOGUID', 'GPOPath',
+        'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
+    )
+
     # Point and Print printer driver policy per GPO (Get-GPOPointAndPrint).
     # Exploitability comes first: it is the verdict the whole check exists to produce, and
     # the individual values below it are the evidence it was derived from.
@@ -979,6 +988,9 @@ $Script:ExcludeAttributes = @(
     # colours of its program path and of the account it runs as (read by the gpo_task_*
     # predicates).
     '_DeletesTask', '_UNCCard', '_CommandSeverity', '_RunAsSeverity',
+    # The card title of a certificate Group Policy deploys, and the verdicts on it that only
+    # Get-GPORegistrySettings can reach (read by the gpo_cert_* predicates).
+    '_certTitle', '_certWeakKey', '_certWeakSignature', '_certSelfSignedPublisher',
     # Roamed credential material. These hold DPAPI master keys and DPAPI-protected private
     # keys, and Get-CredentialRoaming deliberately never retrieves them - presence comes
     # from an LDAP filter instead. Excluded here as well so that another check fetching a

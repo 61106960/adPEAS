@@ -38,6 +38,13 @@ function Get-GPORegistrySettings {
     -IncludeUnknown lists them, one object per policy file, so that what no list covers can
     be read by the person who knows the applications.
 
+    The certificates the Public Key Policies deploy - trusted roots, intermediate
+    certification authorities, trusted publishers, untrusted certificates and the other
+    stores - are registry values as well. They are decoded and listed on a card of their
+    own, rated as a hint where a certificate of a trust-granting store has a weak key or a
+    weak signature, where a trusted publisher is self-signed, and where a trusted publisher
+    is accepted as a signer of intranet updates.
+
     Note: this check sees only what is DEPLOYED via GPO. Values set locally/directly on a
     host (no Remote Registry) are out of scope by design.
 
@@ -111,6 +118,7 @@ function Get-GPORegistrySettings {
 
             $Script:_gpoRegMatches = [System.Collections.ArrayList]::new()
             $Script:_gpoRegUnjudged = [System.Collections.ArrayList]::new()
+            $Script:_gpoRegCertificates = [System.Collections.ArrayList]::new()
 
             Show-SubHeader "Searching for vulnerable registry settings deployed via GPO..." -ObjectType "GPORegistrySetting"
 
@@ -195,6 +203,21 @@ function Get-GPORegistrySettings {
                         }
 
                         foreach ($record in $records) {
+                            # A certificate of the Public Key Policies: shown on its own card,
+                            # neither a rule's match nor a value left unjudged.
+                            $certificateStore = Get-GPOCertificateStoreName -Record $record
+                            if ($certificateStore) {
+                                [void]$Script:_gpoRegCertificates.Add([PSCustomObject]@{
+                                    GPOGUID    = $gpoGUID
+                                    GPOName    = $gpoName
+                                    GPOPath    = $gpoPathMap[([string]$gpoGUID).ToUpper()]
+                                    SourceFile = $source
+                                    Hive       = [string]$record.Hive
+                                    Store      = $certificateStore
+                                    Record     = $record
+                                })
+                                continue
+                            }
                             $entry = Test-DangerousRegistryRecord -Record $record
                             if ($entry) {
                                 [void]$Script:_gpoRegMatches.Add([PSCustomObject]@{
@@ -231,9 +254,11 @@ function Get-GPORegistrySettings {
             # Retrieve results and clean up Script-scoped temp variables
             $rawMatches = @($Script:_gpoRegMatches)
             $unjudged = @($Script:_gpoRegUnjudged)
+            $rawCertificates = @($Script:_gpoRegCertificates)
             $sysvolAccessible = $Script:sysvolAccessible
             $Script:_gpoRegMatches = $null
             $Script:_gpoRegUnjudged = $null
+            $Script:_gpoRegCertificates = $null
             $Script:sysvolAccessible = $null
 
             if (-not $sysvolAccessible) {
@@ -299,53 +324,14 @@ function Get-GPORegistrySettings {
                 # headline and the active ones, then the held-back policies by name.
                 # On every path, not only where nothing was found: a folder or a file that was not
                 # read can hold what the rows below would have shown.
-                $null = (Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
+                $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
 
                 Show-GPOInactiveSummary -Unlinked $split.Unlinked -Disabled $split.Disabled `
                     -Dormant $split.Dormant -Listed:$IncludeInactive
 
                 $settingEntries = @(foreach ($finding in $shown) {
-                    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be
-                    # resolved, @() is resolved and linked nowhere. .ContainsKey on $null
-                    # throws, and the check-wide catch would then drop every row.
-                    $linkedOUs = $null
-                    if ($null -ne $gpoLinkage) {
-                        $linkedOUs = @()
-                        if ($gpoLinkage.ContainsKey($finding.GPOGUID)) {
-                            $linkedOUs = @($gpoLinkage[$finding.GPOGUID])
-                        }
-                    }
-                    # Set unconditionally, including when the list is empty: the transformer
-                    # turns that into an explicit "Not linked" row. Only the unresolved case
-                    # needs a string of its own - "Not linked" would be a claim the failed
-                    # lookup cannot support.
-                    #
-                    # Plain assignment, then an override. An "if" whose branch yields @()
-                    # writes nothing to the output stream, so "$x = if (...) { ... } else
-                    # { $empty }" lands $x as $null - and @() is precisely the value that
-                    # means "linked nowhere".
-                    $linkedOUsDisplay = $linkedOUs
-                    if ($null -eq $linkedOUs) {
-                        $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
-                    }
-                    $finding | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
-                    # Which of those links put a domain controller in the policy's scope -
-                    # marked on LinkedOUs, no verdict.
-                    Add-GPODomainControllerReach -Object $finding -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $finding.GPOGUID)
-                    Add-GPOConditionRow -Object $finding -GPOGUID $finding.GPOGUID
                     $finding | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPORegistrySetting' -Force
-
-                    # A value in a policy whose relevant half is switched off reaches no
-                    # registry. Which half is the one the file came out of - see the comment
-                    # at the _ReachScope assignment above for why the hive does not answer
-                    # this for a Preferences item.
-                    $gpoStatus = Get-GPOEffectiveStatus `
-                        -StatusEntry $gpoStatusMap[$finding.GPOGUID] `
-                        -Scope (Get-GPOHalfFromSource -SourceFile $finding.SourceFile -RegistryKey $finding.RegistryKey) `
-                        -Link $linkedOUs
-                    if ($gpoStatus) {
-                        $finding | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
-                    }
+                    Add-GPORegistryReachRows -Object $finding -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
 
                     # ConsoleClass is the class the central table defines per entry.
                     # A dormant one is printed as a note whatever the table says: the class
@@ -380,9 +366,74 @@ function Get-GPORegistrySettings {
                 # Names the GPO folders that could not be read, and the policy files that
                 # could not be read or parsed, so "no vulnerable settings" is not mistaken
                 # for "all settings were examined".
-                $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf')
+                $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('Registry.pol', 'Registry.xml', 'GptTmpl.inf'))
                 # "Known": the table is a list, not the registry.
                 Show-Line "No known vulnerable registry setting is deployed via GPO" -Class Note
+            }
+
+            # The certificates of the Public Key Policies, on a card of their own: what the
+            # computers and users in scope are told to trust or to distrust. An inventory;
+            # a certificate is rated only where New-GPOCertificateObject says why.
+            Show-SubHeader "Searching for certificates deployed via GPO..." -ObjectType "GPOCertificate"
+
+            # The policies that let a certificate of Trusted Publishers sign intranet
+            # updates, as far as they apply - a policy linked nowhere lets nothing sign.
+            $signerMatches = @(foreach ($rawMatch in $rawMatches) {
+                if ($rawMatch.Entry.Id -ne 'WSUS_TRUSTED_PUBLISHERS') { continue }
+                [PSCustomObject]@{
+                    GPOGUID     = $rawMatch.GPOGUID
+                    GPOName     = $rawMatch.GPOName
+                    _ReachScope = (Get-GPOHalfFromSource -SourceFile $rawMatch.SourceFile -RegistryKey 'HKLM')
+                }
+            })
+            $updateSignerPolicies = @()
+            if ($signerMatches.Count -gt 0) {
+                $signerSplit = Split-GPOFindingByReach -Finding $signerMatches -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $updateSignerPolicies = @(@($signerSplit.Active) | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique)
+            }
+
+            $certificates = @(foreach ($rawCertificate in $rawCertificates) {
+                New-GPOCertificateObject -RawCertificate $rawCertificate -UpdateSignerPolicies $updateSignerPolicies
+            })
+
+            if ($certificates.Count -eq 0) {
+                if ($coverageIncomplete) {
+                    Show-Line "No certificate found in the policy files that could be read" -Class Note
+                } else {
+                    Show-Line "No certificate is deployed via GPO" -Class Note
+                }
+            } else {
+                $certificateSplit = Split-GPOFindingByReach -Finding $certificates -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $certificatesShown = @(if ($IncludeInactive) { $certificates } else { $certificateSplit.Active })
+
+                Show-GPOInactiveSummary -Unlinked $certificateSplit.Unlinked -Disabled $certificateSplit.Disabled `
+                    -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
+
+                $certificateEntries = @(foreach ($certificate in $certificatesShown) {
+                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
+                    $isInactive = @($certificateSplit.Inactive) -contains $certificate
+                    $rowClass = 'Note'
+                    if (-not $isInactive -and (Test-GPOCertificateRated -Certificate $certificate)) { $rowClass = 'Hint' }
+                    [PSCustomObject]@{ Object = $certificate; Class = $rowClass; Damped = $isInactive }
+                })
+                # Rated ones first, then by store and policy.
+                $certificateEntries = @($certificateEntries | Sort-Object -Property `
+                    @{ Expression = { if ($_.Class -eq 'Hint') { 0 } else { 1 } } }, `
+                    @{ Expression = { [string]$_.Object.certificateStore } }, `
+                    @{ Expression = { [string]$_.Object.GPOName } }, `
+                    @{ Expression = { [string]$_.Object.subject } })
+
+                if ($certificatesShown.Count -gt 0) {
+                    Show-Line "Found $($certificatesShown.Count) certificate(s) deployed via GPO:" -Class (Get-ObjectListClass -Entry $certificateEntries -Default 'Note')
+                } else {
+                    Show-Line "No certificate is deployed by a policy that is linked and enabled" -Class Note
+                }
+                foreach ($certificateEntry in $certificateEntries) {
+                    Show-Object $certificateEntry.Object -Class $certificateEntry.Class -Damped:$certificateEntry.Damped
+                }
+                Show-GPOInactiveGroups -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
             }
 
             # The values the count at the top stands for, with -IncludeUnknown: on a card
@@ -698,7 +749,8 @@ function Format-RegistryRecordValue {
     .DESCRIPTION
         A number as a number, a string as it is - quoted when empty, cut at MaxLength
         characters, because a Preferences item can carry a script or a certificate.
-        Registry.pol hands on no data for a binary value, so that reads "(binary)".
+        A binary value from Registry.pol has no short readable form and reads "(binary)";
+        the certificates of the Public Key Policies are decoded on a card of their own.
     .PARAMETER MaxLength
         Where a string is cut; 0 keeps it whole. A finding keeps it whole: its value is the
         evidence, and a rule matches only short values or a security descriptor.
@@ -721,6 +773,290 @@ function Format-RegistryRecordValue {
         return $text
     }
     return '(binary)'
+}
+
+# =============================================================================
+# Helper: The store a registry record puts a certificate into
+# =============================================================================
+function Get-GPOCertificateStoreName {
+    <#
+    .SYNOPSIS
+        The certificate store a registry record writes a certificate to, or $null.
+    .DESCRIPTION
+        Public Key Policies write each certificate to
+        Software\Policies\Microsoft\SystemCertificates\<store>\Certificates\<thumbprint>,
+        value Blob. Only the certificates: the CRLs and CTLs of a store, and its settings,
+        stay registry values like any other.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record
+    )
+
+    if (-not (Test-RegistryRecordApplies -Record $Record)) { return $null }
+    if ([string]$Record.ValueName -ine 'Blob') { return $null }
+    $key = ([string]$Record.Key -replace '^\\+', '').TrimEnd('\')
+    if ($key -match '^Software\\Policies\\Microsoft\\SystemCertificates\\(?<store>[^\\]+)\\Certificates\\[^\\]+$') {
+        return [string]$Matches['store']
+    }
+    return $null
+}
+
+# =============================================================================
+# Helper: The certificate inside the Blob value of a store entry
+# =============================================================================
+function Get-GPOCertificateBytes {
+    <#
+    .SYNOPSIS
+        The DER-encoded certificate a store entry's Blob value holds, or $null.
+    .DESCRIPTION
+        The Blob is a serialized store element - what X509Certificate2.Export writes as
+        SerializedCert: a run of properties, each a property id, a reserved word, a length
+        and the data, little-endian, the certificate itself under property 0x20
+        (CERT_CERT_PROP_ID). A value that holds no such property but starts like a DER
+        SEQUENCE is taken as the bare certificate. Registry.pol hands the value on as bytes,
+        a Preferences item writes REG_BINARY as hexadecimal text.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record
+    )
+
+    $blob = $null
+    if ($Record.PSObject.Properties['ValueBytes'] -and $Record.ValueBytes -is [byte[]]) {
+        $blob = [byte[]]$Record.ValueBytes
+    } elseif ([string]$Record.ValueString -match '^(?:[0-9A-Fa-f]{2})+$') {
+        $hex = [string]$Record.ValueString
+        $blob = New-Object byte[] ($hex.Length / 2)
+        for ($i = 0; $i -lt $blob.Length; $i++) {
+            $blob[$i] = [System.Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+        }
+    }
+    if ($null -eq $blob -or $blob.Length -eq 0) { return $null }
+
+    $pos = 0
+    while ($pos + 12 -le $blob.Length) {
+        $propertyId = [System.BitConverter]::ToUInt32($blob, $pos)
+        $length = [long][System.BitConverter]::ToUInt32($blob, $pos + 8)
+        $pos += 12
+        if ($length -gt ($blob.Length - $pos)) { break }
+        if ($propertyId -eq 0x20) {
+            $der = New-Object byte[] ([int]$length)
+            [System.Array]::Copy($blob, $pos, $der, 0, [int]$length)
+            return ,$der
+        }
+        $pos += [int]$length
+    }
+    if ($blob[0] -eq 0x30) { return ,$blob }
+    return $null
+}
+
+# =============================================================================
+# Helper: The display object for one certificate a policy deploys
+# =============================================================================
+function New-GPOCertificateObject {
+    <#
+    .SYNOPSIS
+        The object Get-GPORegistrySettings shows for one certificate of the Public Key
+        Policies, with the verdicts the gpo_cert_* trigger predicates read.
+    .DESCRIPTION
+        Rated only in a store whose certificates are trusted for something
+        ($Script:PolicyCertificateStores, Grants), each verdict a Hint (user decision):
+          - weak key: an RSA or DSA key below 2048 bits. Whoever recovers the private key
+            from the public one signs as that certificate.
+          - weak signature: MD2, MD4, MD5 or SHA-1, on a certificate another one issued.
+            Not on a self-signed one: a trust anchor is trusted for being in the store,
+            chain building does not rely on its signature over itself.
+          - self-signed publisher: a self-signed certificate among the Trusted Publishers.
+            No certification authority stands behind it, and none can revoke it.
+        updateSigning names the policies that let a certificate of the computer's Trusted
+        Publishers sign intranet updates (AcceptTrustedPublisherCerts) - the update service
+        runs as SYSTEM and reads the computer's stores, not a user's.
+    .PARAMETER RawCertificate
+        The record as the scan collected it: GPOGUID, GPOName, GPOPath, SourceFile, Hive,
+        Store and Record.
+    .PARAMETER UpdateSignerPolicies
+        The names of the linked and enabled policies that set AcceptTrustedPublisherCerts.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $RawCertificate,
+
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$UpdateSignerPolicies = @()
+    )
+
+    $storeName = [string]$RawCertificate.Store
+    $storeInfo = $null
+    if ($Script:PolicyCertificateStores -and $Script:PolicyCertificateStores.ContainsKey($storeName)) {
+        $storeInfo = $Script:PolicyCertificateStores[$storeName]
+    }
+    $isUserHalf = ([string]$RawCertificate.Hive -eq 'HKCU')
+    $storeText = $storeName
+    if ($isUserHalf) { $storeText = "$storeName, user" }
+    if ($storeInfo) {
+        $storeText = "$($storeInfo.Label) ($storeText)"
+    } elseif ($isUserHalf) {
+        $storeText = "$storeName (user)"
+    }
+    $grants = if ($storeInfo) { [string]$storeInfo.Grants } else { '' }
+
+    # The thumbprint the policy names in its key, for a value that cannot be decoded.
+    $keyThumbprint = ([string]$RawCertificate.Record.Key).TrimEnd('\') -replace '^.*\\', ''
+
+    $info = $null
+    $der = Get-GPOCertificateBytes -Record $RawCertificate.Record
+    if ($null -ne $der) { $info = Convert-CertificateToInfo -CertBytes $der }
+
+    $certificate = [PSCustomObject][ordered]@{
+        GPOName          = $RawCertificate.GPOName
+        GPOGUID          = $RawCertificate.GPOGUID
+        GPOPath          = $RawCertificate.GPOPath
+        SourceFile       = $RawCertificate.SourceFile
+        certificateStore = $storeText
+    }
+
+    $selfSigned = $false
+    $weakKey = $false
+    $weakSignature = $false
+    if ($null -eq $info -or [string]$info.Status -eq 'Parse Error') {
+        $certificate | Add-Member -NotePropertyName 'subject' -NotePropertyValue 'Could not be decoded' -Force
+        $certificate | Add-Member -NotePropertyName 'thumbprint' -NotePropertyValue $keyThumbprint -Force
+        $titleName = $keyThumbprint
+    } else {
+        $selfSigned = ([string]$info.SubjectFull -ne '' -and [string]$info.SubjectFull -eq [string]$info.IssuerFull)
+        $keyAlgorithm = [string]$info.PublicKeyAlgorithm
+        $keyLength = [int]$info.PublicKeyLength
+        $publicKey = if ($keyLength -gt 0) { "$keyAlgorithm $keyLength bit" } elseif ($keyAlgorithm) { $keyAlgorithm } else { 'Unknown' }
+        if ($grants) {
+            $weakKey = (@('RSA', 'DSA') -contains $keyAlgorithm -and $keyLength -gt 0 -and $keyLength -lt 2048)
+            $weakSignature = (-not $selfSigned -and [string]$info.SignatureAlgorithm -match '^(?i)(md[245]|sha1)')
+        }
+
+        # Against the time of the scan, so a report rebuilt from its JSON says what the scan saw.
+        $now = (Get-adPEASReferenceTime).ToUniversalTime()
+        $validity = "$(Format-adPEASTime -Date $info.NotBefore -Precision Minutes) to $(Format-adPEASTime -Date $info.NotAfter -Precision Minutes)"
+        if ($now -gt $info.NotAfter.ToUniversalTime()) {
+            $validity += ' - expired'
+        } elseif ($now -lt $info.NotBefore.ToUniversalTime()) {
+            $validity += ' - not yet valid'
+        }
+
+        $subjectText = [string]$info.SubjectFull
+        if (-not $subjectText) { $subjectText = '(empty)' }
+        $issuerText = if ($selfSigned) { 'Self-signed' } else { [string]$info.IssuerFull }
+        # Without the extension a certificate is valid for every purpose the store allows.
+        $purposes = if ($info.EKU) { [string]$info.EKU } else { 'All (no EKU extension)' }
+
+        $certificate | Add-Member -NotePropertyName 'subject' -NotePropertyValue $subjectText -Force
+        $certificate | Add-Member -NotePropertyName 'issuer' -NotePropertyValue $issuerText -Force
+        $certificate | Add-Member -NotePropertyName 'validity' -NotePropertyValue $validity -Force
+        $certificate | Add-Member -NotePropertyName 'intendedPurposes' -NotePropertyValue $purposes -Force
+        $certificate | Add-Member -NotePropertyName 'publicKey' -NotePropertyValue $publicKey -Force
+        $certificate | Add-Member -NotePropertyName 'signedWith' -NotePropertyValue ([string]$info.SignatureAlgorithm) -Force
+        $certificate | Add-Member -NotePropertyName 'thumbprint' -NotePropertyValue ([string]$info.Thumbprint) -Force
+        $titleName = [string]$info.Subject
+        if (-not $titleName) { $titleName = [string]$info.Thumbprint }
+    }
+
+    $signerPolicies = @(@($UpdateSignerPolicies) | Where-Object { $_ })
+    if ($grants -eq 'Publisher' -and -not $isUserHalf -and $signerPolicies.Count -gt 0) {
+        $policyList = ($signerPolicies | ForEach-Object { "'$_'" }) -join ' or '
+        $certificate | Add-Member -NotePropertyName 'updateSigning' -NotePropertyValue "Accepted for intranet updates where $policyList applies" -Force
+    }
+
+    $certificate | Add-Member -NotePropertyName '_certTitle' -NotePropertyValue "$titleName ($storeName)" -Force
+    $certificate | Add-Member -NotePropertyName '_certWeakKey' -NotePropertyValue $weakKey -Force
+    $certificate | Add-Member -NotePropertyName '_certWeakSignature' -NotePropertyValue $weakSignature -Force
+    $certificate | Add-Member -NotePropertyName '_certSelfSignedPublisher' -NotePropertyValue ($grants -eq 'Publisher' -and $selfSigned) -Force
+    # The half of the policy the certificate depends on, from the folder of its file.
+    $certificate | Add-Member -NotePropertyName '_ReachScope' -NotePropertyValue `
+        (Get-GPOHalfFromSource -SourceFile ([string]$RawCertificate.SourceFile) -RegistryKey ([string]$RawCertificate.Hive)) -Force
+    $certificate | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOCertificate' -Force
+    return $certificate
+}
+
+# =============================================================================
+# Helper: Whether a certificate object carries a verdict
+# =============================================================================
+function Test-GPOCertificateRated {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Certificate
+    )
+
+    return ([bool]$Certificate._certWeakKey -or [bool]$Certificate._certWeakSignature -or
+        [bool]$Certificate._certSelfSignedPublisher -or [bool]$Certificate.PSObject.Properties['updateSigning'])
+}
+
+# =============================================================================
+# Helper: The rows that say where a policy reaches, on a finding or a certificate
+# =============================================================================
+function Add-GPORegistryReachRows {
+    <#
+    .SYNOPSIS
+        Adds LinkedOUs, the domain controller reach, the WMI filter and loopback rows and
+        GPOStatus to an object of this check.
+    .DESCRIPTION
+        The object carries GPOGUID and _ReachScope, the half of the policy it depends on.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Object,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOLinkage,
+
+        [Parameter(Mandatory=$false)]
+        [AllowNull()]
+        $GPOStatusMap
+    )
+
+    # Three-valued: Get-GPOLinkage returns $null when the linkage could not be resolved, @()
+    # is resolved and linked nowhere. .ContainsKey on $null throws, and the check-wide catch
+    # would then drop every row.
+    $linkedOUs = $null
+    if ($null -ne $GPOLinkage) {
+        $linkedOUs = @()
+        if ($GPOLinkage.ContainsKey($Object.GPOGUID)) {
+            $linkedOUs = @($GPOLinkage[$Object.GPOGUID])
+        }
+    }
+    # Set unconditionally, including when the list is empty: the transformer turns that
+    # into an explicit "Not linked" row. Only the unresolved case needs a string of its own -
+    # "Not linked" would be a claim the failed lookup cannot support.
+    #
+    # Plain assignment, then an override. An "if" whose branch yields @() writes nothing to
+    # the output stream, so "$x = if (...) { ... } else { $empty }" lands $x as $null - and
+    # @() is precisely the value that means "linked nowhere".
+    $linkedOUsDisplay = $linkedOUs
+    if ($null -eq $linkedOUs) {
+        $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
+    }
+    $Object | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
+    # Which of those links put a domain controller in the policy's scope - marked on
+    # LinkedOUs, no verdict.
+    Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    Add-GPOConditionRow -Object $Object -GPOGUID $Object.GPOGUID
+
+    # A value in a policy whose relevant half is switched off reaches no registry. Which
+    # half is the one the file came out of - see the _ReachScope assignment in
+    # Get-GPORegistrySettings for why the hive does not answer this for a Preferences item.
+    $statusEntry = $null
+    if ($GPOStatusMap) { $statusEntry = $GPOStatusMap[$Object.GPOGUID] }
+    $gpoStatus = Get-GPOEffectiveStatus -StatusEntry $statusEntry -Scope ([string]$Object._ReachScope) -Link $linkedOUs
+    if ($gpoStatus) {
+        $Object | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $gpoStatus -Force
+    }
 }
 
 # =============================================================================
