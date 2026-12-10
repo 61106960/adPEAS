@@ -170,7 +170,7 @@ nothing but LDAP and SMB to SYSVOL and NETLOGON on the domain controllers. Left 
 
 - **Kerberoasting and AS-REP Roasting** - the accounts are listed, but no ticket is requested
 - **Web endpoints of CAs and Exchange** - no NTLM logons to probe web enrollment (ESC8), Exchange endpoints or EPA
-- **Scripts on other servers** - the permissions of GPO and logon scripts outside SYSVOL and NETLOGON are not read
+- **Scripts on other servers** - the permissions of GPO and logon scripts outside SYSVOL and NETLOGON are not read, nor those of a policy folder redirected to another server
 - **DNS lookups** - the network map uses the AD-integrated zones only
 - **Share hunting** - the opt-in Shares module does not run
 

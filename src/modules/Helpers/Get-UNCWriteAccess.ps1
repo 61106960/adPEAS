@@ -18,7 +18,8 @@
     to sit in a dozen policies. A check sets the cache up when it starts and clears it when
     it ends, so permissions read in an earlier run are not reused.
 
-    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions. Not by
+    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions, and by Get-GPOPermissions for
+    the folder a policy's gPCFileSysPath points to outside SYSVOL. Not by
     Get-GPOScheduledTasks (user decision): a task's command line names shares as copy
     sources, wildcards and arguments, and the read breaks on too many of them.
 
@@ -36,6 +37,11 @@
 .PARAMETER Runner
     What runs the path, for the reason given when the path holds an environment variable:
     "the script", "the logon script".
+
+.PARAMETER Container
+    The paths name folders whose content is what runs - the folder of a policy. Rules that
+    reach only what such a folder holds count as well: an inherit-only Modify on it reaches
+    every file below it.
 
 .OUTPUTS
     [PSCustomObject] with
@@ -58,7 +64,10 @@ function Get-UNCWriteAccess {
         [string]$Caller = 'Get-UNCWriteAccess',
 
         [Parameter(Mandatory = $false)]
-        [string]$Runner = 'the script'
+        [string]$Runner = 'the script',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Container
     )
 
     if ($null -eq $Script:_uncWriteAccess) {
@@ -73,8 +82,9 @@ function Get-UNCWriteAccess {
         if (-not $uncPath) { continue }
 
         $pathKey = $uncPath.ToLowerInvariant()
+        if ($Container) { $pathKey = "$pathKey|container" }
         if (-not $Script:_uncWriteAccess.Paths.ContainsKey($pathKey)) {
-            $Script:_uncWriteAccess.Paths[$pathKey] = Read-UNCPathAccess -Path $uncPath -OPSEC:$OPSEC -Caller $Caller -Runner $Runner
+            $Script:_uncWriteAccess.Paths[$pathKey] = Read-UNCPathAccess -Path $uncPath -OPSEC:$OPSEC -Caller $Caller -Runner $Runner -Container:$Container
         }
         $entry = $Script:_uncWriteAccess.Paths[$pathKey]
 
@@ -109,7 +119,8 @@ function Get-UNCWriteAccess {
                    moment someone creates it, which makes that folder the whole question.
 
     Inherit-only rules on a folder are skipped: they reach the files below it, and the
-    file is read on its own.
+    file is read on its own. Under -Container a path that names a folder is read for what
+    it holds, and they count.
 
 .OUTPUTS
     [PSCustomObject] with Findings (Object, Identity, Row per trustee) and Reason ($null, or
@@ -128,7 +139,10 @@ function Read-UNCPathAccess {
         [string]$Caller = 'Get-UNCWriteAccess',
 
         [Parameter(Mandatory = $false)]
-        [string]$Runner = 'the script'
+        [string]$Runner = 'the script',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Container
     )
 
     $findings = @()
@@ -228,7 +242,8 @@ function Read-UNCPathAccess {
 
         $reason = $null
         if ($null -ne $read.FolderRules) {
-            foreach ($writer in @(Select-NTFSWriteAccess -Rules @($read.FolderRules) -Target $folderObject -Caller $Caller -SkipInheritOnly)) {
+            $readsContent = ($Container -and $read.Kind -eq 'Folder')
+            foreach ($writer in @(Select-NTFSWriteAccess -Rules @($read.FolderRules) -Target $folderObject -Caller $Caller -SkipInheritOnly:(-not $readsContent))) {
                 $findings += [PSCustomObject]@{ Object = $folderObject; Identity = $writer.Identity; Row = $writer.Row }
             }
         } elseif ($read.Kind -eq 'Missing') {

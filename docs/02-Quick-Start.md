@@ -126,7 +126,7 @@ domain controllers for nothing but LDAP and SMB to SYSVOL and NETLOGON - no Kerb
 beyond its own logon, no DNS query beyond finding them. In detail:
 - Kerberoasting and AS-REP Roasting still list the affected accounts, but do **not** request the tickets / extract the hashes
 - The web enrollment of the CAs (ESC8) and the web endpoints of Exchange are not probed - no NTLM logons to them; each host is named as not probed
-- Scripts on servers other than the domain controllers (GPO scripts, logon scripts) are listed as not checked; scripts in SYSVOL and NETLOGON are read
+- Scripts on servers other than the domain controllers (GPO scripts, logon scripts), and the folder of a policy whose content path points to such a server, are listed as not checked; scripts in SYSVOL and NETLOGON are read
 - `Get-NetworkMap` resolves names only from the AD-integrated DNS zones (no direct DNS lookups)
 - The opt-in `Invoke-ShareHunt` does not run
 

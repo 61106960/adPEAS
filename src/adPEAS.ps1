@@ -393,8 +393,9 @@ function Invoke-adPEAS {
     beyond finding them.
     Left out: the ticket requests of Kerberoasting and AS-REP roasting (the accounts are
     still listed), the logons to the web enrollment of the CAs and to the web endpoints of
-    Exchange, the permissions of scripts on servers other than the domain controllers, the
-    Shares module, and DNS lookups for the network map. Each check says what it left out.
+    Exchange, the permissions of scripts and of redirected policy folders on servers other
+    than the domain controllers, the Shares module, and DNS lookups for the network map. Each
+    check says what it left out.
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
@@ -1284,7 +1285,7 @@ try {
         Enter-StatisticsModule 'GPO'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['GPO'])"
         try {
-            Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPermissions' -Title 'GPO Permissions' -Check { Get-GPOPermissions -IncludePrivileged:$IncludePrivileged }
+            Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPermissions' -Title 'GPO Permissions' -Check { Get-GPOPermissions -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOLocalGroupMembership' -Title 'GPO Local Group Membership' -Check { Get-GPOLocalGroupMembership }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOScheduledTasks' -Title 'GPO Scheduled Tasks' -Check { Get-GPOScheduledTasks }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOScriptPaths' -Title 'GPO Script Paths' -Check { Get-GPOScriptPaths -OPSEC:$OPSEC }

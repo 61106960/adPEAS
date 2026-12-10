@@ -2117,6 +2117,22 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     # GPO
     # ============================================================================
 
+    'GPOContentPath' = @{
+        TitleFormat = "GPO Read From Another Folder: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "GPOs Read From Another Folder"
+        Summary = "Policies whose gPCFileSysPath names a folder other than their own in the domain's SYSVOL - the folder their clients read the policy from."
+        WhyItMatters = "A client reads gpt.ini and every setting, script and task of a policy from the folder gPCFileSysPath names. Whoever may write that folder decides what the computers and users in the policy's scope apply, without any permission on the policy itself - and Group Policy Management still shows the policy, its settings and its delegation as before."
+        WhatWeCheck = @(
+            "gPCFileSysPath of every GPO this account can read, against \\<domain>\SYSVOL\<domain>\Policies\{GUID} under the domain's DNS or NetBIOS name"
+            "contentLocation: outside the domain's SYSVOL, another folder in it, no network path, or the SYSVOL share of one domain controller - the same folder, read from that server only"
+            "contentWriters: who may write the folder, read over SMB where adPEAS may connect - the domain's own name and its enabled computers, under -OPSEC the domain controllers' SYSVOL and NETLOGON only. Not read: the share permissions, which can only narrow it"
+            "linkState and GPOStatus: a policy linked nowhere, or with every setting disabled, applies nothing today"
+            "Not covered: the other GPO checks read a redirected policy from its folder in SYSVOL, which its clients do not read"
+        )
+    }
+
     'GPOSysvolMissing' = @{
         TitleFormat = "GPO Without Its SYSVOL Content: {Name}"
         Module = "GPO"

@@ -3,7 +3,7 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 17:37:01
+    Build: 2026-12-10 17:37:46
     Version: 2.15.0+20261210-1737
 
     AUTHORIZED SECURITY TESTING ONLY!
@@ -7723,6 +7723,13 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
+    # A GPO whose gPCFileSysPath names a folder other than its own in SYSVOL
+    # (Get-GPOPermissions). gPCFileSysPath is the finding here, so it stays on the console.
+    GPOContentPath = @(
+        'displayName', 'Name', 'gPCFileSysPath', 'contentLocation', 'contentWriters',
+        'linkState', 'GPOStatus'
+    )
+
     # The SYSVOL comparison cards of Get-GPOPermissions. Without an entry of their own they
     # render as a plain GPO, whose console rows are its name and GUID.
     GPOSysvolMissing = @('displayName', 'Name', 'sysvolContent', 'linkState')
@@ -8122,6 +8129,7 @@ $Script:AttributeLabels = @{
     LDAPConfigGPO  = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     NullSessionGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     AddComputerGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
+    GPOContentPath = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     GPOSysvolMissing = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID' }
 }
 
@@ -11927,6 +11935,50 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             # definitions on one attribute would mean the higher BaseScore wins everywhere,
             # and a non-default owner on a GPO is not the same finding as one on a user.
             @{ Attribute = 'GPOOwner'; Severity = 'Finding' }
+        )
+    }
+
+    'GPO_CONTENT_PATH_REDIRECTED' = @{
+        Title = "GPO Read From a Folder Other Than Its Own in SYSVOL"
+        Risk = "Finding"
+        BaseScore = 60
+        Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). What the other GPO checks of adPEAS report for a redirected policy comes from its folder in SYSVOL, which its clients do not read."
+        Impact = @(
+            "Whoever may write the folder runs code as SYSTEM on every computer in the policy's scope and as every user in it - startup scripts, scheduled tasks, services, local group membership"
+            "Nothing shows where administrators look: Group Policy Management shows the policy, its settings report and its delegation as before, read from the folder in SYSVOL"
+            "Where the folder cannot be reached, the computers and users in scope apply no Group Policy at all"
+        )
+        Attack = @(
+            "1. Gain write access to gPCFileSysPath of a linked policy, or find a policy that already points to a folder one can write"
+            "2. Put a gpt.ini and the policy content - a scheduled task, a startup script, a local group change - into a folder on a share the clients can read"
+            "3. Point gPCFileSysPath at that folder and raise versionNumber so the clients apply the policy again"
+            "4. Every computer in scope applies the content at its next refresh, as SYSTEM"
+        )
+        Remediation = @(
+            "Find out who changed the attribute and when: the replication metadata of the policy object gives the time and the originating domain controller, Event 5136 on the domain controllers the account where directory service changes are audited"
+            "Confirm what the clients read: on a computer in scope the Group Policy operational log names the path it opened gpt.ini from (Events 4017 and 5017)"
+            "Compare the content at that path with the policy's folder in SYSVOL before trusting either, and treat content nobody can explain as a compromise"
+            "Set gPCFileSysPath back to \\<domain>\SysVol\<domain>\Policies\{GUID}, make sure that folder holds the intended content, and remove write access to the attribute from everyone but the domain's administrators"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the content path of a policy and the replication metadata of the attribute"
+                Command = 'Get-ADObject "CN={<GUID>},CN=Policies,CN=System,<domain DN>" -Properties gPCFileSysPath, whenChanged; repadmin /showobjmeta <DC> "CN={<GUID>},CN=Policies,CN=System,<domain DN>"'
+            }
+            @{
+                Description = "Point the policy back at its folder in SYSVOL"
+                Command = 'Set-ADObject "CN={<GUID>},CN=Policies,CN=System,<domain DN>" -Replace @{ gPCFileSysPath = "\\<domain>\SysVol\<domain>\Policies\{<GUID>}" }'
+            }
+        )
+        References = @(
+            @{ Title = "MS-GPOL: GPO Search"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpol/5c7ecdad-469f-4b30-94b3-450b7fff868f" }
+        )
+        Tools = @()
+        MITRE = "T1484.001"
+        Triggers = @(
+            # Get-GPOPermissions emits a closed set of contentLocation values. The one for a
+            # domain controller's SYSVOL share gets no colour: the card's class says it.
+            @{ Attribute = 'contentLocation'; Pattern = "^(Outside the domain's SYSVOL|Another folder in the domain's SYSVOL|Not a network path)$"; Severity = 'Finding' }
         )
     }
 
@@ -32985,6 +33037,22 @@ $Script:ObjectTypeDefinitions = [ordered]@{
     # ============================================================================
     # GPO
     # ============================================================================
+
+    'GPOContentPath' = @{
+        TitleFormat = "GPO Read From Another Folder: {Name}"
+        Module = "GPO"
+        Category = "GPO"
+        SectionTitle = "GPOs Read From Another Folder"
+        Summary = "Policies whose gPCFileSysPath names a folder other than their own in the domain's SYSVOL - the folder their clients read the policy from."
+        WhyItMatters = "A client reads gpt.ini and every setting, script and task of a policy from the folder gPCFileSysPath names. Whoever may write that folder decides what the computers and users in the policy's scope apply, without any permission on the policy itself - and Group Policy Management still shows the policy, its settings and its delegation as before."
+        WhatWeCheck = @(
+            "gPCFileSysPath of every GPO this account can read, against \\<domain>\SYSVOL\<domain>\Policies\{GUID} under the domain's DNS or NetBIOS name"
+            "contentLocation: outside the domain's SYSVOL, another folder in it, no network path, or the SYSVOL share of one domain controller - the same folder, read from that server only"
+            "contentWriters: who may write the folder, read over SMB where adPEAS may connect - the domain's own name and its enabled computers, under -OPSEC the domain controllers' SYSVOL and NETLOGON only. Not read: the share permissions, which can only narrow it"
+            "linkState and GPOStatus: a policy linked nowhere, or with every setting disabled, applies nothing today"
+            "Not covered: the other GPO checks read a redirected policy from its folder in SYSVOL, which its clients do not read"
+        )
+    }
 
     'GPOSysvolMissing' = @{
         TitleFormat = "GPO Without Its SYSVOL Content: {Name}"
@@ -74133,7 +74201,8 @@ function Select-NTFSWriteAccess {
     to sit in a dozen policies. A check sets the cache up when it starts and clears it when
     it ends, so permissions read in an earlier run are not reused.
 
-    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions. Not by
+    Asked by Get-GPOScriptPaths and Get-LogonScriptPermissions, and by Get-GPOPermissions for
+    the folder a policy's gPCFileSysPath points to outside SYSVOL. Not by
     Get-GPOScheduledTasks (user decision): a task's command line names shares as copy
     sources, wildcards and arguments, and the read breaks on too many of them.
 
@@ -74151,6 +74220,11 @@ function Select-NTFSWriteAccess {
 .PARAMETER Runner
     What runs the path, for the reason given when the path holds an environment variable:
     "the script", "the logon script".
+
+.PARAMETER Container
+    The paths name folders whose content is what runs - the folder of a policy. Rules that
+    reach only what such a folder holds count as well: an inherit-only Modify on it reaches
+    every file below it.
 
 .OUTPUTS
     [PSCustomObject] with
@@ -74173,7 +74247,10 @@ function Get-UNCWriteAccess {
         [string]$Caller = 'Get-UNCWriteAccess',
 
         [Parameter(Mandatory = $false)]
-        [string]$Runner = 'the script'
+        [string]$Runner = 'the script',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Container
     )
 
     if ($null -eq $Script:_uncWriteAccess) {
@@ -74188,8 +74265,9 @@ function Get-UNCWriteAccess {
         if (-not $uncPath) { continue }
 
         $pathKey = $uncPath.ToLowerInvariant()
+        if ($Container) { $pathKey = "$pathKey|container" }
         if (-not $Script:_uncWriteAccess.Paths.ContainsKey($pathKey)) {
-            $Script:_uncWriteAccess.Paths[$pathKey] = Read-UNCPathAccess -Path $uncPath -OPSEC:$OPSEC -Caller $Caller -Runner $Runner
+            $Script:_uncWriteAccess.Paths[$pathKey] = Read-UNCPathAccess -Path $uncPath -OPSEC:$OPSEC -Caller $Caller -Runner $Runner -Container:$Container
         }
         $entry = $Script:_uncWriteAccess.Paths[$pathKey]
 
@@ -74224,7 +74302,8 @@ function Get-UNCWriteAccess {
                    moment someone creates it, which makes that folder the whole question.
 
     Inherit-only rules on a folder are skipped: they reach the files below it, and the
-    file is read on its own.
+    file is read on its own. Under -Container a path that names a folder is read for what
+    it holds, and they count.
 
 .OUTPUTS
     [PSCustomObject] with Findings (Object, Identity, Row per trustee) and Reason ($null, or
@@ -74243,7 +74322,10 @@ function Read-UNCPathAccess {
         [string]$Caller = 'Get-UNCWriteAccess',
 
         [Parameter(Mandatory = $false)]
-        [string]$Runner = 'the script'
+        [string]$Runner = 'the script',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Container
     )
 
     $findings = @()
@@ -74343,7 +74425,8 @@ function Read-UNCPathAccess {
 
         $reason = $null
         if ($null -ne $read.FolderRules) {
-            foreach ($writer in @(Select-NTFSWriteAccess -Rules @($read.FolderRules) -Target $folderObject -Caller $Caller -SkipInheritOnly)) {
+            $readsContent = ($Container -and $read.Kind -eq 'Folder')
+            foreach ($writer in @(Select-NTFSWriteAccess -Rules @($read.FolderRules) -Target $folderObject -Caller $Caller -SkipInheritOnly:(-not $readsContent))) {
                 $findings += [PSCustomObject]@{ Object = $folderObject; Identity = $writer.Identity; Row = $writer.Row }
             }
         } elseif ($read.Kind -eq 'Missing') {
@@ -139743,6 +139826,8 @@ function Get-GPOPermissions {
     - WriteProperty / WriteDacl permissions on GPO objects
     - GenericAll / GenericWrite permissions
     - Non-privileged users with GPO modification rights
+    - GPOs whose gPCFileSysPath names a folder other than their own in SYSVOL - the
+      clients read the policy from there - and who may write that folder
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -139756,6 +139841,10 @@ function Get-GPOPermissions {
     .PARAMETER IncludePrivileged
     Also lists the principals whose rights on a GPO are expected - the privileged groups
     and the defaults that hold them by design - as hints. Without it they are left out.
+
+    .PARAMETER OPSEC
+    Connect to no host but the domain controllers: who may write the content folder of a
+    policy that points to another server is reported as not checked.
 
     .EXAMPLE
     Get-GPOPermissions
@@ -139780,7 +139869,10 @@ function Get-GPOPermissions {
         [System.Management.Automation.PSCredential]$Credential,
 
         [Parameter(Mandatory=$false)]
-        [switch]$IncludePrivileged
+        [switch]$IncludePrivileged,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$OPSEC
     )
 
     begin {
@@ -139834,7 +139926,7 @@ function Get-GPOPermissions {
 
     process {
         try {
-            # Not $PSBoundParameters: IncludePrivileged is no connection parameter.
+            # Not $PSBoundParameters: IncludePrivileged and OPSEC are no connection parameters.
             $connectionParams = @{}
             if ($Domain) { $connectionParams['Domain'] = $Domain }
             if ($Server) { $connectionParams['Server'] = $Server }
@@ -139845,6 +139937,10 @@ function Get-GPOPermissions {
             }
 
             $domainDN = $Script:LDAPContext.DomainDN
+
+            # The hosts and paths read for a redirected policy folder - see Get-UNCWriteAccess.
+            # Fresh per run, cleared when the check ends.
+            $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
 
             # ===== Step 1: Enumerate GPOs =====
             Show-SubHeader "Searching for dangerous GPO permissions..." -ObjectType "GPOPermission"
@@ -140376,6 +140472,15 @@ function Get-GPOPermissions {
             $Script:_gpoSysvolOrphans = @()
             $Script:_gpoSysvolBroadWriters = @{}
 
+            # Where the clients of each policy read its content from. The block below reads
+            # this through the dynamic scope, hence the distinctive name.
+            $gpoContentPathKinds = @{}
+            foreach ($pathGPO in $allGPOs) {
+                $pathGUID = [string]$pathGPO.Name
+                if (-not $pathGUID) { continue }
+                $gpoContentPathKinds[$pathGUID] = Get-GPOContentPathKind -Path ([string]$pathGPO.gPCFileSysPath) -GUID $pathGUID
+            }
+
             Invoke-SMBAccess -Description "Reading the NTFS permissions of the GPO folders in SYSVOL" -ScriptBlock {
                 $policiesPath = "\\$($Script:LDAPContext.Server)\SYSVOL\$($Script:LDAPContext.Domain)\Policies"
 
@@ -140435,12 +140540,15 @@ function Get-GPOPermissions {
                     # silently.
                     $gpoFolder = Join-Path $policiesPath $sysvolGUID
 
-                    # Only a policy whose gPCFileSysPath names this folder - or none - is
-                    # expected to have it. One that points elsewhere keeps its files there.
-                    $sysvolPathAttr = [string]$sysvolGPO.gPCFileSysPath
-                    $folderExpected = (-not $sysvolPathAttr) -or ($sysvolPathAttr.TrimEnd('\') -match "(?i)\\Policies\\$([regex]::Escape($sysvolGUID))$")
+                    # A policy whose gPCFileSysPath points elsewhere is applied from there.
+                    # Its folder here, if it has one, is not what its clients read, and the
+                    # content path card names who may write the folder they do read.
+                    if ($gpoContentPathKinds.ContainsKey($sysvolGUID) -and
+                        $gpoContentPathKinds[$sysvolGUID].Kind -eq 'Elsewhere') {
+                        continue
+                    }
 
-                    if ($folderExpected -and $null -ne $policyFolders -and -not $policyFolders.ContainsKey($sysvolGUID)) {
+                    if ($null -ne $policyFolders -and -not $policyFolders.ContainsKey($sysvolGUID)) {
                         $Script:_gpoSysvolMissing += [PSCustomObject]@{ GPO = $sysvolGPO; What = 'no folder' }
                         continue
                     }
@@ -140468,7 +140576,7 @@ function Get-GPOPermissions {
                         ForEach-Object { [string]$_.Identity })
                     if ($broadFolderWriters.Count -gt 0) { $Script:_gpoSysvolBroadWriters[$sysvolGUID] = $broadFolderWriters }
 
-                    if ($folderExpected -and $null -ne $gptIniGUIDs -and
+                    if ($null -ne $gptIniGUIDs -and
                         -not $gptIniGUIDs.ContainsKey($sysvolGUID) -and -not $gptIniUnknown.ContainsKey($sysvolGUID)) {
                         $Script:_gpoSysvolMissing += [PSCustomObject]@{ GPO = $sysvolGPO; What = 'no gpt.ini' }
                     }
@@ -140479,7 +140587,18 @@ function Get-GPOPermissions {
                 # may not read, which security filtering can hide.
                 if ($null -ne $policyFolders) {
                     $knownGUIDs = @{}
-                    foreach ($knownGPO in $allGPOs) { if ($knownGPO.Name) { $knownGUIDs[[string]$knownGPO.Name] = $true } }
+                    foreach ($knownGPO in $allGPOs) {
+                        $knownGUID = [string]$knownGPO.Name
+                        if (-not $knownGUID) { continue }
+                        $knownGUIDs[$knownGUID] = $true
+                        # A policy can be read from the folder of another GUID here, which
+                        # is then in use rather than orphaned.
+                        if ($gpoContentPathKinds.ContainsKey($knownGUID) -and
+                            $gpoContentPathKinds[$knownGUID].Location -eq "Another folder in the domain's SYSVOL" -and
+                            ([string]$knownGPO.gPCFileSysPath).TrimEnd([char]0x5C) -match '(?i)\\Policies\\(\{[0-9A-F-]+\})$') {
+                            $knownGUIDs[$Matches[1]] = $true
+                        }
+                    }
                     foreach ($folderName in @($policyFolders.Keys | Sort-Object)) {
                         if ($folderName -match '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$' -and
                             -not $knownGUIDs.ContainsKey($folderName)) {
@@ -140492,6 +140611,66 @@ function Get-GPOPermissions {
                     Show-Progress -Activity "Checking GPO folder permissions in SYSVOL" -Completed
                 }
             }
+
+            # ===== Step 6: Policies their clients read from another folder =====
+            # Read after the SYSVOL pass rather than inside it: the folder is on another share,
+            # often on another server.
+            $contentPathEntries = @(foreach ($pathGPO in $allGPOs) {
+                $pathGUID = [string]$pathGPO.Name
+                if (-not $gpoContentPathKinds.ContainsKey($pathGUID)) { continue }
+                $pathState = $gpoContentPathKinds[$pathGUID]
+                if ($pathState.Kind -eq 'SYSVOL') { continue }
+
+                $pathLinks = $null
+                if ($null -ne $gpoLinkage) {
+                    $pathLinks = @()
+                    if ($gpoLinkage.ContainsKey($pathGUID)) { $pathLinks = @($gpoLinkage[$pathGUID]) }
+                }
+                $pathLinkState = Get-GPOLinkState -Link $pathLinks
+                $pathStatus = Get-GPOEffectiveStatus -StatusEntry $gpoStatusMap[$pathGUID] -Scope 'Any' -Link $pathLinks
+                $pathValue = [string]$pathGPO.gPCFileSysPath
+
+                $pathObj = [PSCustomObject]@{
+                    displayName     = [string]$pathGPO.DisplayName
+                    Name            = $pathGUID
+                    gPCFileSysPath  = $pathValue
+                    contentLocation = [string]$pathState.Location
+                    linkState       = $pathLinkState
+                }
+                if ($pathStatus) {
+                    $pathObj | Add-Member -NotePropertyName 'GPOStatus' -NotePropertyValue $pathStatus
+                }
+
+                # One domain controller's SYSVOL holds the same replicated folder, whose
+                # permissions the permission card above already judged.
+                if ($pathState.Kind -eq 'Elsewhere') {
+                    $writersText = 'Not checked, because it is no network path'
+                    if ($pathState.Location -ne 'Not a network path') {
+                        $pathAccess = Get-UNCWriteAccess -Path @($pathValue) -Container -OPSEC:$OPSEC `
+                            -Caller 'Get-GPOPermissions' -Runner 'the policy'
+                        $writersText = 'Administrators and privileged accounts only'
+                        if (@($pathAccess.Writers).Count -gt 0) {
+                            $writersText = @($pathAccess.Rows) -join "`n"
+                        } elseif (@($pathAccess.Unchecked).Count -gt 0) {
+                            $writersText = 'Not checked, because ' + (@($pathAccess.Unchecked) -join '; ')
+                        }
+                    }
+                    $pathObj | Add-Member -NotePropertyName 'contentWriters' -NotePropertyValue $writersText
+                }
+                $pathObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'GPOContentPath' -Force
+
+                # Applied somewhere, as far as the directory says: an enabled link, or links
+                # that could not be resolved, and not every setting switched off.
+                $pathApplies = ($pathLinkState -ne 'Not linked') -and ([string]$pathStatus -notmatch '^All settings disabled')
+                $pathClass = 'Note'
+                if ($pathState.Kind -eq 'Elsewhere') {
+                    $pathClass = 'Hint'
+                    if ($pathApplies) { $pathClass = 'Finding' }
+                } elseif ($pathApplies) {
+                    $pathClass = 'Hint'
+                }
+                [PSCustomObject]@{ Object = $pathObj; Class = $pathClass; Damped = ($pathClass -ne 'Finding') }
+            })
 
             $vulnerableGPOs = @($vulnerableGPOsHash.Values)
 
@@ -140635,6 +140814,16 @@ function Get-GPOPermissions {
                 Show-Line "No dangerous permissions, no non-default owner and no unexpected SYSVOL write access on $readCount of $(@($allGPOs).Count) GPO(s)" -Class $conclusionClass
             }
 
+            # A card of its own, after the permissions: it is about where the content lives.
+            if (@($contentPathEntries).Count -gt 0) {
+                Show-SubHeader "Comparing the content path of each GPO with SYSVOL..." -ObjectType "GPOContentPath"
+                Show-Line "$(@($contentPathEntries).Count) GPO(s) name a content path other than their folder in the domain's SYSVOL - their clients read the policy from there:" `
+                    -Class (Get-ObjectListClass -Entry $contentPathEntries -Default 'Note') -FindingId 'GPO_CONTENT_PATH_REDIRECTED'
+                foreach ($pathEntry in $contentPathEntries) {
+                    Show-Object $pathEntry.Object -Class $pathEntry.Class -Damped:$pathEntry.Damped
+                }
+            }
+
             # A client that cannot open the gpt.ini of a policy in its scope stops - Event
             # 1058 reads "Group Policy processing aborted". Whether that reaches anybody is a
             # question of the links, and links that could not be resolved count as reaching
@@ -140643,14 +140832,12 @@ function Get-GPOPermissions {
                 Show-SubHeader "Comparing the GPOs with their folders in SYSVOL..." -ObjectType "GPOSysvolMissing"
                 $missingEntries = @(foreach ($missing in @($Script:_gpoSysvolMissing)) {
                     $missingGUID = [string]$missing.GPO.Name
-                    $linkState = 'Unknown - linkage could not be resolved'
+                    $missingLinks = $null
                     if ($null -ne $gpoLinkage) {
-                        $linkState = 'Not linked'
-                        if ($gpoLinkage.ContainsKey($missingGUID) -and
-                            @($gpoLinkage[$missingGUID] | Where-Object { $_.LinkStatus -ne 'Disabled' }).Count -gt 0) {
-                            $linkState = 'Linked'
-                        }
+                        $missingLinks = @()
+                        if ($gpoLinkage.ContainsKey($missingGUID)) { $missingLinks = @($gpoLinkage[$missingGUID]) }
                     }
+                    $linkState = Get-GPOLinkState -Link $missingLinks
                     $missingObj = [PSCustomObject]@{
                         displayName   = [string]$missing.GPO.DisplayName
                         Name          = $missingGUID
@@ -140681,12 +140868,116 @@ function Get-GPOPermissions {
         } catch {
             Write-Log "[Get-GPOPermissions] Error: $_" -Level Error
             Show-Line "Error during check - GPO permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
+        } finally {
+            $Script:_uncWriteAccess = $null
         }
     }
 
     end {
         Write-Log "[Get-GPOPermissions] Check completed"
     }
+}
+
+<#
+.SYNOPSIS
+    Says where the clients of a GPO read its content from.
+
+.DESCRIPTION
+    A client reads gpt.ini and the policy content from the folder gPCFileSysPath names
+    (MS-GPOL, GPO Search), not from the folder in SYSVOL the GUID of the policy names.
+    Measured on a member server: with the attribute pointing to a share on another host,
+    the client applied a registry setting its folder in SYSVOL did not hold, and the Group
+    Policy log named the share as the path it read gpt.ini from.
+
+    Kind and Location:
+      SYSVOL           - \\<domain>\SYSVOL\<domain>\Policies\<GUID> under the domain's DNS or
+                         NetBIOS name, case aside. Also no path at all: not a redirect.
+      DomainController - the same folder on the SYSVOL share of one domain controller named
+                         by its own host name. The same replicated content, read from that
+                         one server only.
+      Elsewhere        - any other path: another folder in the domain's SYSVOL, a folder
+                         outside it, or no network path at all.
+
+.PARAMETER Path
+    gPCFileSysPath as read from the directory.
+
+.PARAMETER GUID
+    The GUID of the policy in braces, as its cn holds it.
+
+.OUTPUTS
+    [PSCustomObject] with Kind, and Location - the words the content path card shows,
+    $null for SYSVOL.
+#>
+function Get-GPOContentPathKind {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$GUID
+    )
+
+    $trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
+    if (-not $trimmedPath) {
+        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+    }
+    if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)\\(.+)$') {
+        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
+    }
+    $pathHost = $Matches[1]
+    $pathShare = $Matches[2]
+    $pathRest = $Matches[3]
+
+    $domainFQDN = [string]$Script:LDAPContext.Domain
+    $domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
+    $onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
+    $onSysvolShare = ($pathShare -ieq 'SYSVOL')
+
+    # One LDAP lookup per host name, cached by Get-UNCConnectHost - and only for a path on
+    # a SYSVOL share under another name than the domain's.
+    $onDomainController = $false
+    if ($onSysvolShare -and -not $onDomainName) {
+        $hostAnswer = Get-UNCConnectHost -HostName $pathHost
+        $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
+    }
+
+    if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
+        if ($onDomainName) {
+            return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+        }
+        if ($onDomainController) {
+            return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
+        }
+    }
+    if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
+        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
+    }
+    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
+}
+
+<#
+.SYNOPSIS
+    Says whether a GPO is linked anywhere: Linked, Not linked, or Unknown.
+
+.PARAMETER Link
+    The links of the policy from Get-GPOLinkage: $null where the linkage could not be
+    resolved, an empty list where nothing links it. A link without LinkStatus counts as
+    enabled, and a policy whose links are all disabled as not linked.
+#>
+function Get-GPOLinkState {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Link
+    )
+
+    if ($null -eq $Link) { return 'Unknown - linkage could not be resolved' }
+    if (@(@($Link) | Where-Object { $_ -and $_.LinkStatus -ne 'Disabled' }).Count -gt 0) { return 'Linked' }
+    return 'Not linked'
 }
 
 
@@ -170390,8 +170681,9 @@ function Invoke-adPEAS {
     beyond finding them.
     Left out: the ticket requests of Kerberoasting and AS-REP roasting (the accounts are
     still listed), the logons to the web enrollment of the CAs and to the web endpoints of
-    Exchange, the permissions of scripts on servers other than the domain controllers, the
-    Shares module, and DNS lookups for the network map. Each check says what it left out.
+    Exchange, the permissions of scripts and of redirected policy folders on servers other
+    than the domain controllers, the Shares module, and DNS lookups for the network map. Each
+    check says what it left out.
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
@@ -171281,7 +171573,7 @@ try {
         Enter-StatisticsModule 'GPO'
         Show-Header "[$moduleCounter/$moduleTotal] Analyzing $($Script:ModuleCategoryHeaders['GPO'])"
         try {
-            Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPermissions' -Title 'GPO Permissions' -Check { Get-GPOPermissions -IncludePrivileged:$IncludePrivileged }
+            Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPermissions' -Title 'GPO Permissions' -Check { Get-GPOPermissions -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOLocalGroupMembership' -Title 'GPO Local Group Membership' -Check { Get-GPOLocalGroupMembership }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOScheduledTasks' -Title 'GPO Scheduled Tasks' -Check { Get-GPOScheduledTasks }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOScriptPaths' -Title 'GPO Script Paths' -Check { Get-GPOScriptPaths -OPSEC:$OPSEC }

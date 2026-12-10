@@ -525,6 +525,13 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
+    # A GPO whose gPCFileSysPath names a folder other than its own in SYSVOL
+    # (Get-GPOPermissions). gPCFileSysPath is the finding here, so it stays on the console.
+    GPOContentPath = @(
+        'displayName', 'Name', 'gPCFileSysPath', 'contentLocation', 'contentWriters',
+        'linkState', 'GPOStatus'
+    )
+
     # The SYSVOL comparison cards of Get-GPOPermissions. Without an entry of their own they
     # render as a plain GPO, whose console rows are its name and GUID.
     GPOSysvolMissing = @('displayName', 'Name', 'sysvolContent', 'linkState')
@@ -924,6 +931,7 @@ $Script:AttributeLabels = @{
     LDAPConfigGPO  = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     NullSessionGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     AddComputerGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
+    GPOContentPath = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     GPOSysvolMissing = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID' }
 }
 

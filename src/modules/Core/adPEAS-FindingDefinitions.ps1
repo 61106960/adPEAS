@@ -2623,6 +2623,50 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         )
     }
 
+    'GPO_CONTENT_PATH_REDIRECTED' = @{
+        Title = "GPO Read From a Folder Other Than Its Own in SYSVOL"
+        Risk = "Finding"
+        BaseScore = 60
+        Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). What the other GPO checks of adPEAS report for a redirected policy comes from its folder in SYSVOL, which its clients do not read."
+        Impact = @(
+            "Whoever may write the folder runs code as SYSTEM on every computer in the policy's scope and as every user in it - startup scripts, scheduled tasks, services, local group membership"
+            "Nothing shows where administrators look: Group Policy Management shows the policy, its settings report and its delegation as before, read from the folder in SYSVOL"
+            "Where the folder cannot be reached, the computers and users in scope apply no Group Policy at all"
+        )
+        Attack = @(
+            "1. Gain write access to gPCFileSysPath of a linked policy, or find a policy that already points to a folder one can write"
+            "2. Put a gpt.ini and the policy content - a scheduled task, a startup script, a local group change - into a folder on a share the clients can read"
+            "3. Point gPCFileSysPath at that folder and raise versionNumber so the clients apply the policy again"
+            "4. Every computer in scope applies the content at its next refresh, as SYSTEM"
+        )
+        Remediation = @(
+            "Find out who changed the attribute and when: the replication metadata of the policy object gives the time and the originating domain controller, Event 5136 on the domain controllers the account where directory service changes are audited"
+            "Confirm what the clients read: on a computer in scope the Group Policy operational log names the path it opened gpt.ini from (Events 4017 and 5017)"
+            "Compare the content at that path with the policy's folder in SYSVOL before trusting either, and treat content nobody can explain as a compromise"
+            "Set gPCFileSysPath back to \\<domain>\SysVol\<domain>\Policies\{GUID}, make sure that folder holds the intended content, and remove write access to the attribute from everyone but the domain's administrators"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the content path of a policy and the replication metadata of the attribute"
+                Command = 'Get-ADObject "CN={<GUID>},CN=Policies,CN=System,<domain DN>" -Properties gPCFileSysPath, whenChanged; repadmin /showobjmeta <DC> "CN={<GUID>},CN=Policies,CN=System,<domain DN>"'
+            }
+            @{
+                Description = "Point the policy back at its folder in SYSVOL"
+                Command = 'Set-ADObject "CN={<GUID>},CN=Policies,CN=System,<domain DN>" -Replace @{ gPCFileSysPath = "\\<domain>\SysVol\<domain>\Policies\{<GUID>}" }'
+            }
+        )
+        References = @(
+            @{ Title = "MS-GPOL: GPO Search"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpol/5c7ecdad-469f-4b30-94b3-450b7fff868f" }
+        )
+        Tools = @()
+        MITRE = "T1484.001"
+        Triggers = @(
+            # Get-GPOPermissions emits a closed set of contentLocation values. The one for a
+            # domain controller's SYSVOL share gets no colour: the card's class says it.
+            @{ Attribute = 'contentLocation'; Pattern = "^(Outside the domain's SYSVOL|Another folder in the domain's SYSVOL|Not a network path)$"; Severity = 'Finding' }
+        )
+    }
+
     'GPO_SYSVOL_GPT_MISSING' = @{
         Title = "GPO Without Its Folder or gpt.ini in SYSVOL"
         Risk = "Hint"
