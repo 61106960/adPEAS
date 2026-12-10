@@ -188,20 +188,18 @@ function Get-GPOUserRightsAssignment {
                 $totalGPOs = $gptTmplFiles.Count
                 $currentGPOIndex = 0
                 foreach ($file in $gptTmplFiles) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUIDKey = $Matches[1].ToUpper()
+                    $gpoGUIDKey = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUIDKey) { continue }
+                    $gpoGUIDKey = $gpoGUIDKey.ToUpper()
                     $gpo = $gpoByGuid[$gpoGUIDKey]
                     if (-not $gpo) { continue }
 
                     # [Privilege Rights] is a Computer Configuration section, and its file
                     # is {GUID}\MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf. A GPO can
-                    # carry a second GptTmpl.inf under USER\, and this loop took any file
-                    # sitting below the GUID folder: user-scope content was then read as a
-                    # privilege assignment on every machine the policy reaches, and where
-                    # both files named the same right the GPO was reported twice for it -
-                    # two rows a reader has no way to tell apart. Get-GPORegistrySettings
-                    # makes the same distinction for Registry.pol.
-                    if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+                    # carry a second GptTmpl.inf under USER\: read as a privilege assignment,
+                    # it would reach every machine the policy reaches, and where both files
+                    # named the same right the GPO would show twice for it.
+                    if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 
                     $currentGPOIndex++
                     if ($totalGPOs -gt $Script:ProgressThreshold) {

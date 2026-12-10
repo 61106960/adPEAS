@@ -172,9 +172,8 @@ function Get-GPOScheduledTasks {
                 foreach ($file in $scheduledTasksFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -392,11 +391,10 @@ function Parse-ScheduledTasksXML {
         # Use XmlDocument.Load() to honor the XML encoding declaration / BOM.
         # Get-Content defaults to the ANSI code page in Windows PowerShell 5.1,
         # which mojibakes UTF-8 GPP XML (umlauts in task names / run-as accounts).
-        $xmlContent = New-Object System.Xml.XmlDocument
-        $xmlContent.Load($FilePath)
+        $xmlContent = Read-GPOContentXml -Path $FilePath
         $tasks = @()
 
-        $context = if ($FilePath -match '\\Machine\\') { 'Machine' } else { 'User' }
+        $context = if ((Get-GPORelativePath -Path $FilePath) -match '^Machine\\') { 'Machine' } else { 'User' }
 
         $taskNodes = $xmlContent.SelectNodes("//Task | //TaskV2 | //ImmediateTask | //ImmediateTaskV2")
 

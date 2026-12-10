@@ -543,9 +543,9 @@ function Check-GPOAddComputerRights {
             $totalGPOs = $gptTmplFiles.Count
             $currentGPOIndex = 0
             foreach ($file in $gptTmplFiles) {
-                # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+                $fileGuid = Get-GPOFileGUID -File $file
+                if (-not $fileGuid) { continue }
+                $gpo = $gpoByGuid[$fileGuid.ToUpper()]
                 if (-not $gpo) { continue }
                 # A copy: Get-DomainGPO hands out its session cache, and the rows added below
                 # would show on every other card built from the same GPO.

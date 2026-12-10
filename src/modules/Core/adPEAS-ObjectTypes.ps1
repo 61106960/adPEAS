@@ -2129,7 +2129,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "contentLocation: outside the domain's SYSVOL, another folder in it, no network path, or the SYSVOL share of one domain controller - the same folder, read from that server only"
             "contentWriters: who may write the folder, read over SMB where adPEAS may connect - the domain's own name and its enabled computers, under -OPSEC the domain controllers' SYSVOL and NETLOGON only. Not read: the share permissions, which can only narrow it"
             "linkState and GPOStatus: a policy linked nowhere, or with every setting disabled, applies nothing today"
-            "Not covered: the other GPO checks read a redirected policy from its folder in SYSVOL, which its clients do not read"
+            "The other GPO checks read a redirected policy from that folder where adPEAS may connect, and name it where they could not - under -OPSEC unless it lies in SYSVOL or NETLOGON on a domain controller"
         )
     }
 

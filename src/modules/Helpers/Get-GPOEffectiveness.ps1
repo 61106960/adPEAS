@@ -2365,8 +2365,9 @@ function Get-GPOLoopbackMode {
                 }
 
                 foreach ($polFile in $polFiles) {
-                    if ($polFile.FullName -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})\\Machine\\Registry\.pol$') { continue }
-                    $polGuid = $Matches[1]
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^Machine\\Registry\.pol$') { continue }
                     foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
                         if ("$($record.Key)".TrimStart('\') -ine 'Software\Policies\Microsoft\Windows\System') { continue }
                         if ("$($record.ValueName)" -ine 'UserPolicyMode') { continue }
@@ -2385,10 +2386,22 @@ function Get-GPOLoopbackMode {
 
                 # A policy folder, or its Machine folder, that the listing could not read may
                 # hold a Registry.pol nobody saw.
+                # Not for a redirected policy, whose clients read another folder.
+                $redirectStore = $Script:GPOContentRedirect
                 if ($null -ne $coverage) {
                     foreach ($skipped in @($coverage.SkippedPaths)) {
-                        if ("$skipped" -match '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$' -and -not $modes.ContainsKey($Matches[1])) {
-                            $modes[$Matches[1]] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+                        if ("$skipped" -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$') { continue }
+                        $skippedGuid = $Matches[1]
+                        if ($modes.ContainsKey($skippedGuid)) { continue }
+                        if ($null -ne $redirectStore -and $redirectStore.Policies.ContainsKey($skippedGuid)) { continue }
+                        $modes[$skippedGuid] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+                    }
+                }
+                # A redirected policy whose folder was not read may set it there.
+                if ($null -ne $redirectStore) {
+                    foreach ($unreadEntry in @($redirectStore.Entries | Where-Object { $_ -and $_.Reason })) {
+                        if (-not $modes.ContainsKey($unreadEntry.GUID)) {
+                            $modes[$unreadEntry.GUID] = 'Unknown - the folder its clients read it from was not read'
                         }
                     }
                 }
@@ -2496,14 +2509,14 @@ function Get-GPOComment {
             $built = Invoke-SMBAccess -Description 'Reading the comments of the GPOs' -ScriptBlock {
                 $comments = @{}
                 foreach ($cmtFile in @(Get-CachedSYSVOLFiles -Filter 'GPO.cmt')) {
-                    # The comment of a policy sits in the policy folder itself, right under
-                    # Policies. A GPO.cmt deeper down - in a folder that happens to be named
-                    # like another policy's GUID - is not that policy's comment.
-                    $folder = $cmtFile.Directory
-                    if ($null -eq $folder -or $null -eq $folder.Parent -or $folder.Parent.Name -ine 'Policies') { continue }
+                    # The comment of a policy sits in the policy folder itself. A GPO.cmt
+                    # deeper down - in a folder that happens to be named like another
+                    # policy's GUID - is not that policy's comment.
+                    $cmtGuid = Get-GPOFileGUID -File $cmtFile
+                    if (-not $cmtGuid -or (Get-GPORelativePath -Path $cmtFile.FullName) -ine 'GPO.cmt') { continue }
                     try {
-                        $lines = @(ConvertFrom-GPOCommentBytes -Bytes ([System.IO.File]::ReadAllBytes($cmtFile.FullName)))
-                        if ($lines.Count -gt 0) { $comments[$folder.Name] = $lines }
+                        $lines = @(ConvertFrom-GPOCommentBytes -Bytes (Read-GPOContentBytes -Path $cmtFile.FullName))
+                        if ($lines.Count -gt 0) { $comments[$cmtGuid] = $lines }
                     } catch {
                         Write-Log "[Get-GPOComment] Could not read $($cmtFile.FullName): $_"
                     }

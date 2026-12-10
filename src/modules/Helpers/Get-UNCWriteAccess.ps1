@@ -148,51 +148,17 @@ function Read-UNCPathAccess {
     $findings = @()
 
     try {
-        # Resolved on the computer that runs it, and nowhere else.
-        if ($Path -match '%') {
-            return [PSCustomObject]@{ Findings = @(); Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+        $readRoot = Resolve-UNCReadRoot -Path $Path -OPSEC:$OPSEC -Runner $Runner
+        if ($readRoot.Reason) {
+            return [PSCustomObject]@{ Findings = @(); Reason = [string]$readRoot.Reason }
         }
-
-        if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
-            return [PSCustomObject]@{ Findings = @(); Reason = "$Path could not be read" }
-        }
-        $uncHost = $Matches[1]
-        $share = $Matches[2]
-        $uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
-
-        $target = Get-UNCConnectHost -HostName $uncHost
-        if (-not $target.Host) {
-            return [PSCustomObject]@{ Findings = @(); Reason = [string]$target.Reason }
-        }
+        # Read by the scriptblock below through the dynamic scope.
+        $uncShareRoot = [string]$readRoot.Root
+        $uncRest = [string]$readRoot.Rest
 
         # The folder a file is in, as a path below the share. Empty for the share root.
         $uncParentRest = ''
         if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
-
-        # SYSVOL and NETLOGON under the domain's own name are read on the domain controller
-        # the session uses. \\<domain>\SYSVOL asks for a ticket to cifs/<domain>, which no
-        # account carries: a domain member's DFS client turns the name into a domain
-        # controller first, while adPEAS - often on a computer outside the domain, and with a
-        # ticket rather than a password - would fall back to NTLM or read nothing. Both shares
-        # are on every domain controller, and DFS Replication carries the NTFS permissions
-        # with the files. Any other share under the domain's name is a namespace whose servers
-        # need not be domain controllers, and is left as it is - and under -OPSEC not read.
-        $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
-        $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $dcShare -and $Script:LDAPContext.Server)
-        # -OPSEC connects to the domain controllers for SYSVOL and NETLOGON only: under the
-        # domain's name on the session's one, or on a domain controller the path names by its
-        # own name, read there.
-        $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
-        if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
-            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
-        }
-        $connectHost = [string]$target.Host
-        if ($onSessionDC) {
-            $connectHost = [string]$Script:LDAPContext.Server
-        }
-
-        $uncShareRoot = "\\$connectHost\$share"
 
         # The scriptblock gets the root Invoke-SMBAccess mounted, which is not always the
         # one it was given: a SimpleBind session with its own DNS server swaps the host
@@ -230,7 +196,7 @@ function Read-UNCPathAccess {
         $read = $read[0]
 
         # Rows name the path as the policy does, not by the host name the connection used.
-        $originalRoot = "\\$uncHost\$share"
+        $originalRoot = [string]$readRoot.OriginalRoot
         $folderObject = $originalRoot + $uncParentRest
         if ($read.Kind -eq 'Folder') { $folderObject = $originalRoot + $uncRest }
 
@@ -256,6 +222,91 @@ function Read-UNCPathAccess {
     } catch {
         Write-Log "[$Caller] Could not read the permissions of $Path : $_"
         return [PSCustomObject]@{ Findings = @($findings); Reason = "$Path could not be read" }
+    }
+}
+
+<#
+.SYNOPSIS
+    Decides whether adPEAS reads a UNC path, and on which share root.
+
+.DESCRIPTION
+    The rules Read-UNCPathAccess and Get-GPOContentRedirect share. A path with an
+    environment variable is resolved on the computer that runs it, and nowhere else. The
+    host must be one Get-UNCConnectHost connects to.
+
+    SYSVOL and NETLOGON under the domain's own name are read on the domain controller the
+    session uses. \\<domain>\SYSVOL asks for a ticket to cifs/<domain>, which no account
+    carries: a domain member's DFS client turns the name into a domain controller first,
+    while adPEAS - often on a computer outside the domain, and with a ticket rather than a
+    password - would fall back to NTLM or read nothing. Both shares are on every domain
+    controller, and DFS Replication carries the NTFS permissions with the files. Any other
+    share under the domain's name is a namespace whose servers need not be domain
+    controllers, and is left as it is - and under -OPSEC not read.
+
+    -OPSEC connects to the domain controllers for SYSVOL and NETLOGON only: under the
+    domain's name on the session's one, or on a domain controller the path names by its own
+    name, read there.
+
+.PARAMETER Path
+    The UNC path, naming at least \\host\share.
+
+.PARAMETER OPSEC
+    SYSVOL and NETLOGON on the domain controllers only.
+
+.PARAMETER Runner
+    What runs the path, for the reason given when it holds an environment variable.
+
+.OUTPUTS
+    [PSCustomObject] with Root (\\<host to connect to>\<share>), Rest (the path below the
+    share, no trailing backslash), OriginalRoot (\\<host>\<share> as the path names it) and
+    Reason - $null where the path is read, else a clause that completes "... not checked,
+    because".
+#>
+function Resolve-UNCReadRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory = $false)]
+        [string]$Runner = 'the script'
+    )
+
+    if ($Path -match '%') {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+    }
+    if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path could not be read" }
+    }
+    $uncHost = $Matches[1]
+    $share = $Matches[2]
+    $uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
+
+    $target = Get-UNCConnectHost -HostName $uncHost
+    if (-not $target.Host) {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = [string]$target.Reason }
+    }
+
+    $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
+    $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+        $dcShare -and $Script:LDAPContext.Server)
+    $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
+    if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
+    }
+    $connectHost = [string]$target.Host
+    if ($onSessionDC) {
+        $connectHost = [string]$Script:LDAPContext.Server
+    }
+
+    return [PSCustomObject]@{
+        Root         = "\\$connectHost\$share"
+        Rest         = $uncRest
+        OriginalRoot = "\\$uncHost\$share"
+        Reason       = $null
     }
 }
 

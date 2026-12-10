@@ -659,10 +659,11 @@ function Get-KdcClaimsSupport {
         # the cache says whether it could look.
         $sysvol['Read'] = ($polFiles.Count -gt 0) -or [bool]$Script:SYSVOLCacheReachable
         foreach ($polFile in $polFiles) {
-            if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-            $polGuid = $Matches[1].ToUpper()
+            $polGuid = Get-GPOFileGUID -File $polFile
+            if (-not $polGuid) { continue }
+            $polGuid = $polGuid.ToUpper()
             # The value lives under HKLM; a user-side policy cannot set it.
-            if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+            if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
             try {
                 foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
                     if ("$($record.Key)" -notmatch 'Policies\\System\\KDC\\Parameters$') { continue }

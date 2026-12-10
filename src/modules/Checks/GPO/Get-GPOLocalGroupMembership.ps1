@@ -173,9 +173,8 @@ function Get-GPOLocalGroupMembership {
                 foreach ($file in $gptTmplFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO local group assignments" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -247,9 +246,8 @@ function Get-GPOLocalGroupMembership {
                 foreach ($file in $groupsXmlFiles) {
                     $currentXmlIndex++
                     if ($totalXmlFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPP Groups.xml files" -Current $currentXmlIndex -Total $totalXmlFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -279,7 +277,7 @@ function Get-GPOLocalGroupMembership {
                                 # either half, and the file's path is what says which.
                                 $gpoStatus = Get-GPOEffectiveStatus `
                                     -StatusEntry $gpoStatusMap[$gpoGUID] `
-                                    -Scope $(if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }) `
+                                    -Scope $(if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }) `
                                     -Link $linkedOUs
 
                                 $gpoDCReach = Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $gpoGUID
@@ -824,8 +822,7 @@ function Parse-GPPGroups {
         # Get-Content defaults to the ANSI code page in Windows PowerShell 5.1,
         # which mojibakes UTF-8 Groups.xml: a localized group name containing an umlaut
         # then decodes into two wrong characters and no longer matches.
-        $xmlContent = New-Object System.Xml.XmlDocument
-        $xmlContent.Load($FilePath)
+        $xmlContent = Read-GPOContentXml -Path $FilePath
         $findings = @()
 
         # How the logged-on user is shown, whichever way the item names it.

@@ -21,7 +21,8 @@ function Get-GPOScriptPaths {
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: a script in NETLOGON or SYSVOL is read,
-    the permissions of a script on another server are reported as not checked.
+    the permissions of a script on another server are reported as not checked, and a policy
+    whose content lies on another server is not read.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -70,6 +71,7 @@ function Get-GPOScriptPaths {
     }
 
     process {
+        $previousContentOPSEC = $null
         try {
             # Not $PSBoundParameters: -IncludeInactive and -OPSEC are no connection
             # parameters and do not bind on the callees.
@@ -88,6 +90,10 @@ function Get-GPOScriptPaths {
             # The hosts and paths read for script permissions - see Get-UNCWriteAccess. Fresh
             # per run, cleared when the check ends.
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+
+            # What a redirected policy's folder holds is read for the session; -OPSEC holds it
+            # to the domain controllers for this run.
+            if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 
             Show-SubHeader "Searching for GPO-deployed scripts..." -ObjectType "GPOScriptPath"
 
@@ -137,12 +143,11 @@ function Get-GPOScriptPaths {
                 foreach ($file in $scriptFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO script paths" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\Scripts\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
-                        $context = if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }
+                        $context = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }
                         $isPowerShell = $file.Name -eq 'psscripts.ini'
 
                         try {
@@ -291,6 +296,7 @@ function Get-GPOScriptPaths {
             Show-Line "Error during check - scripts deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         } finally {
             $Script:_uncWriteAccess = $null
+            if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
         }
     }
 
@@ -325,7 +331,7 @@ function Parse-ScriptIni {
     )
 
     try {
-        $content = Get-Content -Path $FilePath -ErrorAction Stop
+        $content = @((Read-GPOContentText -Path $FilePath) -split '\r?\n')
         $findings = @()
 
         # scripts.ini format:

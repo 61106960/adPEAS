@@ -191,6 +191,7 @@ if ($Script:ScriptPath) {
     . "$Script:ScriptPath\modules\Helpers\Invoke-SMBAccess.ps1"
     . "$Script:ScriptPath\modules\Helpers\Select-NTFSWriteAccess.ps1"
     . "$Script:ScriptPath\modules\Helpers\Get-UNCWriteAccess.ps1"
+    . "$Script:ScriptPath\modules\Helpers\Get-GPOContentRedirect.ps1"
     . "$Script:ScriptPath\modules\Helpers\Show-Progress.ps1"
     . "$Script:ScriptPath\modules\Helpers\Format-adPEASError.ps1"
     . "$Script:ScriptPath\modules\Helpers\Kerberos-ASN1.ps1"
@@ -393,9 +394,9 @@ function Invoke-adPEAS {
     beyond finding them.
     Left out: the ticket requests of Kerberoasting and AS-REP roasting (the accounts are
     still listed), the logons to the web enrollment of the CAs and to the web endpoints of
-    Exchange, the permissions of scripts and of redirected policy folders on servers other
-    than the domain controllers, the Shares module, and DNS lookups for the network map. Each
-    check says what it left out.
+    Exchange, the permissions of scripts on servers other than the domain controllers, the
+    permissions and the content of a policy whose content path points to such a server, the
+    Shares module, and DNS lookups for the network map. Each check says what it left out.
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
@@ -743,6 +744,9 @@ $Script:adPEASReportConverted = $false
 # -NoSecrets for this scan only: Show-Output withholds every secret while it is set
 # (ConvertTo-NoSecretsObject). Lowered in the finally below.
 $Script:adPEAS_NoSecrets = [bool]$NoSecrets
+# -OPSEC for this scan as well: the content of a redirected policy is read once for the
+# session and shared by every GPO check (Set-GPOContentOPSEC). Lowered in the finally below.
+$null = Set-GPOContentOPSEC -Enabled ([bool]$OPSEC)
 try {
     # ===== License Validation and Banner =====
     # Priority: runtime -License param > Connect-adPEAS stored license > embedded license
@@ -1504,6 +1508,8 @@ finally {
     $Script:adPEASScanStart = $null
     # -NoSecrets as well: a check run on its own afterwards shows what it finds
     $Script:adPEAS_NoSecrets = $false
+    # And -OPSEC: a check run on its own reads a redirected policy's folder again
+    $null = Set-GPOContentOPSEC -Enabled $false
 
     # Session is always kept alive after Invoke-adPEAS completes.
     # This allows users to run Get-adPEASSession, Get-Domain* queries, or additional scans.

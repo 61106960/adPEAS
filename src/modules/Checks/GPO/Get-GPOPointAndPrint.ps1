@@ -202,9 +202,9 @@ function Get-GPOPointAndPrint {
                         Show-Progress -Activity "Scanning Point and Print policies" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name
                     }
 
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\...
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUID = $Matches[1].ToUpper()
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUID) { continue }
+                    $gpoGUID = $gpoGUID.ToUpper()
 
                     try {
                         if ($file.Name -ieq 'GptTmpl.inf') {
@@ -215,7 +215,7 @@ function Get-GPOPointAndPrint {
                         $records = @()
                         if ($file.Name -ieq 'Registry.pol') {
                             # Machine\Registry.pol -> HKLM, User\Registry.pol -> HKCU
-                            $hive = if ($file.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+                            $hive = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
                             $records = @(Parse-PRegRecords -PolFilePath $file.FullName -Hive $hive)
                         } else {
                             $records = @(Parse-RegistryXml -XmlFilePath $file.FullName)

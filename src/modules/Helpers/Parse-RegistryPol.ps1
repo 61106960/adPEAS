@@ -39,7 +39,7 @@ function Parse-PRegRecords {
     $records = @()
 
     try {
-        $bytes = [System.IO.File]::ReadAllBytes($PolFilePath)
+        $bytes = Read-GPOContentBytes -Path $PolFilePath
         # An empty file holds no policy. One shorter than the eight-byte header, or with
         # another signature, is not a Registry.pol that could be read - and whatever it
         # was meant to deploy is unknown, which is not the same as nothing.

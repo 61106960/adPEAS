@@ -1056,8 +1056,9 @@ function Get-DomainKerberosPolicy {
         $candidateGuids = @($candidates | ForEach-Object { $_.Guid })
         Invoke-SMBAccess -Description "Reading the Kerberos policy from SYSVOL" -ScriptBlock {
             foreach ($file in @(Get-CachedSYSVOLFiles -Filter 'GptTmpl.inf')) {
-                if (-not $file -or "$($file.FullName)" -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                $fileGuid = $Matches[1].ToUpper()
+                $fileGuid = Get-GPOFileGUID -File $file
+                if (-not $fileGuid) { continue }
+                $fileGuid = $fileGuid.ToUpper()
                 if ($candidateGuids -notcontains $fileGuid) { continue }
                 $content = Get-CachedSYSVOLContent -Path $file.FullName
                 if ($null -eq $content) { continue }

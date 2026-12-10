@@ -354,6 +354,9 @@ function Clear-SessionState {
 
         # Invoke-adPEAS -NoSecrets, lowered in its own finally as well
         $Script:adPEAS_NoSecrets = $false
+        # Invoke-adPEAS -OPSEC for the folders redirected policies are read from
+        # (Set-GPOContentOPSEC), lowered in its own finally as well
+        $Script:GPOContentOPSEC = $false
 
         # Output file (set by Invoke-adPEAS -Outputfile)
         $Script:adPEAS_Outputfile = $null
@@ -416,6 +419,9 @@ function Clear-SessionState {
     # Get-GPOLoopbackMode, Get-GPOComment). Per domain, like the security filters above.
     $Script:GPOWmiFilterMap = $null
     $Script:GPOLoopbackMap = $null
+    # The folders redirected policies are read from (Get-GPOContentRedirect), per domain.
+    # Whether only the domain controllers may be asked for them is the run's, above.
+    $Script:GPOContentRedirect = $null
     $Script:GPOCommentMap = $null
 
     # Kerberoast run state (Invoke-Kerberoast)

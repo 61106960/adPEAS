@@ -237,7 +237,7 @@ function Read-CredentialScanText {
         [string]$Path
     )
 
-    return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
+    return (ConvertFrom-CredentialScanBytes -Bytes (Read-GPOContentBytes -Path $Path))
 }
 
 function Get-CredentialScanFile {
@@ -300,9 +300,7 @@ function Read-CredentialXml {
         [string]$Path
     )
 
-    $document = New-Object System.Xml.XmlDocument
-    $document.Load($Path)
-    return $document
+    return (Read-GPOContentXml -Path $Path)
 }
 
 function Get-WinlogonCredential {
@@ -1503,6 +1501,15 @@ function Get-CredentialExposure {
                     # rest is grepped, and splitting them locally costs nothing.
                     $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
                     $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
+                    # A folder in SYSVOL another policy is read from is listed a second time for
+                    # that policy; a file is scanned once, as the file of the folder it is in.
+                    $listedPaths = @{}
+                    $allFiles = @(foreach ($listedFile in $allFiles) {
+                        $listedKey = [string]$listedFile.FullName
+                        if ($listedPaths.ContainsKey($listedKey)) { continue }
+                        $listedPaths[$listedKey] = $true
+                        $listedFile
+                    })
 
                     # Split into XML and script files locally (no additional SMB round-trips)
                     $xmlFiles = @($allFiles | Where-Object { $_.Extension -eq '.xml' })
@@ -1537,8 +1544,9 @@ function Get-CredentialExposure {
                                 # below - "Not linked" is a statement about where a plaintext
                                 # password applies, not an absence.
                                 $fileLinkedOUs = $null
-                                if ($xmlFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $fileGpoGUID = $Matches[1].ToUpper()
+                                $fileGpoGUID = Get-GPOFileGUID -File $xmlFile -IncludeUnread
+                                if ($fileGpoGUID) {
+                                    $fileGpoGUID = $fileGpoGUID.ToUpper()
                                     $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
                                     if ($null -ne $gpoLinkage) {
                                         $fileLinkedOUs = @()
@@ -1580,11 +1588,12 @@ function Get-CredentialExposure {
                     # template that writes a password value puts it there in clear text.
                     foreach ($polFile in $polFiles) {
                         try {
-                            $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+                            $polHive = if ((Get-GPORelativePath -Path $polFile.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
                             $polRecords = @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive)
                             foreach ($credObj in @(Get-RegistryPasswordCredential -Records $polRecords -FilePath $polFile.FullName)) {
-                                if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $polGpoGUID = $Matches[1].ToUpper()
+                                $polGpoGUID = Get-GPOFileGUID -File $polFile -IncludeUnread
+                                if ($polGpoGUID) {
+                                    $polGpoGUID = $polGpoGUID.ToUpper()
                                     $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $(if ($gpoNameMap[$polGpoGUID]) { $gpoNameMap[$polGpoGUID] } else { $polGpoGUID }) -Force
                                     # Three-valued, as above: unresolved is not linked nowhere.
                                     $polLinkedOUs = 'Unknown - linkage could not be resolved'
@@ -1625,8 +1634,9 @@ function Get-CredentialExposure {
                                 $fileGpoName = $null
                                 # Same three-valued handling as the XML branch above.
                                 $fileLinkedOUs = $null
-                                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $fileGpoGUID = $Matches[1].ToUpper()
+                                $fileGpoGUID = Get-GPOFileGUID -File $file -IncludeUnread
+                                if ($fileGpoGUID) {
+                                    $fileGpoGUID = $fileGpoGUID.ToUpper()
                                     $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
                                     if ($null -ne $gpoLinkage) {
                                         $fileLinkedOUs = @()

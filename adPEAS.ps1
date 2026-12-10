@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 17:37:46
-    Version: 2.15.0+20261210-1737
+    Build: 2026-12-10 19:55:45
+    Version: 2.15.0+20261210-1955
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -11942,7 +11942,7 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Title = "GPO Read From a Folder Other Than Its Own in SYSVOL"
         Risk = "Finding"
         BaseScore = 60
-        Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). What the other GPO checks of adPEAS report for a redirected policy comes from its folder in SYSVOL, which its clients do not read."
+        Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). The other GPO checks of adPEAS read a redirected policy from the folder its clients read where adPEAS may connect to it, and name it where they could not."
         Impact = @(
             "Whoever may write the folder runs code as SYSTEM on every computer in the policy's scope and as every user in it - startup scripts, scheduled tasks, services, local group membership"
             "Nothing shows where administrators look: Group Policy Management shows the policy, its settings report and its delegation as before, read from the folder in SYSVOL"
@@ -33050,7 +33050,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "contentLocation: outside the domain's SYSVOL, another folder in it, no network path, or the SYSVOL share of one domain controller - the same folder, read from that server only"
             "contentWriters: who may write the folder, read over SMB where adPEAS may connect - the domain's own name and its enabled computers, under -OPSEC the domain controllers' SYSVOL and NETLOGON only. Not read: the share permissions, which can only narrow it"
             "linkState and GPOStatus: a policy linked nowhere, or with every setting disabled, applies nothing today"
-            "Not covered: the other GPO checks read a redirected policy from its folder in SYSVOL, which its clients do not read"
+            "The other GPO checks read a redirected policy from that folder where adPEAS may connect, and name it where they could not - under -OPSEC unless it lies in SYSVOL or NETLOGON on a domain controller"
         )
     }
 
@@ -41826,6 +41826,9 @@ function Clear-SessionState {
 
         # Invoke-adPEAS -NoSecrets, lowered in its own finally as well
         $Script:adPEAS_NoSecrets = $false
+        # Invoke-adPEAS -OPSEC for the folders redirected policies are read from
+        # (Set-GPOContentOPSEC), lowered in its own finally as well
+        $Script:GPOContentOPSEC = $false
 
         # Output file (set by Invoke-adPEAS -Outputfile)
         $Script:adPEAS_Outputfile = $null
@@ -41888,6 +41891,9 @@ function Clear-SessionState {
     # Get-GPOLoopbackMode, Get-GPOComment). Per domain, like the security filters above.
     $Script:GPOWmiFilterMap = $null
     $Script:GPOLoopbackMap = $null
+    # The folders redirected policies are read from (Get-GPOContentRedirect), per domain.
+    # Whether only the domain controllers may be asked for them is the run's, above.
+    $Script:GPOContentRedirect = $null
     $Script:GPOCommentMap = $null
 
     # Kerberoast run state (Invoke-Kerberoast)
@@ -72816,6 +72822,13 @@ if (-not $Script:SYSVOLFileGaps) {
     $Script:SYSVOLFileGaps = $null  # $null = nothing registered
 }
 
+# The folders the clients of a redirected policy read (Get-GPOContentRedirect.ps1): the
+# listing below adds them, the readers serve what was read of them, and the coverage note
+# names a policy whose folder was not read.
+if (-not $Script:GPOContentRedirect) {
+    $Script:GPOContentRedirect = $null
+}
+
 # Folders under SYSVOL that no domain user can read by design, and that hold no policy
 # content. They are left out of the coverage report above - not to make the output
 # tidier, but because the report would otherwise be wrong.
@@ -72937,6 +72950,8 @@ function Reset-SYSVOLFileCache {
     $Script:SYSVOLCacheSkipped = $null
     $Script:SYSVOLCacheReachable = $null
     $Script:SYSVOLFileGaps = $null
+    # A redirected policy's folder in SYSVOL is taken from the listing.
+    $Script:GPOContentRedirect = $null
     Write-Log "[Reset-SYSVOLFileCache] Cache cleared"
 }
 
@@ -73068,7 +73083,9 @@ function Get-SYSVOLCacheCoverage {
     unconditionally in front of its own conclusion. Returns $true when coverage was
     incomplete, which lets a caller downgrade a "Secure" conclusion to a "Note": a green
     line must not be printed over folders that were never read, nor over files that were
-    listed and could not be read or parsed.
+    listed and could not be read or parsed, nor over a redirected policy whose folder was
+    not read (Get-GPOContentRedirect) - under -OPSEC, on a host adPEAS does not connect to,
+    or not reachable.
 .PARAMETER FileFilter
     The file names the calling check reads, wildcards allowed. Only file gaps among them
     are reported - a Groups.xml nobody could parse says nothing about the registry
@@ -73116,6 +73133,23 @@ function Show-SYSVOLCoverageNote {
         $incomplete = $true
     }
 
+    # A policy that reads every file from its folder: a hint rather than a finding, the
+    # content path card of Get-GPOPermissions reports the redirect itself.
+    $unreadPolicies = @()
+    if ($null -ne $Script:GPOContentRedirect) {
+        $unreadPolicies = @($Script:GPOContentRedirect.Entries | Where-Object { $_ -and $_.Reason })
+    }
+    if ($unreadPolicies.Count -gt 0) {
+        Show-Line "$($unreadPolicies.Count) GPO(s) are read by their clients from a folder adPEAS did not read in full - this section leaves that content out" -Class Hint
+        foreach ($unreadPolicy in ($unreadPolicies | Select-Object -First 10)) {
+            Show-Line "  not read: $($unreadPolicy.DisplayName) $($unreadPolicy.GUID) - $($unreadPolicy.Reason)" -Class Hint
+        }
+        if ($unreadPolicies.Count -gt 10) {
+            Show-Line "  ... and $($unreadPolicies.Count - 10) more" -Class Hint
+        }
+        $incomplete = $true
+    }
+
     return $incomplete
 }
 
@@ -73129,6 +73163,11 @@ function Show-SYSVOLCoverageNote {
 
     This eliminates redundant SMB directory traversals when multiple Check modules
     each need to search SYSVOL for different file types.
+
+    The files of the folder a redirected policy's clients read are added after the
+    listing's own (Get-GPOContentRedirectFiles), each tagged with the policy's GUID. The
+    policy's folder here stays listed - it lies in SYSVOL - and Get-GPOFileGUID names no
+    policy for it.
 
 .PARAMETER Filter
     Filename pattern(s) to match. Supports wildcards.
@@ -73261,6 +73300,10 @@ function Get-CachedSYSVOLFiles {
         $matched
     })
 
+    if ($Script:SYSVOLCacheReachable -ne $false) {
+        $results = @($results) + @(Get-GPOContentRedirectFiles -Filter $filterArray)
+    }
+
     Write-Log "[Get-CachedSYSVOLFiles] Filter '$($filterArray -join "', '")' matched $($results.Count) file(s)"
     return $results
 }
@@ -73298,13 +73341,13 @@ function Get-CachedSYSVOLContent {
         return $Script:SYSVOLContentCache[$cacheKey]
     }
 
-    if (-not (Test-Path -LiteralPath $Path)) {
+    if (-not (Test-GPOContentFile -Path $Path)) {
         return $null
     }
 
     $bytes = $null
     try {
-        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $bytes = Read-GPOContentBytes -Path $Path
     } catch {
         # There, and not readable: a gap, not an empty file. An empty file has nothing in
         # it to miss.
@@ -73316,48 +73359,6 @@ function Get-CachedSYSVOLContent {
     $content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
     $Script:SYSVOLContentCache[$cacheKey] = $content
     return $content
-}
-
-<#
-.SYNOPSIS
-    Decodes the bytes of a SYSVOL text file.
-.DESCRIPTION
-    GptTmpl.inf and scripts.ini are UTF-16LE with a byte order mark, policy XML is UTF-8,
-    often without one, and a hand-edited file may be ANSI. A mark decides. Without one,
-    bytes that are valid UTF-8 are UTF-8 - plain ASCII is too - and anything else is the
-    ANSI code page. Get-Content on Windows PowerShell 5.1 reads every file without a mark
-    as ANSI, UTF-8 included, which turns a non-ASCII group name into two wrong characters.
-.PARAMETER Bytes
-    The file content.
-.OUTPUTS
-    [string]
-#>
-function ConvertFrom-SYSVOLFileBytes {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory=$true)]
-        [AllowEmptyCollection()]
-        [byte[]]$Bytes
-    )
-
-    $length = $Bytes.Length
-    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
-        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
-    }
-    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
-        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
-    }
-    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
-        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
-    }
-
-    try {
-        # throwOnInvalidBytes: a byte sequence UTF-8 does not allow ends the attempt
-        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
-    } catch {
-        return [System.Text.Encoding]::Default.GetString($Bytes)
-    }
 }
 
 <#
@@ -74331,51 +74332,17 @@ function Read-UNCPathAccess {
     $findings = @()
 
     try {
-        # Resolved on the computer that runs it, and nowhere else.
-        if ($Path -match '%') {
-            return [PSCustomObject]@{ Findings = @(); Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+        $readRoot = Resolve-UNCReadRoot -Path $Path -OPSEC:$OPSEC -Runner $Runner
+        if ($readRoot.Reason) {
+            return [PSCustomObject]@{ Findings = @(); Reason = [string]$readRoot.Reason }
         }
-
-        if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
-            return [PSCustomObject]@{ Findings = @(); Reason = "$Path could not be read" }
-        }
-        $uncHost = $Matches[1]
-        $share = $Matches[2]
-        $uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
-
-        $target = Get-UNCConnectHost -HostName $uncHost
-        if (-not $target.Host) {
-            return [PSCustomObject]@{ Findings = @(); Reason = [string]$target.Reason }
-        }
+        # Read by the scriptblock below through the dynamic scope.
+        $uncShareRoot = [string]$readRoot.Root
+        $uncRest = [string]$readRoot.Rest
 
         # The folder a file is in, as a path below the share. Empty for the share root.
         $uncParentRest = ''
         if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
-
-        # SYSVOL and NETLOGON under the domain's own name are read on the domain controller
-        # the session uses. \\<domain>\SYSVOL asks for a ticket to cifs/<domain>, which no
-        # account carries: a domain member's DFS client turns the name into a domain
-        # controller first, while adPEAS - often on a computer outside the domain, and with a
-        # ticket rather than a password - would fall back to NTLM or read nothing. Both shares
-        # are on every domain controller, and DFS Replication carries the NTFS permissions
-        # with the files. Any other share under the domain's name is a namespace whose servers
-        # need not be domain controllers, and is left as it is - and under -OPSEC not read.
-        $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
-        $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-            $dcShare -and $Script:LDAPContext.Server)
-        # -OPSEC connects to the domain controllers for SYSVOL and NETLOGON only: under the
-        # domain's name on the session's one, or on a domain controller the path names by its
-        # own name, read there.
-        $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
-        if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
-            return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
-        }
-        $connectHost = [string]$target.Host
-        if ($onSessionDC) {
-            $connectHost = [string]$Script:LDAPContext.Server
-        }
-
-        $uncShareRoot = "\\$connectHost\$share"
 
         # The scriptblock gets the root Invoke-SMBAccess mounted, which is not always the
         # one it was given: a SimpleBind session with its own DNS server swaps the host
@@ -74413,7 +74380,7 @@ function Read-UNCPathAccess {
         $read = $read[0]
 
         # Rows name the path as the policy does, not by the host name the connection used.
-        $originalRoot = "\\$uncHost\$share"
+        $originalRoot = [string]$readRoot.OriginalRoot
         $folderObject = $originalRoot + $uncParentRest
         if ($read.Kind -eq 'Folder') { $folderObject = $originalRoot + $uncRest }
 
@@ -74439,6 +74406,91 @@ function Read-UNCPathAccess {
     } catch {
         Write-Log "[$Caller] Could not read the permissions of $Path : $_"
         return [PSCustomObject]@{ Findings = @($findings); Reason = "$Path could not be read" }
+    }
+}
+
+<#
+.SYNOPSIS
+    Decides whether adPEAS reads a UNC path, and on which share root.
+
+.DESCRIPTION
+    The rules Read-UNCPathAccess and Get-GPOContentRedirect share. A path with an
+    environment variable is resolved on the computer that runs it, and nowhere else. The
+    host must be one Get-UNCConnectHost connects to.
+
+    SYSVOL and NETLOGON under the domain's own name are read on the domain controller the
+    session uses. \\<domain>\SYSVOL asks for a ticket to cifs/<domain>, which no account
+    carries: a domain member's DFS client turns the name into a domain controller first,
+    while adPEAS - often on a computer outside the domain, and with a ticket rather than a
+    password - would fall back to NTLM or read nothing. Both shares are on every domain
+    controller, and DFS Replication carries the NTFS permissions with the files. Any other
+    share under the domain's name is a namespace whose servers need not be domain
+    controllers, and is left as it is - and under -OPSEC not read.
+
+    -OPSEC connects to the domain controllers for SYSVOL and NETLOGON only: under the
+    domain's name on the session's one, or on a domain controller the path names by its own
+    name, read there.
+
+.PARAMETER Path
+    The UNC path, naming at least \\host\share.
+
+.PARAMETER OPSEC
+    SYSVOL and NETLOGON on the domain controllers only.
+
+.PARAMETER Runner
+    What runs the path, for the reason given when it holds an environment variable.
+
+.OUTPUTS
+    [PSCustomObject] with Root (\\<host to connect to>\<share>), Rest (the path below the
+    share, no trailing backslash), OriginalRoot (\\<host>\<share> as the path names it) and
+    Reason - $null where the path is read, else a clause that completes "... not checked,
+    because".
+#>
+function Resolve-UNCReadRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$OPSEC,
+
+        [Parameter(Mandatory = $false)]
+        [string]$Runner = 'the script'
+    )
+
+    if ($Path -match '%') {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+    }
+    if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path could not be read" }
+    }
+    $uncHost = $Matches[1]
+    $share = $Matches[2]
+    $uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
+
+    $target = Get-UNCConnectHost -HostName $uncHost
+    if (-not $target.Host) {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = [string]$target.Reason }
+    }
+
+    $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
+    $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+        $dcShare -and $Script:LDAPContext.Server)
+    $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
+    if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
+        return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
+    }
+    $connectHost = [string]$target.Host
+    if ($onSessionDC) {
+        $connectHost = [string]$Script:LDAPContext.Server
+    }
+
+    return [PSCustomObject]@{
+        Root         = "\\$connectHost\$share"
+        Rest         = $uncRest
+        OriginalRoot = "\\$uncHost\$share"
+        Reason       = $null
     }
 }
 
@@ -74525,6 +74577,589 @@ function Get-UNCConnectHost {
 
     $Script:_uncWriteAccess.Hosts[$hostKey] = $answer
     return $answer
+}
+
+
+
+# ----- Get-GPOContentRedirect.ps1 -----
+
+<#
+    The content of the GPOs whose gPCFileSysPath names a folder other than their own in
+    SYSVOL, as their clients read it.
+
+    A client reads gpt.ini and every setting, script and task of a policy from the folder
+    gPCFileSysPath names (MS-GPOL, GPO Search), not from the policy's folder in SYSVOL. The
+    GPO checks read the policies through the SYSVOL listing (Get-CachedSYSVOLFiles), which
+    for a redirected policy holds a folder its clients do not read. Here:
+
+      Get-GPOContentPathKind     where the clients of a policy read it from
+      Get-GPOContentRedirect     reads the folder of every redirected policy once per
+                                 session, where adPEAS may connect, into memory
+      Set-GPOContentOPSEC        whether that is the domain controllers only
+      Get-GPOContentRedirectFiles  the files Get-CachedSYSVOLFiles adds to its listing
+      Read-GPOContentBytes, -Text, -Xml, Test-GPOContentFile
+                                 read a policy file - what was read into memory from
+                                 there, any other from its path
+
+    Get-GPOFileGUID (Get-GPORelativePath.ps1) tells a check which policy a listed file
+    belongs to. The readers serve a redirected folder's files from memory, so a check reads
+    them inside its own SYSVOL block without a mount of the other share. They sit here, not
+    beside the SYSVOL cache in Invoke-SMBAccess.ps1, because the parsers call them, and a
+    suite loads a parser without the functions that reach the network.
+#>
+
+# Built by Get-GPOContentRedirect, discarded by Reset-GPOContentRedirect.
+if (-not $Script:GPOContentRedirect) {
+    $Script:GPOContentRedirect = $null
+}
+# Set-GPOContentOPSEC: read a redirected policy only from the domain controllers.
+if (-not $Script:GPOContentOPSEC) {
+    $Script:GPOContentOPSEC = $false
+}
+# The largest file read into memory. A policy file is far smaller; a larger one is listed
+# and read by its path when a check opens it.
+$Script:GPOContentMaxBytes = 10MB
+
+<#
+.SYNOPSIS
+    Says where the clients of a GPO read its content from.
+
+.DESCRIPTION
+    A client reads gpt.ini and the policy content from the folder gPCFileSysPath names
+    (MS-GPOL, GPO Search), not from the folder in SYSVOL the GUID of the policy names.
+    Measured on a member server: with the attribute pointing to a share on another host,
+    the client applied a registry setting its folder in SYSVOL did not hold, and the Group
+    Policy log named the share as the path it read gpt.ini from.
+
+    Kind and Location:
+      SYSVOL           - \\<domain>\SYSVOL\<domain>\Policies\<GUID> under the domain's DNS or
+                         NetBIOS name, case aside. Also no path at all: not a redirect.
+      DomainController - the same folder on the SYSVOL share of one domain controller named
+                         by its own host name. The same replicated content, read from that
+                         one server only.
+      Elsewhere        - any other path: another folder in the domain's SYSVOL, a folder
+                         outside it, or no network path at all.
+
+.PARAMETER Path
+    gPCFileSysPath as read from the directory.
+
+.PARAMETER GUID
+    The GUID of the policy in braces, as its cn holds it.
+
+.OUTPUTS
+    [PSCustomObject] with Kind, and Location - the words the content path card shows,
+    $null for SYSVOL.
+#>
+function Get-GPOContentPathKind {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$GUID
+    )
+
+    $trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
+    if (-not $trimmedPath) {
+        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+    }
+    if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)(?:\\(.*))?$') {
+        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
+    }
+    $pathHost = $Matches[1]
+    $pathShare = $Matches[2]
+    $pathRest = [string]$Matches[3]
+
+    $domainFQDN = [string]$Script:LDAPContext.Domain
+    $domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
+    $onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
+    $onSysvolShare = ($pathShare -ieq 'SYSVOL')
+
+    # One LDAP lookup per host name, cached by Get-UNCConnectHost - and only for a path on
+    # a SYSVOL share under another name than the domain's.
+    $onDomainController = $false
+    if ($onSysvolShare -and -not $onDomainName) {
+        $hostAnswer = Get-UNCConnectHost -HostName $pathHost
+        $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
+    }
+
+    if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
+        if ($onDomainName) {
+            return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+        }
+        if ($onDomainController) {
+            return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
+        }
+    }
+    if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
+        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
+    }
+    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
+}
+
+<#
+.SYNOPSIS
+    Sets whether the content of a redirected policy is read from the domain controllers only.
+
+.DESCRIPTION
+    The content is read once per session and shared by every GPO check, and by the loopback
+    and comment rows of every GPO card, so the choice holds for the session rather than for
+    one check. Invoke-adPEAS sets it from -OPSEC for its scan; Get-GPOPermissions and
+    Get-GPOScriptPaths set it for their run when called with -OPSEC. A check called on its
+    own otherwise reads the folder. A change discards what was read in the other mode and
+    what was derived from it.
+
+.PARAMETER Enabled
+    $true: SYSVOL and NETLOGON on the domain controllers only.
+
+.OUTPUTS
+    [bool] the previous setting, for the caller to restore.
+#>
+function Set-GPOContentOPSEC {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [bool]$Enabled
+    )
+
+    $previous = [bool]$Script:GPOContentOPSEC
+    if ($previous -ne $Enabled) {
+        $Script:GPOContentOPSEC = $Enabled
+        Reset-GPOContentRedirect
+    }
+    return $previous
+}
+
+<#
+.SYNOPSIS
+    Discards the redirected policy content read so far, and what was derived from it.
+
+.DESCRIPTION
+    The loopback mode and the comment of a policy are read from its files once per session
+    (Get-GPOLoopbackMode, Get-GPOComment), from a redirected folder like any other.
+#>
+function Reset-GPOContentRedirect {
+    [CmdletBinding()]
+    param()
+
+    $Script:GPOContentRedirect = $null
+    $Script:GPOLoopbackMap = $null
+    $Script:GPOCommentMap = $null
+}
+
+<#
+.SYNOPSIS
+    Reads the folder the clients of every redirected GPO read, once per session.
+
+.DESCRIPTION
+    A redirected policy is one Get-GPOContentPathKind calls Elsewhere. Its folder in SYSVOL
+    is not what its clients apply - Get-GPOFileGUID names no policy for it - and the folder
+    they do read is listed in its place, each file tagged with the policy's GUID in
+    _adPEASPolicyGUID:
+
+      another folder in the domain's SYSVOL - taken from the SYSVOL listing, no connection
+      a share - read where Resolve-UNCReadRoot lets adPEAS connect, as for the permissions
+        the content path card shows: the domain's own name and its enabled computers, under
+        -OPSEC SYSVOL and NETLOGON on the domain controllers only. Listed and read into
+        memory in one connection
+      no network path - not read: only the computers applying the policy see that folder
+
+    A policy whose path names its own folder on one domain controller is no redirect: the
+    SYSVOL listing holds that replicated folder.
+
+    Called by Get-CachedSYSVOLFiles after the SYSVOL listing is built, inside the SMB block
+    of the check that asks first.
+
+.OUTPUTS
+    [hashtable] OPSEC (the mode it was read in), Policies (GUID -> $true for each redirected
+    policy, case aside), Entries (per policy: GUID, DisplayName, Path, Root, Files, Reason -
+    $null where the folder was read in full), Roots (listed folder -> GUID) and Bytes (file
+    path -> content), both keyed as the listing names them, case aside.
+#>
+function Get-GPOContentRedirect {
+    [CmdletBinding()]
+    param()
+
+    $mode = [bool]$Script:GPOContentOPSEC
+    if ($null -ne $Script:GPOContentRedirect -and $Script:GPOContentRedirect.OPSEC -eq $mode) {
+        return $Script:GPOContentRedirect
+    }
+
+    $store = @{ OPSEC = $mode; Policies = @{}; Entries = @(); Roots = @{}; Bytes = @{} }
+    # Kept before the first read: a failure leaves what is known, not a retry per listing.
+    $Script:GPOContentRedirect = $store
+
+    $redirectGPOs = @()
+    try {
+        $redirectGPOs = @(Get-DomainGPO)
+    } catch {
+        Write-Log "[Get-GPOContentRedirect] Could not read the GPOs: $_"
+        return $store
+    }
+
+    # Get-UNCConnectHost keeps its answers in the cache of the check that runs; one set up
+    # here for the lookups is not left behind.
+    $uncCacheBefore = $Script:_uncWriteAccess
+    try {
+        $entries = @()
+        foreach ($redirectGPO in $redirectGPOs) {
+            $policyGUID = [string]$redirectGPO.Name
+            if (-not $policyGUID) { continue }
+            $policyPath = [string]$redirectGPO.gPCFileSysPath
+            $pathKind = Get-GPOContentPathKind -Path $policyPath -GUID $policyGUID
+            if ($pathKind.Kind -ne 'Elsewhere') { continue }
+
+            $store.Policies[$policyGUID] = $true
+            $entry = [PSCustomObject]@{
+                GUID        = $policyGUID
+                DisplayName = [string]$redirectGPO.displayName
+                Path        = $policyPath
+                Root        = $null
+                Files       = @()
+                Reason      = $null
+            }
+            try {
+                if ($pathKind.Location -eq "Another folder in the domain's SYSVOL") {
+                    Add-GPOContentFromSYSVOL -Entry $entry -Store $store
+                } elseif ($pathKind.Location -eq 'Not a network path') {
+                    $entry.Reason = "$policyPath is no network path, which only the computers applying the policy read"
+                } else {
+                    Add-GPOContentFromShare -Entry $entry -Store $store
+                }
+            } catch {
+                Write-Log "[Get-GPOContentRedirect] Could not read $policyPath : $_"
+                $entry.Reason = "$policyPath could not be read"
+            }
+            Write-Log "[Get-GPOContentRedirect] $policyGUID read from $policyPath : $(@($entry.Files).Count) file(s)$(if ($entry.Reason) { " - $($entry.Reason)" })"
+            $entries += $entry
+        }
+        $store.Entries = @($entries)
+    } finally {
+        if ($null -eq $uncCacheBefore) { $Script:_uncWriteAccess = $null }
+    }
+
+    return $store
+}
+
+<#
+.SYNOPSIS
+    Lists a redirected policy's folder that lies in the domain's SYSVOL, from the SYSVOL
+    listing.
+
+.DESCRIPTION
+    Each file is listed a second time, as a FileInfo of its own carrying the policy's GUID:
+    the listing's own object stays the file of the folder it is in.
+#>
+function Add-GPOContentFromSYSVOL {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Entry,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Store
+    )
+
+    # \\<host>\SYSVOL\<rest>, compared below the share: the listing reached SYSVOL through
+    # the session's domain controller, the path may name the domain or another one.
+    $sysvolRest = ''
+    if (([string]$Entry.Path).Trim().TrimEnd([char]0x5C) -match '^\\\\[^\\]+\\[^\\]+\\(.+)$') { $sysvolRest = $Matches[1] }
+    $sysvolPrefix = if ($sysvolRest) { $sysvolRest + [char]0x5C } else { '' }
+
+    $files = @()
+    foreach ($listed in @($Script:SYSVOLFileCache)) {
+        if ($null -eq $listed) { continue }
+        $listedPath = [string]$listed.FullName
+        if ($listedPath -notmatch '^(\\\\[^\\]+\\[^\\]+)\\(.+)$') { continue }
+        $listedRoot = $Matches[1]
+        $listedRest = $Matches[2]
+        if (-not $listedRest.StartsWith($sysvolPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $folderRoot = if ($sysvolRest) { $listedRoot + [char]0x5C + $sysvolRest } else { $listedRoot }
+        # A policy folder below the one named belongs to that policy. The clients read a file
+        # at a fixed place in the folder named, and a file in another policy's folder is at
+        # none of them.
+        if ($listedPath -match '(?i)^(.*?\\Policies\\\{[^}]*\})\\' -and $Matches[1].Length -gt $folderRoot.Length) { continue }
+
+        if (-not $Entry.Root) {
+            $Entry.Root = $folderRoot
+            $Store.Roots[$Entry.Root] = $Entry.GUID
+        }
+        $copy = New-Object System.IO.FileInfo -ArgumentList $listedPath
+        $files += (Add-Member -InputObject $copy -NotePropertyName '_adPEASPolicyGUID' -NotePropertyValue $Entry.GUID -Force -PassThru)
+    }
+
+    $Entry.Files = @($files)
+    if ($files.Count -eq 0) {
+        $Entry.Reason = "$($Entry.Path) holds no file adPEAS could list in SYSVOL"
+    }
+}
+
+<#
+.SYNOPSIS
+    Lists a redirected policy's folder on a share and reads its files into memory.
+
+.DESCRIPTION
+    One connection per policy, through Invoke-SMBAccess with the session's credentials. The
+    files are read while that share is mounted: a check opens them later inside its own
+    SYSVOL block, where a credential session would reach the other share without them.
+#>
+function Add-GPOContentFromShare {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Entry,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Store
+    )
+
+    $readRoot = Resolve-UNCReadRoot -Path ([string]$Entry.Path).Trim() -OPSEC:$Store.OPSEC -Runner 'the policy'
+    if ($readRoot.Reason) {
+        $Entry.Reason = [string]$readRoot.Reason
+        return
+    }
+
+    # Read by the scriptblock through the dynamic scope, hence the distinctive names.
+    $redirectShareRoot = [string]$readRoot.Root
+    $redirectShareRest = [string]$readRoot.Rest
+
+    # The scriptblock gets the root Invoke-SMBAccess mounted, which is not always the one it
+    # was given: a SimpleBind session with its own DNS server swaps the host name for an
+    # address the local resolver does not know.
+    $read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -RetryCount 0 -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
+        $redirectMountedRoot = $redirectShareRoot
+        if ($args.Count -gt 0 -and $args[0]) { $redirectMountedRoot = [string]$args[0] }
+        $redirectFolder = $redirectMountedRoot + $redirectShareRest
+
+        if (Test-Path -LiteralPath $redirectFolder -PathType Container) {
+            $redirectErrors = @()
+            $redirectFiles = @(Get-ChildItem -Force -LiteralPath $redirectFolder -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable +redirectErrors)
+            $redirectBytes = @{}
+            foreach ($redirectFile in $redirectFiles) {
+                if ($redirectFile.Length -gt $Script:GPOContentMaxBytes) { continue }
+                try {
+                    $redirectBytes[$redirectFile.FullName] = [System.IO.File]::ReadAllBytes($redirectFile.FullName)
+                } catch {
+                    Register-SYSVOLFileGap -Path $redirectFile.FullName -ErrorRecord $_
+                }
+            }
+            [PSCustomObject]@{
+                Folder     = $redirectFolder
+                Files      = $redirectFiles
+                Bytes      = $redirectBytes
+                Unreadable = @(Select-SYSVOLCoverageGaps -ErrorRecords $redirectErrors)
+            }
+        }
+    } | Where-Object { $_ -and $_.PSObject.Properties['Folder'] })
+
+    if ($read.Count -eq 0) {
+        $Entry.Reason = "$($Entry.Path) could not be read"
+        return
+    }
+    $read = $read[0]
+
+    $Entry.Root = [string]$read.Folder
+    $Store.Roots[$Entry.Root] = $Entry.GUID
+    foreach ($bytesKey in @($read.Bytes.Keys)) {
+        $Store.Bytes[$bytesKey] = $read.Bytes[$bytesKey]
+    }
+    $Entry.Files = @(foreach ($redirectFile in @($read.Files)) {
+        Add-Member -InputObject $redirectFile -NotePropertyName '_adPEASPolicyGUID' -NotePropertyValue $Entry.GUID -Force -PassThru
+    })
+    if (@($read.Unreadable).Count -gt 0) {
+        $Entry.Reason = "$(@($read.Unreadable) -join ', ') could not be read"
+    }
+}
+
+<#
+.SYNOPSIS
+    The files of the redirected policies' folders whose name matches a filter.
+
+.PARAMETER Filter
+    File name patterns, wildcards allowed - as Get-CachedSYSVOLFiles takes them.
+
+.OUTPUTS
+    FileInfo objects, each tagged with its policy's GUID in _adPEASPolicyGUID.
+#>
+function Get-GPOContentRedirectFiles {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Filter
+    )
+
+    $patterns = @($Filter)
+    $store = Get-GPOContentRedirect
+    foreach ($entry in @($store.Entries)) {
+        foreach ($file in @($entry.Files)) {
+            foreach ($pattern in $patterns) {
+                if ($file.Name -like $pattern) { $file; break }
+            }
+        }
+    }
+}
+
+<#
+.SYNOPSIS
+    Tells whether a policy file is there: read into memory from a redirected policy's
+    folder, or found at its path.
+
+.PARAMETER Path
+    The file.
+
+.OUTPUTS
+    [bool]
+#>
+function Test-GPOContentFile {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if ($null -ne $Script:GPOContentRedirect -and $Script:GPOContentRedirect.Bytes.ContainsKey($Path)) {
+        return $true
+    }
+    return (Test-Path -LiteralPath $Path)
+}
+
+<#
+.SYNOPSIS
+    Reads the bytes of a policy file: from memory where it came from a redirected policy's
+    folder, else from its path.
+
+.DESCRIPTION
+    Get-GPOContentRedirect reads the folder a redirected policy's clients read in one
+    connection to that share. The checks open the files later, inside their own SYSVOL
+    block, where a session with credentials would reach the other share without them.
+
+    A path PowerShell resolves - a relative one - is read as PowerShell resolves it, not
+    against the process's working directory.
+
+.PARAMETER Path
+    The file.
+
+.OUTPUTS
+    [byte[]]. Throws as [System.IO.File]::ReadAllBytes does.
+#>
+function Read-GPOContentBytes {
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if ($null -ne $Script:GPOContentRedirect) {
+        if ($Script:GPOContentRedirect.Bytes.ContainsKey($Path)) {
+            return ,([byte[]]$Script:GPOContentRedirect.Bytes[$Path])
+        }
+    }
+    $providerPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    return ,([System.IO.File]::ReadAllBytes($providerPath))
+}
+
+<#
+.SYNOPSIS
+    Reads a policy text file, decoded as ConvertFrom-SYSVOLFileBytes decodes it.
+
+.PARAMETER Path
+    The file.
+
+.OUTPUTS
+    [string]. Throws where the file cannot be read.
+#>
+function Read-GPOContentText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    return (ConvertFrom-SYSVOLFileBytes -Bytes (Read-GPOContentBytes -Path $Path))
+}
+
+<#
+.SYNOPSIS
+    Loads a policy XML file.
+
+.DESCRIPTION
+    XmlDocument.Load honours the byte order mark and the encoding declaration; Get-Content
+    on Windows PowerShell 5.1 reads a file without a mark as ANSI, which splits a non-ASCII
+    character of UTF-8 into two. XmlResolver is cleared: the file comes from a share these
+    checks read because someone may be able to write it.
+
+.PARAMETER Path
+    The file.
+
+.OUTPUTS
+    [System.Xml.XmlDocument]. Throws where the file cannot be read or is no XML.
+#>
+function Read-GPOContentXml {
+    [CmdletBinding()]
+    [OutputType([xml])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    $xmlBytes = Read-GPOContentBytes -Path $Path
+    $document = New-Object System.Xml.XmlDocument
+    $document.XmlResolver = $null
+    $xmlStream = New-Object System.IO.MemoryStream -ArgumentList (, $xmlBytes)
+    try {
+        $document.Load($xmlStream)
+    } finally {
+        $xmlStream.Dispose()
+    }
+    return $document
+}
+
+<#
+.SYNOPSIS
+    Decodes the bytes of a SYSVOL text file.
+.DESCRIPTION
+    GptTmpl.inf and scripts.ini are UTF-16LE with a byte order mark, policy XML is UTF-8,
+    often without one, and a hand-edited file may be ANSI. A mark decides. Without one,
+    bytes that are valid UTF-8 are UTF-8 - plain ASCII is too - and anything else is the
+    ANSI code page. Get-Content on Windows PowerShell 5.1 reads every file without a mark
+    as ANSI, UTF-8 included, which turns a non-ASCII group name into two wrong characters.
+.PARAMETER Bytes
+    The file content.
+.OUTPUTS
+    [string]
+#>
+function ConvertFrom-SYSVOLFileBytes {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $length = $Bytes.Length
+    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
+    }
+    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
+    }
+
+    try {
+        # throwOnInvalidBytes: a byte sequence UTF-8 does not allow ends the attempt
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
+    } catch {
+        return [System.Text.Encoding]::Default.GetString($Bytes)
+    }
 }
 
 
@@ -90773,7 +91408,7 @@ function Parse-PRegRecords {
     $records = @()
 
     try {
-        $bytes = [System.IO.File]::ReadAllBytes($PolFilePath)
+        $bytes = Read-GPOContentBytes -Path $PolFilePath
         # An empty file holds no policy. One shorter than the eight-byte header, or with
         # another signature, is not a Registry.pol that could be read - and whatever it
         # was meant to deploy is unknown, which is not the same as nothing.
@@ -90955,15 +91590,20 @@ function Parse-RegistryXml {
         # already refuses an external entity in an attribute value and does not fetch an
         # external DTD, so nothing was exploitable here - but that behaviour is a default
         # that has changed across framework versions, and this makes it not depend on it.
-        $resolvedPath = (Resolve-Path -LiteralPath $XmlFilePath -ErrorAction Stop).ProviderPath
+        $xmlBytes = Read-GPOContentBytes -Path $XmlFilePath
 
         # An empty file deploys nothing. Loaded, it fails as XML without a root element, and
         # would be recorded as a file that could not be parsed - a gap with nothing in it.
-        if ((Get-Item -LiteralPath $resolvedPath -ErrorAction Stop).Length -eq 0) { return $records }
+        if ($xmlBytes.Length -eq 0) { return $records }
 
         $xml = New-Object System.Xml.XmlDocument
         $xml.XmlResolver = $null
-        $xml.Load($resolvedPath)
+        $xmlStream = New-Object System.IO.MemoryStream -ArgumentList (, $xmlBytes)
+        try {
+            $xml.Load($xmlStream)
+        } finally {
+            $xmlStream.Dispose()
+        }
 
         $regNodes = $xml.SelectNodes("//Registry")
         if (-not $regNodes) { return $records }
@@ -91363,9 +92003,9 @@ function Get-LAPSGPOConfig {
                     Write-Log "[Get-LAPSGPOConfig] Found $($polFiles.Count) Registry.pol files"
 
                     foreach ($polFile in $polFiles) {
-                        # Extract GPO GUID from path: \Policies\{GUID}\Machine\Registry.pol
-                        if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                            $gpoGuid = $Matches[1].ToUpper()
+                        $gpoGuid = Get-GPOFileGUID -File $polFile
+                        if ($gpoGuid) {
+                            $gpoGuid = $gpoGuid.ToUpper()
                             $gpoName = $gpoGuidToName[$gpoGuid]
 
                             if (-not $gpoName) {
@@ -95723,8 +96363,9 @@ function Get-GPOLoopbackMode {
                 }
 
                 foreach ($polFile in $polFiles) {
-                    if ($polFile.FullName -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})\\Machine\\Registry\.pol$') { continue }
-                    $polGuid = $Matches[1]
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^Machine\\Registry\.pol$') { continue }
                     foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
                         if ("$($record.Key)".TrimStart('\') -ine 'Software\Policies\Microsoft\Windows\System') { continue }
                         if ("$($record.ValueName)" -ine 'UserPolicyMode') { continue }
@@ -95743,10 +96384,22 @@ function Get-GPOLoopbackMode {
 
                 # A policy folder, or its Machine folder, that the listing could not read may
                 # hold a Registry.pol nobody saw.
+                # Not for a redirected policy, whose clients read another folder.
+                $redirectStore = $Script:GPOContentRedirect
                 if ($null -ne $coverage) {
                     foreach ($skipped in @($coverage.SkippedPaths)) {
-                        if ("$skipped" -match '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$' -and -not $modes.ContainsKey($Matches[1])) {
-                            $modes[$Matches[1]] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+                        if ("$skipped" -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$') { continue }
+                        $skippedGuid = $Matches[1]
+                        if ($modes.ContainsKey($skippedGuid)) { continue }
+                        if ($null -ne $redirectStore -and $redirectStore.Policies.ContainsKey($skippedGuid)) { continue }
+                        $modes[$skippedGuid] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+                    }
+                }
+                # A redirected policy whose folder was not read may set it there.
+                if ($null -ne $redirectStore) {
+                    foreach ($unreadEntry in @($redirectStore.Entries | Where-Object { $_ -and $_.Reason })) {
+                        if (-not $modes.ContainsKey($unreadEntry.GUID)) {
+                            $modes[$unreadEntry.GUID] = 'Unknown - the folder its clients read it from was not read'
                         }
                     }
                 }
@@ -95854,14 +96507,14 @@ function Get-GPOComment {
             $built = Invoke-SMBAccess -Description 'Reading the comments of the GPOs' -ScriptBlock {
                 $comments = @{}
                 foreach ($cmtFile in @(Get-CachedSYSVOLFiles -Filter 'GPO.cmt')) {
-                    # The comment of a policy sits in the policy folder itself, right under
-                    # Policies. A GPO.cmt deeper down - in a folder that happens to be named
-                    # like another policy's GUID - is not that policy's comment.
-                    $folder = $cmtFile.Directory
-                    if ($null -eq $folder -or $null -eq $folder.Parent -or $folder.Parent.Name -ine 'Policies') { continue }
+                    # The comment of a policy sits in the policy folder itself. A GPO.cmt
+                    # deeper down - in a folder that happens to be named like another
+                    # policy's GUID - is not that policy's comment.
+                    $cmtGuid = Get-GPOFileGUID -File $cmtFile
+                    if (-not $cmtGuid -or (Get-GPORelativePath -Path $cmtFile.FullName) -ine 'GPO.cmt') { continue }
                     try {
-                        $lines = @(ConvertFrom-GPOCommentBytes -Bytes ([System.IO.File]::ReadAllBytes($cmtFile.FullName)))
-                        if ($lines.Count -gt 0) { $comments[$folder.Name] = $lines }
+                        $lines = @(ConvertFrom-GPOCommentBytes -Bytes (Read-GPOContentBytes -Path $cmtFile.FullName))
+                        if ($lines.Count -gt 0) { $comments[$cmtGuid] = $lines }
                     } catch {
                         Write-Log "[Get-GPOComment] Could not read $($cmtFile.FullName): $_"
                     }
@@ -96204,6 +96857,11 @@ function Get-DomainControllerGPOContext {
     in scope at every point a finding is built, and the cache may have walked the path via
     a server name where the caller knows only the domain.
 
+    A path in the folder a redirected policy's clients read (Get-GPOContentRedirect) is
+    made relative to that folder, wherever it lies. Where that folder and a Policies\{GUID}
+    folder both hold the path, the deeper of the two counts: it is the folder the file is
+    read from.
+
     A path outside a Policies\{GUID} folder - NETLOGON, or a custom -Path scan - is
     returned unchanged. There is no GPO folder to make it relative to, and shortening it
     to its leaf would throw away the only location the reader has.
@@ -96237,11 +96895,21 @@ function Get-GPORelativePath {
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
 
+    $relativePath = $Path
     if ($Path -match '(?i)\\Policies\\\{[^}]*\}\\(.+)$') {
-        return $Matches[1]
+        $relativePath = $Matches[1]
     }
 
-    return $Path
+    if ($null -ne $Script:GPOContentRedirect) {
+        foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+            $rootPrefix = $contentRoot + [char]0x5C
+            if (-not $Path.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            $rootRelative = $Path.Substring($rootPrefix.Length)
+            if ($rootRelative.Length -lt $relativePath.Length) { $relativePath = $rootRelative }
+        }
+    }
+
+    return $relativePath
 }
 
 <#
@@ -96377,6 +97045,70 @@ function Get-GPOPathMap {
     }
 
     return $map
+}
+
+<#
+.SYNOPSIS
+    Which policy a file from the SYSVOL listing belongs to, as its clients read it.
+
+.DESCRIPTION
+    A file in SYSVOL belongs to the policy whose GUID names the folder under Policies it is
+    in. A file Get-GPOContentRedirect listed from the folder a redirected policy's clients
+    read carries that policy's GUID in _adPEASPolicyGUID, wherever the folder lies. The
+    folder in SYSVOL of a redirected policy belongs to none: its clients do not read it,
+    and what it holds is not what they apply. Nor does a folder inside a policy's folder
+    that another policy is read from belong to the first: its clients read their files at
+    fixed places, and none of them lies in there.
+
+.PARAMETER File
+    A FileInfo from Get-CachedSYSVOLFiles.
+
+.PARAMETER IncludeUnread
+    Name the policy for its own folder in SYSVOL also where it is redirected - for a check
+    about what lies readable in SYSVOL rather than what is applied.
+
+.OUTPUTS
+    [string] the GUID with braces, spelled as the path or the directory has it, or $null.
+
+.EXAMPLE
+    $gpoGUID = Get-GPOFileGUID -File $file
+    if (-not $gpoGUID) { continue }
+#>
+function Get-GPOFileGUID {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $File,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeUnread
+    )
+
+    if ($null -eq $File) { return $null }
+    $policyTag = $File.PSObject.Properties['_adPEASPolicyGUID']
+    if ($policyTag -and $policyTag.Value) { return [string]$policyTag.Value }
+
+    $filePath = [string]$File.FullName
+    if ($filePath -notmatch '^(.*?\\Policies\\(\{[^}]+\}))\\') { return $null }
+    $policyFolder = $Matches[1]
+    $fileGUID = $Matches[2]
+    if (-not $IncludeUnread -and $null -ne $Script:GPOContentRedirect) {
+        if ($Script:GPOContentRedirect.Policies.ContainsKey($fileGUID)) { return $null }
+        foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+            if ($contentRoot.Length -gt $policyFolder.Length -and
+                $filePath.StartsWith($contentRoot + [char]0x5C, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $null
+            }
+        }
+    }
+    return $fileGUID
+}
+
+# Read above, set by Get-GPOContentRedirect.
+if (-not $Script:GPOContentRedirect) {
+    $Script:GPOContentRedirect = $null
 }
 
 
@@ -119499,8 +120231,9 @@ function Get-DomainKerberosPolicy {
         $candidateGuids = @($candidates | ForEach-Object { $_.Guid })
         Invoke-SMBAccess -Description "Reading the Kerberos policy from SYSVOL" -ScriptBlock {
             foreach ($file in @(Get-CachedSYSVOLFiles -Filter 'GptTmpl.inf')) {
-                if (-not $file -or "$($file.FullName)" -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                $fileGuid = $Matches[1].ToUpper()
+                $fileGuid = Get-GPOFileGUID -File $file
+                if (-not $fileGuid) { continue }
+                $fileGuid = $fileGuid.ToUpper()
                 if ($candidateGuids -notcontains $fileGuid) { continue }
                 $content = Get-CachedSYSVOLContent -Path $file.FullName
                 if ($null -eq $content) { continue }
@@ -121298,14 +122031,13 @@ function Get-LDAPConfiguration {
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-                    if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    # Read the capture out before the next comparison, which overwrites
-                    # $Matches even when it is a -notmatch that comes out false
-                    $polGuid = $Matches[1].ToUpper()
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    $polGuid = $polGuid.ToUpper()
 
                     # Machine\Registry.pol only. The value lives under HKLM and a user-side
                     # policy cannot set it.
-                    if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 
                     try {
                         foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
@@ -121333,9 +122065,9 @@ function Get-LDAPConfiguration {
                 $totalGPOs = $gptTmplFiles.Count
                 $currentGPOIndex = 0
                 foreach ($file in $gptTmplFiles) {
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+                    $fileGuid = Get-GPOFileGUID -File $file
+                    if (-not $fileGuid) { continue }
+                    $gpo = $gpoByGuid[$fileGuid.ToUpper()]
                     if (-not $gpo) { continue }
 
                     $currentGPOIndex++
@@ -121796,8 +122528,9 @@ function Get-SMBSigningStatus {
                 # carry these settings in EITHER file rather than only those with an .inf.
                 $gptTmplByGuid = @{}
                 foreach ($file in $gptTmplFiles) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gptTmplByGuid[$Matches[1].ToUpper()] = $file
+                    $fileGuid = Get-GPOFileGUID -File $file
+                    if (-not $fileGuid) { continue }
+                    $gptTmplByGuid[$fileGuid.ToUpper()] = $file
                 }
 
                 # ----- The same four values, delivered as a registry policy -----
@@ -121810,14 +122543,13 @@ function Get-SMBSigningStatus {
                 $smbRegPolValueNames = @('RequireSecuritySignature', 'EnableSecuritySignature')
                 $smbRegPolByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-                    if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    # Read the capture out before the next comparison, which overwrites
-                    # $Matches even when it is a -notmatch that comes out false
-                    $polGuid = $Matches[1].ToUpper()
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    $polGuid = $polGuid.ToUpper()
 
                     # Machine-side only: both keys live under HKLM, and a user policy
                     # cannot set them.
-                    if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 
                     try {
                         foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
@@ -126086,10 +126818,11 @@ function Get-KdcClaimsSupport {
         # the cache says whether it could look.
         $sysvol['Read'] = ($polFiles.Count -gt 0) -or [bool]$Script:SYSVOLCacheReachable
         foreach ($polFile in $polFiles) {
-            if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-            $polGuid = $Matches[1].ToUpper()
+            $polGuid = Get-GPOFileGUID -File $polFile
+            if (-not $polGuid) { continue }
+            $polGuid = $polGuid.ToUpper()
             # The value lives under HKLM; a user-side policy cannot set it.
-            if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+            if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
             try {
                 foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
                     if ("$($record.Key)" -notmatch 'Policies\\System\\KDC\\Parameters$') { continue }
@@ -133221,9 +133954,9 @@ function Check-GPOAddComputerRights {
             $totalGPOs = $gptTmplFiles.Count
             $currentGPOIndex = 0
             foreach ($file in $gptTmplFiles) {
-                # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+                $fileGuid = Get-GPOFileGUID -File $file
+                if (-not $fileGuid) { continue }
+                $gpo = $gpoByGuid[$fileGuid.ToUpper()]
                 if (-not $gpo) { continue }
                 # A copy: Get-DomainGPO hands out its session cache, and the rows added below
                 # would show on every other card built from the same GPO.
@@ -133577,20 +134310,18 @@ function Get-GPOUserRightsAssignment {
                 $totalGPOs = $gptTmplFiles.Count
                 $currentGPOIndex = 0
                 foreach ($file in $gptTmplFiles) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUIDKey = $Matches[1].ToUpper()
+                    $gpoGUIDKey = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUIDKey) { continue }
+                    $gpoGUIDKey = $gpoGUIDKey.ToUpper()
                     $gpo = $gpoByGuid[$gpoGUIDKey]
                     if (-not $gpo) { continue }
 
                     # [Privilege Rights] is a Computer Configuration section, and its file
                     # is {GUID}\MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf. A GPO can
-                    # carry a second GptTmpl.inf under USER\, and this loop took any file
-                    # sitting below the GUID folder: user-scope content was then read as a
-                    # privilege assignment on every machine the policy reaches, and where
-                    # both files named the same right the GPO was reported twice for it -
-                    # two rows a reader has no way to tell apart. Get-GPORegistrySettings
-                    # makes the same distinction for Registry.pol.
-                    if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+                    # carry a second GptTmpl.inf under USER\: read as a privilege assignment,
+                    # it would reach every machine the policy reaches, and where both files
+                    # named the same right the GPO would show twice for it.
+                    if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 
                     $currentGPOIndex++
                     if ($totalGPOs -gt $Script:ProgressThreshold) {
@@ -134171,13 +134902,14 @@ function Get-GPOLogonRestrictions {
                 }
 
                 foreach ($file in @(Get-CachedSYSVOLFiles -Filter "GptTmpl.inf")) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUIDKey = $Matches[1].ToUpper()
+                    $gpoGUIDKey = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUIDKey) { continue }
+                    $gpoGUIDKey = $gpoGUIDKey.ToUpper()
                     $gpo = $gpoByGuid[$gpoGUIDKey]
                     if (-not $gpo) { continue }
                     # [Privilege Rights] is a Computer Configuration section; a GptTmpl.inf
                     # under USER has no meaning for it.
-                    if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+                    if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
@@ -139844,7 +140576,7 @@ function Get-GPOPermissions {
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: who may write the content folder of a
-    policy that points to another server is reported as not checked.
+    policy that points to another server, and what that folder holds, is not read.
 
     .EXAMPLE
     Get-GPOPermissions
@@ -139925,6 +140657,7 @@ function Get-GPOPermissions {
     }
 
     process {
+        $previousContentOPSEC = $null
         try {
             # Not $PSBoundParameters: IncludePrivileged and OPSEC are no connection parameters.
             $connectionParams = @{}
@@ -139941,6 +140674,11 @@ function Get-GPOPermissions {
             # The hosts and paths read for a redirected policy folder - see Get-UNCWriteAccess.
             # Fresh per run, cleared when the check ends.
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+
+            # What a redirected policy's folder holds - the loopback and comment rows of the
+            # cards come from it - is read for the session; -OPSEC holds it to the domain
+            # controllers for this run.
+            if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 
             # ===== Step 1: Enumerate GPOs =====
             Show-SubHeader "Searching for dangerous GPO permissions..." -ObjectType "GPOPermission"
@@ -140870,6 +141608,7 @@ function Get-GPOPermissions {
             Show-Line "Error during check - GPO permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         } finally {
             $Script:_uncWriteAccess = $null
+            if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
         }
     }
 
@@ -140878,84 +141617,6 @@ function Get-GPOPermissions {
     }
 }
 
-<#
-.SYNOPSIS
-    Says where the clients of a GPO read its content from.
-
-.DESCRIPTION
-    A client reads gpt.ini and the policy content from the folder gPCFileSysPath names
-    (MS-GPOL, GPO Search), not from the folder in SYSVOL the GUID of the policy names.
-    Measured on a member server: with the attribute pointing to a share on another host,
-    the client applied a registry setting its folder in SYSVOL did not hold, and the Group
-    Policy log named the share as the path it read gpt.ini from.
-
-    Kind and Location:
-      SYSVOL           - \\<domain>\SYSVOL\<domain>\Policies\<GUID> under the domain's DNS or
-                         NetBIOS name, case aside. Also no path at all: not a redirect.
-      DomainController - the same folder on the SYSVOL share of one domain controller named
-                         by its own host name. The same replicated content, read from that
-                         one server only.
-      Elsewhere        - any other path: another folder in the domain's SYSVOL, a folder
-                         outside it, or no network path at all.
-
-.PARAMETER Path
-    gPCFileSysPath as read from the directory.
-
-.PARAMETER GUID
-    The GUID of the policy in braces, as its cn holds it.
-
-.OUTPUTS
-    [PSCustomObject] with Kind, and Location - the words the content path card shows,
-    $null for SYSVOL.
-#>
-function Get-GPOContentPathKind {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $false)]
-        [AllowEmptyString()]
-        [string]$Path,
-
-        [Parameter(Mandatory = $true)]
-        [string]$GUID
-    )
-
-    $trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
-    if (-not $trimmedPath) {
-        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-    }
-    if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)\\(.+)$') {
-        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
-    }
-    $pathHost = $Matches[1]
-    $pathShare = $Matches[2]
-    $pathRest = $Matches[3]
-
-    $domainFQDN = [string]$Script:LDAPContext.Domain
-    $domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
-    $onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
-    $onSysvolShare = ($pathShare -ieq 'SYSVOL')
-
-    # One LDAP lookup per host name, cached by Get-UNCConnectHost - and only for a path on
-    # a SYSVOL share under another name than the domain's.
-    $onDomainController = $false
-    if ($onSysvolShare -and -not $onDomainName) {
-        $hostAnswer = Get-UNCConnectHost -HostName $pathHost
-        $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
-    }
-
-    if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
-        if ($onDomainName) {
-            return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-        }
-        if ($onDomainController) {
-            return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
-        }
-    }
-    if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
-        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
-    }
-    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
-}
 
 <#
 .SYNOPSIS
@@ -141159,9 +141820,8 @@ function Get-GPOLocalGroupMembership {
                 foreach ($file in $gptTmplFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO local group assignments" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -141233,9 +141893,8 @@ function Get-GPOLocalGroupMembership {
                 foreach ($file in $groupsXmlFiles) {
                     $currentXmlIndex++
                     if ($totalXmlFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPP Groups.xml files" -Current $currentXmlIndex -Total $totalXmlFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -141265,7 +141924,7 @@ function Get-GPOLocalGroupMembership {
                                 # either half, and the file's path is what says which.
                                 $gpoStatus = Get-GPOEffectiveStatus `
                                     -StatusEntry $gpoStatusMap[$gpoGUID] `
-                                    -Scope $(if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }) `
+                                    -Scope $(if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }) `
                                     -Link $linkedOUs
 
                                 $gpoDCReach = Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $gpoGUID
@@ -141810,8 +142469,7 @@ function Parse-GPPGroups {
         # Get-Content defaults to the ANSI code page in Windows PowerShell 5.1,
         # which mojibakes UTF-8 Groups.xml: a localized group name containing an umlaut
         # then decodes into two wrong characters and no longer matches.
-        $xmlContent = New-Object System.Xml.XmlDocument
-        $xmlContent.Load($FilePath)
+        $xmlContent = Read-GPOContentXml -Path $FilePath
         $findings = @()
 
         # How the logged-on user is shown, whichever way the item names it.
@@ -142206,9 +142864,8 @@ function Get-GPOScheduledTasks {
                 foreach ($file in $scheduledTasksFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                         try {
@@ -142426,11 +143083,10 @@ function Parse-ScheduledTasksXML {
         # Use XmlDocument.Load() to honor the XML encoding declaration / BOM.
         # Get-Content defaults to the ANSI code page in Windows PowerShell 5.1,
         # which mojibakes UTF-8 GPP XML (umlauts in task names / run-as accounts).
-        $xmlContent = New-Object System.Xml.XmlDocument
-        $xmlContent.Load($FilePath)
+        $xmlContent = Read-GPOContentXml -Path $FilePath
         $tasks = @()
 
-        $context = if ($FilePath -match '\\Machine\\') { 'Machine' } else { 'User' }
+        $context = if ((Get-GPORelativePath -Path $FilePath) -match '^Machine\\') { 'Machine' } else { 'User' }
 
         $taskNodes = $xmlContent.SelectNodes("//Task | //TaskV2 | //ImmediateTask | //ImmediateTaskV2")
 
@@ -143519,7 +144175,8 @@ function Get-GPOScriptPaths {
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: a script in NETLOGON or SYSVOL is read,
-    the permissions of a script on another server are reported as not checked.
+    the permissions of a script on another server are reported as not checked, and a policy
+    whose content lies on another server is not read.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -143568,6 +144225,7 @@ function Get-GPOScriptPaths {
     }
 
     process {
+        $previousContentOPSEC = $null
         try {
             # Not $PSBoundParameters: -IncludeInactive and -OPSEC are no connection
             # parameters and do not bind on the callees.
@@ -143586,6 +144244,10 @@ function Get-GPOScriptPaths {
             # The hosts and paths read for script permissions - see Get-UNCWriteAccess. Fresh
             # per run, cleared when the check ends.
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+
+            # What a redirected policy's folder holds is read for the session; -OPSEC holds it
+            # to the domain controllers for this run.
+            if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 
             Show-SubHeader "Searching for GPO-deployed scripts..." -ObjectType "GPOScriptPath"
 
@@ -143635,12 +144297,11 @@ function Get-GPOScriptPaths {
                 foreach ($file in $scriptFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO script paths" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\Scripts\...
-                    if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                        $gpoGUID = $Matches[1]
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if ($gpoGUID) {
                         $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
-                        $context = if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }
+                        $context = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }
                         $isPowerShell = $file.Name -eq 'psscripts.ini'
 
                         try {
@@ -143789,6 +144450,7 @@ function Get-GPOScriptPaths {
             Show-Line "Error during check - scripts deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         } finally {
             $Script:_uncWriteAccess = $null
+            if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
         }
     }
 
@@ -143823,7 +144485,7 @@ function Parse-ScriptIni {
     )
 
     try {
-        $content = Get-Content -Path $FilePath -ErrorAction Stop
+        $content = @((Read-GPOContentText -Path $FilePath) -split '\r?\n')
         $findings = @()
 
         # scripts.ini format:
@@ -144290,18 +144952,17 @@ function Get-GPORegistrySettings {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO registry settings" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
 
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\...
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') {
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUID) {
                         continue
                     }
-                    $gpoGUID = $Matches[1]
                     $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 
                     try {
                         $records = @()
                         if ($file.Name -ieq 'Registry.pol') {
                             # Machine\Registry.pol -> HKLM, User\Registry.pol -> HKCU
-                            $hive = if ($file.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+                            $hive = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
                             $records = @(Parse-PRegRecords -PolFilePath $file.FullName -Hive $hive)
                         } elseif ($file.Name -ieq 'GptTmpl.inf') {
                             # Security Options. The hive is per line - MACHINE\ or USER\ -
@@ -145567,9 +146228,9 @@ function Get-GPOPointAndPrint {
                         Show-Progress -Activity "Scanning Point and Print policies" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name
                     }
 
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\...
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUID = $Matches[1].ToUpper()
+                    $gpoGUID = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUID) { continue }
+                    $gpoGUID = $gpoGUID.ToUpper()
 
                     try {
                         if ($file.Name -ieq 'GptTmpl.inf') {
@@ -145580,7 +146241,7 @@ function Get-GPOPointAndPrint {
                         $records = @()
                         if ($file.Name -ieq 'Registry.pol') {
                             # Machine\Registry.pol -> HKLM, User\Registry.pol -> HKCU
-                            $hive = if ($file.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+                            $hive = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
                             $records = @(Parse-PRegRecords -PolFilePath $file.FullName -Hive $hive)
                         } else {
                             $records = @(Parse-RegistryXml -XmlFilePath $file.FullName)
@@ -153535,7 +154196,7 @@ function Read-CredentialScanText {
         [string]$Path
     )
 
-    return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
+    return (ConvertFrom-CredentialScanBytes -Bytes (Read-GPOContentBytes -Path $Path))
 }
 
 function Get-CredentialScanFile {
@@ -153598,9 +154259,7 @@ function Read-CredentialXml {
         [string]$Path
     )
 
-    $document = New-Object System.Xml.XmlDocument
-    $document.Load($Path)
-    return $document
+    return (Read-GPOContentXml -Path $Path)
 }
 
 function Get-WinlogonCredential {
@@ -154801,6 +155460,15 @@ function Get-CredentialExposure {
                     # rest is grepped, and splitting them locally costs nothing.
                     $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
                     $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
+                    # A folder in SYSVOL another policy is read from is listed a second time for
+                    # that policy; a file is scanned once, as the file of the folder it is in.
+                    $listedPaths = @{}
+                    $allFiles = @(foreach ($listedFile in $allFiles) {
+                        $listedKey = [string]$listedFile.FullName
+                        if ($listedPaths.ContainsKey($listedKey)) { continue }
+                        $listedPaths[$listedKey] = $true
+                        $listedFile
+                    })
 
                     # Split into XML and script files locally (no additional SMB round-trips)
                     $xmlFiles = @($allFiles | Where-Object { $_.Extension -eq '.xml' })
@@ -154835,8 +155503,9 @@ function Get-CredentialExposure {
                                 # below - "Not linked" is a statement about where a plaintext
                                 # password applies, not an absence.
                                 $fileLinkedOUs = $null
-                                if ($xmlFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $fileGpoGUID = $Matches[1].ToUpper()
+                                $fileGpoGUID = Get-GPOFileGUID -File $xmlFile -IncludeUnread
+                                if ($fileGpoGUID) {
+                                    $fileGpoGUID = $fileGpoGUID.ToUpper()
                                     $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
                                     if ($null -ne $gpoLinkage) {
                                         $fileLinkedOUs = @()
@@ -154878,11 +155547,12 @@ function Get-CredentialExposure {
                     # template that writes a password value puts it there in clear text.
                     foreach ($polFile in $polFiles) {
                         try {
-                            $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+                            $polHive = if ((Get-GPORelativePath -Path $polFile.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
                             $polRecords = @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive)
                             foreach ($credObj in @(Get-RegistryPasswordCredential -Records $polRecords -FilePath $polFile.FullName)) {
-                                if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $polGpoGUID = $Matches[1].ToUpper()
+                                $polGpoGUID = Get-GPOFileGUID -File $polFile -IncludeUnread
+                                if ($polGpoGUID) {
+                                    $polGpoGUID = $polGpoGUID.ToUpper()
                                     $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $(if ($gpoNameMap[$polGpoGUID]) { $gpoNameMap[$polGpoGUID] } else { $polGpoGUID }) -Force
                                     # Three-valued, as above: unresolved is not linked nowhere.
                                     $polLinkedOUs = 'Unknown - linkage could not be resolved'
@@ -154923,8 +155593,9 @@ function Get-CredentialExposure {
                                 $fileGpoName = $null
                                 # Same three-valued handling as the XML branch above.
                                 $fileLinkedOUs = $null
-                                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                                    $fileGpoGUID = $Matches[1].ToUpper()
+                                $fileGpoGUID = Get-GPOFileGUID -File $file -IncludeUnread
+                                if ($fileGpoGUID) {
+                                    $fileGpoGUID = $fileGpoGUID.ToUpper()
                                     $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
                                     if ($null -ne $gpoLinkage) {
                                         $fileLinkedOUs = @()
@@ -170574,7 +171245,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261210-1737"
+$Script:adPEASVersion = "2.15.0+20261210-1955"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
@@ -170681,9 +171352,9 @@ function Invoke-adPEAS {
     beyond finding them.
     Left out: the ticket requests of Kerberoasting and AS-REP roasting (the accounts are
     still listed), the logons to the web enrollment of the CAs and to the web endpoints of
-    Exchange, the permissions of scripts and of redirected policy folders on servers other
-    than the domain controllers, the Shares module, and DNS lookups for the network map. Each
-    check says what it left out.
+    Exchange, the permissions of scripts on servers other than the domain controllers, the
+    permissions and the content of a policy whose content path points to such a server, the
+    Shares module, and DNS lookups for the network map. Each check says what it left out.
     The checks that read every object - owners, descriptions, outdated computers, LAPS,
     BloodHound collection - still run: they only read the directory.
 
@@ -171031,6 +171702,9 @@ $Script:adPEASReportConverted = $false
 # -NoSecrets for this scan only: Show-Output withholds every secret while it is set
 # (ConvertTo-NoSecretsObject). Lowered in the finally below.
 $Script:adPEAS_NoSecrets = [bool]$NoSecrets
+# -OPSEC for this scan as well: the content of a redirected policy is read once for the
+# session and shared by every GPO check (Set-GPOContentOPSEC). Lowered in the finally below.
+$null = Set-GPOContentOPSEC -Enabled ([bool]$OPSEC)
 try {
     # ===== License Validation and Banner =====
     # Priority: runtime -License param > Connect-adPEAS stored license > embedded license
@@ -171792,6 +172466,8 @@ finally {
     $Script:adPEASScanStart = $null
     # -NoSecrets as well: a check run on its own afterwards shows what it finds
     $Script:adPEAS_NoSecrets = $false
+    # And -OPSEC: a check run on its own reads a redirected policy's folder again
+    $null = Set-GPOContentOPSEC -Enabled $false
 
     # Session is always kept alive after Invoke-adPEAS completes.
     # This allows users to run Get-adPEASSession, Get-Domain* queries, or additional scans.

@@ -28,7 +28,7 @@ function Get-GPOPermissions {
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: who may write the content folder of a
-    policy that points to another server is reported as not checked.
+    policy that points to another server, and what that folder holds, is not read.
 
     .EXAMPLE
     Get-GPOPermissions
@@ -109,6 +109,7 @@ function Get-GPOPermissions {
     }
 
     process {
+        $previousContentOPSEC = $null
         try {
             # Not $PSBoundParameters: IncludePrivileged and OPSEC are no connection parameters.
             $connectionParams = @{}
@@ -125,6 +126,11 @@ function Get-GPOPermissions {
             # The hosts and paths read for a redirected policy folder - see Get-UNCWriteAccess.
             # Fresh per run, cleared when the check ends.
             $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+
+            # What a redirected policy's folder holds - the loopback and comment rows of the
+            # cards come from it - is read for the session; -OPSEC holds it to the domain
+            # controllers for this run.
+            if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 
             # ===== Step 1: Enumerate GPOs =====
             Show-SubHeader "Searching for dangerous GPO permissions..." -ObjectType "GPOPermission"
@@ -1054,6 +1060,7 @@ function Get-GPOPermissions {
             Show-Line "Error during check - GPO permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         } finally {
             $Script:_uncWriteAccess = $null
+            if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
         }
     }
 
@@ -1062,84 +1069,6 @@ function Get-GPOPermissions {
     }
 }
 
-<#
-.SYNOPSIS
-    Says where the clients of a GPO read its content from.
-
-.DESCRIPTION
-    A client reads gpt.ini and the policy content from the folder gPCFileSysPath names
-    (MS-GPOL, GPO Search), not from the folder in SYSVOL the GUID of the policy names.
-    Measured on a member server: with the attribute pointing to a share on another host,
-    the client applied a registry setting its folder in SYSVOL did not hold, and the Group
-    Policy log named the share as the path it read gpt.ini from.
-
-    Kind and Location:
-      SYSVOL           - \\<domain>\SYSVOL\<domain>\Policies\<GUID> under the domain's DNS or
-                         NetBIOS name, case aside. Also no path at all: not a redirect.
-      DomainController - the same folder on the SYSVOL share of one domain controller named
-                         by its own host name. The same replicated content, read from that
-                         one server only.
-      Elsewhere        - any other path: another folder in the domain's SYSVOL, a folder
-                         outside it, or no network path at all.
-
-.PARAMETER Path
-    gPCFileSysPath as read from the directory.
-
-.PARAMETER GUID
-    The GUID of the policy in braces, as its cn holds it.
-
-.OUTPUTS
-    [PSCustomObject] with Kind, and Location - the words the content path card shows,
-    $null for SYSVOL.
-#>
-function Get-GPOContentPathKind {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $false)]
-        [AllowEmptyString()]
-        [string]$Path,
-
-        [Parameter(Mandatory = $true)]
-        [string]$GUID
-    )
-
-    $trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
-    if (-not $trimmedPath) {
-        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-    }
-    if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)\\(.+)$') {
-        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
-    }
-    $pathHost = $Matches[1]
-    $pathShare = $Matches[2]
-    $pathRest = $Matches[3]
-
-    $domainFQDN = [string]$Script:LDAPContext.Domain
-    $domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
-    $onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
-    $onSysvolShare = ($pathShare -ieq 'SYSVOL')
-
-    # One LDAP lookup per host name, cached by Get-UNCConnectHost - and only for a path on
-    # a SYSVOL share under another name than the domain's.
-    $onDomainController = $false
-    if ($onSysvolShare -and -not $onDomainName) {
-        $hostAnswer = Get-UNCConnectHost -HostName $pathHost
-        $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
-    }
-
-    if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
-        if ($onDomainName) {
-            return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-        }
-        if ($onDomainController) {
-            return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
-        }
-    }
-    if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
-        return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
-    }
-    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
-}
 
 <#
 .SYNOPSIS

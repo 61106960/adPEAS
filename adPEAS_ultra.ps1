@@ -7105,7 +7105,7 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
 	    Title = "GPO Read From a Folder Other Than Its Own in SYSVOL"
 	    Risk = "Finding"
 	    BaseScore = 60
-	    Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). What the other GPO checks of adPEAS report for a redirected policy comes from its folder in SYSVOL, which its clients do not read."
+	    Description = "A Group Policy object names the folder that holds its content in the attribute gPCFileSysPath; Group Policy Management writes \\<domain>\SysVol\<domain>\Policies\{GUID} there when it creates the policy. A client reads gpt.ini, Registry.pol, the scripts, the scheduled tasks and every other part of the policy from the folder this attribute names (MS-GPOL, GPO Search) - not from the policy's folder in SYSVOL. For these policies it names another folder: on another server or share, or elsewhere in SYSVOL. Whoever may write there decides what every computer and user in the policy's scope applies, with no permission on the policy object and none on its folder in SYSVOL, and the delegation Group Policy Management shows for the policy no longer governs its content. Pointing a policy at a share one controls is a known way to take over the computers it reaches and to keep that access. A path to the SYSVOL share of one domain controller, by that server's own name, reads the same replicated folder but only from that server: where it cannot be reached, a client cannot open gpt.ini and Group Policy processing stops (Event 1058). The other GPO checks of adPEAS read a redirected policy from the folder its clients read where adPEAS may connect to it, and name it where they could not."
 	    Impact = @(
 	        "Whoever may write the folder runs code as SYSTEM on every computer in the policy's scope and as every user in it - startup scripts, scheduled tasks, services, local group membership"
 	        "Nothing shows where administrators look: Group Policy Management shows the policy, its settings report and its delegation as before, read from the folder in SYSVOL"
@@ -25111,7 +25111,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "contentLocation: outside the domain's SYSVOL, another folder in it, no network path, or the SYSVOL share of one domain controller - the same folder, read from that server only"
 	        "contentWriters: who may write the folder, read over SMB where adPEAS may connect - the domain's own name and its enabled computers, under -OPSEC the domain controllers' SYSVOL and NETLOGON only. Not read: the share permissions, which can only narrow it"
 	        "linkState and GPOStatus: a policy linked nowhere, or with every setting disabled, applies nothing today"
-	        "Not covered: the other GPO checks read a redirected policy from its folder in SYSVOL, which its clients do not read"
+	        "The other GPO checks read a redirected policy from that folder where adPEAS may connect, and name it where they could not - under -OPSEC unless it lies in SYSVOL or NETLOGON on a domain controller"
 	    )
 	}
 	'GPOSysvolMissing' = @{
@@ -29775,6 +29775,7 @@ function Clear-SessionState {
 	    $Script:adPEASScanStart = $null
 	    $Script:adPEASReportConverted = $false
 	    $Script:adPEAS_NoSecrets = $false
+	    $Script:GPOContentOPSEC = $false
 	    $Script:adPEAS_Outputfile = $null
 	    $Script:HTMLOutputPath = $null
 	    $Script:JSONOutputPath = $null
@@ -29819,6 +29820,7 @@ function Clear-SessionState {
 	$Script:GPOFilterPrincipalCache = $null
 	$Script:GPOWmiFilterMap = $null
 	$Script:GPOLoopbackMap = $null
+	$Script:GPOContentRedirect = $null
 	$Script:GPOCommentMap = $null
 	$Script:KerberoastCredParams = $null
 	$Script:UseInMemoryMethod = $null
@@ -47128,6 +47130,9 @@ if (-not $Script:SYSVOLCacheReachable) {
 if (-not $Script:SYSVOLFileGaps) {
 	$Script:SYSVOLFileGaps = $null
 }
+if (-not $Script:GPOContentRedirect) {
+	$Script:GPOContentRedirect = $null
+}
 $Script:SYSVOLByDesignInaccessible = @(
 	'DfsrPrivate'
 )
@@ -47179,6 +47184,7 @@ function Reset-SYSVOLFileCache {
 	$Script:SYSVOLCacheSkipped = $null
 	$Script:SYSVOLCacheReachable = $null
 	$Script:SYSVOLFileGaps = $null
+	$Script:GPOContentRedirect = $null
 }
 function Register-SYSVOLFileGap {
 	[CmdletBinding()]
@@ -47273,6 +47279,20 @@ function Show-SYSVOLCoverageNote {
 	    }
 	    $incomplete = $true
 	}
+	$unreadPolicies = @()
+	if ($null -ne $Script:GPOContentRedirect) {
+	    $unreadPolicies = @($Script:GPOContentRedirect.Entries | Where-Object { $_ -and $_.Reason })
+	}
+	if ($unreadPolicies.Count -gt 0) {
+	    Show-Line "$($unreadPolicies.Count) GPO(s) are read by their clients from a folder adPEAS did not read in full - this section leaves that content out" -Class Hint
+	    foreach ($unreadPolicy in ($unreadPolicies | Select-Object -First 10)) {
+	        Show-Line "  not read: $($unreadPolicy.DisplayName) $($unreadPolicy.GUID) - $($unreadPolicy.Reason)" -Class Hint
+	    }
+	    if ($unreadPolicies.Count -gt 10) {
+	        Show-Line "  ... and $($unreadPolicies.Count - 10) more" -Class Hint
+	    }
+	    $incomplete = $true
+	}
 	return $incomplete
 }
 function Get-CachedSYSVOLFiles {
@@ -47351,6 +47371,9 @@ function Get-CachedSYSVOLFiles {
 	    }
 	    $matched
 	})
+	if ($Script:SYSVOLCacheReachable -ne $false) {
+	    $results = @($results) + @(Get-GPOContentRedirectFiles -Filter $filterArray)
+	}
 	return $results
 }
 function Get-CachedSYSVOLContent {
@@ -47366,12 +47389,12 @@ function Get-CachedSYSVOLContent {
 	if ($Script:SYSVOLContentCache.ContainsKey($cacheKey)) {
 	    return $Script:SYSVOLContentCache[$cacheKey]
 	}
-	if (-not (Test-Path -LiteralPath $Path)) {
+	if (-not (Test-GPOContentFile -Path $Path)) {
 	    return $null
 	}
 	$bytes = $null
 	try {
-	    $bytes = [System.IO.File]::ReadAllBytes($Path)
+	    $bytes = Read-GPOContentBytes -Path $Path
 	} catch {
 	    Register-SYSVOLFileGap -Path $Path -ErrorRecord $_
 	    return $null
@@ -47380,30 +47403,6 @@ function Get-CachedSYSVOLContent {
 	$content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
 	$Script:SYSVOLContentCache[$cacheKey] = $content
 	return $content
-}
-function ConvertFrom-SYSVOLFileBytes {
-	[CmdletBinding()]
-	[OutputType([string])]
-	param(
-	    [Parameter(Mandatory=$true)]
-	    [AllowEmptyCollection()]
-	    [byte[]]$Bytes
-	)
-	$length = $Bytes.Length
-	if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
-	    return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
-	}
-	if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
-	    return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
-	}
-	if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
-	    return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
-	}
-	try {
-	    return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
-	} catch {
-	    return [System.Text.Encoding]::Default.GetString($Bytes)
-	}
 }
 function Get-DirectoryAccessRules {
 	[CmdletBinding()]
@@ -47895,33 +47894,14 @@ function Read-UNCPathAccess {
 	)
 	$findings = @()
 	try {
-	    if ($Path -match '%') {
-	        return [PSCustomObject]@{ Findings = @(); Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+	    $readRoot = Resolve-UNCReadRoot -Path $Path -OPSEC:$OPSEC -Runner $Runner
+	    if ($readRoot.Reason) {
+	        return [PSCustomObject]@{ Findings = @(); Reason = [string]$readRoot.Reason }
 	    }
-	    if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
-	        return [PSCustomObject]@{ Findings = @(); Reason = "$Path could not be read" }
-	    }
-	    $uncHost = $Matches[1]
-	    $share = $Matches[2]
-	    $uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
-	    $target = Get-UNCConnectHost -HostName $uncHost
-	    if (-not $target.Host) {
-	        return [PSCustomObject]@{ Findings = @(); Reason = [string]$target.Reason }
-	    }
+	    $uncShareRoot = [string]$readRoot.Root
+	    $uncRest = [string]$readRoot.Rest
 	    $uncParentRest = ''
 	    if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
-	    $dcShare = $share -match '^(SYSVOL|NETLOGON)$'
-	    $onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
-	        $dcShare -and $Script:LDAPContext.Server)
-	    $onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
-	    if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
-	        return [PSCustomObject]@{ Findings = @(); Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
-	    }
-	    $connectHost = [string]$target.Host
-	    if ($onSessionDC) {
-	        $connectHost = [string]$Script:LDAPContext.Server
-	    }
-	    $uncShareRoot = "\\$connectHost\$share"
 	    $read = @(Invoke-SMBAccess -UNCPath $uncShareRoot -RetryCount 0 -Description "Reading the NTFS permissions of $Path" -ScriptBlock {
 	        $uncMountedRoot = $uncShareRoot
 	        if ($args.Count -gt 0 -and $args[0]) { $uncMountedRoot = [string]$args[0] }
@@ -47950,7 +47930,7 @@ function Read-UNCPathAccess {
 	        return [PSCustomObject]@{ Findings = @(); Reason = "$Path could not be read" }
 	    }
 	    $read = $read[0]
-	    $originalRoot = "\\$uncHost\$share"
+	    $originalRoot = [string]$readRoot.OriginalRoot
 	    $folderObject = $originalRoot + $uncParentRest
 	    if ($read.Kind -eq 'Folder') { $folderObject = $originalRoot + $uncRest }
 	    if ($read.Kind -eq 'File') {
@@ -47972,6 +47952,47 @@ function Read-UNCPathAccess {
 	    return [PSCustomObject]@{ Findings = @($findings); Reason = $reason }
 	} catch {
 	    return [PSCustomObject]@{ Findings = @($findings); Reason = "$Path could not be read" }
+	}
+}
+function Resolve-UNCReadRoot {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path,
+	    [Parameter(Mandatory = $false)]
+	    [switch]$OPSEC,
+	    [Parameter(Mandatory = $false)]
+	    [string]$Runner = 'the script'
+	)
+	if ($Path -match '%') {
+	    return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path contains an environment variable, which only the computer running $Runner resolves" }
+	}
+	if ($Path -notmatch '^\\\\([^\\]+)\\([^\\]+)(.*)$') {
+	    return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "$Path could not be read" }
+	}
+	$uncHost = $Matches[1]
+	$share = $Matches[2]
+	$uncRest = ([string]$Matches[3]).TrimEnd([char]0x5C)
+	$target = Get-UNCConnectHost -HostName $uncHost
+	if (-not $target.Host) {
+	    return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = [string]$target.Reason }
+	}
+	$dcShare = $share -match '^(SYSVOL|NETLOGON)$'
+	$onSessionDC = [bool]($target.PSObject.Properties['IsDomain'] -and $target.IsDomain -and
+	    $dcShare -and $Script:LDAPContext.Server)
+	$onNamedDC = [bool]($target.PSObject.Properties['IsDomainController'] -and $target.IsDomainController -and $dcShare)
+	if ($OPSEC -and -not ($onSessionDC -or $onNamedDC)) {
+	    return [PSCustomObject]@{ Root = $null; Rest = $null; OriginalRoot = $null; Reason = "-OPSEC reads only SYSVOL and NETLOGON on the domain controllers" }
+	}
+	$connectHost = [string]$target.Host
+	if ($onSessionDC) {
+	    $connectHost = [string]$Script:LDAPContext.Server
+	}
+	return [PSCustomObject]@{
+	    Root         = "\\$connectHost\$share"
+	    Rest         = $uncRest
+	    OriginalRoot = "\\$uncHost\$share"
+	    Reason       = $null
 	}
 }
 function Get-UNCConnectHost {
@@ -48020,6 +48041,310 @@ function Get-UNCConnectHost {
 	}
 	$Script:_uncWriteAccess.Hosts[$hostKey] = $answer
 	return $answer
+}
+if (-not $Script:GPOContentRedirect) {
+	$Script:GPOContentRedirect = $null
+}
+if (-not $Script:GPOContentOPSEC) {
+	$Script:GPOContentOPSEC = $false
+}
+$Script:GPOContentMaxBytes = 10MB
+function Get-GPOContentPathKind {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $false)]
+	    [AllowEmptyString()]
+	    [string]$Path,
+	    [Parameter(Mandatory = $true)]
+	    [string]$GUID
+	)
+	$trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
+	if (-not $trimmedPath) {
+	    return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+	}
+	if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)(?:\\(.*))?$') {
+	    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
+	}
+	$pathHost = $Matches[1]
+	$pathShare = $Matches[2]
+	$pathRest = [string]$Matches[3]
+	$domainFQDN = [string]$Script:LDAPContext.Domain
+	$domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
+	$onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
+	$onSysvolShare = ($pathShare -ieq 'SYSVOL')
+	$onDomainController = $false
+	if ($onSysvolShare -and -not $onDomainName) {
+	    $hostAnswer = Get-UNCConnectHost -HostName $pathHost
+	    $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
+	}
+	if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
+	    if ($onDomainName) {
+	        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
+	    }
+	    if ($onDomainController) {
+	        return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
+	    }
+	}
+	if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
+	    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
+	}
+	return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
+}
+function Set-GPOContentOPSEC {
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [bool]$Enabled
+	)
+	$previous = [bool]$Script:GPOContentOPSEC
+	if ($previous -ne $Enabled) {
+	    $Script:GPOContentOPSEC = $Enabled
+	    Reset-GPOContentRedirect
+	}
+	return $previous
+}
+function Reset-GPOContentRedirect {
+	[CmdletBinding()]
+	param()
+	$Script:GPOContentRedirect = $null
+	$Script:GPOLoopbackMap = $null
+	$Script:GPOCommentMap = $null
+}
+function Get-GPOContentRedirect {
+	[CmdletBinding()]
+	param()
+	$mode = [bool]$Script:GPOContentOPSEC
+	if ($null -ne $Script:GPOContentRedirect -and $Script:GPOContentRedirect.OPSEC -eq $mode) {
+	    return $Script:GPOContentRedirect
+	}
+	$store = @{ OPSEC = $mode; Policies = @{}; Entries = @(); Roots = @{}; Bytes = @{} }
+	$Script:GPOContentRedirect = $store
+	$redirectGPOs = @()
+	try {
+	    $redirectGPOs = @(Get-DomainGPO)
+	} catch {
+	    return $store
+	}
+	$uncCacheBefore = $Script:_uncWriteAccess
+	try {
+	    $entries = @()
+	    foreach ($redirectGPO in $redirectGPOs) {
+	        $policyGUID = [string]$redirectGPO.Name
+	        if (-not $policyGUID) { continue }
+	        $policyPath = [string]$redirectGPO.gPCFileSysPath
+	        $pathKind = Get-GPOContentPathKind -Path $policyPath -GUID $policyGUID
+	        if ($pathKind.Kind -ne 'Elsewhere') { continue }
+	        $store.Policies[$policyGUID] = $true
+	        $entry = [PSCustomObject]@{
+	            GUID        = $policyGUID
+	            DisplayName = [string]$redirectGPO.displayName
+	            Path        = $policyPath
+	            Root        = $null
+	            Files       = @()
+	            Reason      = $null
+	        }
+	        try {
+	            if ($pathKind.Location -eq "Another folder in the domain's SYSVOL") {
+	                Add-GPOContentFromSYSVOL -Entry $entry -Store $store
+	            } elseif ($pathKind.Location -eq 'Not a network path') {
+	                $entry.Reason = "$policyPath is no network path, which only the computers applying the policy read"
+	            } else {
+	                Add-GPOContentFromShare -Entry $entry -Store $store
+	            }
+	        } catch {
+	            $entry.Reason = "$policyPath could not be read"
+	        }
+	        $entries += $entry
+	    }
+	    $store.Entries = @($entries)
+	} finally {
+	    if ($null -eq $uncCacheBefore) { $Script:_uncWriteAccess = $null }
+	}
+	return $store
+}
+function Add-GPOContentFromSYSVOL {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    $Entry,
+	    [Parameter(Mandatory = $true)]
+	    [hashtable]$Store
+	)
+	$sysvolRest = ''
+	if (([string]$Entry.Path).Trim().TrimEnd([char]0x5C) -match '^\\\\[^\\]+\\[^\\]+\\(.+)$') { $sysvolRest = $Matches[1] }
+	$sysvolPrefix = if ($sysvolRest) { $sysvolRest + [char]0x5C } else { '' }
+	$files = @()
+	foreach ($listed in @($Script:SYSVOLFileCache)) {
+	    if ($null -eq $listed) { continue }
+	    $listedPath = [string]$listed.FullName
+	    if ($listedPath -notmatch '^(\\\\[^\\]+\\[^\\]+)\\(.+)$') { continue }
+	    $listedRoot = $Matches[1]
+	    $listedRest = $Matches[2]
+	    if (-not $listedRest.StartsWith($sysvolPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+	    $folderRoot = if ($sysvolRest) { $listedRoot + [char]0x5C + $sysvolRest } else { $listedRoot }
+	    if ($listedPath -match '(?i)^(.*?\\Policies\\\{[^}]*\})\\' -and $Matches[1].Length -gt $folderRoot.Length) { continue }
+	    if (-not $Entry.Root) {
+	        $Entry.Root = $folderRoot
+	        $Store.Roots[$Entry.Root] = $Entry.GUID
+	    }
+	    $copy = New-Object System.IO.FileInfo -ArgumentList $listedPath
+	    $files += (Add-Member -InputObject $copy -NotePropertyName '_adPEASPolicyGUID' -NotePropertyValue $Entry.GUID -Force -PassThru)
+	}
+	$Entry.Files = @($files)
+	if ($files.Count -eq 0) {
+	    $Entry.Reason = "$($Entry.Path) holds no file adPEAS could list in SYSVOL"
+	}
+}
+function Add-GPOContentFromShare {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    $Entry,
+	    [Parameter(Mandatory = $true)]
+	    [hashtable]$Store
+	)
+	$readRoot = Resolve-UNCReadRoot -Path ([string]$Entry.Path).Trim() -OPSEC:$Store.OPSEC -Runner 'the policy'
+	if ($readRoot.Reason) {
+	    $Entry.Reason = [string]$readRoot.Reason
+	    return
+	}
+	$redirectShareRoot = [string]$readRoot.Root
+	$redirectShareRest = [string]$readRoot.Rest
+	$read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -RetryCount 0 -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
+	    $redirectMountedRoot = $redirectShareRoot
+	    if ($args.Count -gt 0 -and $args[0]) { $redirectMountedRoot = [string]$args[0] }
+	    $redirectFolder = $redirectMountedRoot + $redirectShareRest
+	    if (Test-Path -LiteralPath $redirectFolder -PathType Container) {
+	        $redirectErrors = @()
+	        $redirectFiles = @(Get-ChildItem -Force -LiteralPath $redirectFolder -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable +redirectErrors)
+	        $redirectBytes = @{}
+	        foreach ($redirectFile in $redirectFiles) {
+	            if ($redirectFile.Length -gt $Script:GPOContentMaxBytes) { continue }
+	            try {
+	                $redirectBytes[$redirectFile.FullName] = [System.IO.File]::ReadAllBytes($redirectFile.FullName)
+	            } catch {
+	                Register-SYSVOLFileGap -Path $redirectFile.FullName -ErrorRecord $_
+	            }
+	        }
+	        [PSCustomObject]@{
+	            Folder     = $redirectFolder
+	            Files      = $redirectFiles
+	            Bytes      = $redirectBytes
+	            Unreadable = @(Select-SYSVOLCoverageGaps -ErrorRecords $redirectErrors)
+	        }
+	    }
+	} | Where-Object { $_ -and $_.PSObject.Properties['Folder'] })
+	if ($read.Count -eq 0) {
+	    $Entry.Reason = "$($Entry.Path) could not be read"
+	    return
+	}
+	$read = $read[0]
+	$Entry.Root = [string]$read.Folder
+	$Store.Roots[$Entry.Root] = $Entry.GUID
+	foreach ($bytesKey in @($read.Bytes.Keys)) {
+	    $Store.Bytes[$bytesKey] = $read.Bytes[$bytesKey]
+	}
+	$Entry.Files = @(foreach ($redirectFile in @($read.Files)) {
+	    Add-Member -InputObject $redirectFile -NotePropertyName '_adPEASPolicyGUID' -NotePropertyValue $Entry.GUID -Force -PassThru
+	})
+	if (@($read.Unreadable).Count -gt 0) {
+	    $Entry.Reason = "$(@($read.Unreadable) -join ', ') could not be read"
+	}
+}
+function Get-GPOContentRedirectFiles {
+	[CmdletBinding()]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    $Filter
+	)
+	$patterns = @($Filter)
+	$store = Get-GPOContentRedirect
+	foreach ($entry in @($store.Entries)) {
+	    foreach ($file in @($entry.Files)) {
+	        foreach ($pattern in $patterns) {
+	            if ($file.Name -like $pattern) { $file; break }
+	        }
+	    }
+	}
+}
+function Test-GPOContentFile {
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path
+	)
+	if ($null -ne $Script:GPOContentRedirect -and $Script:GPOContentRedirect.Bytes.ContainsKey($Path)) {
+	    return $true
+	}
+	return (Test-Path -LiteralPath $Path)
+}
+function Read-GPOContentBytes {
+	[CmdletBinding()]
+	[OutputType([byte[]])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path
+	)
+	if ($null -ne $Script:GPOContentRedirect) {
+	    if ($Script:GPOContentRedirect.Bytes.ContainsKey($Path)) {
+	        return ,([byte[]]$Script:GPOContentRedirect.Bytes[$Path])
+	    }
+	}
+	$providerPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+	return ,([System.IO.File]::ReadAllBytes($providerPath))
+}
+function Read-GPOContentText {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path
+	)
+	return (ConvertFrom-SYSVOLFileBytes -Bytes (Read-GPOContentBytes -Path $Path))
+}
+function Read-GPOContentXml {
+	[CmdletBinding()]
+	[OutputType([xml])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path
+	)
+	$xmlBytes = Read-GPOContentBytes -Path $Path
+	$document = New-Object System.Xml.XmlDocument
+	$document.XmlResolver = $null
+	$xmlStream = New-Object System.IO.MemoryStream -ArgumentList (, $xmlBytes)
+	try {
+	    $document.Load($xmlStream)
+	} finally {
+	    $xmlStream.Dispose()
+	}
+	return $document
+}
+function ConvertFrom-SYSVOLFileBytes {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory=$true)]
+	    [AllowEmptyCollection()]
+	    [byte[]]$Bytes
+	)
+	$length = $Bytes.Length
+	if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+	    return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
+	}
+	if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+	    return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
+	}
+	if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+	    return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
+	}
+	try {
+	    return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
+	} catch {
+	    return [System.Text.Encoding]::Default.GetString($Bytes)
+	}
 }
 if (-not $Script:ProgressThreshold) {
 	$Script:ProgressThreshold = 30
@@ -57388,7 +57713,7 @@ function Parse-PRegRecords {
 	)
 	$records = @()
 	try {
-	    $bytes = [System.IO.File]::ReadAllBytes($PolFilePath)
+	    $bytes = Read-GPOContentBytes -Path $PolFilePath
 	    if ($bytes.Length -eq 0) { return $records }
 	    if ($bytes.Length -lt 8 -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'PReg') {
 	        Register-SYSVOLFileGap -Path $PolFilePath -Reason 'could not be parsed'
@@ -57487,11 +57812,16 @@ function Parse-RegistryXml {
 	)
 	$records = @()
 	try {
-	    $resolvedPath = (Resolve-Path -LiteralPath $XmlFilePath -ErrorAction Stop).ProviderPath
-	    if ((Get-Item -LiteralPath $resolvedPath -ErrorAction Stop).Length -eq 0) { return $records }
+	    $xmlBytes = Read-GPOContentBytes -Path $XmlFilePath
+	    if ($xmlBytes.Length -eq 0) { return $records }
 	    $xml = New-Object System.Xml.XmlDocument
 	    $xml.XmlResolver = $null
-	    $xml.Load($resolvedPath)
+	    $xmlStream = New-Object System.IO.MemoryStream -ArgumentList (, $xmlBytes)
+	    try {
+	        $xml.Load($xmlStream)
+	    } finally {
+	        $xmlStream.Dispose()
+	    }
 	    $regNodes = $xml.SelectNodes("//Registry")
 	    if (-not $regNodes) { return $records }
 	    foreach ($node in $regNodes) {
@@ -57681,8 +58011,9 @@ function Get-LAPSGPOConfig {
 	                    return
 	                }
 	                foreach ($polFile in $polFiles) {
-	                    if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                        $gpoGuid = $Matches[1].ToUpper()
+	                    $gpoGuid = Get-GPOFileGUID -File $polFile
+	                    if ($gpoGuid) {
+	                        $gpoGuid = $gpoGuid.ToUpper()
 	                        $gpoName = $gpoGuidToName[$gpoGuid]
 	                        if (-not $gpoName) {
 	                            continue
@@ -59799,8 +60130,9 @@ function Get-GPOLoopbackMode {
 	                return @{ '*' = 'Unknown - SYSVOL could not be read' }
 	            }
 	            foreach ($polFile in $polFiles) {
-	                if ($polFile.FullName -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})\\Machine\\Registry\.pol$') { continue }
-	                $polGuid = $Matches[1]
+	                $polGuid = Get-GPOFileGUID -File $polFile
+	                if (-not $polGuid) { continue }
+	                if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^Machine\\Registry\.pol$') { continue }
 	                foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
 	                    if ("$($record.Key)".TrimStart('\') -ine 'Software\Policies\Microsoft\Windows\System') { continue }
 	                    if ("$($record.ValueName)" -ine 'UserPolicyMode') { continue }
@@ -59814,10 +60146,20 @@ function Get-GPOLoopbackMode {
 	                    if ($gap.Count -gt 0) { $modes[$polGuid] = "Unknown - the policy's Machine\Registry.pol $($gap[0].Reason)" }
 	                }
 	            }
+	            $redirectStore = $Script:GPOContentRedirect
 	            if ($null -ne $coverage) {
 	                foreach ($skipped in @($coverage.SkippedPaths)) {
-	                    if ("$skipped" -match '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$' -and -not $modes.ContainsKey($Matches[1])) {
-	                        $modes[$Matches[1]] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+	                    if ("$skipped" -notmatch '(?i)\\Policies\\(\{[0-9A-F-]+\})(\\Machine)?\\?$') { continue }
+	                    $skippedGuid = $Matches[1]
+	                    if ($modes.ContainsKey($skippedGuid)) { continue }
+	                    if ($null -ne $redirectStore -and $redirectStore.Policies.ContainsKey($skippedGuid)) { continue }
+	                    $modes[$skippedGuid] = 'Unknown - the policy''s folder in SYSVOL could not be read'
+	                }
+	            }
+	            if ($null -ne $redirectStore) {
+	                foreach ($unreadEntry in @($redirectStore.Entries | Where-Object { $_ -and $_.Reason })) {
+	                    if (-not $modes.ContainsKey($unreadEntry.GUID)) {
+	                        $modes[$unreadEntry.GUID] = 'Unknown - the folder its clients read it from was not read'
 	                    }
 	                }
 	            }
@@ -59876,11 +60218,11 @@ function Get-GPOComment {
 	        $built = Invoke-SMBAccess -Description 'Reading the comments of the GPOs' -ScriptBlock {
 	            $comments = @{}
 	            foreach ($cmtFile in @(Get-CachedSYSVOLFiles -Filter 'GPO.cmt')) {
-	                $folder = $cmtFile.Directory
-	                if ($null -eq $folder -or $null -eq $folder.Parent -or $folder.Parent.Name -ine 'Policies') { continue }
+	                $cmtGuid = Get-GPOFileGUID -File $cmtFile
+	                if (-not $cmtGuid -or (Get-GPORelativePath -Path $cmtFile.FullName) -ine 'GPO.cmt') { continue }
 	                try {
-	                    $lines = @(ConvertFrom-GPOCommentBytes -Bytes ([System.IO.File]::ReadAllBytes($cmtFile.FullName)))
-	                    if ($lines.Count -gt 0) { $comments[$folder.Name] = $lines }
+	                    $lines = @(ConvertFrom-GPOCommentBytes -Bytes (Read-GPOContentBytes -Path $cmtFile.FullName))
+	                    if ($lines.Count -gt 0) { $comments[$cmtGuid] = $lines }
 	                } catch {
 	                }
 	            }
@@ -60050,10 +60392,19 @@ function Get-GPORelativePath {
 	    [string]$Path
 	)
 	if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+	$relativePath = $Path
 	if ($Path -match '(?i)\\Policies\\\{[^}]*\}\\(.+)$') {
-	    return $Matches[1]
+	    $relativePath = $Matches[1]
 	}
-	return $Path
+	if ($null -ne $Script:GPOContentRedirect) {
+	    foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+	        $rootPrefix = $contentRoot + [char]0x5C
+	        if (-not $Path.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+	        $rootRelative = $Path.Substring($rootPrefix.Length)
+	        if ($rootRelative.Length -lt $relativePath.Length) { $relativePath = $rootRelative }
+	    }
+	}
+	return $relativePath
 }
 function Get-GPOHalfFromSource {
 	[CmdletBinding()]
@@ -60093,6 +60444,37 @@ function Get-GPOPathMap {
 	    $map[([string]$guid).ToUpper()] = [string]$entry.gPCFileSysPath
 	}
 	return $map
+}
+function Get-GPOFileGUID {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory = $false)]
+	    [AllowNull()]
+	    $File,
+	    [Parameter(Mandatory = $false)]
+	    [switch]$IncludeUnread
+	)
+	if ($null -eq $File) { return $null }
+	$policyTag = $File.PSObject.Properties['_adPEASPolicyGUID']
+	if ($policyTag -and $policyTag.Value) { return [string]$policyTag.Value }
+	$filePath = [string]$File.FullName
+	if ($filePath -notmatch '^(.*?\\Policies\\(\{[^}]+\}))\\') { return $null }
+	$policyFolder = $Matches[1]
+	$fileGUID = $Matches[2]
+	if (-not $IncludeUnread -and $null -ne $Script:GPOContentRedirect) {
+	    if ($Script:GPOContentRedirect.Policies.ContainsKey($fileGUID)) { return $null }
+	    foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+	        if ($contentRoot.Length -gt $policyFolder.Length -and
+	            $filePath.StartsWith($contentRoot + [char]0x5C, [System.StringComparison]::OrdinalIgnoreCase)) {
+	            return $null
+	        }
+	    }
+	}
+	return $fileGUID
+}
+if (-not $Script:GPOContentRedirect) {
+	$Script:GPOContentRedirect = $null
 }
 function Get-CertificateTrustAnchor {
 	[CmdletBinding()]
@@ -73788,8 +74170,9 @@ function Get-DomainKerberosPolicy {
 	    $candidateGuids = @($candidates | ForEach-Object { $_.Guid })
 	    Invoke-SMBAccess -Description "Reading the Kerberos policy from SYSVOL" -ScriptBlock {
 	        foreach ($file in @(Get-CachedSYSVOLFiles -Filter 'GptTmpl.inf')) {
-	            if (-not $file -or "$($file.FullName)" -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	            $fileGuid = $Matches[1].ToUpper()
+	            $fileGuid = Get-GPOFileGUID -File $file
+	            if (-not $fileGuid) { continue }
+	            $fileGuid = $fileGuid.ToUpper()
 	            if ($candidateGuids -notcontains $fileGuid) { continue }
 	            $content = Get-CachedSYSVOLContent -Path $file.FullName
 	            if ($null -eq $content) { continue }
@@ -74738,9 +75121,10 @@ function Get-LDAPConfiguration {
 	            $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
 	            $regPolValuesByGpo = @{}
 	            foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-	                if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $polGuid = $Matches[1].ToUpper()
-	                if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+	                $polGuid = Get-GPOFileGUID -File $polFile
+	                if (-not $polGuid) { continue }
+	                $polGuid = $polGuid.ToUpper()
+	                if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 	                try {
 	                    foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
 	                        if ("$($record.ValueName)" -notin $ldapRegPolValueNames) { continue }
@@ -74758,8 +75142,9 @@ function Get-LDAPConfiguration {
 	            $totalGPOs = $gptTmplFiles.Count
 	            $currentGPOIndex = 0
 	            foreach ($file in $gptTmplFiles) {
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+	                $fileGuid = Get-GPOFileGUID -File $file
+	                if (-not $fileGuid) { continue }
+	                $gpo = $gpoByGuid[$fileGuid.ToUpper()]
 	                if (-not $gpo) { continue }
 	                $currentGPOIndex++
 	                if ($totalGPOs -gt $Script:ProgressThreshold) {
@@ -75033,15 +75418,17 @@ function Get-SMBSigningStatus {
 	            }
 	            $gptTmplByGuid = @{}
 	            foreach ($file in $gptTmplFiles) {
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $gptTmplByGuid[$Matches[1].ToUpper()] = $file
+	                $fileGuid = Get-GPOFileGUID -File $file
+	                if (-not $fileGuid) { continue }
+	                $gptTmplByGuid[$fileGuid.ToUpper()] = $file
 	            }
 	            $smbRegPolValueNames = @('RequireSecuritySignature', 'EnableSecuritySignature')
 	            $smbRegPolByGpo = @{}
 	            foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-	                if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $polGuid = $Matches[1].ToUpper()
-	                if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+	                $polGuid = Get-GPOFileGUID -File $polFile
+	                if (-not $polGuid) { continue }
+	                $polGuid = $polGuid.ToUpper()
+	                if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 	                try {
 	                    foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
 	                        $valueName = "$($record.ValueName)"
@@ -77632,9 +78019,10 @@ function Get-KdcClaimsSupport {
 	    $polFiles = @(Get-CachedSYSVOLFiles -Filter 'Registry.pol')
 	    $sysvol['Read'] = ($polFiles.Count -gt 0) -or [bool]$Script:SYSVOLCacheReachable
 	    foreach ($polFile in $polFiles) {
-	        if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	        $polGuid = $Matches[1].ToUpper()
-	        if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+	        $polGuid = Get-GPOFileGUID -File $polFile
+	        if (-not $polGuid) { continue }
+	        $polGuid = $polGuid.ToUpper()
+	        if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 	        try {
 	            foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
 	                if ("$($record.Key)" -notmatch 'Policies\\System\\KDC\\Parameters$') { continue }
@@ -81604,8 +81992,9 @@ function Check-GPOAddComputerRights {
 	        $totalGPOs = $gptTmplFiles.Count
 	        $currentGPOIndex = 0
 	        foreach ($file in $gptTmplFiles) {
-	            if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	            $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+	            $fileGuid = Get-GPOFileGUID -File $file
+	            if (-not $fileGuid) { continue }
+	            $gpo = $gpoByGuid[$fileGuid.ToUpper()]
 	            if (-not $gpo) { continue }
 	            $gpo = $gpo.PSObject.Copy()
 	            $currentGPOIndex++
@@ -81768,11 +82157,12 @@ function Get-GPOUserRightsAssignment {
 	            $totalGPOs = $gptTmplFiles.Count
 	            $currentGPOIndex = 0
 	            foreach ($file in $gptTmplFiles) {
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $gpoGUIDKey = $Matches[1].ToUpper()
+	                $gpoGUIDKey = Get-GPOFileGUID -File $file
+	                if (-not $gpoGUIDKey) { continue }
+	                $gpoGUIDKey = $gpoGUIDKey.ToUpper()
 	                $gpo = $gpoByGuid[$gpoGUIDKey]
 	                if (-not $gpo) { continue }
-	                if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+	                if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 	                $currentGPOIndex++
 	                if ($totalGPOs -gt $Script:ProgressThreshold) {
 	                    Show-Progress -Activity "Scanning GPO user rights assignments" -Current $currentGPOIndex -Total $totalGPOs -ObjectName $gpo.displayName
@@ -82076,11 +82466,12 @@ function Get-GPOLogonRestrictions {
 	                if ($g.Name) { $gpoByGuid[([string]$g.Name).ToUpper()] = $g }
 	            }
 	            foreach ($file in @(Get-CachedSYSVOLFiles -Filter "GptTmpl.inf")) {
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $gpoGUIDKey = $Matches[1].ToUpper()
+	                $gpoGUIDKey = Get-GPOFileGUID -File $file
+	                if (-not $gpoGUIDKey) { continue }
+	                $gpoGUIDKey = $gpoGUIDKey.ToUpper()
 	                $gpo = $gpoByGuid[$gpoGUIDKey]
 	                if (-not $gpo) { continue }
-	                if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+	                if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 	                $content = Get-CachedSYSVOLContent -Path $file.FullName
 	                if (-not $content) { continue }
 	                if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
@@ -85232,6 +85623,7 @@ function Get-GPOPermissions {
 	    )
 	}
 	process {
+	    $previousContentOPSEC = $null
 	    try {
 	        $connectionParams = @{}
 	        if ($Domain) { $connectionParams['Domain'] = $Domain }
@@ -85242,6 +85634,7 @@ function Get-GPOPermissions {
 	        }
 	        $domainDN = $Script:LDAPContext.DomainDN
 	        $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+	        if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 	        Show-SubHeader "Searching for dangerous GPO permissions..." -ObjectType "GPOPermission"
 	        $allGPOs = @(Get-DomainGPO @connectionParams)
 	        $gpoStatusMap = Get-GPOStatusMap -GPO $allGPOs
@@ -85854,49 +86247,9 @@ function Get-GPOPermissions {
 	        Show-Line "Error during check - GPO permissions could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    } finally {
 	        $Script:_uncWriteAccess = $null
+	        if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
 	    }
 	}
-}
-function Get-GPOContentPathKind {
-	[CmdletBinding()]
-	param(
-	    [Parameter(Mandatory = $false)]
-	    [AllowEmptyString()]
-	    [string]$Path,
-	    [Parameter(Mandatory = $true)]
-	    [string]$GUID
-	)
-	$trimmedPath = ([string]$Path).Trim().TrimEnd([char]0x5C)
-	if (-not $trimmedPath) {
-	    return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-	}
-	if ($trimmedPath -notmatch '^\\\\([^\\]+)\\([^\\]+)\\(.+)$') {
-	    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = 'Not a network path' }
-	}
-	$pathHost = $Matches[1]
-	$pathShare = $Matches[2]
-	$pathRest = $Matches[3]
-	$domainFQDN = [string]$Script:LDAPContext.Domain
-	$domainNetBIOS = [string]$Script:LDAPContext.DomainNetBIOS
-	$onDomainName = ($pathHost -ieq $domainFQDN) -or ($domainNetBIOS -and $pathHost -ieq $domainNetBIOS)
-	$onSysvolShare = ($pathShare -ieq 'SYSVOL')
-	$onDomainController = $false
-	if ($onSysvolShare -and -not $onDomainName) {
-	    $hostAnswer = Get-UNCConnectHost -HostName $pathHost
-	    $onDomainController = [bool]($hostAnswer.PSObject.Properties['IsDomainController'] -and $hostAnswer.IsDomainController)
-	}
-	if ($onSysvolShare -and $pathRest -ieq "$domainFQDN\Policies\$GUID") {
-	    if ($onDomainName) {
-	        return [PSCustomObject]@{ Kind = 'SYSVOL'; Location = $null }
-	    }
-	    if ($onDomainController) {
-	        return [PSCustomObject]@{ Kind = 'DomainController'; Location = 'The SYSVOL share of one domain controller' }
-	    }
-	}
-	if ($onSysvolShare -and ($onDomainName -or $onDomainController)) {
-	    return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Another folder in the domain's SYSVOL" }
-	}
-	return [PSCustomObject]@{ Kind = 'Elsewhere'; Location = "Outside the domain's SYSVOL" }
 }
 function Get-GPOLinkState {
 	[CmdletBinding()]
@@ -86000,8 +86353,8 @@ function Get-GPOLocalGroupMembership {
 	            foreach ($file in $gptTmplFiles) {
 	                $currentIndex++
 	                if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO local group assignments" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-	                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                    $gpoGUID = $Matches[1]
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if ($gpoGUID) {
 	                    $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 	                    try {
 	                        $restrictedGroupsFindings = Parse-RestrictedGroups -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
@@ -86044,8 +86397,8 @@ function Get-GPOLocalGroupMembership {
 	            foreach ($file in $groupsXmlFiles) {
 	                $currentXmlIndex++
 	                if ($totalXmlFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPP Groups.xml files" -Current $currentXmlIndex -Total $totalXmlFiles -ObjectName $file.Name }
-	                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                    $gpoGUID = $Matches[1]
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if ($gpoGUID) {
 	                    $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 	                    try {
 	                        $gppGroupsFindings = Parse-GPPGroups -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
@@ -86063,7 +86416,7 @@ function Get-GPOLocalGroupMembership {
 	                            }
 	                            $gpoStatus = Get-GPOEffectiveStatus `
 	                                -StatusEntry $gpoStatusMap[$gpoGUID] `
-	                                -Scope $(if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }) `
+	                                -Scope $(if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }) `
 	                                -Link $linkedOUs
 	                            $gpoDCReach = Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $gpoGUID
 	                            foreach ($finding in $gppGroupsFindings) {
@@ -86372,8 +86725,7 @@ function Parse-GPPGroups {
 	    [string]$GPOPath
 	)
 	try {
-	    $xmlContent = New-Object System.Xml.XmlDocument
-	    $xmlContent.Load($FilePath)
+	    $xmlContent = Read-GPOContentXml -Path $FilePath
 	    $findings = @()
 	    $currentUserName = 'Current user'
 	    $groups = $xmlContent.Groups.Group
@@ -86581,8 +86933,8 @@ function Get-GPOScheduledTasks {
 	            foreach ($file in $scheduledTasksFiles) {
 	                $currentIndex++
 	                if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-	                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                    $gpoGUID = $Matches[1]
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if ($gpoGUID) {
 	                    $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 	                    try {
 	                        $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
@@ -86713,10 +87065,9 @@ function Parse-ScheduledTasksXML {
 	    [string]$GPOPath
 	)
 	try {
-	    $xmlContent = New-Object System.Xml.XmlDocument
-	    $xmlContent.Load($FilePath)
+	    $xmlContent = Read-GPOContentXml -Path $FilePath
 	    $tasks = @()
-	    $context = if ($FilePath -match '\\Machine\\') { 'Machine' } else { 'User' }
+	    $context = if ((Get-GPORelativePath -Path $FilePath) -match '^Machine\\') { 'Machine' } else { 'User' }
 	    $taskNodes = $xmlContent.SelectNodes("//Task | //TaskV2 | //ImmediateTask | //ImmediateTaskV2")
 	    foreach ($taskNode in $taskNodes) {
 	        if ([string]$taskNode.GetAttribute('disabled') -eq '1') {
@@ -87375,6 +87726,7 @@ function Get-GPOScriptPaths {
 	    [switch]$OPSEC
 	)
 	process {
+	    $previousContentOPSEC = $null
 	    try {
 	        $connectionParams = @{}
 	        if ($Domain)     { $connectionParams['Domain']     = $Domain }
@@ -87386,6 +87738,7 @@ function Get-GPOScriptPaths {
 	        $domainFQDN = $Script:LDAPContext.Domain
 	        $Script:_gpoScriptFindings = [System.Collections.ArrayList]::new()
 	        $Script:_uncWriteAccess = @{ Hosts = @{}; Paths = @{} }
+	        if ($OPSEC) { $previousContentOPSEC = Set-GPOContentOPSEC -Enabled $true }
 	        Show-SubHeader "Searching for GPO-deployed scripts..." -ObjectType "GPOScriptPath"
 	        $gpos = Get-DomainGPO @connectionParams
 	        if (-not $gpos) {
@@ -87415,10 +87768,10 @@ function Get-GPOScriptPaths {
 	            foreach ($file in $scriptFiles) {
 	                $currentIndex++
 	                if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO script paths" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-	                if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                    $gpoGUID = $Matches[1]
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if ($gpoGUID) {
 	                    $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
-	                    $context = if ($file.FullName -match '\\Machine\\') { 'Machine' } else { 'User' }
+	                    $context = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'Machine' } else { 'User' }
 	                    $isPowerShell = $file.Name -eq 'psscripts.ini'
 	                    try {
 	                        $findings = Parse-ScriptIni -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] -Context $context -IsPowerShell $isPowerShell
@@ -87504,6 +87857,7 @@ function Get-GPOScriptPaths {
 	        Show-Line "Error during check - scripts deployed via GPO could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    } finally {
 	        $Script:_uncWriteAccess = $null
+	        if ($null -ne $previousContentOPSEC) { $null = Set-GPOContentOPSEC -Enabled $previousContentOPSEC }
 	    }
 	}
 }
@@ -87524,7 +87878,7 @@ function Parse-ScriptIni {
 	    [bool]$IsPowerShell
 	)
 	try {
-	    $content = Get-Content -Path $FilePath -ErrorAction Stop
+	    $content = @((Read-GPOContentText -Path $FilePath) -split '\r?\n')
 	    $findings = @()
 	    $currentSection = $null
 	    $scripts = @{}
@@ -87757,15 +88111,15 @@ function Get-GPORegistrySettings {
 	            foreach ($file in $regFiles) {
 	                $currentIndex++
 	                if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO registry settings" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') {
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if (-not $gpoGUID) {
 	                    continue
 	                }
-	                $gpoGUID = $Matches[1]
 	                $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 	                try {
 	                    $records = @()
 	                    if ($file.Name -ieq 'Registry.pol') {
-	                        $hive = if ($file.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+	                        $hive = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
 	                        $records = @(Parse-PRegRecords -PolFilePath $file.FullName -Hive $hive)
 	                    } elseif ($file.Name -ieq 'GptTmpl.inf') {
 	                        $hive = 'HKLM/HKCU'
@@ -88496,8 +88850,9 @@ function Get-GPOPointAndPrint {
 	                if ($totalFiles -gt $Script:ProgressThreshold) {
 	                    Show-Progress -Activity "Scanning Point and Print policies" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name
 	                }
-	                if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-	                $gpoGUID = $Matches[1].ToUpper()
+	                $gpoGUID = Get-GPOFileGUID -File $file
+	                if (-not $gpoGUID) { continue }
+	                $gpoGUID = $gpoGUID.ToUpper()
 	                try {
 	                    if ($file.Name -ieq 'GptTmpl.inf') {
 	                        Read-PrintSecurityOption -FilePath $file.FullName -GPOGUID $gpoGUID
@@ -88505,7 +88860,7 @@ function Get-GPOPointAndPrint {
 	                    }
 	                    $records = @()
 	                    if ($file.Name -ieq 'Registry.pol') {
-	                        $hive = if ($file.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+	                        $hive = if ((Get-GPORelativePath -Path $file.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
 	                        $records = @(Parse-PRegRecords -PolFilePath $file.FullName -Hive $hive)
 	                    } else {
 	                        $records = @(Parse-RegistryXml -XmlFilePath $file.FullName)
@@ -93150,7 +93505,7 @@ function Read-CredentialScanText {
 	    [Parameter(Mandatory = $true)]
 	    [string]$Path
 	)
-	return (ConvertFrom-CredentialScanBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
+	return (ConvertFrom-CredentialScanBytes -Bytes (Read-GPOContentBytes -Path $Path))
 }
 function Get-CredentialScanFile {
 	[CmdletBinding()]
@@ -93173,9 +93528,7 @@ function Read-CredentialXml {
 	    [Parameter(Mandatory = $true)]
 	    [string]$Path
 	)
-	$document = New-Object System.Xml.XmlDocument
-	$document.Load($Path)
-	return $document
+	return (Read-GPOContentXml -Path $Path)
 }
 function Get-WinlogonCredential {
 	[CmdletBinding()]
@@ -93823,6 +94176,13 @@ function Get-CredentialExposure {
 	                $scanState.Accessible = $true
 	                $allExtensions = @('*.xml') + $Script:CredentialScanExtensions + $Script:CredentialScanSysvolExtensions + @('Registry.pol')
 	                $allFiles = @(Get-CachedSYSVOLFiles -Filter $allExtensions -SYSVOLPath $sysvolBase)
+	                $listedPaths = @{}
+	                $allFiles = @(foreach ($listedFile in $allFiles) {
+	                    $listedKey = [string]$listedFile.FullName
+	                    if ($listedPaths.ContainsKey($listedKey)) { continue }
+	                    $listedPaths[$listedKey] = $true
+	                    $listedFile
+	                })
 	                $xmlFiles = @($allFiles | Where-Object { $_.Extension -eq '.xml' })
 	                $polFiles = @($allFiles | Where-Object { $_.Name -ieq 'Registry.pol' })
 	                $scriptFiles = @($allFiles | Where-Object { $_.Extension -ne '.xml' -and $_.Name -ine 'Registry.pol' -and
@@ -93841,8 +94201,9 @@ function Get-CredentialExposure {
 	                            $fileGpoGUID = $null
 	                            $fileGpoName = $null
 	                            $fileLinkedOUs = $null
-	                            if ($xmlFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                                $fileGpoGUID = $Matches[1].ToUpper()
+	                            $fileGpoGUID = Get-GPOFileGUID -File $xmlFile -IncludeUnread
+	                            if ($fileGpoGUID) {
+	                                $fileGpoGUID = $fileGpoGUID.ToUpper()
 	                                $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
 	                                if ($null -ne $gpoLinkage) {
 	                                    $fileLinkedOUs = @()
@@ -93874,11 +94235,12 @@ function Get-CredentialExposure {
 	                }
 	                foreach ($polFile in $polFiles) {
 	                    try {
-	                        $polHive = if ($polFile.FullName -match '\\Machine\\') { 'HKLM' } else { 'HKCU' }
+	                        $polHive = if ((Get-GPORelativePath -Path $polFile.FullName) -match '^Machine\\') { 'HKLM' } else { 'HKCU' }
 	                        $polRecords = @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive $polHive)
 	                        foreach ($credObj in @(Get-RegistryPasswordCredential -Records $polRecords -FilePath $polFile.FullName)) {
-	                            if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                                $polGpoGUID = $Matches[1].ToUpper()
+	                            $polGpoGUID = Get-GPOFileGUID -File $polFile -IncludeUnread
+	                            if ($polGpoGUID) {
+	                                $polGpoGUID = $polGpoGUID.ToUpper()
 	                                $credObj | Add-Member -NotePropertyName 'GPOName' -NotePropertyValue $(if ($gpoNameMap[$polGpoGUID]) { $gpoNameMap[$polGpoGUID] } else { $polGpoGUID }) -Force
 	                                $polLinkedOUs = 'Unknown - linkage could not be resolved'
 	                                if ($null -ne $gpoLinkage) {
@@ -93909,8 +94271,9 @@ function Get-CredentialExposure {
 	                            $fileGpoGUID = $null
 	                            $fileGpoName = $null
 	                            $fileLinkedOUs = $null
-	                            if ($file.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-	                                $fileGpoGUID = $Matches[1].ToUpper()
+	                            $fileGpoGUID = Get-GPOFileGUID -File $file -IncludeUnread
+	                            if ($fileGpoGUID) {
+	                                $fileGpoGUID = $fileGpoGUID.ToUpper()
 	                                $fileGpoName = if ($gpoNameMap[$fileGpoGUID]) { $gpoNameMap[$fileGpoGUID] } else { $fileGpoGUID }
 	                                if ($null -ne $gpoLinkage) {
 	                                    $fileLinkedOUs = @()
@@ -106069,7 +106432,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261210-1737"
+$Script:adPEASVersion = "2.15.0+20261210-1955"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
@@ -106219,6 +106582,7 @@ $Script:adPEASReferenceTime = $null
 $Script:adPEASScanStart = $StartTime
 $Script:adPEASReportConverted = $false
 $Script:adPEAS_NoSecrets = [bool]$NoSecrets
+$null = Set-GPOContentOPSEC -Enabled ([bool]$OPSEC)
 try {
 	$_licJson = $null
 	if ($PSBoundParameters.ContainsKey('License') -and $License -and (Test-Path $License -ErrorAction SilentlyContinue)) {
@@ -106743,6 +107107,7 @@ finally {
 	$Script:adPEASTimeUtc = $false
 	$Script:adPEASScanStart = $null
 	$Script:adPEAS_NoSecrets = $false
+	$null = Set-GPOContentOPSEC -Enabled $false
 }
 }
 function Get-adPEASDisclaimer {

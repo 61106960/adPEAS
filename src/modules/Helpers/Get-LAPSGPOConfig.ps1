@@ -98,9 +98,9 @@ function Get-LAPSGPOConfig {
                     Write-Log "[Get-LAPSGPOConfig] Found $($polFiles.Count) Registry.pol files"
 
                     foreach ($polFile in $polFiles) {
-                        # Extract GPO GUID from path: \Policies\{GUID}\Machine\Registry.pol
-                        if ($polFile.FullName -match '\\Policies\\(\{[^}]+\})\\') {
-                            $gpoGuid = $Matches[1].ToUpper()
+                        $gpoGuid = Get-GPOFileGUID -File $polFile
+                        if ($gpoGuid) {
+                            $gpoGuid = $gpoGuid.ToUpper()
                             $gpoName = $gpoGuidToName[$gpoGuid]
 
                             if (-not $gpoName) {

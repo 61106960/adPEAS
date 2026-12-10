@@ -22,6 +22,11 @@
     in scope at every point a finding is built, and the cache may have walked the path via
     a server name where the caller knows only the domain.
 
+    A path in the folder a redirected policy's clients read (Get-GPOContentRedirect) is
+    made relative to that folder, wherever it lies. Where that folder and a Policies\{GUID}
+    folder both hold the path, the deeper of the two counts: it is the folder the file is
+    read from.
+
     A path outside a Policies\{GUID} folder - NETLOGON, or a custom -Path scan - is
     returned unchanged. There is no GPO folder to make it relative to, and shortening it
     to its leaf would throw away the only location the reader has.
@@ -55,11 +60,21 @@ function Get-GPORelativePath {
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
 
+    $relativePath = $Path
     if ($Path -match '(?i)\\Policies\\\{[^}]*\}\\(.+)$') {
-        return $Matches[1]
+        $relativePath = $Matches[1]
     }
 
-    return $Path
+    if ($null -ne $Script:GPOContentRedirect) {
+        foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+            $rootPrefix = $contentRoot + [char]0x5C
+            if (-not $Path.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            $rootRelative = $Path.Substring($rootPrefix.Length)
+            if ($rootRelative.Length -lt $relativePath.Length) { $relativePath = $rootRelative }
+        }
+    }
+
+    return $relativePath
 }
 
 <#
@@ -195,4 +210,68 @@ function Get-GPOPathMap {
     }
 
     return $map
+}
+
+<#
+.SYNOPSIS
+    Which policy a file from the SYSVOL listing belongs to, as its clients read it.
+
+.DESCRIPTION
+    A file in SYSVOL belongs to the policy whose GUID names the folder under Policies it is
+    in. A file Get-GPOContentRedirect listed from the folder a redirected policy's clients
+    read carries that policy's GUID in _adPEASPolicyGUID, wherever the folder lies. The
+    folder in SYSVOL of a redirected policy belongs to none: its clients do not read it,
+    and what it holds is not what they apply. Nor does a folder inside a policy's folder
+    that another policy is read from belong to the first: its clients read their files at
+    fixed places, and none of them lies in there.
+
+.PARAMETER File
+    A FileInfo from Get-CachedSYSVOLFiles.
+
+.PARAMETER IncludeUnread
+    Name the policy for its own folder in SYSVOL also where it is redirected - for a check
+    about what lies readable in SYSVOL rather than what is applied.
+
+.OUTPUTS
+    [string] the GUID with braces, spelled as the path or the directory has it, or $null.
+
+.EXAMPLE
+    $gpoGUID = Get-GPOFileGUID -File $file
+    if (-not $gpoGUID) { continue }
+#>
+function Get-GPOFileGUID {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $File,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeUnread
+    )
+
+    if ($null -eq $File) { return $null }
+    $policyTag = $File.PSObject.Properties['_adPEASPolicyGUID']
+    if ($policyTag -and $policyTag.Value) { return [string]$policyTag.Value }
+
+    $filePath = [string]$File.FullName
+    if ($filePath -notmatch '^(.*?\\Policies\\(\{[^}]+\}))\\') { return $null }
+    $policyFolder = $Matches[1]
+    $fileGUID = $Matches[2]
+    if (-not $IncludeUnread -and $null -ne $Script:GPOContentRedirect) {
+        if ($Script:GPOContentRedirect.Policies.ContainsKey($fileGUID)) { return $null }
+        foreach ($contentRoot in @($Script:GPOContentRedirect.Roots.Keys)) {
+            if ($contentRoot.Length -gt $policyFolder.Length -and
+                $filePath.StartsWith($contentRoot + [char]0x5C, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $null
+            }
+        }
+    }
+    return $fileGUID
+}
+
+# Read above, set by Get-GPOContentRedirect.
+if (-not $Script:GPOContentRedirect) {
+    $Script:GPOContentRedirect = $null
 }

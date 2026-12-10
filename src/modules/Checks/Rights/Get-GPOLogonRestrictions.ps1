@@ -152,13 +152,14 @@ function Get-GPOLogonRestrictions {
                 }
 
                 foreach ($file in @(Get-CachedSYSVOLFiles -Filter "GptTmpl.inf")) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpoGUIDKey = $Matches[1].ToUpper()
+                    $gpoGUIDKey = Get-GPOFileGUID -File $file
+                    if (-not $gpoGUIDKey) { continue }
+                    $gpoGUIDKey = $gpoGUIDKey.ToUpper()
                     $gpo = $gpoByGuid[$gpoGUIDKey]
                     if (-not $gpo) { continue }
                     # [Privilege Rights] is a Computer Configuration section; a GptTmpl.inf
                     # under USER has no meaning for it.
-                    if ($file.FullName -notmatch '(?i)\\Policies\\\{[^}]+\}\\MACHINE\\') { continue }
+                    if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }

@@ -477,14 +477,13 @@ function Get-LDAPConfiguration {
                 $ldapRegPolValueNames = @('LdapEnforceChannelBinding', 'LDAPServerIntegrity')
                 $regPolValuesByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-                    if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    # Read the capture out before the next comparison, which overwrites
-                    # $Matches even when it is a -notmatch that comes out false
-                    $polGuid = $Matches[1].ToUpper()
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    $polGuid = $polGuid.ToUpper()
 
                     # Machine\Registry.pol only. The value lives under HKLM and a user-side
                     # policy cannot set it.
-                    if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 
                     try {
                         foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {
@@ -512,9 +511,9 @@ function Get-LDAPConfiguration {
                 $totalGPOs = $gptTmplFiles.Count
                 $currentGPOIndex = 0
                 foreach ($file in $gptTmplFiles) {
-                    # Extract GPO GUID from path: ...\Policies\{GUID}\Machine\...
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gpo = $gpoByGuid[$Matches[1].ToUpper()]
+                    $fileGuid = Get-GPOFileGUID -File $file
+                    if (-not $fileGuid) { continue }
+                    $gpo = $gpoByGuid[$fileGuid.ToUpper()]
                     if (-not $gpo) { continue }
 
                     $currentGPOIndex++

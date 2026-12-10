@@ -47,15 +47,20 @@ function Parse-RegistryXml {
         # already refuses an external entity in an attribute value and does not fetch an
         # external DTD, so nothing was exploitable here - but that behaviour is a default
         # that has changed across framework versions, and this makes it not depend on it.
-        $resolvedPath = (Resolve-Path -LiteralPath $XmlFilePath -ErrorAction Stop).ProviderPath
+        $xmlBytes = Read-GPOContentBytes -Path $XmlFilePath
 
         # An empty file deploys nothing. Loaded, it fails as XML without a root element, and
         # would be recorded as a file that could not be parsed - a gap with nothing in it.
-        if ((Get-Item -LiteralPath $resolvedPath -ErrorAction Stop).Length -eq 0) { return $records }
+        if ($xmlBytes.Length -eq 0) { return $records }
 
         $xml = New-Object System.Xml.XmlDocument
         $xml.XmlResolver = $null
-        $xml.Load($resolvedPath)
+        $xmlStream = New-Object System.IO.MemoryStream -ArgumentList (, $xmlBytes)
+        try {
+            $xml.Load($xmlStream)
+        } finally {
+            $xmlStream.Dispose()
+        }
 
         $regNodes = $xml.SelectNodes("//Registry")
         if (-not $regNodes) { return $records }

@@ -114,8 +114,9 @@ function Get-SMBSigningStatus {
                 # carry these settings in EITHER file rather than only those with an .inf.
                 $gptTmplByGuid = @{}
                 foreach ($file in $gptTmplFiles) {
-                    if ($file.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    $gptTmplByGuid[$Matches[1].ToUpper()] = $file
+                    $fileGuid = Get-GPOFileGUID -File $file
+                    if (-not $fileGuid) { continue }
+                    $gptTmplByGuid[$fileGuid.ToUpper()] = $file
                 }
 
                 # ----- The same four values, delivered as a registry policy -----
@@ -128,14 +129,13 @@ function Get-SMBSigningStatus {
                 $smbRegPolValueNames = @('RequireSecuritySignature', 'EnableSecuritySignature')
                 $smbRegPolByGpo = @{}
                 foreach ($polFile in @(Get-CachedSYSVOLFiles -Filter "Registry.pol")) {
-                    if ($polFile.FullName -notmatch '\\Policies\\(\{[^}]+\})\\') { continue }
-                    # Read the capture out before the next comparison, which overwrites
-                    # $Matches even when it is a -notmatch that comes out false
-                    $polGuid = $Matches[1].ToUpper()
+                    $polGuid = Get-GPOFileGUID -File $polFile
+                    if (-not $polGuid) { continue }
+                    $polGuid = $polGuid.ToUpper()
 
                     # Machine-side only: both keys live under HKLM, and a user policy
                     # cannot set them.
-                    if ($polFile.FullName -notmatch '\\Machine\\') { continue }
+                    if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '^Machine\\') { continue }
 
                     try {
                         foreach ($record in @(Parse-PRegRecords -PolFilePath $polFile.FullName -Hive 'HKLM')) {

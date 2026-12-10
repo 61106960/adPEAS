@@ -148,6 +148,13 @@ if (-not $Script:SYSVOLFileGaps) {
     $Script:SYSVOLFileGaps = $null  # $null = nothing registered
 }
 
+# The folders the clients of a redirected policy read (Get-GPOContentRedirect.ps1): the
+# listing below adds them, the readers serve what was read of them, and the coverage note
+# names a policy whose folder was not read.
+if (-not $Script:GPOContentRedirect) {
+    $Script:GPOContentRedirect = $null
+}
+
 # Folders under SYSVOL that no domain user can read by design, and that hold no policy
 # content. They are left out of the coverage report above - not to make the output
 # tidier, but because the report would otherwise be wrong.
@@ -269,6 +276,8 @@ function Reset-SYSVOLFileCache {
     $Script:SYSVOLCacheSkipped = $null
     $Script:SYSVOLCacheReachable = $null
     $Script:SYSVOLFileGaps = $null
+    # A redirected policy's folder in SYSVOL is taken from the listing.
+    $Script:GPOContentRedirect = $null
     Write-Log "[Reset-SYSVOLFileCache] Cache cleared"
 }
 
@@ -400,7 +409,9 @@ function Get-SYSVOLCacheCoverage {
     unconditionally in front of its own conclusion. Returns $true when coverage was
     incomplete, which lets a caller downgrade a "Secure" conclusion to a "Note": a green
     line must not be printed over folders that were never read, nor over files that were
-    listed and could not be read or parsed.
+    listed and could not be read or parsed, nor over a redirected policy whose folder was
+    not read (Get-GPOContentRedirect) - under -OPSEC, on a host adPEAS does not connect to,
+    or not reachable.
 .PARAMETER FileFilter
     The file names the calling check reads, wildcards allowed. Only file gaps among them
     are reported - a Groups.xml nobody could parse says nothing about the registry
@@ -448,6 +459,23 @@ function Show-SYSVOLCoverageNote {
         $incomplete = $true
     }
 
+    # A policy that reads every file from its folder: a hint rather than a finding, the
+    # content path card of Get-GPOPermissions reports the redirect itself.
+    $unreadPolicies = @()
+    if ($null -ne $Script:GPOContentRedirect) {
+        $unreadPolicies = @($Script:GPOContentRedirect.Entries | Where-Object { $_ -and $_.Reason })
+    }
+    if ($unreadPolicies.Count -gt 0) {
+        Show-Line "$($unreadPolicies.Count) GPO(s) are read by their clients from a folder adPEAS did not read in full - this section leaves that content out" -Class Hint
+        foreach ($unreadPolicy in ($unreadPolicies | Select-Object -First 10)) {
+            Show-Line "  not read: $($unreadPolicy.DisplayName) $($unreadPolicy.GUID) - $($unreadPolicy.Reason)" -Class Hint
+        }
+        if ($unreadPolicies.Count -gt 10) {
+            Show-Line "  ... and $($unreadPolicies.Count - 10) more" -Class Hint
+        }
+        $incomplete = $true
+    }
+
     return $incomplete
 }
 
@@ -461,6 +489,11 @@ function Show-SYSVOLCoverageNote {
 
     This eliminates redundant SMB directory traversals when multiple Check modules
     each need to search SYSVOL for different file types.
+
+    The files of the folder a redirected policy's clients read are added after the
+    listing's own (Get-GPOContentRedirectFiles), each tagged with the policy's GUID. The
+    policy's folder here stays listed - it lies in SYSVOL - and Get-GPOFileGUID names no
+    policy for it.
 
 .PARAMETER Filter
     Filename pattern(s) to match. Supports wildcards.
@@ -593,6 +626,10 @@ function Get-CachedSYSVOLFiles {
         $matched
     })
 
+    if ($Script:SYSVOLCacheReachable -ne $false) {
+        $results = @($results) + @(Get-GPOContentRedirectFiles -Filter $filterArray)
+    }
+
     Write-Log "[Get-CachedSYSVOLFiles] Filter '$($filterArray -join "', '")' matched $($results.Count) file(s)"
     return $results
 }
@@ -630,13 +667,13 @@ function Get-CachedSYSVOLContent {
         return $Script:SYSVOLContentCache[$cacheKey]
     }
 
-    if (-not (Test-Path -LiteralPath $Path)) {
+    if (-not (Test-GPOContentFile -Path $Path)) {
         return $null
     }
 
     $bytes = $null
     try {
-        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $bytes = Read-GPOContentBytes -Path $Path
     } catch {
         # There, and not readable: a gap, not an empty file. An empty file has nothing in
         # it to miss.
@@ -648,48 +685,6 @@ function Get-CachedSYSVOLContent {
     $content = ConvertFrom-SYSVOLFileBytes -Bytes $bytes
     $Script:SYSVOLContentCache[$cacheKey] = $content
     return $content
-}
-
-<#
-.SYNOPSIS
-    Decodes the bytes of a SYSVOL text file.
-.DESCRIPTION
-    GptTmpl.inf and scripts.ini are UTF-16LE with a byte order mark, policy XML is UTF-8,
-    often without one, and a hand-edited file may be ANSI. A mark decides. Without one,
-    bytes that are valid UTF-8 are UTF-8 - plain ASCII is too - and anything else is the
-    ANSI code page. Get-Content on Windows PowerShell 5.1 reads every file without a mark
-    as ANSI, UTF-8 included, which turns a non-ASCII group name into two wrong characters.
-.PARAMETER Bytes
-    The file content.
-.OUTPUTS
-    [string]
-#>
-function ConvertFrom-SYSVOLFileBytes {
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory=$true)]
-        [AllowEmptyCollection()]
-        [byte[]]$Bytes
-    )
-
-    $length = $Bytes.Length
-    if ($length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
-        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $length - 3)
-    }
-    if ($length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
-        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $length - 2)
-    }
-    if ($length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
-        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $length - 2)
-    }
-
-    try {
-        # throwOnInvalidBytes: a byte sequence UTF-8 does not allow ends the attempt
-        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($Bytes)
-    } catch {
-        return [System.Text.Encoding]::Default.GetString($Bytes)
-    }
 }
 
 <#
