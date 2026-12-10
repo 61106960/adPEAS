@@ -16421,6 +16421,62 @@ $acl.Access | Where-Object {
         )
     }
 
+    'REGISTRY_UNC_HARDENING_OFF' = @{
+        Title = "UNC Hardening for SYSVOL and NETLOGON Switched Off via GPO"
+        Risk = "Finding"
+        BaseScore = 50
+        Description = "A Group Policy sets 'Hardened UNC Paths' (Network Provider) for a SYSVOL or NETLOGON path to RequireMutualAuthentication=0 and RequireIntegrity=0. Computers fetch their Group Policy settings from SYSVOL and run the scripts it names, startup scripts as SYSTEM. Since Windows 10 and Windows Server 2016 they require both properties for SYSVOL and NETLOGON without any policy: mutual authentication, which for Windows means Kerberos to a domain controller, and integrity, which means SMB signing. An explicit entry overrides that per property - Microsoft: 'properties from the most specific UNC path take precedence'. With both set to 0, a computer accepts a server that cannot prove it is a domain controller, and traffic that is not signed."
+        Impact = @(
+            "An attacker in the network path - by ARP, DNS or name resolution spoofing - can answer for SYSVOL or NETLOGON and hand the computers policy files and scripts of their own, which Group Policy applies and runs, startup scripts as SYSTEM"
+            "A computer that requires SMB signing itself refuses a server without the session key: Windows 11 24H2 Enterprise, Pro and Education and Windows Server 2025 do so by default, older versions do not"
+        )
+        Remediation = @(
+            "Remove the entries for SYSVOL and NETLOGON that set 0, which restores the Windows default, or set them to 'RequireMutualAuthentication=1, RequireIntegrity=1', as Microsoft recommends"
+            "Where the entries were set to 0 to get Group Policy working again, fix the cause instead - Kerberos to the domain controllers blocked, or a server that cannot sign"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the hardened UNC paths a computer has from policy"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'"
+            }
+        )
+        References = @(
+            @{ Title = "Protect SMB traffic from interception"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense" }
+            @{ Title = "What is SMB signing?"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^UNC hardening for SYSVOL/NETLOGON switched off'; Severity = 'Finding' }
+        )
+    }
+
+    'REGISTRY_UNC_HARDENING_WEAKENED' = @{
+        Title = "UNC Hardening for SYSVOL or NETLOGON Weakened via GPO"
+        Risk = "Hint"
+        BaseScore = 25
+        Description = "A Group Policy sets 'Hardened UNC Paths' (Network Provider) for a SYSVOL or NETLOGON path with RequireMutualAuthentication=0, or with RequireIntegrity=0, but not both - or with RequirePrivacy=1 next to it, which signs as well. Since Windows 10 and Windows Server 2016 computers require mutual authentication (Kerberos to a domain controller) and integrity (SMB signing) for these shares without any policy, and an explicit entry overrides that per property. One protection remains. Whether a property the entry leaves out keeps the Windows default is not documented, so an entry that names only the 0 may have dropped the other protection as well."
+        Impact = @(
+            "Mutual authentication off: the computer also accepts NTLM and a server that cannot prove it is a domain controller. Integrity, where it remains, still stops a server that has no session key to sign with"
+            "Integrity off: traffic to the domain controller is signed only where the domain controller or the computer requires signing - the SMB signing check says whether they do"
+        )
+        Remediation = @(
+            "Remove the entries for SYSVOL and NETLOGON that set 0, which restores the Windows default, or set them to 'RequireMutualAuthentication=1, RequireIntegrity=1', as Microsoft recommends"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the hardened UNC paths a computer has from policy"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'"
+            }
+        )
+        References = @(
+            @{ Title = "Protect SMB traffic from interception"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^UNC hardening for SYSVOL/NETLOGON weakened'; Severity = 'Hint' }
+        )
+    }
+
     'REGISTRY_PRINT_RPC_PRIVACY' = @{
         Title = "Print Spooler RPC Privacy Hardening Switched Off via GPO"
         Risk = "Hint"
@@ -16508,6 +16564,39 @@ $acl.Access | Where-Object {
         MITRE = "T1072"
         Triggers = @(
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Intranet updates also accepted with a non-Microsoft signature'; Severity = 'Hint' }
+        )
+    }
+
+    'REGISTRY_WSUS_NO_CERT_PINNING' = @{
+        Title = "Update Server TLS Certificate Pinning Not Enforced via GPO"
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "A Group Policy sets DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection to 1 - in 'Specify intranet Microsoft update service location', 'Do not enforce TLS certificate pinning for Windows Update client for detecting updates'. With an update server reached over https://, a computer that holds certificates in its WindowsServerUpdateServices certificate store pins the server to them, and the value 1 turns that check off: the computer then accepts any certificate it trusts for the server's name. Pinning does nothing over http://, and nothing while that store is empty - Microsoft: 'If no certificates are in your WSUS certificate store, cert-pinning will not be enforced.' Which certificates the computers hold there cannot be read from the directory."
+        Impact = @(
+            "Whoever obtains a certificate the computers trust for the update server's name - from an internal certification authority that issues one on request, for example - can stand in for the update server and offer updates the update service installs as SYSTEM"
+            "It matters only where the update server is reached over https:// and the computers have pinned certificates; Microsoft recommends pinning on all devices"
+        )
+        Remediation = @(
+            "Clear 'Do not enforce TLS certificate pinning for Windows Update client for detecting updates', or remove the value"
+            "Put the certificates of the update servers into the WindowsServerUpdateServices store of the computers, so that pinning has something to enforce"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the update server and the pinning setting on a computer"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' | Select-Object WUServer, DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection"
+            }
+            @{
+                Description = "List the certificates the computer pins the update server to"
+                Command = "Get-ChildItem -Path Cert:\LocalMachine\WindowsServerUpdateServices | Select-Object Subject, Issuer, NotAfter, Thumbprint"
+            }
+        )
+        References = @(
+            @{ Title = "Policy CSP - Update: DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection"; Url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#donotenforceenterprisetlscertpinningforupdatedetection" }
+            @{ Title = "Configure a software update point to use TLS/SSL with a PKI certificate"; Url = "https://learn.microsoft.com/en-us/intune/configmgr/sum/get-started/software-update-point-ssl" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^Update server TLS certificate pinning not enforced'; Severity = 'Hint' }
         )
     }
 

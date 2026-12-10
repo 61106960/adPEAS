@@ -41,7 +41,9 @@
     backslashes stripped. KeyPattern takes the place of Key where one rule covers a family
     of keys - the Office versions and applications - as a case-insensitive regular
     expression. ValueName '*' matches every value of the key: the server lists of the
-    credential delegation policies name their entries 1, 2, 3.
+    credential delegation policies name their entries 1, 2, 3. ValueNamePattern takes the
+    place of ValueName where the value name is itself data - the UNC path of a hardened
+    path - as a case-insensitive regular expression.
 
 .NOTES
     Author: Alexander Sturz (@_61106960_)
@@ -66,8 +68,16 @@
       - RpcAuthnLevelPrivacyEnabled:       https://support.microsoft.com/help/4599464 (KB4599464, CVE-2021-1678)
       - SetProxyBehaviorForUpdateDetection: https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update
                                            (value name and 0/1 read from WindowsUpdate.admx, policy CorpWuURL)
+      - Hardened UNC Paths (value format, most specific path wins per property):
+                                           https://support.microsoft.com/en-us/help/3000483
+                                           (default for SYSVOL and NETLOGON since Windows 10 / Server 2016:)
+                                           https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense
       - AcceptTrustedPublisherCerts:       https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates
                                            (value name and 0/1 read from WindowsUpdate.admx, policy TrustedPublisher_Title)
+      - DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection:
+                                           https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#donotenforceenterprisetlscertpinningforupdatedetection
+                                           https://learn.microsoft.com/en-us/intune/configmgr/sum/get-started/software-update-point-ssl
+                                           (value name read from WindowsUpdate.admx, policy CorpWuURL)
       - Maximum machine account password age:
                                            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age
       - RestrictNullSessAccess:            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares
@@ -673,6 +683,40 @@ $Script:DangerousRegistryKeys = @(
     # Settings that take back a hardening Windows ships with
     # =========================================================================
 
+    # Hardened UNC Paths: one value per path, named \\<server>\<share>, data such as
+    # "RequireMutualAuthentication=1, RequireIntegrity=1". Since Windows 10 / Server 2016 both
+    # are required for SYSVOL and NETLOGON without a policy, and an explicit entry overrides
+    # that per property, so only a 0 for these shares takes something back. RequirePrivacy=1
+    # signs as well, which keeps integrity. An entry for a whole server (\\contoso.com\*) also
+    # reaches SYSVOL, but how it ranks against the built-in default is not documented.
+    # Both off comes first: the matcher takes the first entry whose condition holds.
+    @{
+        Id                = 'UNC_HARDENING_OFF'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'
+        ValueNamePattern  = '^\\\\[^\\]+\\(SYSVOL|NETLOGON)\\?$'
+        Match             = 'Pattern'
+        MatchValue        = '^(?!.*\bRequirePrivacy\s*=\s*1\b)(?=.*\bRequireMutualAuthentication\s*=\s*0\b)(?=.*\bRequireIntegrity\s*=\s*0\b)'
+        Severity          = 'High'
+        ConsoleClass      = 'Finding'
+        FindingId         = 'REGISTRY_UNC_HARDENING_OFF'
+        VulnerabilityName = 'UNC hardening for SYSVOL/NETLOGON switched off'
+        RiskReason        = 'Computers no longer require a domain controller that proves itself, nor signed traffic, for the shares their policy files and startup scripts come from'
+    }
+    @{
+        Id                = 'UNC_HARDENING_WEAKENED'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'
+        ValueNamePattern  = '^\\\\[^\\]+\\(SYSVOL|NETLOGON)\\?$'
+        Match             = 'Pattern'
+        MatchValue        = '^(?:(?=.*\bRequireMutualAuthentication\s*=\s*0\b)|(?!.*\bRequirePrivacy\s*=\s*1\b)(?=.*\bRequireIntegrity\s*=\s*0\b))'
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_UNC_HARDENING_WEAKENED'
+        VulnerabilityName = 'UNC hardening for SYSVOL/NETLOGON weakened'
+        RiskReason        = 'Computers drop one of the two protections - mutual authentication or signing - for the shares their policy files and startup scripts come from'
+    }
+
     # KB4599464 (CVE-2021-1678): since the September 14, 2021 updates a missing value means
     # 1, so only an explicit 0 turns the hardening off - "Not recommended", "not protected".
     @{
@@ -720,6 +764,23 @@ $Script:DangerousRegistryKeys = @(
         FindingId         = 'REGISTRY_WSUS_TRUSTED_PUBLISHERS'
         VulnerabilityName = 'Intranet updates also accepted with a non-Microsoft signature'
         RiskReason        = 'An update from the intranet update server passes with any certificate in the Trusted Publishers store, not only with Microsoft''s signature'
+    }
+    # "Do not enforce TLS certificate pinning for Windows Update client for detecting updates",
+    # a checkbox of the CorpWuURL policy. Pinning applies only to an https:// update server and
+    # only once the computer's WindowsServerUpdateServices store holds a certificate, which
+    # SYSVOL does not show - so a hint: 1 takes back a protection that may not be set up.
+    @{
+        Id                = 'WSUS_NO_CERT_PINNING'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\WindowsUpdate'
+        ValueName         = 'DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection'
+        Match             = 'Equals'
+        MatchValue        = 1
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_WSUS_NO_CERT_PINNING'
+        VulnerabilityName = 'Update server TLS certificate pinning not enforced'
+        RiskReason        = 'The update scan accepts any certificate the computer trusts for the update server''s name, not only the ones pinned in its WindowsServerUpdateServices store'
     }
     # Domain member: Maximum machine account password age - 1 to 999 days, 30 by default and
     # by Microsoft's recommendation. MACHINE_PW_NOCHANGE above is the extreme of it.

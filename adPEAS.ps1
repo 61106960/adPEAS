@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 10:45:01
-    Version: 2.15.0+20261210-1045
+    Build: 2026-12-10 11:46:00
+    Version: 2.15.0+20261210-1146
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -3907,7 +3907,9 @@ $Script:LogonDenyRights = [ordered]@{
     backslashes stripped. KeyPattern takes the place of Key where one rule covers a family
     of keys - the Office versions and applications - as a case-insensitive regular
     expression. ValueName '*' matches every value of the key: the server lists of the
-    credential delegation policies name their entries 1, 2, 3.
+    credential delegation policies name their entries 1, 2, 3. ValueNamePattern takes the
+    place of ValueName where the value name is itself data - the UNC path of a hardened
+    path - as a case-insensitive regular expression.
 
 .NOTES
     Author: Alexander Sturz (@_61106960_)
@@ -3932,8 +3934,16 @@ $Script:LogonDenyRights = [ordered]@{
       - RpcAuthnLevelPrivacyEnabled:       https://support.microsoft.com/help/4599464 (KB4599464, CVE-2021-1678)
       - SetProxyBehaviorForUpdateDetection: https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update
                                            (value name and 0/1 read from WindowsUpdate.admx, policy CorpWuURL)
+      - Hardened UNC Paths (value format, most specific path wins per property):
+                                           https://support.microsoft.com/en-us/help/3000483
+                                           (default for SYSVOL and NETLOGON since Windows 10 / Server 2016:)
+                                           https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense
       - AcceptTrustedPublisherCerts:       https://learn.microsoft.com/en-us/windows-server/administration/windows-server-update-services/deploy/4-configure-group-policy-settings-for-automatic-updates
                                            (value name and 0/1 read from WindowsUpdate.admx, policy TrustedPublisher_Title)
+      - DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection:
+                                           https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#donotenforceenterprisetlscertpinningforupdatedetection
+                                           https://learn.microsoft.com/en-us/intune/configmgr/sum/get-started/software-update-point-ssl
+                                           (value name read from WindowsUpdate.admx, policy CorpWuURL)
       - Maximum machine account password age:
                                            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/domain-member-maximum-machine-account-password-age
       - RestrictNullSessAccess:            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-restrict-anonymous-access-to-named-pipes-and-shares
@@ -4539,6 +4549,40 @@ $Script:DangerousRegistryKeys = @(
     # Settings that take back a hardening Windows ships with
     # =========================================================================
 
+    # Hardened UNC Paths: one value per path, named \\<server>\<share>, data such as
+    # "RequireMutualAuthentication=1, RequireIntegrity=1". Since Windows 10 / Server 2016 both
+    # are required for SYSVOL and NETLOGON without a policy, and an explicit entry overrides
+    # that per property, so only a 0 for these shares takes something back. RequirePrivacy=1
+    # signs as well, which keeps integrity. An entry for a whole server (\\contoso.com\*) also
+    # reaches SYSVOL, but how it ranks against the built-in default is not documented.
+    # Both off comes first: the matcher takes the first entry whose condition holds.
+    @{
+        Id                = 'UNC_HARDENING_OFF'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'
+        ValueNamePattern  = '^\\\\[^\\]+\\(SYSVOL|NETLOGON)\\?$'
+        Match             = 'Pattern'
+        MatchValue        = '^(?!.*\bRequirePrivacy\s*=\s*1\b)(?=.*\bRequireMutualAuthentication\s*=\s*0\b)(?=.*\bRequireIntegrity\s*=\s*0\b)'
+        Severity          = 'High'
+        ConsoleClass      = 'Finding'
+        FindingId         = 'REGISTRY_UNC_HARDENING_OFF'
+        VulnerabilityName = 'UNC hardening for SYSVOL/NETLOGON switched off'
+        RiskReason        = 'Computers no longer require a domain controller that proves itself, nor signed traffic, for the shares their policy files and startup scripts come from'
+    }
+    @{
+        Id                = 'UNC_HARDENING_WEAKENED'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'
+        ValueNamePattern  = '^\\\\[^\\]+\\(SYSVOL|NETLOGON)\\?$'
+        Match             = 'Pattern'
+        MatchValue        = '^(?:(?=.*\bRequireMutualAuthentication\s*=\s*0\b)|(?!.*\bRequirePrivacy\s*=\s*1\b)(?=.*\bRequireIntegrity\s*=\s*0\b))'
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_UNC_HARDENING_WEAKENED'
+        VulnerabilityName = 'UNC hardening for SYSVOL/NETLOGON weakened'
+        RiskReason        = 'Computers drop one of the two protections - mutual authentication or signing - for the shares their policy files and startup scripts come from'
+    }
+
     # KB4599464 (CVE-2021-1678): since the September 14, 2021 updates a missing value means
     # 1, so only an explicit 0 turns the hardening off - "Not recommended", "not protected".
     @{
@@ -4586,6 +4630,23 @@ $Script:DangerousRegistryKeys = @(
         FindingId         = 'REGISTRY_WSUS_TRUSTED_PUBLISHERS'
         VulnerabilityName = 'Intranet updates also accepted with a non-Microsoft signature'
         RiskReason        = 'An update from the intranet update server passes with any certificate in the Trusted Publishers store, not only with Microsoft''s signature'
+    }
+    # "Do not enforce TLS certificate pinning for Windows Update client for detecting updates",
+    # a checkbox of the CorpWuURL policy. Pinning applies only to an https:// update server and
+    # only once the computer's WindowsServerUpdateServices store holds a certificate, which
+    # SYSVOL does not show - so a hint: 1 takes back a protection that may not be set up.
+    @{
+        Id                = 'WSUS_NO_CERT_PINNING'
+        Hive              = 'HKLM'
+        Key               = 'Software\Policies\Microsoft\Windows\WindowsUpdate'
+        ValueName         = 'DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection'
+        Match             = 'Equals'
+        MatchValue        = 1
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_WSUS_NO_CERT_PINNING'
+        VulnerabilityName = 'Update server TLS certificate pinning not enforced'
+        RiskReason        = 'The update scan accepts any certificate the computer trusts for the update server''s name, not only the ones pinned in its WindowsServerUpdateServices store'
     }
     # Domain member: Maximum machine account password age - 1 to 999 days, 30 by default and
     # by Microsoft's recommendation. MACHINE_PW_NOCHANGE above is the extreme of it.
@@ -25623,6 +25684,62 @@ $acl.Access | Where-Object {
         )
     }
 
+    'REGISTRY_UNC_HARDENING_OFF' = @{
+        Title = "UNC Hardening for SYSVOL and NETLOGON Switched Off via GPO"
+        Risk = "Finding"
+        BaseScore = 50
+        Description = "A Group Policy sets 'Hardened UNC Paths' (Network Provider) for a SYSVOL or NETLOGON path to RequireMutualAuthentication=0 and RequireIntegrity=0. Computers fetch their Group Policy settings from SYSVOL and run the scripts it names, startup scripts as SYSTEM. Since Windows 10 and Windows Server 2016 they require both properties for SYSVOL and NETLOGON without any policy: mutual authentication, which for Windows means Kerberos to a domain controller, and integrity, which means SMB signing. An explicit entry overrides that per property - Microsoft: 'properties from the most specific UNC path take precedence'. With both set to 0, a computer accepts a server that cannot prove it is a domain controller, and traffic that is not signed."
+        Impact = @(
+            "An attacker in the network path - by ARP, DNS or name resolution spoofing - can answer for SYSVOL or NETLOGON and hand the computers policy files and scripts of their own, which Group Policy applies and runs, startup scripts as SYSTEM"
+            "A computer that requires SMB signing itself refuses a server without the session key: Windows 11 24H2 Enterprise, Pro and Education and Windows Server 2025 do so by default, older versions do not"
+        )
+        Remediation = @(
+            "Remove the entries for SYSVOL and NETLOGON that set 0, which restores the Windows default, or set them to 'RequireMutualAuthentication=1, RequireIntegrity=1', as Microsoft recommends"
+            "Where the entries were set to 0 to get Group Policy working again, fix the cause instead - Kerberos to the domain controllers blocked, or a server that cannot sign"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the hardened UNC paths a computer has from policy"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'"
+            }
+        )
+        References = @(
+            @{ Title = "Protect SMB traffic from interception"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense" }
+            @{ Title = "What is SMB signing?"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^UNC hardening for SYSVOL/NETLOGON switched off'; Severity = 'Finding' }
+        )
+    }
+
+    'REGISTRY_UNC_HARDENING_WEAKENED' = @{
+        Title = "UNC Hardening for SYSVOL or NETLOGON Weakened via GPO"
+        Risk = "Hint"
+        BaseScore = 25
+        Description = "A Group Policy sets 'Hardened UNC Paths' (Network Provider) for a SYSVOL or NETLOGON path with RequireMutualAuthentication=0, or with RequireIntegrity=0, but not both - or with RequirePrivacy=1 next to it, which signs as well. Since Windows 10 and Windows Server 2016 computers require mutual authentication (Kerberos to a domain controller) and integrity (SMB signing) for these shares without any policy, and an explicit entry overrides that per property. One protection remains. Whether a property the entry leaves out keeps the Windows default is not documented, so an entry that names only the 0 may have dropped the other protection as well."
+        Impact = @(
+            "Mutual authentication off: the computer also accepts NTLM and a server that cannot prove it is a domain controller. Integrity, where it remains, still stops a server that has no session key to sign with"
+            "Integrity off: traffic to the domain controller is signed only where the domain controller or the computer requires signing - the SMB signing check says whether they do"
+        )
+        Remediation = @(
+            "Remove the entries for SYSVOL and NETLOGON that set 0, which restores the Windows default, or set them to 'RequireMutualAuthentication=1, RequireIntegrity=1', as Microsoft recommends"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the hardened UNC paths a computer has from policy"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'"
+            }
+        )
+        References = @(
+            @{ Title = "Protect SMB traffic from interception"; Url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-interception-defense" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^UNC hardening for SYSVOL/NETLOGON weakened'; Severity = 'Hint' }
+        )
+    }
+
     'REGISTRY_PRINT_RPC_PRIVACY' = @{
         Title = "Print Spooler RPC Privacy Hardening Switched Off via GPO"
         Risk = "Hint"
@@ -25710,6 +25827,39 @@ $acl.Access | Where-Object {
         MITRE = "T1072"
         Triggers = @(
             @{ Attribute = 'VulnerabilityName'; Pattern = '^Intranet updates also accepted with a non-Microsoft signature'; Severity = 'Hint' }
+        )
+    }
+
+    'REGISTRY_WSUS_NO_CERT_PINNING' = @{
+        Title = "Update Server TLS Certificate Pinning Not Enforced via GPO"
+        Risk = "Hint"
+        BaseScore = 15
+        Description = "A Group Policy sets DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection to 1 - in 'Specify intranet Microsoft update service location', 'Do not enforce TLS certificate pinning for Windows Update client for detecting updates'. With an update server reached over https://, a computer that holds certificates in its WindowsServerUpdateServices certificate store pins the server to them, and the value 1 turns that check off: the computer then accepts any certificate it trusts for the server's name. Pinning does nothing over http://, and nothing while that store is empty - Microsoft: 'If no certificates are in your WSUS certificate store, cert-pinning will not be enforced.' Which certificates the computers hold there cannot be read from the directory."
+        Impact = @(
+            "Whoever obtains a certificate the computers trust for the update server's name - from an internal certification authority that issues one on request, for example - can stand in for the update server and offer updates the update service installs as SYSTEM"
+            "It matters only where the update server is reached over https:// and the computers have pinned certificates; Microsoft recommends pinning on all devices"
+        )
+        Remediation = @(
+            "Clear 'Do not enforce TLS certificate pinning for Windows Update client for detecting updates', or remove the value"
+            "Put the certificates of the update servers into the WindowsServerUpdateServices store of the computers, so that pinning has something to enforce"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the update server and the pinning setting on a computer"
+                Command = "Get-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' | Select-Object WUServer, DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection"
+            }
+            @{
+                Description = "List the certificates the computer pins the update server to"
+                Command = "Get-ChildItem -Path Cert:\LocalMachine\WindowsServerUpdateServices | Select-Object Subject, Issuer, NotAfter, Thumbprint"
+            }
+        )
+        References = @(
+            @{ Title = "Policy CSP - Update: DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection"; Url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#donotenforceenterprisetlscertpinningforupdatedetection" }
+            @{ Title = "Configure a software update point to use TLS/SSL with a PKI certificate"; Url = "https://learn.microsoft.com/en-us/intune/configmgr/sum/get-started/software-update-point-ssl" }
+        )
+        MITRE = "T1557"
+        Triggers = @(
+            @{ Attribute = 'VulnerabilityName'; Pattern = '^Update server TLS certificate pinning not enforced'; Severity = 'Hint' }
         )
     }
 
@@ -32813,7 +32963,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Group Policy Preferences (Registry.xml)"
             "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
             "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Zerologon allow-list)"
-            "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures)"
+            "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures, update server certificate pinning not enforced)"
+            "UNC hardening of SYSVOL and NETLOGON switched off or weakened (Hardened UNC Paths)"
             "Remote access and name resolution (WinRM unencrypted or Basic, CredSSP delegation to any server, LLMNR, unsolicited Remote Assistance, LDAP client signing off)"
             "Kerberos DES or RC4, cached logons above the default, Office macros enabled without a prompt"
             "Not tested: every value outside the list - an application's settings, Windows settings without a rule. Counted, not judged; -IncludeUnknown lists them"
@@ -143919,7 +144070,7 @@ function Test-DangerousRegistryRecord {
     foreach ($entry in $Script:DangerousRegistryKeys) {
         if ($entry.Hive -ne $recHive) { continue }
         if (-not (Test-RegistryEntryKey -Entry $entry -Key $recKey)) { continue }
-        if ($entry.ValueName -ne '*' -and $entry.ValueName -ine $recValueName) { continue }
+        if (-not (Test-RegistryEntryValueName -Entry $entry -ValueName $recValueName)) { continue }
 
         # The number a numeric rule compares. A setting Windows keeps as a REG_SZ number
         # (AutoAdminLogon "1", CachedLogonsCount "10") is read out of the string, by the
@@ -144013,6 +144164,31 @@ function Test-RegistryEntryKey {
 
     if ($Entry.KeyPattern) { return ($Key -match [string]$Entry.KeyPattern) }
     return ((([string]$Entry.Key) -replace '^\\+', '').TrimEnd('\') -ieq $Key)
+}
+
+# =============================================================================
+# Helper: Whether a table entry names a registry value
+# =============================================================================
+function Test-RegistryEntryValueName {
+    <#
+    .SYNOPSIS
+        Whether an entry of $Script:DangerousRegistryKeys names the value, without regard to
+        case: by its ValueName, '*' for every value of the key, or - where the value name is
+        itself data, such as the UNC path of a hardened path - by its ValueNamePattern.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Entry,
+
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$ValueName
+    )
+
+    if ($Entry.ValueNamePattern) { return ($ValueName -match [string]$Entry.ValueNamePattern) }
+    return ($Entry.ValueName -eq '*' -or $Entry.ValueName -ieq $ValueName)
 }
 
 # =============================================================================
@@ -144209,7 +144385,7 @@ function Test-RegistryRecordUnjudged {
     foreach ($entry in $Script:DangerousRegistryKeys) {
         if ($entry.Hive -ne $recHive) { continue }
         if (-not (Test-RegistryEntryKey -Entry $entry -Key $recKey)) { continue }
-        if ($entry.ValueName -eq '*' -or $entry.ValueName -ieq $recValueName) { return $false }
+        if (Test-RegistryEntryValueName -Entry $entry -ValueName $recValueName) { return $false }
     }
 
     foreach ($reader in $Script:RegistryValuesReadElsewhere) {
@@ -144291,11 +144467,12 @@ function New-RegistryFinding {
     $configured = Format-RegistryRecordValue -Record $record -MaxLength 0
 
     # The key and the value name as the table writes them - or as the policy does, where
-    # the entry covers a family of keys (KeyPattern) or every value of one ('*').
+    # the entry covers a family of keys (KeyPattern), every value of one ('*') or the values
+    # whose names fit a pattern (ValueNamePattern).
     $keyText = [string]$entry.Key
     if ($entry.KeyPattern) { $keyText = ([string]$record.Key -replace '^\\+', '').TrimEnd('\') }
     $valueNameText = [string]$entry.ValueName
-    if ($valueNameText -eq '*') { $valueNameText = [string]$record.ValueName }
+    if ($valueNameText -eq '*' -or $entry.ValueNamePattern) { $valueNameText = [string]$record.ValueName }
 
     $finding = [PSCustomObject][ordered]@{
         GPOName           = $RegMatch.GPOName
@@ -169560,7 +169737,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261210-1045"
+$Script:adPEASVersion = "2.15.0+20261210-1146"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

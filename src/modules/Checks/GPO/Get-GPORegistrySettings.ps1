@@ -439,7 +439,7 @@ function Test-DangerousRegistryRecord {
     foreach ($entry in $Script:DangerousRegistryKeys) {
         if ($entry.Hive -ne $recHive) { continue }
         if (-not (Test-RegistryEntryKey -Entry $entry -Key $recKey)) { continue }
-        if ($entry.ValueName -ne '*' -and $entry.ValueName -ine $recValueName) { continue }
+        if (-not (Test-RegistryEntryValueName -Entry $entry -ValueName $recValueName)) { continue }
 
         # The number a numeric rule compares. A setting Windows keeps as a REG_SZ number
         # (AutoAdminLogon "1", CachedLogonsCount "10") is read out of the string, by the
@@ -533,6 +533,31 @@ function Test-RegistryEntryKey {
 
     if ($Entry.KeyPattern) { return ($Key -match [string]$Entry.KeyPattern) }
     return ((([string]$Entry.Key) -replace '^\\+', '').TrimEnd('\') -ieq $Key)
+}
+
+# =============================================================================
+# Helper: Whether a table entry names a registry value
+# =============================================================================
+function Test-RegistryEntryValueName {
+    <#
+    .SYNOPSIS
+        Whether an entry of $Script:DangerousRegistryKeys names the value, without regard to
+        case: by its ValueName, '*' for every value of the key, or - where the value name is
+        itself data, such as the UNC path of a hardened path - by its ValueNamePattern.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Entry,
+
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyString()]
+        [string]$ValueName
+    )
+
+    if ($Entry.ValueNamePattern) { return ($ValueName -match [string]$Entry.ValueNamePattern) }
+    return ($Entry.ValueName -eq '*' -or $Entry.ValueName -ieq $ValueName)
 }
 
 # =============================================================================
@@ -729,7 +754,7 @@ function Test-RegistryRecordUnjudged {
     foreach ($entry in $Script:DangerousRegistryKeys) {
         if ($entry.Hive -ne $recHive) { continue }
         if (-not (Test-RegistryEntryKey -Entry $entry -Key $recKey)) { continue }
-        if ($entry.ValueName -eq '*' -or $entry.ValueName -ieq $recValueName) { return $false }
+        if (Test-RegistryEntryValueName -Entry $entry -ValueName $recValueName) { return $false }
     }
 
     foreach ($reader in $Script:RegistryValuesReadElsewhere) {
@@ -811,11 +836,12 @@ function New-RegistryFinding {
     $configured = Format-RegistryRecordValue -Record $record -MaxLength 0
 
     # The key and the value name as the table writes them - or as the policy does, where
-    # the entry covers a family of keys (KeyPattern) or every value of one ('*').
+    # the entry covers a family of keys (KeyPattern), every value of one ('*') or the values
+    # whose names fit a pattern (ValueNamePattern).
     $keyText = [string]$entry.Key
     if ($entry.KeyPattern) { $keyText = ([string]$record.Key -replace '^\\+', '').TrimEnd('\') }
     $valueNameText = [string]$entry.ValueName
-    if ($valueNameText -eq '*') { $valueNameText = [string]$record.ValueName }
+    if ($valueNameText -eq '*' -or $entry.ValueNamePattern) { $valueNameText = [string]$record.ValueName }
 
     $finding = [PSCustomObject][ordered]@{
         GPOName           = $RegMatch.GPOName
