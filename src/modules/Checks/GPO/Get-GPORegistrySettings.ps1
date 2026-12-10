@@ -412,10 +412,15 @@ function Get-GPORegistrySettings {
                     -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
 
                 $certificateEntries = @(foreach ($certificate in $certificatesShown) {
-                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                     $isInactive = @($certificateSplit.Inactive) -contains $certificate
                     $rowClass = 'Note'
                     if (-not $isInactive -and (Test-GPOCertificateRated -Certificate $certificate)) { $rowClass = 'Hint' }
+                    # A link that reaches a domain controller is marked as a hint. On a
+                    # certificate nothing rates, that colours an inventory entry: the Default
+                    # Domain Policy deploys the EFS recovery agent and is linked at the domain
+                    # root (measured), so every domain's list would turn yellow.
+                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap `
+                        -SkipDomainControllerReach:($rowClass -ne 'Hint')
                     [PSCustomObject]@{ Object = $certificate; Class = $rowClass; Damped = $isInactive }
                 })
                 # Rated ones first, then by store and policy.
@@ -1006,6 +1011,8 @@ function Add-GPORegistryReachRows {
         GPOStatus to an object of this check.
     .DESCRIPTION
         The object carries GPOGUID and _ReachScope, the half of the policy it depends on.
+        -SkipDomainControllerReach leaves out the domain controller reach, a hint on the
+        link, for an object that is shown without a verdict.
     #>
     [CmdletBinding()]
     param(
@@ -1018,7 +1025,10 @@ function Add-GPORegistryReachRows {
 
         [Parameter(Mandatory=$false)]
         [AllowNull()]
-        $GPOStatusMap
+        $GPOStatusMap,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$SkipDomainControllerReach
     )
 
     # Three-valued: Get-GPOLinkage returns $null when the linkage could not be resolved, @()
@@ -1045,7 +1055,9 @@ function Add-GPORegistryReachRows {
     $Object | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
     # Which of those links put a domain controller in the policy's scope - marked on
     # LinkedOUs, no verdict.
-    Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    if (-not $SkipDomainControllerReach) {
+        Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    }
     Add-GPOConditionRow -Object $Object -GPOGUID $Object.GPOGUID
 
     # A value in a policy whose relevant half is switched off reaches no registry. Which

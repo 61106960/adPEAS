@@ -90598,10 +90598,11 @@ function Get-GPORegistrySettings {
                 Show-GPOInactiveSummary -Unlinked $certificateSplit.Unlinked -Disabled $certificateSplit.Disabled `
                     -Dormant $certificateSplit.Dormant -Listed:$IncludeInactive
                 $certificateEntries = @(foreach ($certificate in $certificatesShown) {
-                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap
                     $isInactive = @($certificateSplit.Inactive) -contains $certificate
                     $rowClass = 'Note'
                     if (-not $isInactive -and (Test-GPOCertificateRated -Certificate $certificate)) { $rowClass = 'Hint' }
+                    Add-GPORegistryReachRows -Object $certificate -GPOLinkage $gpoLinkage -GPOStatusMap $gpoStatusMap `
+                        -SkipDomainControllerReach:($rowClass -ne 'Hint')
                     [PSCustomObject]@{ Object = $certificate; Class = $rowClass; Damped = $isInactive }
                 })
                 $certificateEntries = @($certificateEntries | Sort-Object -Property `
@@ -90973,7 +90974,9 @@ function Add-GPORegistryReachRows {
         $GPOLinkage,
         [Parameter(Mandatory=$false)]
         [AllowNull()]
-        $GPOStatusMap
+        $GPOStatusMap,
+        [Parameter(Mandatory=$false)]
+        [switch]$SkipDomainControllerReach
     )
     $linkedOUs = $null
     if ($null -ne $GPOLinkage) {
@@ -90987,7 +90990,9 @@ function Add-GPORegistryReachRows {
         $linkedOUsDisplay = 'Unknown - linkage could not be resolved'
     }
     $Object | Add-Member -NotePropertyName 'LinkedOUs' -NotePropertyValue $linkedOUsDisplay -Force
-    Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    if (-not $SkipDomainControllerReach) {
+        Add-GPODomainControllerReach -Object $Object -Reach (Get-GPODomainControllerReachDetail -Link $linkedOUs -GPOGUID $Object.GPOGUID)
+    }
     Add-GPOConditionRow -Object $Object -GPOGUID $Object.GPOGUID
     $statusEntry = $null
     if ($GPOStatusMap) { $statusEntry = $GPOStatusMap[$Object.GPOGUID] }
@@ -109095,7 +109100,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261210-1608"
+$Script:adPEASVersion = "2.15.0+20261210-1609"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
