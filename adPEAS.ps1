@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-10 16:09:01
-    Version: 2.15.0+20261210-1609
+    Build: 2026-12-10 17:37:01
+    Version: 2.15.0+20261210-1737
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7723,6 +7723,11 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
+    # The SYSVOL comparison cards of Get-GPOPermissions. Without an entry of their own they
+    # render as a plain GPO, whose console rows are its name and GUID.
+    GPOSysvolMissing = @('displayName', 'Name', 'sysvolContent', 'linkState')
+    GPOSysvolOrphan = @('Name', 'path')
+
     # GPO granting SeMachineAccountPrivilege (enriched native GPO object, same pattern as LDAPConfigGPO/SMBSigning)
     AddComputerGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
@@ -8117,6 +8122,7 @@ $Script:AttributeLabels = @{
     LDAPConfigGPO  = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     NullSessionGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     AddComputerGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
+    GPOSysvolMissing = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID' }
 }
 
 # Attributes to always exclude from display
@@ -170277,7 +170283,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261210-1609"
+$Script:adPEASVersion = "2.15.0+20261210-1737"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

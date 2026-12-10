@@ -3997,6 +3997,8 @@ $Script:PrimaryAttributes = @{
 	    'MembersAdded', 'MembersRemoved', 'groupEmptied', 'itemDescription',
 	    'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
 	)
+	GPOSysvolMissing = @('displayName', 'Name', 'sysvolContent', 'linkState')
+	GPOSysvolOrphan = @('Name', 'path')
 	AddComputerGPO = @(
 	    'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
 	    'Accounts',
@@ -4225,6 +4227,7 @@ $Script:AttributeLabels = @{
 	LDAPConfigGPO  = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
 	NullSessionGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
 	AddComputerGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
+	GPOSysvolMissing = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID' }
 }
 $Script:ExcludeAttributes = @(
 	'objectClass', 'objectGUID', 'objectCategory', 'instanceType',
@@ -105870,7 +105873,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261210-1609"
+$Script:adPEASVersion = "2.15.0+20261210-1737"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

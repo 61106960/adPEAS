@@ -525,6 +525,11 @@ $Script:PrimaryAttributes = @{
         'LinkedOUs', 'reachesDomainControllers', 'wmiFilter', 'loopbackProcessing', 'gpoComment', 'GPOStatus'
     )
 
+    # The SYSVOL comparison cards of Get-GPOPermissions. Without an entry of their own they
+    # render as a plain GPO, whose console rows are its name and GUID.
+    GPOSysvolMissing = @('displayName', 'Name', 'sysvolContent', 'linkState')
+    GPOSysvolOrphan = @('Name', 'path')
+
     # GPO granting SeMachineAccountPrivilege (enriched native GPO object, same pattern as LDAPConfigGPO/SMBSigning)
     AddComputerGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
@@ -919,6 +924,7 @@ $Script:AttributeLabels = @{
     LDAPConfigGPO  = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     NullSessionGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
     AddComputerGPO = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID'; 'gPCFileSysPath' = 'GPOPath' }
+    GPOSysvolMissing = @{ 'displayName' = 'GPOName'; 'Name' = 'GPOGUID' }
 }
 
 # Attributes to always exclude from display
