@@ -350,6 +350,11 @@ function Get-SMBSigningStatus {
                 return
             }
 
+            # On every path below, the one without a single signing policy included: a folder,
+            # a file or a redirected policy that was not read can set either half anywhere.
+            $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Registry.pol'))
+            $coverageText = "Not every GPO could be read (see above) - one left out may override the values below"
+
             if ($gpoFindings -and @($gpoFindings).Count -gt 0) {
                 $gpoLinkageForEff = Get-GPOLinkage
 
@@ -483,9 +488,13 @@ function Get-SMBSigningStatus {
                         switch ($posture.ClientSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
                     )
                     $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
+                    # The precedence ran over the policies that were read; one left out may
+                    # outrank them.
+                    if ($coverageIncomplete -and $postureClass -eq 'Secure') { $postureClass = 'Note' }
 
                     # A card of its own, so its type's title and help are the ones shown.
                     Show-SubHeader "Checking which SMB signing values are in force on the domain controllers..." -ObjectType "EffectiveSMBSigning"
+                    if ($coverageIncomplete) { Show-Line $coverageText -Class Note }
                     Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
                     Show-Object $posture -Class $postureClass
                 }
@@ -573,6 +582,7 @@ function Get-SMBSigningStatus {
                         }
                         $memberPosture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigningMembers' -Force
                         Show-SubHeader "Checking which SMB signing values are in force on member servers and clients..." -ObjectType "EffectiveSMBSigningMembers"
+                        if ($coverageIncomplete) { Show-Line $coverageText -Class Note }
                         Show-Line "In force on member servers and clients:" -Class $memberClass
                         Show-Object $memberPosture -Class $memberClass
                     }

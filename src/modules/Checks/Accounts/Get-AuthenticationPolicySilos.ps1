@@ -281,6 +281,9 @@ function Get-AuthenticationPolicySilos {
             # A section of their own: under the silo header the AuthNPolicy type never titles a card.
             Show-SubHeader "Analyzing authentication policies..." -ObjectType "AuthNPolicy"
             if ($kdc) {
+                # Read from the policies that could be read: a folder, a file or a redirected
+                # policy left out may set it otherwise. Not over an Unknown, which says so.
+                if ($kdc.State -ne 'Unknown') { $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol') }
                 switch ($kdc.State) {
                     'Supported' {
                         Show-Line "The DCs support claims and Kerberos armoring ($($kdc.Detail)) - client support is not checked" -Class Note

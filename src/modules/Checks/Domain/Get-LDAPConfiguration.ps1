@@ -89,6 +89,9 @@ function Show-DCPolicySettingSection {
     A note above the posture, shown when one of its values is Not Configured: what the domain
     controllers do then.
 
+    .PARAMETER FileFilter
+    The policy files the settings are read from, for Show-SYSVOLCoverageNote.
+
     .OUTPUTS
     None. Writes the section through Show-Line and Show-Object.
     #>
@@ -133,8 +136,16 @@ function Show-DCPolicySettingSection {
         [scriptblock]$PostureHeader,
 
         [Parameter(Mandatory=$false)]
-        [string]$NotConfiguredNote
+        [string]$NotConfiguredNote,
+
+        [Parameter(Mandatory=$true)]
+        [string[]]$FileFilter
     )
+
+    # On every path, the one without a single policy included: a folder, a file or a
+    # redirected policy that was not read can set any of these values on the domain
+    # controllers.
+    $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter $FileFilter)
 
     $findings = @($Finding | Where-Object { $_ })
     if ($findings.Count -eq 0) {
@@ -246,9 +257,14 @@ function Show-DCPolicySettingSection {
         foreach ($candidate in @('Finding', 'Hint', 'Note')) {
             if ($postureClasses -contains $candidate) { $postureClass = $candidate; break }
         }
+        # The precedence ran over the policies that were read; one left out may outrank them.
+        if ($coverageIncomplete -and $postureClass -eq 'Secure') { $postureClass = 'Note' }
 
         # A card of its own, so its type's title and help are the ones shown.
         & $PostureHeader
+        if ($coverageIncomplete) {
+            Show-Line "Not every GPO could be read (see above) - one left out may override the values below" -Class Note
+        }
         if ($NotConfiguredNote -and @($Setting | Where-Object { [string]$posture.($_.Property) -eq 'Not Configured' }).Count -gt 0) {
             Show-Line $NotConfiguredNote -Class Note
         }
@@ -816,6 +832,7 @@ function Get-LDAPConfiguration {
                     ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } default { 'Finding' } } }
                 }
                 PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
+                FileFilter        = @('GptTmpl.inf', 'Registry.pol')
             }
             Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 
@@ -840,6 +857,7 @@ function Get-LDAPConfiguration {
                     anonymousSidNameTranslation = $nullSessionClass
                 }
                 PostureHeader     = { Show-SubHeader "Checking which null session values are in force on the domain controllers..." -ObjectType "EffectiveNullSession" }
+                FileFilter        = @('GptTmpl.inf')
             }
             Show-DCPolicySettingSection -Finding $nullSessionFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @nullSessionSection
 

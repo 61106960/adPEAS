@@ -73831,6 +73831,7 @@ function Get-DomainInformation {
 	            if ($PSBoundParameters.ContainsKey($key)) { $kerberosConnection[$key] = $PSBoundParameters[$key] }
 	        }
 	        $KerberosPolicy = Get-DomainKerberosPolicy -ConnectionParams $kerberosConnection
+	        if ($null -ne $KerberosPolicy) { $null = Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf') }
 	        $kerberosSettings = @(
 	            @{ Name = 'MaxTicketAge';  Unit = 'hours';   Default = 10
 	               Clause = 'TGT lifetime above 10 hours'; NeverClause = 'TGT never expires' }
@@ -74942,8 +74943,11 @@ function Show-DCPolicySettingSection {
 	    [Parameter(Mandatory=$true)]
 	    [scriptblock]$PostureHeader,
 	    [Parameter(Mandatory=$false)]
-	    [string]$NotConfiguredNote
+	    [string]$NotConfiguredNote,
+	    [Parameter(Mandatory=$true)]
+	    [string[]]$FileFilter
 	)
+	$coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter $FileFilter)
 	$findings = @($Finding | Where-Object { $_ })
 	if ($findings.Count -eq 0) {
 	    Show-Line $NoneFoundText -Class $NoneClass
@@ -75014,7 +75018,11 @@ function Show-DCPolicySettingSection {
 	    foreach ($candidate in @('Finding', 'Hint', 'Note')) {
 	        if ($postureClasses -contains $candidate) { $postureClass = $candidate; break }
 	    }
+	    if ($coverageIncomplete -and $postureClass -eq 'Secure') { $postureClass = 'Note' }
 	    & $PostureHeader
+	    if ($coverageIncomplete) {
+	        Show-Line "Not every GPO could be read (see above) - one left out may override the values below" -Class Note
+	    }
 	    if ($NotConfiguredNote -and @($Setting | Where-Object { [string]$posture.($_.Property) -eq 'Not Configured' }).Count -gt 0) {
 	        Show-Line $NotConfiguredNote -Class Note
 	    }
@@ -75346,6 +75354,7 @@ function Get-LDAPConfiguration {
 	                ChannelBinding = { param($Value) switch ($Value) { 'Always' { 'Secure' } 'When Supported' { 'Hint' } default { 'Finding' } } }
 	            }
 	            PostureHeader     = { Show-SubHeader "Checking which LDAP signing and channel binding values are in force on the domain controllers..." -ObjectType "EffectiveLDAPConfig" }
+	            FileFilter        = @('GptTmpl.inf', 'Registry.pol')
 	        }
 	        Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 	        & $showNullSessionHeader
@@ -75366,6 +75375,7 @@ function Get-LDAPConfiguration {
 	                anonymousSidNameTranslation = $nullSessionClass
 	            }
 	            PostureHeader     = { Show-SubHeader "Checking which null session values are in force on the domain controllers..." -ObjectType "EffectiveNullSession" }
+	            FileFilter        = @('GptTmpl.inf')
 	        }
 	        Show-DCPolicySettingSection -Finding $nullSessionFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @nullSessionSection
 	    } catch {
@@ -75573,6 +75583,8 @@ function Get-SMBSigningStatus {
 	            }
 	            return
 	        }
+	        $coverageIncomplete = [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf', 'Registry.pol'))
+	        $coverageText = "Not every GPO could be read (see above) - one left out may override the values below"
 	        if ($gpoFindings -and @($gpoFindings).Count -gt 0) {
 	            $gpoLinkageForEff = Get-GPOLinkage
 	            foreach ($gpoFinding in $gpoFindings) {
@@ -75647,7 +75659,9 @@ function Get-SMBSigningStatus {
 	                    switch ($posture.ClientSigning) { 'Required' { 'Secure' } 'Disabled' { 'Finding' } default { 'Hint' } }
 	                )
 	                $postureClass = if ($postureClasses -contains 'Finding') { 'Finding' } elseif ($postureClasses -contains 'Hint') { 'Hint' } else { 'Secure' }
+	                if ($coverageIncomplete -and $postureClass -eq 'Secure') { $postureClass = 'Note' }
 	                Show-SubHeader "Checking which SMB signing values are in force on the domain controllers..." -ObjectType "EffectiveSMBSigning"
+	                if ($coverageIncomplete) { Show-Line $coverageText -Class Note }
 	                Show-Line "In force on the domain controllers, by policy precedence:" -Class $postureClass
 	                Show-Object $posture -Class $postureClass
 	            }
@@ -75705,6 +75719,7 @@ function Get-SMBSigningStatus {
 	                    }
 	                    $memberPosture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigningMembers' -Force
 	                    Show-SubHeader "Checking which SMB signing values are in force on member servers and clients..." -ObjectType "EffectiveSMBSigningMembers"
+	                    if ($coverageIncomplete) { Show-Line $coverageText -Class Note }
 	                    Show-Line "In force on member servers and clients:" -Class $memberClass
 	                    Show-Object $memberPosture -Class $memberClass
 	                }
@@ -77820,6 +77835,7 @@ function Get-AuthenticationPolicySilos {
 	        }
 	        Show-SubHeader "Analyzing authentication policies..." -ObjectType "AuthNPolicy"
 	        if ($kdc) {
+	            if ($kdc.State -ne 'Unknown') { $null = Show-SYSVOLCoverageNote -FileFilter @('Registry.pol') }
 	            switch ($kdc.State) {
 	                'Supported' {
 	                    Show-Line "The DCs support claims and Kerberos armoring ($($kdc.Detail)) - client support is not checked" -Class Note
@@ -106432,7 +106448,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261210-1955"
+$Script:adPEASVersion = "2.15.0+20261210-2109"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

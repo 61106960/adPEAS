@@ -479,10 +479,8 @@ function Get-DomainInformation {
 
             # Check for old functional level (< 2016 = level 7).
             #
-            # Its own statement now, guarded on the severity rather than chained: it
-            # used to be an elseif of the anonymous-access branch above, which worked
-            # only as long as that branch had a single arm. The guard keeps the old
-            # precedence - a Finding above outranks this hint.
+            # Guarded on the severity rather than chained to the anonymous-access branch
+            # above, which has more than one arm: a Finding there outranks this hint.
             if ($domainInfoSeverity -eq "Note" -and [int]$DomainFunc -lt 7) {
                 $domainInfoSeverity = "Hint"
             }
@@ -507,6 +505,9 @@ function Get-DomainInformation {
                 if ($PSBoundParameters.ContainsKey($key)) { $kerberosConnection[$key] = $PSBoundParameters[$key] }
             }
             $KerberosPolicy = Get-DomainKerberosPolicy -ConnectionParams $kerberosConnection
+            # Read from the policies that could be read: a folder, a file or a redirected
+            # policy left out may set any value below, which then reads as the default.
+            if ($null -ne $KerberosPolicy) { $null = Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf') }
 
             # Unit, Windows default, and the clause the verdict uses for each setting.
             # 0 is "never expires" for the two ticket lifetimes (Microsoft's policy
