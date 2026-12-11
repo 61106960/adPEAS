@@ -5075,7 +5075,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         Remediation = @(
             "Treat the group as Tier 0: keep its membership minimal and let only the domain's administrators change it"
             "On every ESXi host joined to the domain, point Config.HostAgent.plugins.hostsvc.esxAdminsGroup to a dedicated group, or leave the domain where the join is not needed"
-            "Keep ESXi 8.0 and VMware Cloud Foundation 5.x on a current release - Broadcom changed this behaviour there"
+            "Where a host offers it, switch the automatic grant off with the advanced setting Config.HostAgent.plugins.hostsvc.esxAdminsGroupAutoAdd"
         )
         References = @(
             @{ Title = "Ransomware operators exploit ESXi hypervisor vulnerability for mass encryption - Microsoft"; Url = "https://www.microsoft.com/en-us/security/blog/2024/07/29/ransomware-operators-exploit-esxi-hypervisor-vulnerability-for-mass-encryption/" }
@@ -11752,24 +11752,20 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
 
     'ESC15_SCHEMA_V1_ENROLLEE_SUBJECT' = @{
         Title = "ESC15 - Schema v1 Template with Enrollee-Supplied Subject"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "This certificate template uses Schema Version 1 and allows the enrollee to supply the subject name. On a v1 template the CA takes the Application Policies extension (1.3.6.1.4.1.311.21.10) out of the request, so the enrollee adds Client Authentication - or Certificate Request Agent - to a template that has neither, and supplies the subject of any account in the same request. A CA with the updates from November 2024 or later does not. Its update level cannot be read over LDAP, which is the same reservation ESC9 carries about StrongCertificateBindingEnforcement, and is why this is reported as a finding on the template rather than scored down to a hint."
+        Risk = "Hint"
+        BaseScore = 30
+        Description = "This certificate template uses Schema Version 1 and lets the enrollee supply the subject name. Every certificate it issues names whichever account or host the requester writes into the request, for the purposes the template's own extended key usages allow - a web server template issues a TLS certificate for any server name. A v1 template cannot be edited, only duplicated to a newer schema version. A CA that is not on current updates also takes the Application Policies extension (1.3.6.1.4.1.311.21.10) out of a v1 request, so the requester adds Client Authentication - or Certificate Request Agent - to a template that has neither; the update level of a CA cannot be read over LDAP."
         Impact = @(
-            "The enrollee injects the EKU: no client-authentication EKU is needed on the template, which is why no other check in this section flags it"
-            "That makes it the one ESC that reaches exactly the templates everything else passes as harmless - a web server template is a typical case"
-            "The subject comes from the request, so which account the certificate authenticates as is the attacker's choice"
-            "Patched CA: direct exploitation blocked, but a v1 template remains less controllable than v2+ and cannot be confirmed as patched from here"
+            "The requester chooses the subject: the certificate names any account or host, for the purposes the template issues it for"
+            "With a server-authentication EKU, that is a TLS certificate for any server name the clients trust through this CA"
+            "On a CA that is not on current updates, the requester adds an authentication EKU through Application Policies, and the certificate logs on as the account it names"
         )
         Attack = @(
-            "1. Attacker enrolls using vulnerable v1 template on unpatched CA"
-            "2. Injects Client Authentication EKU via Application Policies"
-            "3. Specifies Domain Admin UPN in Subject Alternative Name"
-            "4. Obtains a certificate that authenticates as the account it named"
-            "5. Authenticates as Domain Admin via PKINIT"
+            "1. Attacker enrolls in the v1 template and writes the account or host to impersonate into the subject or SAN"
+            "2. Uses the certificate for what the template issues it for - TLS under another server's name, for example"
+            "3. Against a CA that is not on current updates: adds Client Authentication through Application Policies and authenticates as the named account via PKINIT"
         )
         Remediation = @(
-            "Keep the CA on the updates from November 2024 or later: they stop it taking Application Policies out of a v1 request"
             "Replace Schema v1 templates with v2+ duplicates"
             "Unpublish default v1 templates that are no longer needed"
             "Remove ENROLLEE_SUPPLIES_SUBJECT if not required"
@@ -11838,16 +11834,16 @@ certutil -getreg policy\DisableExtensionList
             @{ Attribute = 'escSchemaVersionUnread'; Severity = 'Hint'; SeverityOnly = $true }
             @{ Attribute = 'escPublicationUnread'; Severity = 'Hint'; SeverityOnly = $true }
 
-            # Finding, not Hint. ESC15 is the only ADCS definition that needs no
-            # client-authentication EKU on the template - it reaches the templates every
-            # other ESC passes as harmless. The reservation about the CA's patch level
-            # stands in the text, where a reader sees it, instead of halving the score.
-            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC15'; Severity = 'Finding' }
+            # Hint, not Finding (user decision). What holds on every CA is the subject the
+            # requester chooses, within the template's own EKUs. Adding an authentication EKU
+            # through Application Policies needs a CA that is not on current updates, and
+            # LDAP cannot tell such a CA apart.
+            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC15'; Severity = 'Hint' }
             # Colour only, and this is the broadest of them: schema version 1 is the
             # template version Windows 2000 and 2003 shipped, so a domain that has been
             # upgraded rather than rebuilt is full of them. ESC15 is a V1 template that
-            # also lets the requester supply the subject and carries an authentication
-            # EKU - the version on its own says only how old the template is.
+            # also lets the requester supply the subject - the version on its own says
+            # only how old the template is.
             @{ Attribute = 'SchemaVersion'; Pattern = '^1$'; Severity = 'Hint'; SeverityOnly = $true }
         )
     }

@@ -1943,8 +1943,8 @@ function Get-ADCSVulnerabilities {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC15"
                         Title = "Schema v1 + Enrollee-Supplied Subject"
-                        Severity = "Critical"
-                        Description = "Template allows enrollee to specify subject and uses schema version 1, where a CA without the updates from November 2024 takes Application Policies out of the request."
+                        Severity = "Medium"
+                        Description = "Template lets the enrollee specify the subject and uses schema version 1; a CA that is not on current updates also takes Application Policies out of the request."
                         Remediation = "Upgrade template to schema version 2+ OR remove 'Enrollee supplies subject' flag."
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15"
                     }
