@@ -2305,7 +2305,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Trusted roots, intermediate certification authorities and trusted publishers with an RSA or DSA key below 2048 bits, or signed with MD5 or SHA-1 by another certificate"
             "Self-signed certificates among the Trusted Publishers"
             "Trusted publishers accepted as signers of intranet updates, where a linked and enabled policy sets AcceptTrustedPublisherCerts"
-            "Not tested: certificates imported on the computers themselves or by autoenrollment, and purposes restricted in the certificate's properties within the policy"
+            "Purposes the policy restricts in a certificate's properties: the card shows what is left of the certificate's own. A trusted root or intermediate certification authority left with no purpose is trusted for nothing and not rated. On a trusted publisher the restriction is shown, not weighed - chain building does not apply it to the end certificate that signs"
+            "Not tested: certificates imported on the computers themselves or by autoenrollment"
         )
         SecureMessage = "No certificate deployed via GPO is rated: no trusted root, intermediate certification authority or trusted publisher has a weak key or signature, and no trusted publisher is self-signed or accepted as a signer of intranet updates."
     }

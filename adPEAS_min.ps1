@@ -20149,7 +20149,7 @@ $acl.Access | Where-Object {
         BaseScore = 15
         Description = "A Group Policy deploys a certificate into a store that grants trust - Trusted Root Certification Authorities, Third-Party Root Certification Authorities, Intermediate Certification Authorities or Trusted Publishers - and the certificate has an RSA or DSA key below 2048 bits, or another certificate signed it with MD5 or SHA-1; the highlighted row says which. Below 2048 bits a key no longer meets the minimum for signatures, and whoever recovers the private key from the public one issues or signs as the certificate. A signature with SHA-1 or MD5 shows an issuer that signs with a hash function open to chosen-prefix collisions: an attacker who has the issuer sign a certificate request of theirs can carry that signature over to a second certificate prepared for it, with other names and purposes. The signature of a self-signed certificate over itself is not rated - a trust anchor is trusted for being in the store, not for its signature."
         Impact = @(
-            "With the private key of a weak root or intermediate certification authority, certificates for any name and purpose can be issued that the computers in scope trust; with that of a trusted publisher, code can be signed"
+            "With the private key of a weak root or intermediate certification authority, certificates for any name can be issued that the computers in scope trust, for the purposes the intendedPurposes row shows; with that of a trusted publisher, code can be signed"
             "An issuer that still signs with SHA-1 or MD5 can be made to sign a forged certificate through a collision"
         )
         Remediation = @(
@@ -25425,7 +25425,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Trusted roots, intermediate certification authorities and trusted publishers with an RSA or DSA key below 2048 bits, or signed with MD5 or SHA-1 by another certificate"
             "Self-signed certificates among the Trusted Publishers"
             "Trusted publishers accepted as signers of intranet updates, where a linked and enabled policy sets AcceptTrustedPublisherCerts"
-            "Not tested: certificates imported on the computers themselves or by autoenrollment, and purposes restricted in the certificate's properties within the policy"
+            "Purposes the policy restricts in a certificate's properties: the card shows what is left of the certificate's own. A trusted root or intermediate certification authority left with no purpose is trusted for nothing and not rated. On a trusted publisher the restriction is shown, not weighed - chain building does not apply it to the end certificate that signs"
+            "Not tested: certificates imported on the computers themselves or by autoenrollment"
         )
         SecureMessage = "No certificate deployed via GPO is rated: no trusted root, intermediate certification authority or trusted publisher has a weak key or signature, and no trusted publisher is self-signed or accepted as a signer of intranet updates."
     }
@@ -91704,7 +91705,7 @@ function Get-GPOCertificateStoreName {
     }
     return $null
 }
-function Get-GPOCertificateBytes {
+function Get-GPOCertificateBlob {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
@@ -91721,21 +91722,148 @@ function Get-GPOCertificateBytes {
         }
     }
     if ($null -eq $blob -or $blob.Length -eq 0) { return $null }
+    return ,$blob
+}
+function Get-GPOCertificateBlobProperty {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [byte[]]$Blob,
+        [Parameter(Mandatory=$true)]
+        [uint32]$PropertyId
+    )
     $pos = 0
-    while ($pos + 12 -le $blob.Length) {
-        $propertyId = [System.BitConverter]::ToUInt32($blob, $pos)
-        $length = [long][System.BitConverter]::ToUInt32($blob, $pos + 8)
+    while ($pos + 12 -le $Blob.Length) {
+        $id = [System.BitConverter]::ToUInt32($Blob, $pos)
+        $length = [long][System.BitConverter]::ToUInt32($Blob, $pos + 8)
         $pos += 12
-        if ($length -gt ($blob.Length - $pos)) { break }
-        if ($propertyId -eq 0x20) {
-            $der = New-Object byte[] ([int]$length)
-            [System.Array]::Copy($blob, $pos, $der, 0, [int]$length)
-            return ,$der
+        if ($length -gt ($Blob.Length - $pos)) { return $null }
+        if ($id -eq $PropertyId) {
+            $data = New-Object byte[] ([int]$length)
+            [System.Array]::Copy($Blob, $pos, $data, 0, [int]$length)
+            return ,$data
         }
         $pos += [int]$length
     }
+    return $null
+}
+function Get-GPOCertificateBytes {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record
+    )
+    $blob = Get-GPOCertificateBlob -Record $Record
+    if ($null -eq $blob) { return $null }
+    $der = Get-GPOCertificateBlobProperty -Blob $blob -PropertyId 0x20
+    if ($null -ne $der) { return ,$der }
     if ($blob[0] -eq 0x30) { return ,$blob }
     return $null
+}
+function ConvertFrom-GPOCertificatePurposeList {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+    $readHeader = {
+        param([int]$at, [int]$limit)
+        if ($at + 2 -gt $limit) { return $null }
+        $headerTag = [int]$Bytes[$at]
+        $headerLength = [int]$Bytes[$at + 1]
+        $next = $at + 2
+        if ($headerLength -ge 0x80) {
+            $count = $headerLength - 0x80
+            if ($count -lt 1 -or $count -gt 2 -or $next + $count -gt $limit) { return $null }
+            $headerLength = 0
+            for ($k = 0; $k -lt $count; $k++) { $headerLength = ($headerLength * 256) + [int]$Bytes[$next + $k] }
+            $next += $count
+        }
+        if ($next + $headerLength -gt $limit) { return $null }
+        return @{ Tag = $headerTag; Length = $headerLength; Content = $next }
+    }
+    $outer = & $readHeader 0 $Bytes.Length
+    if ($null -eq $outer -or $outer.Tag -ne 0x30 -or ($outer.Content + $outer.Length) -ne $Bytes.Length) { return $null }
+    $oids = New-Object System.Collections.Generic.List[string]
+    $pos = $outer.Content
+    while ($pos -lt $Bytes.Length) {
+        $element = & $readHeader $pos $Bytes.Length
+        if ($null -eq $element -or $element.Tag -ne 0x06 -or $element.Length -lt 1) { return $null }
+        $end = $element.Content + $element.Length
+        if ([int]$Bytes[$end - 1] -band 0x80) { return $null }
+        $arcs = New-Object System.Collections.Generic.List[string]
+        [long]$value = 0
+        for ($i = $element.Content; $i -lt $end; $i++) {
+            if ($value -gt 0xFFFFFFFFFFFFL) { return $null }
+            $value = ($value * 128) + ([int]$Bytes[$i] -band 0x7F)
+            if (-not ([int]$Bytes[$i] -band 0x80)) {
+                if ($arcs.Count -eq 0) {
+                    if ($value -lt 40) {
+                        $arcs.Add('0'); $arcs.Add([string]$value)
+                    } elseif ($value -lt 80) {
+                        $arcs.Add('1'); $arcs.Add([string]($value - 40))
+                    } else {
+                        $arcs.Add('2'); $arcs.Add([string]($value - 80))
+                    }
+                } else {
+                    $arcs.Add([string]$value)
+                }
+                $value = 0
+            }
+        }
+        $oids.Add(($arcs -join '.'))
+        $pos = $end
+    }
+    return ,([string[]]$oids.ToArray())
+}
+function Get-GPOCertificatePurpose {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        $Record,
+        [Parameter(Mandatory=$true)]
+        [byte[]]$Der,
+        [Parameter(Mandatory=$true)]
+        [string]$OwnText
+    )
+    $result = [PSCustomObject]@{ Text = $OwnText; NoPurpose = $false }
+    $blob = Get-GPOCertificateBlob -Record $Record
+    if ($null -eq $blob) { return $result }
+    $propertyBytes = Get-GPOCertificateBlobProperty -Blob $blob -PropertyId 9
+    if ($null -eq $propertyBytes) { return $result }
+    $allowed = ConvertFrom-GPOCertificatePurposeList -Bytes $propertyBytes
+    if ($null -eq $allowed) {
+        $result.Text = "$OwnText (restriction in the policy unreadable)"
+        return $result
+    }
+    $anyPurpose = '2.5.29.37.0'
+    $own = $null
+    $x509 = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$Der)
+    foreach ($extension in $x509.Extensions) {
+        if ($extension.Oid.Value -eq '2.5.29.37') {
+            $own = @(([System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]$extension).EnhancedKeyUsages | ForEach-Object { [string]$_.Value })
+        }
+    }
+    if ($null -ne $own -and $own -contains $anyPurpose) { $own = $null }
+    if (@($allowed) -contains $anyPurpose) { return $result }
+    if ($null -eq $own) {
+        $effective = @($allowed)
+    } else {
+        $effective = @($own | Where-Object { @($allowed) -contains $_ })
+        if ($effective.Count -eq $own.Count) { return $result }
+    }
+    if ($effective.Count -eq 0) {
+        $result.Text = 'None (disabled by the policy)'
+        $result.NoPurpose = $true
+    } else {
+        $names = foreach ($value in $effective) {
+            $name = (New-Object System.Security.Cryptography.Oid($value)).FriendlyName
+            if ($name) { "$name ($value)" } else { $value }
+        }
+        $result.Text = "$(@($names) -join ', ') (restricted by the policy)"
+    }
+    return $result
 }
 function New-GPOCertificateObject {
     [CmdletBinding()]
@@ -91783,7 +91911,9 @@ function New-GPOCertificateObject {
         $keyAlgorithm = [string]$info.PublicKeyAlgorithm
         $keyLength = [int]$info.PublicKeyLength
         $publicKey = if ($keyLength -gt 0) { "$keyAlgorithm $keyLength bit" } elseif ($keyAlgorithm) { $keyAlgorithm } else { 'Unknown' }
-        if ($grants) {
+        $ownPurposes = if ($info.EKU) { [string]$info.EKU } else { 'All (no EKU extension)' }
+        $purpose = Get-GPOCertificatePurpose -Record $RawCertificate.Record -Der $der -OwnText $ownPurposes
+        if ($grants -and -not ($purpose.NoPurpose -and $grants -ne 'Publisher')) {
             $weakKey = (@('RSA', 'DSA') -contains $keyAlgorithm -and $keyLength -gt 0 -and $keyLength -lt 2048)
             $weakSignature = (-not $selfSigned -and [string]$info.SignatureAlgorithm -match '^(?i)(md[245]|sha1)')
         }
@@ -91797,11 +91927,10 @@ function New-GPOCertificateObject {
         $subjectText = [string]$info.SubjectFull
         if (-not $subjectText) { $subjectText = '(empty)' }
         $issuerText = if ($selfSigned) { 'Self-signed' } else { [string]$info.IssuerFull }
-        $purposes = if ($info.EKU) { [string]$info.EKU } else { 'All (no EKU extension)' }
         $certificate | Add-Member -NotePropertyName 'subject' -NotePropertyValue $subjectText -Force
         $certificate | Add-Member -NotePropertyName 'issuer' -NotePropertyValue $issuerText -Force
         $certificate | Add-Member -NotePropertyName 'validity' -NotePropertyValue $validity -Force
-        $certificate | Add-Member -NotePropertyName 'intendedPurposes' -NotePropertyValue $purposes -Force
+        $certificate | Add-Member -NotePropertyName 'intendedPurposes' -NotePropertyValue $purpose.Text -Force
         $certificate | Add-Member -NotePropertyName 'publicKey' -NotePropertyValue $publicKey -Force
         $certificate | Add-Member -NotePropertyName 'signedWith' -NotePropertyValue ([string]$info.SignatureAlgorithm) -Force
         $certificate | Add-Member -NotePropertyName 'thumbprint' -NotePropertyValue ([string]$info.Thumbprint) -Force
@@ -109977,7 +110106,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261211-1209"
+$Script:adPEASVersion = "2.15.0+20261211-1258"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

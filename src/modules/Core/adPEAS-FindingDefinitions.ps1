@@ -16854,7 +16854,7 @@ $acl.Access | Where-Object {
         BaseScore = 15
         Description = "A Group Policy deploys a certificate into a store that grants trust - Trusted Root Certification Authorities, Third-Party Root Certification Authorities, Intermediate Certification Authorities or Trusted Publishers - and the certificate has an RSA or DSA key below 2048 bits, or another certificate signed it with MD5 or SHA-1; the highlighted row says which. Below 2048 bits a key no longer meets the minimum for signatures, and whoever recovers the private key from the public one issues or signs as the certificate. A signature with SHA-1 or MD5 shows an issuer that signs with a hash function open to chosen-prefix collisions: an attacker who has the issuer sign a certificate request of theirs can carry that signature over to a second certificate prepared for it, with other names and purposes. The signature of a self-signed certificate over itself is not rated - a trust anchor is trusted for being in the store, not for its signature."
         Impact = @(
-            "With the private key of a weak root or intermediate certification authority, certificates for any name and purpose can be issued that the computers in scope trust; with that of a trusted publisher, code can be signed"
+            "With the private key of a weak root or intermediate certification authority, certificates for any name can be issued that the computers in scope trust, for the purposes the intendedPurposes row shows; with that of a trusted publisher, code can be signed"
             "An issuer that still signs with SHA-1 or MD5 can be made to sign a forged certificate through a collision"
         )
         Remediation = @(
