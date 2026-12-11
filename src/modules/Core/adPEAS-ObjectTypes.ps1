@@ -288,16 +288,19 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Directory Service Heuristics"
-        Summary = "Reads the characters of dsHeuristics that switch a protection off for the whole forest."
-        WhyItMatters = "dsHeuristics is one string on CN=Directory Service in the configuration partition, and each of its characters changes how every domain controller of the forest behaves. Four of them switch a protection off: anonymous LDAP operations, anonymous calls to the NSPI address book, AdminSDHolder protection of the operator groups, and the uniqueness checks on UPN and SPN values. None of them is on by default, and no GPO governs them."
+        Summary = "Reads the characters of dsHeuristics that switch a protection off, or leave it unenforced, for the whole forest."
+        WhyItMatters = "dsHeuristics is one string on CN=Directory Service in the configuration partition, and each of its characters changes how every domain controller of the forest behaves. Some of them switch a protection off: anonymous LDAP operations, anonymous calls to the NSPI address book, AdminSDHolder protection of the operator groups, the uniqueness checks on UPN and SPN values, and the encrypted connection Windows Server 2025 requires for confidential attributes - none of them is switched off by default. Two decide whether the domain controllers enforce their checks on computer objects a user who is no Domain or Enterprise Admin adds or owns, and by default they only audit. No GPO governs any of them."
         WhatWeCheck = @(
             "anonymousLDAPAccess - character 7 (fLDAPBlockAnonOps): anonymous LDAP operations beyond rootDSE, allowed at 2"
             "anonymousNSPIAccess - character 8 (fAllowAnonNSPI): anonymous calls to the NSPI address book interface, allowed at anything but 0"
             "adminSDHolderExclusion - character 16 (dwAdminSDExMask): operator groups excluded from AdminSDHolder protection, one bit each"
             "principalNameUniqueness - character 21 (DoNotVerifyUPNAndOrSPNUniqueness): UPN and SPN uniqueness checks switched off, one bit each"
-            "dSHeuristics 'Not set' is the default, in which every one of them is at its secure value"
+            "addAttributeAuthorization - character 28 (AttributeAuthorizationOnLDAPAdd): the authorization of each attribute when a non-admin adds a computer object - 1 Enforced, 0 Audit only (the default), 2 Disabled"
+            "ownerRightsBlocking - character 29 (BlockOwnerImplicitRights): the implicit READ_CONTROL and WRITE_DAC of a non-admin owner of a computer object - 1 Enforced, 0 Audit only (the default; blocked as well on domain controllers from Windows version 26H1), 2 Disabled"
+            "confidentialAttributeEncryption - character 31 (DisableConfidentialAttributeEncryptionRequirements): search, modify and add of confidential attributes without an encrypted connection on Windows Server 2025 domain controllers, one bit each"
+            "dSHeuristics 'Not set' is the default: every protection in place, and the checks on computer objects in audit mode"
         )
-        SecureMessage = "dsHeuristics leaves every protection it governs in place: anonymous LDAP and NSPI access are blocked, AdminSDHolder protects every operator group, and the domain controllers check UPN and SPN values for uniqueness."
+        SecureMessage = "dsHeuristics leaves every protection it governs in place: anonymous LDAP and NSPI access are blocked, AdminSDHolder protects every operator group, the domain controllers check UPN and SPN values for uniqueness and enforce their checks on computer objects, and Windows Server 2025 domain controllers require encryption for confidential attributes."
     }
 
     'SMBSigning' = @{

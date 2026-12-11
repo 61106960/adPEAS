@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 09:31:44
-    Version: 2.15.0+20261211-0931
+    Build: 2026-12-11 11:28:47
+    Version: 2.15.0+20261211-1128
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7390,7 +7390,8 @@ $Script:PrimaryAttributes = @{
     # has no name.
     DSHeuristics = @(
         'dSHeuristics', 'anonymousLDAPAccess', 'anonymousNSPIAccess', 'adminSDHolderExclusion',
-        'principalNameUniqueness'
+        'principalNameUniqueness', 'addAttributeAuthorization', 'ownerRightsBlocking',
+        'confidentialAttributeEncryption'
     )
 
     # No GPO type below lists SourceFile, the file inside the policy a finding was read
@@ -14934,6 +14935,144 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Triggers = @(
             @{ Attribute = 'principalNameUniqueness'; Pattern = '^Not checked: '; Severity = 'Finding' }
             @{ Attribute = 'principalNameUniqueness'; Pattern = '^Checked$'; Severity = 'Secure'; SeverityOnly = $true }
+        )
+    }
+
+    'DSHEURISTICS_COMPUTER_ADD_AUTHORIZATION' = @{
+        Title = "Attribute Authorization on New Computer Objects Not Enforced"
+        Risk = "Finding"
+        BaseScore = 25
+        Description = "Character 28 of dsHeuristics (AttributeAuthorizationOnLDAPAdd) decides whether a domain controller checks the attributes of a computer object that a user who is neither Domain Admin nor Enterprise Admin adds - such as one of the computer accounts any domain user may create under ms-DS-MachineAccountQuota. At 1 it checks each attribute of the add against the default security descriptor of the class, as if the user were changing it on an existing object, and refuses the add if one would be denied; where the implicit owner rights are blocked as well (character 29), a security descriptor handed in with the add needs WRITE_DAC granted explicitly. At 0, the default, it lets the add through and only logs what it would refuse (events 3047 and 3048); at 2 it neither checks nor logs. A Windows Server 2019 domain controller with the default logs event 3051 at every start, calling the setting not secure and meant as a temporary troubleshooting step (measured). Without the check whoever may create a computer account decides at creation what the permissions of the new object would keep from them afterwards, its security descriptor included."
+        Impact = @(
+            "Whoever may create a computer account - with the default ms-DS-MachineAccountQuota of 10, any domain user - sets attributes and a security descriptor its default permissions deny"
+            "The new account carries values and permissions nobody granted, under the control of its creator"
+            "The setting is forest-wide: it applies on every domain controller of every domain"
+        )
+        Attack = @(
+            "1. Attacker uses a domain account to create a computer account, within ms-DS-MachineAccountQuota or through a delegation"
+            "2. Hands in attributes and a security descriptor with the add that the default permissions of a computer object would not let them write"
+            "3. The domain controller adds the object as requested and only logs it - at 2 it does not even log it"
+        )
+        Remediation = @(
+            "Set character 28 of dsHeuristics to 1 and keep every other character as it is"
+            "Look at events 3047 and 3048 on the domain controllers first: in audit mode they name the requests enforcement would refuse"
+            "Set ms-DS-MachineAccountQuota to 0, so that only accounts with a delegation create computer accounts"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the current dsHeuristics value (character 28 is AttributeAuthorizationOnLDAPAdd)"
+                Command = "Get-ADObject 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com' -Properties dsHeuristics | Select-Object dsHeuristics"
+            }
+            @{
+                Description = "List the add requests enforcement would refuse, on one domain controller"
+                Command = "Get-WinEvent -ComputerName DC01 -FilterHashtable @{ LogName = 'Directory Service'; Id = 3047, 3048 } | Select-Object TimeCreated, Id, Message"
+            }
+            @{
+                Description = "Set character 28 to 1, keeping every other character; a shorter value is padded with 0 and gets the 10th and 20th characters a domain controller requires"
+                Command = "`$dn = 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com'; `$c = ([string](Get-ADObject `$dn -Properties dsHeuristics).dsHeuristics).PadRight(28, '0').ToCharArray(); `$c[9] = '1'; `$c[19] = '2'; `$c[27] = '1'; Set-ADObject `$dn -Replace @{dsHeuristics = (-join `$c)}"
+            }
+        )
+        References = @(
+            @{ Title = "dSHeuristics - MS-ADTS 6.1.1.2.4.1.2"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5899be4-862e-496f-9a38-33950617d2c5" }
+            @{ Title = "Per Attribute Authorization for Add Operation - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/ff004f3e-8920-4ba4-aaa7-346710171972" }
+            @{ Title = "KB5008383 - Active Directory permissions updates"; Url = "https://support.microsoft.com/topic/536d5555-ffba-4248-a60e-d6cbc849cde1" }
+        )
+        Tools = @()
+        MITRE = "T1098"
+        Triggers = @(
+            @{ Attribute = 'addAttributeAuthorization'; Pattern = '^Disabled$'; Severity = 'Finding' }
+            # The default of nearly every forest, so a Hint and not a Finding (user decision).
+            @{ Attribute = 'addAttributeAuthorization'; Pattern = '^Audit only$'; Severity = 'Hint' }
+            @{ Attribute = 'addAttributeAuthorization'; Pattern = '^Enforced$'; Severity = 'Secure'; SeverityOnly = $true }
+        )
+    }
+
+    'DSHEURISTICS_OWNER_RIGHTS' = @{
+        Title = "Implicit Owner Rights on Computer Objects Not Blocked"
+        Risk = "Finding"
+        BaseScore = 25
+        Description = "Character 29 of dsHeuristics (BlockOwnerImplicitRights) decides whether a user who is neither Domain Admin nor Enterprise Admin keeps, on a computer object they own, the READ_CONTROL and WRITE_DAC rights every owner of an object holds implicitly. Whoever creates a computer account becomes its owner - under ms-DS-MachineAccountQuota any domain user. At 1 the domain controller blocks these implicit rights on computer objects: the owner changes the DACL only where an ACE grants WRITE_DAC explicitly. At 0, the default, it keeps them and only logs what it would refuse (event 3049, and 3056 when a query of the effective rights returns WRITE_DAC for that reason); at 2 it keeps them without logging. Domain controllers from Windows version 26H1 block the rights at 0 as well (MS-ADTS). A Windows Server 2019 domain controller with the default logs event 3054 at every start (measured). With the implicit WRITE_DAC the owner of a computer account grants themselves any right on it, and with that writes what its default permissions keep from them."
+        Impact = @(
+            "The creator of a computer account controls its DACL, and through it every attribute of the account"
+            "With the default ms-DS-MachineAccountQuota of 10, that is any domain user, for each account they create"
+            "The setting is forest-wide: it applies on every domain controller of every domain"
+        )
+        Attack = @(
+            "1. Attacker creates a computer account, or owns one created earlier"
+            "2. As its owner, rewrites its DACL to grant itself full control"
+            "3. Writes the attributes the default permissions of a computer object keep for administrators"
+        )
+        Remediation = @(
+            "Set character 29 of dsHeuristics to 1 and keep every other character as it is"
+            "Look at events 3049 and 3056 on the domain controllers first: in audit mode they name the requests enforcement would refuse"
+            "Set ms-DS-MachineAccountQuota to 0, and review computer objects whose owner is no administrator"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the current dsHeuristics value (character 29 is BlockOwnerImplicitRights)"
+                Command = "Get-ADObject 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com' -Properties dsHeuristics | Select-Object dsHeuristics"
+            }
+            @{
+                Description = "List the requests enforcement would refuse, on one domain controller"
+                Command = "Get-WinEvent -ComputerName DC01 -FilterHashtable @{ LogName = 'Directory Service'; Id = 3049, 3056 } | Select-Object TimeCreated, Id, Message"
+            }
+            @{
+                Description = "Set character 29 to 1, keeping every other character; a shorter value is padded with 0 and gets the 10th and 20th characters a domain controller requires"
+                Command = "`$dn = 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com'; `$c = ([string](Get-ADObject `$dn -Properties dsHeuristics).dsHeuristics).PadRight(29, '0').ToCharArray(); `$c[9] = '1'; `$c[19] = '2'; `$c[28] = '1'; Set-ADObject `$dn -Replace @{dsHeuristics = (-join `$c)}"
+            }
+        )
+        References = @(
+            @{ Title = "dSHeuristics - MS-ADTS 6.1.1.2.4.1.2"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5899be4-862e-496f-9a38-33950617d2c5" }
+            @{ Title = "Blocking Implicit Owner Rights - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/fb7c101d-ec8b-4fbf-bca8-7d7c2d747d0c" }
+            @{ Title = "KB5008383 - Active Directory permissions updates"; Url = "https://support.microsoft.com/topic/536d5555-ffba-4248-a60e-d6cbc849cde1" }
+        )
+        Tools = @()
+        MITRE = "T1098"
+        Triggers = @(
+            @{ Attribute = 'ownerRightsBlocking'; Pattern = '^Disabled$'; Severity = 'Finding' }
+            # The default of nearly every forest, so a Hint and not a Finding (user decision).
+            @{ Attribute = 'ownerRightsBlocking'; Pattern = '^Audit only$'; Severity = 'Hint' }
+            @{ Attribute = 'ownerRightsBlocking'; Pattern = '^Enforced$'; Severity = 'Secure'; SeverityOnly = $true }
+        )
+    }
+
+    'DSHEURISTICS_CONFIDENTIAL_UNENCRYPTED' = @{
+        Title = "Confidential Attributes Served Without Encryption"
+        Risk = "Hint"
+        BaseScore = 20
+        Description = "Character 31 of dsHeuristics (DisableConfidentialAttributeEncryptionRequirements) lifts a requirement of Windows Server 2025 domain controllers: they search, modify and add confidential attributes - the attributes the schema marks confidential in searchFlags (0x80), readable only with the control access right on them - only over an encrypted connection, LDAPS or a bind that seals the traffic. Bit 0 lifts it for searches, bit 1 for modifying such a value, bit 2 for adding an object with one. Over an unencrypted connection the values cross the network in clear, for anyone who can read the traffic. Domain controllers before Windows Server 2025 require no encryption for them at all, so the setting changes something only where Windows Server 2025 domain controllers answer; while it is set they log events 3076 to 3078 at start."
+        Impact = @(
+            "Confidential values cross the network unencrypted between a Windows Server 2025 domain controller and a client that does not seal the connection"
+            "Whoever can read that traffic reads the values, without any right on the directory"
+        )
+        Attack = @(
+            "1. Attacker reads the network traffic between a client and a Windows Server 2025 domain controller"
+            "2. A client with the right to read a confidential attribute queries it over plain LDAP; the domain controller answers instead of refusing"
+            "3. The attacker takes the value from the traffic"
+        )
+        Remediation = @(
+            "Set character 31 of dsHeuristics back to 0 and keep every other character as it is"
+            "Find the client that needed it - events 3079 to 3081 name the requests a Windows Server 2025 domain controller refuses - and let it encrypt the connection: LDAPS, or the LDAP_OPT_ENCRYPT session option"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "Show the current dsHeuristics value (character 31 is DisableConfidentialAttributeEncryptionRequirements)"
+                Command = "Get-ADObject 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com' -Properties dsHeuristics | Select-Object dsHeuristics"
+            }
+            @{
+                Description = "Set character 31 back to 0, leaving every other character as it is"
+                Command = "`$dn = 'CN=Directory Service,CN=Windows NT,CN=Services,CN=Configuration,DC=domain,DC=com'; `$current = (Get-ADObject `$dn -Properties dsHeuristics).dsHeuristics; if (`$current.Length -ge 31) { `$new = `$current.Substring(0,30) + '0' + `$current.Substring(31); Set-ADObject `$dn -Replace @{dsHeuristics=`$new} }"
+            }
+        )
+        References = @(
+            @{ Title = "dSHeuristics - MS-ADTS 6.1.1.2.4.1.2"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5899be4-862e-496f-9a38-33950617d2c5" }
+            @{ Title = "Operations on confidential attributes with Windows Server 2025 domain controllers"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/confidential-attributes-unexpected-behavior-using-windows-server-2025-dc" }
+        )
+        Tools = @()
+        MITRE = "T1040"
+        Triggers = @(
+            @{ Attribute = 'confidentialAttributeEncryption'; Pattern = '^Not required: '; Severity = 'Hint' }
+            @{ Attribute = 'confidentialAttributeEncryption'; Pattern = '^Required$'; Severity = 'Secure'; SeverityOnly = $true }
         )
     }
 
@@ -31209,16 +31348,19 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Directory Service Heuristics"
-        Summary = "Reads the characters of dsHeuristics that switch a protection off for the whole forest."
-        WhyItMatters = "dsHeuristics is one string on CN=Directory Service in the configuration partition, and each of its characters changes how every domain controller of the forest behaves. Four of them switch a protection off: anonymous LDAP operations, anonymous calls to the NSPI address book, AdminSDHolder protection of the operator groups, and the uniqueness checks on UPN and SPN values. None of them is on by default, and no GPO governs them."
+        Summary = "Reads the characters of dsHeuristics that switch a protection off, or leave it unenforced, for the whole forest."
+        WhyItMatters = "dsHeuristics is one string on CN=Directory Service in the configuration partition, and each of its characters changes how every domain controller of the forest behaves. Some of them switch a protection off: anonymous LDAP operations, anonymous calls to the NSPI address book, AdminSDHolder protection of the operator groups, the uniqueness checks on UPN and SPN values, and the encrypted connection Windows Server 2025 requires for confidential attributes - none of them is switched off by default. Two decide whether the domain controllers enforce their checks on computer objects a user who is no Domain or Enterprise Admin adds or owns, and by default they only audit. No GPO governs any of them."
         WhatWeCheck = @(
             "anonymousLDAPAccess - character 7 (fLDAPBlockAnonOps): anonymous LDAP operations beyond rootDSE, allowed at 2"
             "anonymousNSPIAccess - character 8 (fAllowAnonNSPI): anonymous calls to the NSPI address book interface, allowed at anything but 0"
             "adminSDHolderExclusion - character 16 (dwAdminSDExMask): operator groups excluded from AdminSDHolder protection, one bit each"
             "principalNameUniqueness - character 21 (DoNotVerifyUPNAndOrSPNUniqueness): UPN and SPN uniqueness checks switched off, one bit each"
-            "dSHeuristics 'Not set' is the default, in which every one of them is at its secure value"
+            "addAttributeAuthorization - character 28 (AttributeAuthorizationOnLDAPAdd): the authorization of each attribute when a non-admin adds a computer object - 1 Enforced, 0 Audit only (the default), 2 Disabled"
+            "ownerRightsBlocking - character 29 (BlockOwnerImplicitRights): the implicit READ_CONTROL and WRITE_DAC of a non-admin owner of a computer object - 1 Enforced, 0 Audit only (the default; blocked as well on domain controllers from Windows version 26H1), 2 Disabled"
+            "confidentialAttributeEncryption - character 31 (DisableConfidentialAttributeEncryptionRequirements): search, modify and add of confidential attributes without an encrypted connection on Windows Server 2025 domain controllers, one bit each"
+            "dSHeuristics 'Not set' is the default: every protection in place, and the checks on computer objects in audit mode"
         )
-        SecureMessage = "dsHeuristics leaves every protection it governs in place: anonymous LDAP and NSPI access are blocked, AdminSDHolder protects every operator group, and the domain controllers check UPN and SPN values for uniqueness."
+        SecureMessage = "dsHeuristics leaves every protection it governs in place: anonymous LDAP and NSPI access are blocked, AdminSDHolder protects every operator group, the domain controllers check UPN and SPN values for uniqueness and enforce their checks on computer objects, and Windows Server 2025 domain controllers require encryption for confidential attributes."
     }
 
     'SMBSigning' = @{
@@ -70732,14 +70874,15 @@ function ConvertFrom-TSClientLicense {
 
 <#
 .SYNOPSIS
-    Reads the characters of dsHeuristics that switch a protection off.
+    Reads the characters of dsHeuristics that switch a protection off or leave it unenforced.
 
 .DESCRIPTION
     dsHeuristics on CN=Directory Service,CN=Windows NT,CN=Services in the configuration
     partition is one string for the whole forest, with one heuristic per character
     (MS-ADTS 6.1.1.2.4.1.2). The order of the characters is fixed and a character can only
     be left out by truncating the string, so a character beyond the end has its default,
-    "0" - the secure value of each heuristic read here.
+    "0" - the secure value of characters 7, 8, 16, 21 and 31, and for 28 and 29 the value
+    that only audits.
 
     Character 7, fLDAPBlockAnonOps: "2" lets an anonymous client do more than bind and read
     rootDSE. Anything else blocks it.
@@ -70756,6 +70899,20 @@ function ConvertFrom-TSClientLicense {
     Character 21, DoNotVerifyUPNAndOrSPNUniqueness: in AD DS a number whose bits switch off
     a uniqueness check on write - bit 0 userPrincipalName, bit 1 servicePrincipalName,
     bit 2 SPN alias uniqueness. "0" to "7" are the values the specification defines.
+
+    Character 28, AttributeAuthorizationOnLDAPAdd, and character 29, BlockOwnerImplicitRights:
+    what a domain controller checks when a requester that is neither Domain Admin nor
+    Enterprise Admin adds or changes a computer object - 28 the authorization of each
+    attribute of an add, 29 the READ_CONTROL and WRITE_DAC rights an owner holds implicitly.
+    "0" to "3" are read as their number, any other character as 1. 1 enforces; 0 lets the
+    request through and logs what enforcement would refuse; 2 neither checks nor logs
+    (KB5008383). A domain controller from Windows version 26H1 also blocks the owner rights
+    at 0 (MS-ADTS, Blocking Implicit Owner Rights). 3 exists from 26H1 and has no documented
+    meaning: the number comes back and the caller says it is unknown.
+
+    Character 31, DisableConfidentialAttributeEncryptionRequirements: bits that lift the
+    encrypted connection a Windows Server 2025 domain controller requires for confidential
+    attributes - bit 0 search, bit 1 modify, bit 2 add. "0" to "7" are the values defined.
 
     A character outside the values its heuristic defines gets no meaning here: the
     Mask/Disabled fields stay $null and the caller says the heuristic is unknown.
@@ -70780,7 +70937,7 @@ function ConvertFrom-DSHeuristics {
     # The effective character at each position read below: what the string holds, or the
     # default "0" beyond its end.
     $character = @{}
-    foreach ($position in @(7, 8, 16, 21)) {
+    foreach ($position in @(7, 8, 16, 21, 28, 29, 31)) {
         $character[$position] = if ($text.Length -ge $position) { [string]$text[$position - 1] } else { '0' }
     }
 
@@ -70815,6 +70972,26 @@ function ConvertFrom-DSHeuristics {
         if ($uniquenessMask -band 0x4) { $uncheckedNames += 'SPN alias' }
     }
 
+    # Characters 28 and 29 - the checks on computer objects. Any character but "0" to "3"
+    # counts as 1, as the specification says.
+    $computerCheck = @{}
+    foreach ($position in @(28, 29)) {
+        $computerCheck[$position] = if ($character[$position] -match '^[0-3]$') { [int]$character[$position] } else { 1 }
+    }
+
+    # Character 31 - the operations a Windows Server 2025 domain controller serves without
+    # an encrypted connection.
+    $confidentialMask = $null
+    if ($character[31] -match '^[0-7]$') {
+        $confidentialMask = [int]$character[31]
+    }
+    $unencryptedOperations = @()
+    if ($null -ne $confidentialMask) {
+        if ($confidentialMask -band 0x1) { $unencryptedOperations += 'search' }
+        if ($confidentialMask -band 0x2) { $unencryptedOperations += 'modify' }
+        if ($confidentialMask -band 0x4) { $unencryptedOperations += 'add' }
+    }
+
     [PSCustomObject]@{
         Value                  = $text
         AnonymousLDAPCharacter = $character[7]
@@ -70827,6 +71004,13 @@ function ConvertFrom-DSHeuristics {
         UniquenessCharacter    = $character[21]
         UniquenessMask         = $uniquenessMask
         UncheckedUniqueness    = $uncheckedNames
+        AddAuthorizationCharacter = $character[28]
+        AddAuthorization          = $computerCheck[28]
+        OwnerRightsCharacter      = $character[29]
+        OwnerRightsBlocking       = $computerCheck[29]
+        ConfidentialCharacter     = $character[31]
+        ConfidentialMask          = $confidentialMask
+        UnencryptedConfidential   = $unencryptedOperations
     }
 }
 
@@ -122028,6 +122212,9 @@ function Get-LDAPConfiguration {
        - 8: anonymous calls to the NSPI address book interface
        - 16: operator groups excluded from AdminSDHolder protection
        - 21: UPN and SPN uniqueness checks
+       - 28: authorization of each attribute when a non-admin adds a computer object
+       - 29: the implicit owner rights of a non-admin on a computer object
+       - 31: the encrypted connection Windows Server 2025 requires for confidential attributes
 
     4. The two null session settings Group Policy deploys to the domain controllers, in a
        section of their own - they are SMB and RPC controls, not LDAP:
@@ -122094,16 +122281,18 @@ function Get-LDAPConfiguration {
             #
             # dsHeuristics on CN=Directory Service is one string for the whole forest, one
             # heuristic per character, and no GPO governs any of them. ConvertFrom-DSHeuristics
-            # reads the four that switch a protection off: character 7 lets an anonymous
+            # reads the ones that switch a protection off: character 7 lets an anonymous
             # client do more than read rootDSE, 8 lets it call the NSPI address book, 16 takes
-            # operator groups out of AdminSDHolder protection, and 21 stops the domain
-            # controllers checking UPN and SPN values for uniqueness.
+            # operator groups out of AdminSDHolder protection, 21 stops the domain controllers
+            # checking UPN and SPN values for uniqueness, 28 and 29 decide whether they enforce
+            # their checks on computer objects a non-admin adds or owns, and 31 lifts the
+            # encryption Windows Server 2025 requires for confidential attributes.
             #
             # Anonymous LDAP is answered here, not from the two GPO null session settings,
             # which govern SMB - see the note at the GPO loop below.
             Show-SubHeader "Checking the directory service heuristics (dsHeuristics)..." -ObjectType "DSHeuristics"
 
-            $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups and the UPN and SPN uniqueness checks"
+            $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups, the UPN and SPN uniqueness checks, the checks on computer objects and the encryption of confidential attributes"
             $configDN = $Script:LDAPContext.ConfigurationNamingContext
             if ($configDN) {
                 $dirServiceDN = "CN=Directory Service,CN=Windows NT,CN=Services,$configDN"
@@ -122115,15 +122304,32 @@ function Get-LDAPConfiguration {
                         Show-Line "The Directory Service object could not be read - dsHeuristics, which decides $unreadHeuristics, is unknown" -Class Note
                     } else {
                         # One object with a row per heuristic, set or not - an unset
-                        # attribute is the default, and the default of every heuristic read
-                        # here is its secure value. The values carry the colour, and the card
-                        # of the type says which character each row reads.
+                        # attribute is the default: the secure value of every heuristic read
+                        # here but characters 28 and 29, whose default only audits. The values
+                        # carry the colour, and the card of the type says which character each
+                        # row reads.
                         $heuristics = ConvertFrom-DSHeuristics -Value $dsHeuristics
                         $excludedNames = @($heuristics.AdminSDExcludedGroups | ForEach-Object { $_.Name })
                         $unchecked = @($heuristics.UncheckedUniqueness)
+                        $unencrypted = @($heuristics.UnencryptedConfidential)
+                        $computerChecks = @($heuristics.AddAuthorization, $heuristics.OwnerRightsBlocking)
                         $hasFinding = $heuristics.AnonymousLDAP -or $heuristics.AnonymousNSPI -or
-                                      ($excludedNames.Count -gt 0) -or ($unchecked.Count -gt 0)
-                        $hasUnknown = ($null -eq $heuristics.AdminSDExMask) -or ($null -eq $heuristics.UniquenessMask)
+                                      ($excludedNames.Count -gt 0) -or ($unchecked.Count -gt 0) -or
+                                      ($computerChecks -contains 2)
+                        $hasHint = ($computerChecks -contains 0) -or ($unencrypted.Count -gt 0)
+                        $hasUnknown = ($null -eq $heuristics.AdminSDExMask) -or ($null -eq $heuristics.UniquenessMask) -or
+                                      ($computerChecks -contains 3) -or ($null -eq $heuristics.ConfidentialMask)
+
+                        # 1 enforces, 0 only audits, 2 neither checks nor logs (KB5008383).
+                        $computerCheckText = {
+                            param([int]$Level, [string]$Position)
+                            switch ($Level) {
+                                1 { 'Enforced' }
+                                0 { 'Audit only' }
+                                2 { 'Disabled' }
+                                default { "Unknown - character $Position is '$Level', not documented" }
+                            }
+                        }
 
                         $heuristicsObj = [PSCustomObject]@{
                             dSHeuristics            = if ([string]::IsNullOrWhiteSpace($dsHeuristics)) { 'Not set' } else { $dsHeuristics }
@@ -122143,9 +122349,18 @@ function Get-LDAPConfiguration {
                             } else {
                                 'Checked'
                             }
+                            addAttributeAuthorization       = & $computerCheckText $heuristics.AddAuthorization '28'
+                            ownerRightsBlocking             = & $computerCheckText $heuristics.OwnerRightsBlocking '29'
+                            confidentialAttributeEncryption = if ($null -eq $heuristics.ConfidentialMask) {
+                                "Unknown - character 31 is '$($heuristics.ConfidentialCharacter)', outside 0 to 7"
+                            } elseif ($unencrypted.Count -gt 0) {
+                                "Not required: $($unencrypted -join ', ')"
+                            } else {
+                                'Required'
+                            }
                         }
                         $heuristicsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DSHeuristics' -Force
-                        $objectClass = if ($hasFinding) { 'Finding' } elseif ($hasUnknown) { 'Note' } else { 'Secure' }
+                        $objectClass = if ($hasFinding) { 'Finding' } elseif ($hasHint) { 'Hint' } elseif ($hasUnknown) { 'Note' } else { 'Secure' }
                         Show-Line "Found directory service heuristics:" -Class $objectClass
                         Show-Object $heuristicsObj -Class $objectClass
                     }
@@ -171452,7 +171667,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-0931"
+$Script:adPEASVersion = "2.15.0+20261211-1128"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

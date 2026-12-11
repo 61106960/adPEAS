@@ -216,17 +216,27 @@ Get-DomainTrusts
 - LDAP channel binding enforcement
 - A setting no policy sets on the domain controllers - no GPO at all, or one only on other OUs - leaves them on the OS default, which before Windows Server 2025 requires neither signing nor channel binding: a finding, as an explicit None or Never is. A value set in the registry of a domain controller rather than by a policy is not read
 - `dsHeuristics` on `CN=Directory Service` - one string for the whole forest, which no GPO
-  governs. Four of its characters switch a protection off on every domain controller:
+  governs. Its characters that switch a protection off, or leave it unenforced, on every
+  domain controller:
   - character 7: anonymous LDAP operations beyond rootDSE
   - character 8: anonymous calls to the NSPI address book interface
   - character 16: Account, Server, Print or Backup Operators excluded from AdminSDHolder
     protection, together with their members
   - character 21: the UPN, SPN or SPN alias uniqueness checks switched off
+  - character 28: the authorization of each attribute when a user who is neither Domain Admin
+    nor Enterprise Admin adds a computer object - a *Finding* when disabled (2), a *Hint* in
+    audit mode (0, the default)
+  - character 29: the implicit READ_CONTROL and WRITE_DAC of such a user on a computer object
+    they own - rated like character 28; domain controllers from Windows version 26H1 block
+    the rights in audit mode as well
+  - character 31: search, modify or add of confidential attributes without an encrypted
+    connection, which Windows Server 2025 domain controllers otherwise refuse - a *Hint*
 
   A character outside the values the specification defines is reported as unknown, not
-  given a meaning.
+  given a meaning - as is the value 3 of characters 28 and 29, which exists from Windows
+  version 26H1 without a documented meaning.
 
-**Security Impact**: Without LDAP signing, attackers can perform man-in-the-middle attacks. Anonymous access enables reconnaissance without credentials. An operator group outside AdminSDHolder protection keeps whatever rights are granted on it and its members, and those groups lead to the domain controllers. With the SPN alias check off, a principal that may write SPNs can claim a server's service for an account it controls.
+**Security Impact**: Without LDAP signing, attackers can perform man-in-the-middle attacks. Anonymous access enables reconnaissance without credentials. An operator group outside AdminSDHolder protection keeps whatever rights are granted on it and its members, and those groups lead to the domain controllers. With the SPN alias check off, a principal that may write SPNs can claim a server's service for an account it controls. While the checks on computer objects only audit, whoever may create a computer account - with the default machine account quota, any domain user - sets attributes and permissions on it that its default security descriptor denies, and rewrites its DACL as its owner.
 
 **Usage**:
 ```powershell

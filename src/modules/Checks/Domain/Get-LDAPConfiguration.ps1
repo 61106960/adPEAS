@@ -298,6 +298,9 @@ function Get-LDAPConfiguration {
        - 8: anonymous calls to the NSPI address book interface
        - 16: operator groups excluded from AdminSDHolder protection
        - 21: UPN and SPN uniqueness checks
+       - 28: authorization of each attribute when a non-admin adds a computer object
+       - 29: the implicit owner rights of a non-admin on a computer object
+       - 31: the encrypted connection Windows Server 2025 requires for confidential attributes
 
     4. The two null session settings Group Policy deploys to the domain controllers, in a
        section of their own - they are SMB and RPC controls, not LDAP:
@@ -364,16 +367,18 @@ function Get-LDAPConfiguration {
             #
             # dsHeuristics on CN=Directory Service is one string for the whole forest, one
             # heuristic per character, and no GPO governs any of them. ConvertFrom-DSHeuristics
-            # reads the four that switch a protection off: character 7 lets an anonymous
+            # reads the ones that switch a protection off: character 7 lets an anonymous
             # client do more than read rootDSE, 8 lets it call the NSPI address book, 16 takes
-            # operator groups out of AdminSDHolder protection, and 21 stops the domain
-            # controllers checking UPN and SPN values for uniqueness.
+            # operator groups out of AdminSDHolder protection, 21 stops the domain controllers
+            # checking UPN and SPN values for uniqueness, 28 and 29 decide whether they enforce
+            # their checks on computer objects a non-admin adds or owns, and 31 lifts the
+            # encryption Windows Server 2025 requires for confidential attributes.
             #
             # Anonymous LDAP is answered here, not from the two GPO null session settings,
             # which govern SMB - see the note at the GPO loop below.
             Show-SubHeader "Checking the directory service heuristics (dsHeuristics)..." -ObjectType "DSHeuristics"
 
-            $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups and the UPN and SPN uniqueness checks"
+            $unreadHeuristics = "anonymous LDAP and NSPI access, the AdminSDHolder protection of the operator groups, the UPN and SPN uniqueness checks, the checks on computer objects and the encryption of confidential attributes"
             $configDN = $Script:LDAPContext.ConfigurationNamingContext
             if ($configDN) {
                 $dirServiceDN = "CN=Directory Service,CN=Windows NT,CN=Services,$configDN"
@@ -385,15 +390,32 @@ function Get-LDAPConfiguration {
                         Show-Line "The Directory Service object could not be read - dsHeuristics, which decides $unreadHeuristics, is unknown" -Class Note
                     } else {
                         # One object with a row per heuristic, set or not - an unset
-                        # attribute is the default, and the default of every heuristic read
-                        # here is its secure value. The values carry the colour, and the card
-                        # of the type says which character each row reads.
+                        # attribute is the default: the secure value of every heuristic read
+                        # here but characters 28 and 29, whose default only audits. The values
+                        # carry the colour, and the card of the type says which character each
+                        # row reads.
                         $heuristics = ConvertFrom-DSHeuristics -Value $dsHeuristics
                         $excludedNames = @($heuristics.AdminSDExcludedGroups | ForEach-Object { $_.Name })
                         $unchecked = @($heuristics.UncheckedUniqueness)
+                        $unencrypted = @($heuristics.UnencryptedConfidential)
+                        $computerChecks = @($heuristics.AddAuthorization, $heuristics.OwnerRightsBlocking)
                         $hasFinding = $heuristics.AnonymousLDAP -or $heuristics.AnonymousNSPI -or
-                                      ($excludedNames.Count -gt 0) -or ($unchecked.Count -gt 0)
-                        $hasUnknown = ($null -eq $heuristics.AdminSDExMask) -or ($null -eq $heuristics.UniquenessMask)
+                                      ($excludedNames.Count -gt 0) -or ($unchecked.Count -gt 0) -or
+                                      ($computerChecks -contains 2)
+                        $hasHint = ($computerChecks -contains 0) -or ($unencrypted.Count -gt 0)
+                        $hasUnknown = ($null -eq $heuristics.AdminSDExMask) -or ($null -eq $heuristics.UniquenessMask) -or
+                                      ($computerChecks -contains 3) -or ($null -eq $heuristics.ConfidentialMask)
+
+                        # 1 enforces, 0 only audits, 2 neither checks nor logs (KB5008383).
+                        $computerCheckText = {
+                            param([int]$Level, [string]$Position)
+                            switch ($Level) {
+                                1 { 'Enforced' }
+                                0 { 'Audit only' }
+                                2 { 'Disabled' }
+                                default { "Unknown - character $Position is '$Level', not documented" }
+                            }
+                        }
 
                         $heuristicsObj = [PSCustomObject]@{
                             dSHeuristics            = if ([string]::IsNullOrWhiteSpace($dsHeuristics)) { 'Not set' } else { $dsHeuristics }
@@ -413,9 +435,18 @@ function Get-LDAPConfiguration {
                             } else {
                                 'Checked'
                             }
+                            addAttributeAuthorization       = & $computerCheckText $heuristics.AddAuthorization '28'
+                            ownerRightsBlocking             = & $computerCheckText $heuristics.OwnerRightsBlocking '29'
+                            confidentialAttributeEncryption = if ($null -eq $heuristics.ConfidentialMask) {
+                                "Unknown - character 31 is '$($heuristics.ConfidentialCharacter)', outside 0 to 7"
+                            } elseif ($unencrypted.Count -gt 0) {
+                                "Not required: $($unencrypted -join ', ')"
+                            } else {
+                                'Required'
+                            }
                         }
                         $heuristicsObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DSHeuristics' -Force
-                        $objectClass = if ($hasFinding) { 'Finding' } elseif ($hasUnknown) { 'Note' } else { 'Secure' }
+                        $objectClass = if ($hasFinding) { 'Finding' } elseif ($hasHint) { 'Hint' } elseif ($hasUnknown) { 'Note' } else { 'Secure' }
                         Show-Line "Found directory service heuristics:" -Class $objectClass
                         Show-Object $heuristicsObj -Class $objectClass
                     }

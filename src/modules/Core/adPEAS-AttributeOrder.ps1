@@ -192,7 +192,8 @@ $Script:PrimaryAttributes = @{
     # has no name.
     DSHeuristics = @(
         'dSHeuristics', 'anonymousLDAPAccess', 'anonymousNSPIAccess', 'adminSDHolderExclusion',
-        'principalNameUniqueness'
+        'principalNameUniqueness', 'addAttributeAuthorization', 'ownerRightsBlocking',
+        'confidentialAttributeEncryption'
     )
 
     # No GPO type below lists SourceFile, the file inside the policy a finding was read
