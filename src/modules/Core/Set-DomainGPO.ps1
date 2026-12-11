@@ -38,8 +38,12 @@ function Set-DomainGPO {
        - Auto-sync is enabled by default; use -NoSYSVOL to disable
 
     4. GPO Content Modifications (AddScheduledTask, AddLocalGroupMember, AddStartupScript):
-       - These modify SYSVOL content directly
-       - Require write access to SYSVOL folder
+       - These modify policy content directly, in the folder gPCFileSysPath names
+       - A client reads the policy from that folder (MS-GPOL), which is normally the GPO's
+         own folder in SYSVOL but may be redirected elsewhere; the change, and the version
+         bump, are written where the clients read, not into the unused SYSVOL folder. A
+         target that is not a network path adPEAS can reach is refused
+       - Require write access to that folder
        - GPO version is automatically incremented (clients poll for version changes)
        - Machine-side changes increment User version by 0, Machine version by 1
        - Version format in AD: (UserVersion * 65536) + MachineVersion
@@ -651,11 +655,15 @@ function Set-DomainGPO {
 
             $GPOGUIDResolved = if ($GPODN -match 'CN=(\{[0-9A-Fa-f\-]{36}\})') { $Matches[1] } else { $null }
 
+            # Where this GPO's clients read its content, so every write below lands there.
+            $writeLoc = Resolve-GPOWriteLocation -ContentPath ([string]$TargetGPO.gPCFileSysPath) -GUID ([string]$GPOGUIDResolved) -DomainName ([string]$Script:LDAPContext.Domain)
+
             switch ($PSCmdlet.ParameterSetName) {
                 'Export' {
                     Write-Log "[Set-DomainGPO] Exporting GPO state for: $GPOName -> $Export"
                     try {
-                        $Result = Export-GPOState -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Path $Export -Credential $Credential
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $Result = Export-GPOState -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Path $Export -Credential $Credential -WriteLocation $writeLoc
                         if ($PassThru) {
                             return [PSCustomObject]@{ Operation="Export"; GPO=$GPOName; Path=$Result.Path; FileCount=$Result.FileCount; Success=$true; Message="GPO exported" }
                         } else {
@@ -671,7 +679,8 @@ function Set-DomainGPO {
                 'Import' {
                     Write-Log "[Set-DomainGPO] Importing GPO state for: $GPOName <- $Import"
                     try {
-                        $Result = Import-GPOState -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Path $Import -Credential $Credential
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $Result = Import-GPOState -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Path $Import -Credential $Credential -WriteLocation $writeLoc
                         if ($PassThru) { return $Result }
                         Show-Line "Restored GPO '$GPOName' from backup: $Import" -Class Hint
                         Show-KeyValue "SYSVOL files restored:" $Result.FilesRestored
@@ -706,7 +715,8 @@ function Set-DomainGPO {
                             }
                             if (-not $memberSidVal) { throw "Could not resolve member '$MemberToAdd' to SID" }
                         }
-                        $Result = Remove-GPOPayloadItem -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Type $removeType -ItemName $itemId -MemberSID $memberSidVal -Credential $Credential
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $Result = Remove-GPOPayloadItem -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Type $removeType -ItemName $itemId -MemberSID $memberSidVal -Credential $Credential -WriteLocation $writeLoc
                         if ($PassThru) { return $Result }
                         Show-Line "Removed $removeType '$itemId' from GPO '$GPOName' ($($Result.ItemsRemoved) item(s))" -Class Hint
                         Show-Line "Server-side only: effects already applied on clients are NOT undone." -Class Note
@@ -721,7 +731,8 @@ function Set-DomainGPO {
                     $kind = if ($_ -eq 'RemoveStartupScript') { 'Startup' } else { 'Logon' }
                     Write-Log "[Set-DomainGPO] Removing $kind script '$ScriptName' from GPO: $GPOName"
                     try {
-                        $Result = Remove-GPOScriptEntry -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Kind $kind -ScriptName $ScriptName -Credential $Credential
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $Result = Remove-GPOScriptEntry -GPODN $GPODN -GPOName $GPOName -GPOGUID $GPOGUIDResolved -Kind $kind -ScriptName $ScriptName -Credential $Credential -WriteLocation $writeLoc
                         if ($PassThru) { return $Result }
                         Show-Line "Removed $kind script '$ScriptName' from GPO '$GPOName'" -Class Hint
                         Show-Line "Server-side only: effects already applied on clients are NOT undone." -Class Note
@@ -1006,10 +1017,13 @@ function Set-DomainGPO {
                         $taskAuthorOverride = $TaskAuthor  # Optional: if empty, auto-detect from session
 
                         # Use Invoke-SMBAccess to create ScheduledTasks.xml
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Scheduled Task" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Scheduled Task" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $machinePrefsPath = Join-Path $gpoBasePath "Machine\Preferences\ScheduledTasks"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1189,7 +1203,7 @@ $taskEntryXml
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -1280,10 +1294,13 @@ $taskEntryXml
                         $memberNameVal = $MemberToAdd
 
                         # Use Invoke-SMBAccess to create/update Groups.xml
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Local Group Member" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Local Group Member" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $machinePrefsPath = Join-Path $gpoBasePath "Machine\Preferences\Groups"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1365,7 +1382,7 @@ $groupEntryXml
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -1438,10 +1455,13 @@ $groupEntryXml
                         $scriptParamsVal = $ScriptParameters
 
                         # Use Invoke-SMBAccess to create script and scripts.ini
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Startup Script" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Startup Script" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $machineScriptsPath = Join-Path $gpoBasePath "Machine\Scripts\Startup"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1542,7 +1562,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -1614,10 +1634,13 @@ ${nextIndex}Parameters=$scriptParamsVal
                         $scriptParamsVal = $ScriptParameters
 
                         # Use Invoke-SMBAccess to create script and scripts.ini
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Logon Script" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Logon Script" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $userScriptsPath = Join-Path $gpoBasePath "User\Scripts\Logon"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1718,7 +1741,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         }
 
                         # Increment GPO version (User-side)
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementUser
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementUser -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -1799,10 +1822,13 @@ ${nextIndex}Parameters=$scriptParamsVal
                         $machineExtensions = "[{00000000-0000-0000-0000-000000000000}{7150F9BF-48AD-4DA4-A49C-29EF4A8369BA}][{AADCED64-746C-4633-A97C-D61349046527}{7150F9BF-48AD-4DA4-A49C-29EF4A8369BA}]"
 
                         # Use Invoke-SMBAccess to create Services.xml
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Service" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Service" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $preferencesPath = Join-Path $gpoBasePath "Machine\Preferences\Services"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1876,7 +1902,7 @@ $serviceEntryXml
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -1952,10 +1978,14 @@ $serviceEntryXml
                         $machineExtensions = "[{00000000-0000-0000-0000-000000000000}{3BAE7E51-E3F4-41D0-853D-AEB06EFFDBE1}][{AADCED64-746C-4633-A97C-D61349046527}{3BAE7E51-E3F4-41D0-853D-AEB06EFFDBE1}]"
 
                         # Use Invoke-SMBAccess to create Files.xml
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO File Deployment" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $gpoClientRoot = $writeLoc.ClientRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO File Deployment" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
                             $preferencesPath = Join-Path $gpoBasePath "Machine\Preferences\Files"
 
                             if (-not (Test-Path $gpoBasePath)) {
@@ -1976,7 +2006,7 @@ $serviceEntryXml
                                 $fileName = Split-Path $sourceFileVal -Leaf
                                 $sysvolFilePath = Join-Path $preferencesPath $fileName
                                 Copy-Item -Path $sourceFileVal -Destination $sysvolFilePath -Force -ErrorAction Stop
-                                $fromPath = "\\$domainName\SYSVOL\$domainName\Policies\$gpoGuid\Machine\Preferences\Files\$fileName"
+                                $fromPath = "$gpoClientRoot\Machine\Preferences\Files\$fileName"
                                 Write-Log "[Set-DomainGPO] Copied source file to SYSVOL: $sysvolFilePath"
                             }
 
@@ -2044,7 +2074,7 @@ $fileEntryXml
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -2126,10 +2156,13 @@ $fileEntryXml
                         $machineExtensions = "[{00000000-0000-0000-0000-000000000000}{6A4C88C6-C502-4f74-8F60-2CB23EDC24E2}][{AADCED64-746C-4633-A97C-D61349046527}{6A4C88C6-C502-4f74-8F60-2CB23EDC24E2}]"
 
                         # Use Invoke-SMBAccess to create firewall rule via GPP WindowsFirewall.xml
-                        $smbResult = Invoke-SMBAccess -Description "Create GPO Firewall Rule" -ErrorHandling Stop -ScriptBlock {
+                        Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
+                        $gpoRelativeTail = $writeLoc.RelativeTail
+                        $gpoUNCRoot = $writeLoc.UNCRoot
+                        $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Firewall Rule" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
-                            $gpoBasePath = Join-Path $basePath "$domainName\Policies\$gpoGuid"
+                            $gpoBasePath = Join-Path $basePath $gpoRelativeTail
 
                             if (-not (Test-Path $gpoBasePath)) {
                                 throw "SYSVOL folder not found: $gpoBasePath"
@@ -2208,7 +2241,7 @@ $ruleEntryXml
                         }
 
                         # Increment GPO version
-                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine
+                        $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
                             Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
@@ -2326,6 +2359,82 @@ $ruleEntryXml
         $Script:_SetOwnerResult = $null
         $Script:_GrantRightsResult = $null
         Write-Log "[Set-DomainGPO] GPO modification completed"
+    }
+}
+
+# Internal helper: resolves where a GPO's content is written.
+#
+# A client reads gpt.ini and the policy content from the folder gPCFileSysPath names, not
+# from the folder the GUID of the policy names in SYSVOL (MS-GPOL; measured, see
+# Get-GPOContentPathKind). A change written to the GUID folder of a redirected GPO reaches
+# no client. This resolves, once per call, the folder to write to and the share to reach it
+# over, so every content path and the version bump land where the clients read.
+function Resolve-GPOWriteLocation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$ContentPath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$GUID,
+
+        [Parameter(Mandatory = $true)]
+        [string]$DomainName
+    )
+
+    $trimmed = ([string]$ContentPath).Trim().TrimEnd([char]0x5C)
+    $defaultTail = "$DomainName\Policies\$GUID"
+    $defaultRoot = "\\$DomainName\SYSVOL\$DomainName\Policies\$GUID"
+
+    $kind = Get-GPOContentPathKind -Path $trimmed -GUID $GUID
+    if ($kind.Kind -eq 'SYSVOL') {
+        # The GPO's own folder. A null UNCRoot leaves the SYSVOL share to Invoke-SMBAccess's
+        # auto-detect, which carries the tested Kerberos/SimpleBind host handling; the tail
+        # is the GUID folder under that share, exactly as before this resolver existed.
+        $clientRoot = if ($trimmed) { $trimmed } else { $defaultRoot }
+        return [PSCustomObject]@{
+            Redirected = $false; Writable = $true
+            UNCRoot = $null; RelativeTail = $defaultTail; ClientRoot = $clientRoot; Location = $null
+        }
+    }
+
+    # Redirected. Write to the folder the attribute names, over the share it names.
+    if ($trimmed -match '^\\\\([^\\]+)\\([^\\]+)(?:\\(.*))?$') {
+        return [PSCustomObject]@{
+            Redirected = $true; Writable = $true
+            UNCRoot = "\\$($Matches[1])\$($Matches[2])"; RelativeTail = [string]$Matches[3]
+            ClientRoot = $trimmed; Location = $kind.Location
+        }
+    }
+
+    # Redirected to something that is not a network path (e.g. a local path): there is no
+    # share to write over, and writing to the unused GUID folder would be a silent no-op.
+    return [PSCustomObject]@{
+        Redirected = $true; Writable = $false
+        UNCRoot = $null; RelativeTail = $null; ClientRoot = $trimmed; Location = $kind.Location
+    }
+}
+
+# Internal helper: before a content write, names the redirected folder it goes to, and
+# refuses a redirect target that cannot be reached over SMB.
+function Assert-GPOWriteLocation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$WriteLocation,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Quiet
+    )
+
+    if (-not $WriteLocation.Redirected) { return }
+    if (-not $WriteLocation.Writable) {
+        throw "This GPO's clients read its content from '$($WriteLocation.ClientRoot)', not a network path adPEAS can write to - nothing was changed"
+    }
+    if (-not $Quiet) {
+        Show-Line "This GPO's clients read it from a folder other than its own in SYSVOL - acting on that folder" -Class Hint
+        Show-KeyValue "Redirected folder:" $WriteLocation.ClientRoot
     }
 }
 
@@ -2593,7 +2702,10 @@ function Update-GPOVersion {
         [switch]$IncrementMachine,
 
         [Parameter(Mandatory=$false)]
-        [switch]$IncrementUser
+        [switch]$IncrementUser,
+
+        [Parameter(Mandatory=$false)]
+        [PSCustomObject]$WriteLocation
     )
 
     try {
@@ -2655,9 +2767,11 @@ function Update-GPOVersion {
         }
         Write-Log "[Update-GPOVersion] Updated AD versionNumber to: $newVersion"
 
-        # Step 3: Update SYSVOL GPT.INI
+        # Step 3: Update SYSVOL GPT.INI, in the folder this GPO's clients read it from.
         $domainName = $Script:LDAPContext.Domain
         $gpoGuid = $GPOGUID
+        $relTail = if ($WriteLocation -and $WriteLocation.RelativeTail) { $WriteLocation.RelativeTail } else { "$domainName\Policies\$gpoGuid" }
+        $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
         $newVersionVal = $newVersion
 
         # Invoke-SMBAccess's -ErrorHandling only accepts Silent/Warn/Stop - 'Continue' is not
@@ -2666,10 +2780,10 @@ function Update-GPOVersion {
         # write that had already succeeded a few lines above. 'Warn' is the closest match to
         # the soft-fail behavior this function was written for: $sysvolSuccess is computed
         # from the result afterward rather than this function throwing on a SYSVOL failure.
-        $smbResult = Invoke-SMBAccess -Description "Update GPO version in GPT.INI" -ErrorHandling Warn -ScriptBlock {
+        $smbResult = Invoke-SMBAccess -UNCPath $uncRoot -Description "Update GPO version in GPT.INI" -ErrorHandling Warn -ScriptBlock {
             param($basePath)
 
-            $gptIniPath = Join-Path $basePath "$domainName\Policies\$gpoGuid\GPT.INI"
+            $gptIniPath = Join-Path $basePath "$relTail\GPT.INI"
 
             if (-not (Test-Path $gptIniPath)) {
                 Write-Log "[Update-GPOVersion] GPT.INI not found, creating new one"
@@ -2793,7 +2907,8 @@ function Export-GPOState {
     [CmdletBinding()]
     param(
         [string]$GPODN, [string]$GPOName, [string]$GPOGUID, [string]$Path,
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+        [PSCustomObject]$WriteLocation
     )
 
     # --- AD attributes ---
@@ -2811,9 +2926,11 @@ function Export-GPOState {
     # --- SYSVOL tree ---
     $domainName = $Script:LDAPContext.Domain
     $guid = $GPOGUID
-    $files = Invoke-SMBAccess -Description "Export GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
+    $relTail = if ($WriteLocation -and $WriteLocation.RelativeTail) { $WriteLocation.RelativeTail } else { "$domainName\Policies\$guid" }
+    $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
+    $files = Invoke-SMBAccess -UNCPath $uncRoot -Description "Export GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
-        $root = Join-Path $basePath "$domainName\Policies\$guid"
+        $root = Join-Path $basePath $relTail
         if (-not (Test-Path $root)) { return ,@() }
         $sha = [System.Security.Cryptography.SHA256]::Create()
         $out = @()
@@ -2858,7 +2975,8 @@ function Import-GPOState {
     [CmdletBinding()]
     param(
         [string]$GPODN, [string]$GPOName, [string]$GPOGUID, [string]$Path,
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+        [PSCustomObject]$WriteLocation
     )
 
     if (-not (Test-Path $Path)) { throw "Backup file not found: $Path" }
@@ -2871,13 +2989,15 @@ function Import-GPOState {
     # --- SYSVOL restore ---
     $domainName = $Script:LDAPContext.Domain
     $guid = $GPOGUID
+    $relTail = if ($WriteLocation -and $WriteLocation.RelativeTail) { $WriteLocation.RelativeTail } else { "$domainName\Policies\$guid" }
+    $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
     $backupFiles = @($backup.sysvol)
     $relLookup = @{}
     foreach ($f in $backupFiles) { $relLookup[$f.rel.ToLower()] = $true }
 
-    $smb = Invoke-SMBAccess -Description "Restore GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
+    $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Restore GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
-        $root = Join-Path $basePath "$domainName\Policies\$guid"
+        $root = Join-Path $basePath $relTail
         if (-not (Test-Path $root)) { throw "SYSVOL folder not found: $root" }
         $restored = 0; $deleted = 0; $drift = @()
         $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -2973,28 +3093,27 @@ function Remove-GPOPayloadItem {
         [string]$Type,
         [string]$ItemName,           # name= of the item (TaskName/ServiceName/FileName/RuleName); for LocalGroupMember = the local group
         [string]$MemberSID,          # only for LocalGroupMember
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+        [PSCustomObject]$WriteLocation
     )
 
     $map = (Get-GPOPayloadMap)[$Type]
     $domainName = $Script:LDAPContext.Domain
     $guid = $GPOGUID
+    $relTail = if ($WriteLocation -and $WriteLocation.RelativeTail) { $WriteLocation.RelativeTail } else { "$domainName\Policies\$guid" }
+    $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
     $rel = $map.Rel
-    # $map.Root and $map.Item (both unused below) were previously copied into local variables
-    # named $rootName and $itemName - PowerShell variable names are case-insensitive, so
-    # $itemName = $map.Item silently clobbered the $ItemName *parameter* (the actual item to
-    # remove) with the XML tag name (e.g. 'ImmediateTaskV2') before it could be copied to
-    # $targetName below, which the removal XPath actually matches against. Every removal of a
-    # name-matched payload type (ScheduledTask/Service/DeployedFile/FirewallRule) therefore
-    # always searched for the wrong name and always reported "No matching item found",
-    # regardless of whether the item existed. Confirmed empirically before fixing.
+    # Keep $map.Item (the XML tag name, e.g. 'ImmediateTaskV2') out of a local variable:
+    # PowerShell variable names are case-insensitive, so $itemName = $map.Item would be the
+    # same variable as the $ItemName parameter (the name to remove), which the removal XPath
+    # below matches against.
     $targetName = $ItemName
     $memberSidVal = $MemberSID
     $typeVal = $Type
 
-    $smb = Invoke-SMBAccess -Description "Remove GPO payload item" -ErrorHandling Stop -ScriptBlock {
+    $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Remove GPO payload item" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
-        $file = Join-Path $basePath "$domainName\Policies\$guid\$rel"
+        $file = Join-Path $basePath "$relTail\$rel"
         if (-not (Test-Path $file)) { return @{ Success = $false; NotFound = $true } }
 
         [xml]$xml = Get-Content -Path $file -Raw
@@ -3063,7 +3182,7 @@ function Remove-GPOPayloadItem {
 
     # Removal is a change too - bump version so clients re-evaluate
     $incArg = if ($map.Attr -eq 'gPCUserExtensionNames') { @{ IncrementUser = $true } } else { @{ IncrementMachine = $true } }
-    $null = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential @incArg
+    $null = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential @incArg -WriteLocation $WriteLocation
 
     return [PSCustomObject]@{ Operation = "Remove$Type"; GPO = $GPOName; ItemsRemoved = $smb.Removed; FileDeleted = $smb.FileDeleted; Success = $true }
 }
@@ -3081,11 +3200,14 @@ function Remove-GPOScriptEntry {
         [string]$GPODN, [string]$GPOName, [string]$GPOGUID,
         [ValidateSet('Startup','Logon')] [string]$Kind,
         [string]$ScriptName,
-        [System.Management.Automation.PSCredential]$Credential
+        [System.Management.Automation.PSCredential]$Credential,
+        [PSCustomObject]$WriteLocation
     )
 
     $domainName = $Script:LDAPContext.Domain
     $guid = $GPOGUID
+    $relTail = if ($WriteLocation -and $WriteLocation.RelativeTail) { $WriteLocation.RelativeTail } else { "$domainName\Policies\$guid" }
+    $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
     $side = if ($Kind -eq 'Startup') { 'Machine' } else { 'User' }
     $section = $Kind
     $scriptDir = "$side\Scripts\$Kind"
@@ -3097,9 +3219,9 @@ function Remove-GPOScriptEntry {
     $scriptDirVal = $scriptDir
     $iniRelVal = $iniRel
 
-    $smb = Invoke-SMBAccess -Description "Remove GPO script entry" -ErrorHandling Stop -ScriptBlock {
+    $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Remove GPO script entry" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
-        $gpoBase = Join-Path $basePath "$domainName\Policies\$guid"
+        $gpoBase = Join-Path $basePath $relTail
         $iniPath = Join-Path $gpoBase $iniRelVal
         $scriptFile = Join-Path (Join-Path $gpoBase $scriptDirVal) $scriptNameVal
 
@@ -3174,7 +3296,7 @@ function Remove-GPOScriptEntry {
     }
 
     $incArg = if ($Kind -eq 'Logon') { @{ IncrementUser = $true } } else { @{ IncrementMachine = $true } }
-    $null = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential @incArg
+    $null = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential @incArg -WriteLocation $WriteLocation
 
     return [PSCustomObject]@{ Operation = "Remove${Kind}Script"; GPO = $GPOName; ItemsRemoved = $smb.Removed; Success = $true }
 }
