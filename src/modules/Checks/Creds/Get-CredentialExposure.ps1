@@ -872,7 +872,7 @@ function Find-XmlFileCredential {
     What the SYSVOL scan and the custom path scan of Get-CredentialExposure do to each XML
     file, and what Invoke-ShareHunt does to the XML files of a share:
 
-    - a cpassword attribute, the Group Policy Preferences password (MS14-025), decrypted
+    - a cpassword attribute, the Group Policy Preferences password, decrypted
     - in a Registry.xml, every Winlogon password (Get-WinlogonCredential) and every other
       value whose name says it is a password (Get-RegistryPasswordCredential) - the latter
       read from FilePath again by Parse-RegistryXml, which honours the encoding the file
@@ -1188,7 +1188,7 @@ function Get-CredentialExposure {
 
     .DESCRIPTION
     Performs comprehensive credential leakage detection:
-    - Group Policy Preferences (GPP) passwords (cpassword attribute, MS14-025)
+    - Group Policy Preferences (GPP) passwords (cpassword attribute)
     - AutoAdminLogon passwords in Registry.xml (plaintext!)
     - VNC passwords in .vnc connection files, VNC .ini files and registry values, decrypted
       (one DES key shared by every VNC installation), and what a value is that cannot be
@@ -1198,7 +1198,7 @@ function Get-CredentialExposure {
     - Custom UNC paths or local directories
 
     GPP Password Decryption:
-    Microsoft published the AES-256 key used for cpassword encryption in MS14-025.
+    Microsoft published the AES-256 key used for cpassword encryption.
     All GPP passwords found will be automatically decrypted.
 
     Uses a two-tier detection system (Snaffler-inspired):
@@ -1243,7 +1243,6 @@ function Get-CredentialExposure {
     Category: Creds
     Author: Alexander Sturz (@_61106960_)
     Reference:
-    - MS14-025: https://support.microsoft.com/en-us/kb/2962486
     - GPP AES Key published by Microsoft in 2014
     - Snaffler: https://github.com/SnaffCon/Snaffler
     #>

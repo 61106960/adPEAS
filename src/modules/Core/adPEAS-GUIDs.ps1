@@ -227,7 +227,7 @@ $Script:PropertyGUIDs = @{
     # recognise a delegated read.
     'msFVE-RecoveryPassword'         = [GUID]'43061ac1-c8ad-4ccc-b785-2bfac20fc60a'
 
-    # Shadow Credentials (CVE-2022-26923, Key Trust attack)
+    # Shadow Credentials (Key Trust attack)
     # schemaIdGuid per MS-ADA2: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-ada2/45916e5b-d66f-444e-b1e5-5b0666ed4d66
     'msDS-KeyCredentialLink'         = [GUID]'5b47d60f-6090-40b2-9f37-2a4de88f3063'
     # ESC14: an explicit certificate mapping. Write access here maps a certificate the
@@ -1082,7 +1082,7 @@ $Script:WritePropertyAliases = @{
     # Write access = set delegation targets (e.g., add cifs/dc01)
     'WriteAllowedToDelegateTo' = '800d94d7-b7a1-42a1-b14d-7cae1423d07f'  # msDS-AllowedToDelegateTo
 
-    # === Shadow Credentials (CVE-2022-26923, Key Trust Attack) ===
+    # === Shadow Credentials (Key Trust Attack) ===
     # Write access = add malicious key credential for PKINIT
     'WriteKeyCredentialLink'   = '5b47d60f-6090-40b2-9f37-2a4de88f3063'  # msDS-KeyCredentialLink
     'ShadowCredentials'        = '5b47d60f-6090-40b2-9f37-2a4de88f3063'  # Alias (common pentesting term)

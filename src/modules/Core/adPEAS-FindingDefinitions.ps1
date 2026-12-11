@@ -114,7 +114,6 @@ $Script:ToolUrls = @{
     "Neo4j"             = "https://github.com/neo4j/neo4j"
 
     # Exchange
-    "PrivExchange"      = "https://github.com/dirkjanm/PrivExchange"
 
     # Network and SMB
     "NetExec"           = "https://github.com/Pennyw0rth/NetExec"
@@ -178,7 +177,6 @@ $Script:ToolUrls = @{
     "PyWSUS"            = "https://github.com/GoSecure/pywsus"
     "wsuks"             = "https://github.com/NeffIsBack/wsuks"
     "PowerUpSQL"        = "https://github.com/NetSPI/PowerUpSQL"
-    "SharpPrintNightmare" = "https://github.com/cube0x0/CVE-2021-1675"
 }
 
 # The pieces of the free-text credential search that Get-PasswordInDescription and
@@ -663,12 +661,12 @@ $Script:FindingDefinitions = @{
             "TGTs of all authenticating users are cached on the system"
             "Attackers who compromise this system can steal TGTs of privileged users"
             "Enables impersonation attacks against any domain service"
-            "Domain Controllers authenticate to computers via print spooler (PrinterBug)"
+            "Domain Controllers can be made to authenticate to this computer through the print spooler (MS-RPRN)"
             "Can lead to complete domain compromise within minutes"
         )
         Attack = @(
             "1. Attacker compromises the unconstrained delegation system"
-            "2. Coerces authentication from a Domain Controller (PrinterBug, PetitPotam)"
+            "2. Coerces authentication from a Domain Controller over MS-RPRN or MS-EFSR"
             "3. Captures the DC's TGT from memory"
             "4. Uses the TGT to perform DCSync and extract all domain credentials"
             "5. Creates Golden Tickets for persistent access"
@@ -702,7 +700,7 @@ $Script:FindingDefinitions = @{
             @{ Title = "Unconstrained Delegation - HackTricks"; Url = "https://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/unconstrained-delegation.html" }
             @{ Title = "Kerberos Delegation - Microsoft"; Url = "https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/accounts" }
             @{ Title = "Kerberos Delegation Explained"; Url = "https://adsecurity.org/?p=1667" }
-            @{ Title = "PrinterBug Attack"; Url = "https://github.com/leechristensen/SpoolSample" }
+            @{ Title = "SpoolSample - MS-RPRN coercion"; Url = "https://github.com/leechristensen/SpoolSample" }
         )
         Tools = @("Rubeus", "Mimikatz", "SpoolSample", "PetitPotam", "Impacket")
         MITRE = "T1550.003"
@@ -724,7 +722,7 @@ $Script:FindingDefinitions = @{
         Description = "This domain controller has TRUSTED_FOR_DELEGATION set, which is its normal state: a DC accepts forwardable TGTs by design. It is listed because it is the target that makes coercion worth something - a relayed or coerced authentication from a privileged account lands its TGT in this machine's memory."
         Impact = @(
             "TGTs of authenticating users are cached on the domain controller"
-            "A coercion primitive (PrinterBug, PetitPotam, DFSCoerce) can direct a privileged account's authentication here"
+            "Coercion over MS-RPRN, MS-EFSR or MS-DFSNM can direct a privileged account's authentication here"
             "The flag itself is not a misconfiguration and cannot be removed without breaking the DC"
         )
         Attack = @(
@@ -735,9 +733,9 @@ $Script:FindingDefinitions = @{
         Remediation = @(
             "Do not clear the flag - a domain controller needs it. The controls are elsewhere"
             "Put Tier 0 accounts in Protected Users, or set 'Account is sensitive and cannot be delegated', so their TGTs are never forwarded here"
-            "Disable the Print Spooler service on domain controllers, which removes the PrinterBug coercion primitive"
+            "Disable the Print Spooler service on domain controllers, which removes coercion over MS-RPRN"
             "Enable LDAP signing and channel binding, and EPA on the certificate enrollment endpoints, so a coerced authentication cannot be relayed"
-            "Patch and monitor the coercion primitives (PetitPotam, DFSCoerce, ShadowCoerce)"
+            "Patch and monitor the other coercion paths (MS-EFSR, MS-DFSNM, MS-FSRVP)"
         )
         RemediationCommands = @(
             @{
@@ -755,7 +753,7 @@ $Script:FindingDefinitions = @{
         )
         References = @(
             @{ Title = "Unconstrained Delegation - HackTricks"; Url = "https://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/unconstrained-delegation.html" }
-            @{ Title = "PrinterBug Attack"; Url = "https://github.com/leechristensen/SpoolSample" }
+            @{ Title = "SpoolSample - MS-RPRN coercion"; Url = "https://github.com/leechristensen/SpoolSample" }
             @{ Title = "Protected Users Security Group"; Url = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group" }
         )
         Tools = @("Rubeus", "Mimikatz", "SpoolSample", "PetitPotam")
@@ -1949,7 +1947,7 @@ Set-Acl -Path "AD:\$containerDN" -AclObject $acl
             "No credentials required - only network position for relay"
         )
         Attack = @(
-            "1. Attacker coerces DC authentication (PetitPotam, PrinterBug)"
+            "1. Attacker coerces DC authentication over MS-EFSR or MS-RPRN"
             "2. Relays DC's NTLM authentication to CA web enrollment"
             "3. Requests a certificate for the DC's machine account"
             "4. Uses the certificate to perform DCSync"
@@ -2001,7 +1999,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
             }
         )
         References = @(
-            @{ Title = "ADCS ESC8 - PetitPotam"; Url = "https://github.com/topotam/PetitPotam" }
             @{ Title = "Certified Pre-Owned - SpecterOps"; Url = "https://posts.specterops.io/certified-pre-owned-d95910965cd2" }
             @{ Title = "AD CS ESC8 - HackTricks"; Url = "https://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/ad-certificates/domain-escalation.html#esc8" }
             @{ Title = "KB5005413: Mitigate NTLM Relay on ADCS - Microsoft"; Url = "https://support.microsoft.com/en-us/topic/kb5005413-mitigating-ntlm-relay-attacks-on-active-directory-certificate-services-ad-cs-3612b773-4043-4aa9-b23d-b87910cd3429" }
@@ -2029,7 +2026,7 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Impact = @(
             "NTLM relay attacks against CA enrollment endpoints"
             "Credential interception through man-in-the-middle attacks"
-            "Combined with coercion (PetitPotam, PrinterBug) enables domain compromise"
+            "Combined with coercion over MS-EFSR or MS-RPRN enables domain compromise"
             "Certificates obtained via relay can impersonate the victim"
         )
         Remediation = @(
@@ -4201,7 +4198,6 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         )
         References = @(
             @{ Title = "Machine Account Quota Attacks"; Url = "https://www.thehacker.recipes/ad/movement/kerberos/delegations/rbcd" }
-            @{ Title = "CVE-2022-26923 - Microsoft"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2022-26923" }
             @{ Title = "Understanding Get-ACL and AD Drive Output"; Url = "https://devblogs.microsoft.com/powershell-community/understanding-get-acl-and-ad-drive-output/" }
             @{ Title = "Using PowerShell to assign permissions on AD objects"; Url = "https://social.technet.microsoft.com/Forums/Lync/en-US/df3bfd33-c070-4a9c-be98-c4da6e591a0a/forum-faq-using-powershell-to-assign-permissions-on-active-directory-objects" }
         )
@@ -4344,7 +4340,6 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         )
         References = @(
             @{ Title = "AD Property Sets"; Url = "https://docs.microsoft.com/en-us/windows/win32/adschema/property-sets" }
-            @{ Title = "CVE-2022-26923 - Microsoft"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2022-26923" }
         )
         Tools = @("Impacket", "krbrelayx", "PowerView")
         MITRE = "T1557.001"
@@ -5066,7 +5061,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         Title = "Member of ESX Admins (VMware ESXi Administrators)"
         Risk = "Hint"
         BaseScore = 35
-        Description = "This account is a member of a domain group named ESX Admins. A VMware ESXi host joined to the domain makes every member of a group of that name a full administrator of the host. It matches the name alone and does not check that the group existed when the host was joined, so a group created later - or another group renamed to it - counts the same (CVE-2024-37085). An administrator of the hypervisor controls every virtual machine on it, domain controllers included, whose disks hold the directory database. Microsoft reported ransomware operators creating this group and adding themselves to it in 2024. Whoever may add a member to the group has the same reach."
+        Description = "This account is a member of a domain group named ESX Admins. A VMware ESXi host joined to the domain makes every member of a group of that name a full administrator of the host. It matches the name alone and does not check that the group existed when the host was joined, so a group created later - or another group renamed to it - counts the same. An administrator of the hypervisor controls every virtual machine on it, domain controllers included, whose disks hold the directory database. Microsoft reported ransomware operators creating this group and adding themselves to it in 2024. Whoever may add a member to the group has the same reach."
         Impact = @(
             "Full administrative control of every ESXi host joined to the domain that still uses the default group"
             "Access to the disks of the virtual machines on those hosts - a domain controller's disk holds the directory database"
@@ -5080,7 +5075,7 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         Remediation = @(
             "Treat the group as Tier 0: keep its membership minimal and let only the domain's administrators change it"
             "On every ESXi host joined to the domain, point Config.HostAgent.plugins.hostsvc.esxAdminsGroup to a dedicated group, or leave the domain where the join is not needed"
-            "Update ESXi to a version with the fix for CVE-2024-37085 - Broadcom fixed 8.0 and VMware Cloud Foundation 5.x"
+            "Keep ESXi 8.0 and VMware Cloud Foundation 5.x on a current release - Broadcom changed this behaviour there"
         )
         References = @(
             @{ Title = "Ransomware operators exploit ESXi hypervisor vulnerability for mass encryption - Microsoft"; Url = "https://www.microsoft.com/en-us/security/blog/2024/07/29/ransomware-operators-exploit-esxi-hypervisor-vulnerability-for-mass-encryption/" }
@@ -5227,7 +5222,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         )
         Attack = @(
             "Attackers may target Exchange servers to gain access to these privileged groups"
-            "Exchange vulnerabilities (e.g., ProxyLogon, ProxyShell) could provide access"
+            "Pre-authentication flaws in Exchange's web endpoints could provide access"
             "Once Exchange is compromised, attackers can leverage these permissions"
         )
         Remediation = @(
@@ -5240,7 +5235,6 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         )
         References = @(
             @{ Title = "Exchange Permissions Deep Dive"; Url = "https://docs.microsoft.com/en-us/exchange/permissions" }
-            @{ Title = "ProxyLogon Vulnerability"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2021-26855" }
         )
         Tools = @("BloodHound", "PingCastle")
         MITRE = "T1078.002"
@@ -5315,7 +5309,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         )
         Attack = @(
             "1. Attacker positions for man-in-the-middle"
-            "2. Coerces authentication from target (PetitPotam, PrinterBug)"
+            "2. Coerces authentication from target over MS-EFSR or MS-RPRN"
             "3. Relays NTLM authentication to DC LDAP"
             "4. Performs privileged LDAP operations (RBCD, group membership)"
         )
@@ -5574,7 +5568,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "UPN or SPN Uniqueness Checks Switched Off"
         Risk = "Finding"
         BaseScore = 35
-        Description = "Character 21 of dsHeuristics (DoNotVerifyUPNAndOrSPNUniqueness) switches off checks the domain controllers make on every write since Windows Server 2012 R2: bit 0 the uniqueness of userPrincipalName, bit 1 of servicePrincipalName, bit 2 of SPN aliases - an SPN such as cifs/server that the HOST/server of another account already stands for. Two accounts can then hold the same name. With the alias check off, a principal that may write the SPNs of an account can claim cifs/, http/ or another service of a server for it, and Kerberos then issues the tickets for that service to the account the attacker controls, which can pose as the server (KB5008382, CVE-2021-42282). A duplicate UPN or SPN makes logons and service tickets for the name fail or depend on which account a lookup finds. Microsoft added the switch for migration tools and recommends setting it back once the migration is done."
+        Description = "Character 21 of dsHeuristics (DoNotVerifyUPNAndOrSPNUniqueness) switches off checks the domain controllers make on every write since Windows Server 2012 R2: bit 0 the uniqueness of userPrincipalName, bit 1 of servicePrincipalName, bit 2 of SPN aliases - an SPN such as cifs/server that the HOST/server of another account already stands for. Two accounts can then hold the same name. With the alias check off, a principal that may write the SPNs of an account can claim cifs/, http/ or another service of a server for it, and Kerberos then issues the tickets for that service to the account the attacker controls, which can pose as the server (KB5008382). A duplicate UPN or SPN makes logons and service tickets for the name fail or depend on which account a lookup finds. Microsoft added the switch for migration tools and recommends setting it back once the migration is done."
         Impact = @(
             "Two accounts can hold the same UPN or SPN, so the name no longer identifies one account"
             "With the SPN alias check off, a service of a server can be claimed for another account, which then poses as that server to Kerberos clients"
@@ -5612,7 +5606,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         References = @(
             @{ Title = "dSHeuristics - MS-ADTS 6.1.1.2.4.1.2"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5899be4-862e-496f-9a38-33950617d2c5" }
             @{ Title = "SPN and UPN uniqueness - Microsoft"; Url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/dn535779(v=ws.11)" }
-            @{ Title = "KB5008382 - Verification of uniqueness for UPN, SPN and the SPN alias (CVE-2021-42282)"; Url = "https://support.microsoft.com/topic/4651b175-290c-4e59-8fcb-e4e5cd0cdb29" }
+            @{ Title = "KB5008382 - Verification of uniqueness for UPN, SPN and the SPN alias"; Url = "https://support.microsoft.com/topic/4651b175-290c-4e59-8fcb-e4e5cd0cdb29" }
         )
         Tools = @("setspn")
         MITRE = "T1557"
@@ -6052,7 +6046,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
             "Minimize the number of GPOs linked at domain root"
             "Ensure strict permissions on domain-wide GPOs (only Domain Admins)"
             "Use OU-level GPO linking for more granular control"
-            "Narrow the scope with security filtering - and leave Domain Computers a read, which MS16-072 made a precondition for user policies"
+            "Narrow the scope with security filtering - and leave Domain Computers a read: a user policy is fetched in the computer account's context"
             "A WMI filter is a different mechanism from security filtering: it is evaluated on the client at every refresh and costs time there, and it does not take the read away from anybody"
             "Monitor GPO link changes at domain level (Event ID 5136)"
         )
@@ -6070,13 +6064,13 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
                 Command = "New-GPLink -Name 'GPO_NAME' -Target 'OU=Workstations,DC=domain,DC=com' -LinkEnabled Yes"
             }
             @{
-                Description = "Apply security filtering to limit GPO scope - Domain Computers keeps read, which MS16-072 made a precondition"
+                Description = "Apply security filtering to limit GPO scope - Domain Computers keeps read, which user policies need"
                 Command = @'
-# Since MS16-072 / KB3163622 group policy is retrieved in the security context of the
-# COMPUTER account, user policies included. Removing Authenticated Users without leaving
-# a computer-side read behind stops the GPO applying to users altogether - and the outage
-# does not look like a permission problem. Microsoft's own MS16-072 guidance is this
-# extra step, so it comes first here.
+# Since KB3163622 group policy is retrieved in the security context of the COMPUTER
+# account, user policies included. Removing Authenticated Users without leaving a
+# computer-side read behind stops the GPO applying to users altogether - and the outage
+# does not look like a permission problem. Microsoft's own guidance for that update is
+# this extra step, so it comes first here.
 Set-GPPermission -Name 'GPO_NAME' -TargetName 'Domain Computers' -TargetType Group -PermissionLevel GpoRead
 
 # Only then narrow the scope. GpoApply on a user group alone is not enough for a user
@@ -6806,7 +6800,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
         Impact = @(
             "Configures unconstrained or constrained delegation on any account, without needing that account's own credentials"
             "Unconstrained delegation on a service captures the TGT of every user that authenticates to it - a coerced domain controller authentication yields a DC's own TGT"
-            "Every account that is neither marked 'Account is sensitive and cannot be delegated' nor in Protected Users can be impersonated through the delegation the holder configures - the flag still holds against it, on domain controllers with the CVE-2020-17049 fix"
+            "Every account that is neither marked 'Account is sensitive and cannot be delegated' nor in Protected Users can be impersonated through the delegation the holder configures - the flag still holds against it"
         )
         Attack = @(
             "1. Authenticate as the holder on the domain controller"
@@ -7573,7 +7567,7 @@ Get-ADObject -SearchBase $schema `
         )
         Attack = @(
             "1. Attacker positions for man-in-the-middle"
-            "2. Coerces authentication from target (PetitPotam, PrinterBug, etc.)"
+            "2. Coerces authentication from target over MS-EFSR, MS-RPRN or another coercion path"
             "3. Relays NTLM authentication to a system without SMB signing"
             "4. Executes commands or accesses files as the relayed user"
         )
@@ -7853,7 +7847,7 @@ Get-ADObject -SearchBase $schema `
         Title = "Group Policy Preferences Password (GPP)"
         Risk = "Finding"
         BaseScore = 50
-        Description = "A Group Policy Preferences (GPP) file contains an encrypted password (cpassword attribute). The encryption key was publicly disclosed by Microsoft in 2012 (MS14-025), allowing anyone to decrypt these passwords. This is a well-known vulnerability actively exploited in penetration tests and real attacks."
+        Description = "A Group Policy Preferences (GPP) file contains an encrypted password (cpassword attribute). The AES key is published in Microsoft's protocol documentation (MS-GPPREF), allowing anyone to decrypt these passwords. This is a well-known vulnerability actively exploited in penetration tests and real attacks."
         Impact = @(
             "Password can be instantly decrypted by anyone who can read the file"
             "Readable by whoever can read the share the file sits on - in SYSVOL or NETLOGON, every authenticated user"
@@ -7905,7 +7899,8 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             }
         )
         References = @(
-            @{ Title = "MS14-025 - GPP Password Vulnerability"; Url = "https://support.microsoft.com/en-us/topic/ms14-025-vulnerability-in-group-policy-preferences-could-allow-elevation-of-privilege-may-13-2014-60734e15-af79-26ca-ea53-8cd617073c30" }
+            @{ Title = "[MS-GPPREF] Password Encryption - the published AES key"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/2c15cbf0-f086-4c74-8b70-1f2fa45dd4be" }
+            @{ Title = "KB2962486 - Group Policy Preferences no longer store passwords"; Url = "https://support.microsoft.com/topic/60734e15-af79-26ca-ea53-8cd617073c30" }
             @{ Title = "How to remove cPassword values from Active Directory"; Url = "https://www.grouppolicy.biz/2014/05/remove-cpassword-values-active-directory/" }
             @{ Title = "Finding Passwords in SYSVOL - ADSecurity"; Url = "https://adsecurity.org/?p=2288" }
             @{ Title = "Exploiting GPP - HackTricks"; Url = "https://book.hacktricks.wiki/en/windows-hardening/active-directory-methodology/acl-persistence-abuse/README.html#gpp-group-policy-preferences" }
@@ -8706,7 +8701,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Trust Without AES for Kerberos"
         Risk = "Hint"
         BaseScore = 25
-        Description = "Kerberos across this trust can use no AES. A referral ticket across a trust is encrypted with the trust key, in a type msDS-SupportedEncryptionTypes on the trust object allows - and a trust without that attribute supports RC4 and no AES (KB4492348). Microsoft's 2026 change that made AES the default for accounts leaves trusts alone (CVE-2026-20833). On an Active Directory trust the password behind the key is generated by the domain controllers and long, so RC4 is a weaker cipher rather than a key to guess; on a realm trust to MIT Kerberos it is the password an administrator typed, and a referral ticket into the realm - which any user of this domain can request where the realm trusts it - is encrypted with it: the same offline attack as Kerberoasting, made fast by RC4. A client that has RC4 switched off cannot cross such a trust and falls back to NTLM, or fails."
+        Description = "Kerberos across this trust can use no AES. A referral ticket across a trust is encrypted with the trust key, in a type msDS-SupportedEncryptionTypes on the trust object allows - and a trust without that attribute supports RC4 and no AES (KB4492348). Microsoft's 2026 change that made AES the default for accounts leaves trusts alone. On an Active Directory trust the password behind the key is generated by the domain controllers and long, so RC4 is a weaker cipher rather than a key to guess; on a realm trust to MIT Kerberos it is the password an administrator typed, and a referral ticket into the realm - which any user of this domain can request where the realm trusts it - is encrypted with it: the same offline attack as Kerberoasting, made fast by RC4. A client that has RC4 switched off cannot cross such a trust and falls back to NTLM, or fails."
         Impact = @(
             "Referral tickets across the trust are RC4, so RC4 cannot be switched off on either side without breaking the trust"
             "Clients with RC4 disabled fall back to NTLM across the trust, or fail"
@@ -8744,7 +8739,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
         References = @(
             @{ Title = "Kerberos Unsupported etype error when authenticating across trust (KB4492348)"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/windows-security/unsupported-etype-error-accessing-trusted-domain" }
-            @{ Title = "Kerberos KDC usage of RC4 - CVE-2026-20833"; Url = "https://support.microsoft.com/en-us/servicing/os/windows/2025/11/how-to-manage-kerberos-kdc-usage-of-rc4-for-service-account-ticket-issuance-changes-related-to-cve-2" }
+            @{ Title = "How to manage Kerberos KDC usage of RC4 - Microsoft"; Url = "https://support.microsoft.com/en-us/servicing/os/windows/2025/11/how-to-manage-kerberos-kdc-usage-of-rc4-for-service-account-ticket-issuance-changes-related-to-cve-2" }
             @{ Title = "Decrypting the Selection of Supported Kerberos Encryption Types"; Url = "https://techcommunity.microsoft.com/t5/core-infrastructure-and-security/decrypting-the-selection-of-supported-kerberos-encryption-types/ba-p/1628797" }
         )
         Tools = @("Rubeus", "hashcat")
@@ -8914,7 +8909,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Impact = @(
             "The TGT of every user of this domain who reaches an unconstrained-delegation host over there is exposed on that host"
             "An administrator of the partner, or an attacker who owns one of its unconstrained-delegation hosts, can act as users of this domain - Domain Admins included"
-            "Coercion (PrinterBug, PetitPotam) against a domain controller of this domain delivers that controller's own TGT to such a host"
+            "Coercion over MS-RPRN or MS-EFSR against a domain controller of this domain delivers that controller's own TGT to such a host"
         )
         Attack = @(
             "1. Attacker controls a host with unconstrained delegation in the partner forest or domain"
@@ -9085,7 +9080,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
         Attack = @(
             "1. Attacker identifies EOL systems in the environment"
-            "2. Uses known exploits (EternalBlue, BlueKeep, etc.)"
+            "2. Uses public exploits for flaws no update closes on that system any more"
             "3. Gains remote code execution"
             "4. Uses system as pivot point for further attacks"
         )
@@ -9116,11 +9111,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
         References = @(
             @{ Title = "Windows Lifecycle"; Url = "https://docs.microsoft.com/en-us/lifecycle/products/" }
-            @{ Title = "EternalBlue (MS17-010)"; Url = "https://docs.microsoft.com/en-us/security-updates/securitybulletins/2017/ms17-010" }
             @{ Title = "Overview of Windows Server Upgrades"; Url = "https://learn.microsoft.com/en-us/windows-server/get-started/upgrade-overview" }
             @{ Title = "Perform an In-Place Upgrade of Windows Server"; Url = "https://learn.microsoft.com/en-us/windows-server/get-started/perform-in-place-upgrade" }
         )
-        Tools = @("Nmap", "Metasploit", "BlueKeep scanner")
+        Tools = @("Nmap", "Metasploit")
         MITRE = "T1210"
         Triggers = @(
             @{ Attribute = 'eolDate'; Severity = 'Finding' }
@@ -9165,10 +9159,10 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Exchange Server Version Out of Support"
         Risk = "Finding"
         BaseScore = 45
-        Description = "This Exchange server runs a product version whose support has ended, or ends within the year. What that means is that no security update exists for the next vulnerability of the ProxyLogon or ProxyShell class - and Exchange is the single most reliably attacked server role in an Active Directory, with a service account that reaches the directory. Which updates are installed is not visible from here: Active Directory records the product version, not the cumulative or security update level, so this finding is about the support status and not about a specific CVE. Confirming the patch level needs the Exchange Health Checker on the server itself, which is the first command below."
+        Description = "This Exchange server runs a product version whose support has ended, or ends within the year. What that means is that no security update exists for the next pre-authentication remote code execution flaw - and Exchange is the single most reliably attacked server role in an Active Directory, with a service account that reaches the directory. Which updates are installed is not visible from here: Active Directory records the product version, not the cumulative or security update level, so this finding is about the support status and not about a specific vulnerability. Confirming the patch level needs the Exchange Health Checker on the server itself, which is the first command below."
         Impact = @(
             "No security updates: the next critical vulnerability in this version stays open"
-            "Exchange historically carries pre-authentication remote code execution bugs - ProxyLogon, ProxyShell and ProxyNotShell were all of that class"
+            "Exchange has repeatedly carried pre-authentication remote code execution flaws in its web endpoints"
             "The server reaches Active Directory through its own service account, so compromising it is rarely the last step"
             "Unsupported versions are the ones ransomware operators scan for, because the install base stays exploitable"
         )
@@ -9205,9 +9199,6 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
         References = @(
             @{ Title = "Exchange Vulnerabilities Overview"; Url = "https://docs.microsoft.com/en-us/exchange/new-features/build-numbers-and-release-dates" }
-            @{ Title = "ProxyShell - CISA"; Url = "https://www.cisa.gov/uscert/ncas/alerts/aa21-321a" }
-            @{ Title = "ProxyLogon Information"; Url = "https://proxylogon.com/" }
-            @{ Title = "Microsoft Exchange ProxyNotShell Vulnerability"; Url = "https://www.csoonline.com/article/574205/microsoft-exchange-proxynotshell-vulnerability-explained-and-how-to-mitigate-it.html" }
         )
         Tools = @("Exchange Health Checker", "Nmap")
         MITRE = "T1190"
@@ -9226,7 +9217,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Exchange Holds WriteDACL on the Domain Object (Shared Permissions Model)"
         Risk = "Finding"
         BaseScore = 75
-        Description = "Exchange setup granted an Exchange group WriteDACL on the domain object itself, and the ACE is not inherit-only. Any member of that group can rewrite the domain DACL and add the replication rights DCSync needs. This is the escalation half of PrivExchange and it is what makes membership of Exchange Windows Permissions worth having."
+        Description = "Exchange setup granted an Exchange group WriteDACL on the domain object itself, and the ACE is not inherit-only. Any member of that group can rewrite the domain DACL and add the replication rights DCSync needs. This is what makes membership of Exchange Windows Permissions worth having."
         Impact = @(
             "A member of the group can grant itself DS-Replication-Get-Changes and -All"
             "That is DCSync: every password hash in the domain, including krbtgt"
@@ -9261,7 +9252,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             @{ Title = "Exchange-AD-Privesc - Domain Object"; Url = "https://github.com/gdedrouas/Exchange-AD-Privesc/blob/master/DomainObject/DomainObject.md" }
             @{ Title = "Configure Exchange for split permissions"; Url = "https://learn.microsoft.com/en-us/exchange/permissions/split-permissions/configure-exchange-for-split-permissions" }
         )
-        Tools = @("PrivExchange", "ntlmrelayx", "BloodHound", "PowerView")
+        Tools = @("ntlmrelayx", "BloodHound", "PowerView")
         MITRE = "T1068"
         Triggers = @(
             @{ Attribute = 'PermissionsModel'; Pattern = '^Shared permissions'; Severity = 'Finding' }
@@ -9276,7 +9267,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Exchange Holds No Effective Escalation Rights on the Domain Object"
         Risk = "Secure"
         BaseScore = 0
-        Description = "No Exchange group holds WriteDACL, WriteOwner or GenericAll on the domain object in a form that applies to that object. Either the ACE was narrowed with the inherit-only flag as Microsoft documents, the organization runs Active Directory split permissions, or the ACE was never present. The PrivExchange escalation path from Exchange group membership to DCSync does not exist here."
+        Description = "No Exchange group holds WriteDACL, WriteOwner or GenericAll on the domain object in a form that applies to that object. Either the ACE was narrowed with the inherit-only flag as Microsoft documents, the organization runs Active Directory split permissions, or the ACE was never present. The escalation path from Exchange group membership to DCSync does not exist here."
         Impact = @(
             "Membership of Exchange Windows Permissions does not by itself lead to DCSync"
             "Relaying an Exchange server's authentication does not reach the domain DACL through this path"
@@ -9607,7 +9598,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         Title = "Exchange Hybrid Deployment - On-Premises Compromise Reaches the Cloud Tenant"
         Risk = "Hint"
         BaseScore = 30
-        Description = "The organization is in a hybrid relationship with Exchange Online. In the classic model the on-premises servers and the cloud tenant share one service principal, and CVE-2025-53786 uses that shared trust to escalate from administrative access on an on-premises Exchange server into Exchange Online. Whether the dedicated hybrid application has been deployed cannot be read from Active Directory, so this reports the exposure rather than the patch state - it needs confirming against the servers themselves."
+        Description = "The organization is in a hybrid relationship with Exchange Online. In the classic model the on-premises servers and the cloud tenant share one service principal, and through that shared trust administrative access on an on-premises Exchange server escalates into Exchange Online. Whether the dedicated hybrid application has been deployed cannot be read from Active Directory, so this reports the exposure - it needs confirming against the servers themselves."
         Impact = @(
             "Administrative access to an on-premises Exchange server can be turned into privileges in the cloud tenant"
             "The escalation leaves little in the tenant's own audit trail, because it arrives through a trusted principal"
@@ -9635,9 +9626,7 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             }
         )
         References = @(
-            @{ Title = "CVE-2025-53786 - Exchange Server Hybrid Deployment Elevation of Privilege"; Url = "https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2025-53786" }
             @{ Title = "Deploy dedicated Exchange hybrid app"; Url = "https://learn.microsoft.com/en-us/exchange/hybrid-deployment/deploy-dedicated-exchange-hybrid-app" }
-            @{ Title = "MDVM guidance for CVE-2025-53786"; Url = "https://techcommunity.microsoft.com/blog/vulnerability-management/mdvm-guidance-for-cve-2025-53786-exchange-hybrid-privilege-escalation/4442337" }
         )
         MITRE = "T1078.004"
         Triggers = @(
@@ -11164,7 +11153,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Description = "This domain holds an AD FS DKM container. AD FS keeps the key that its token-signing certificate is encrypted with as an attribute of a contact object under CN=ADFS,CN=Microsoft,CN=Program Data. Its presence is not itself a misconfiguration - it says the federation service exists here, and that a second, quieter path into the connected cloud tenant runs through this domain."
         Impact = @(
             "Read access to the DKM key plus the AD FS configuration database yields the token-signing certificate"
-            "With that certificate, SAML tokens can be issued for any federated user, including a global administrator - Golden SAML"
+            "With that certificate, SAML tokens can be issued for any federated user, including a global administrator"
             "The token is signed rather than obtained by authenticating, so MFA at the identity provider does not apply and no sign-in the tenant can see takes place"
             "Resetting on-premises passwords does not revoke it: the signing certificate has to be rolled, twice, for the old key to stop being trusted"
         )
@@ -11191,7 +11180,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
             }
         )
         References = @(
-            @{ Title = "Golden SAML - CyberArk"; Url = "https://www.cyberark.com/resources/threat-research-blog/golden-saml-newly-discovered-attack-technique-forges-authentication-to-cloud-apps" }
+            @{ Title = "Forging SAML tokens with the AD FS token-signing key - CyberArk"; Url = "https://www.cyberark.com/resources/threat-research-blog/golden-saml-newly-discovered-attack-technique-forges-authentication-to-cloud-apps" }
             @{ Title = "AD FS DKM and ADFSDump"; Url = "https://posts.specterops.io/a-shift-in-the-ecosystem-adfs-dkm-and-golden-saml-a34dbd0b4a2b" }
             @{ Title = "Securing AD FS Servers - Microsoft"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/deployment/best-practices-securing-ad-fs" }
         )
@@ -11765,7 +11754,7 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         Title = "ESC15 - Schema v1 Template with Enrollee-Supplied Subject"
         Risk = "Finding"
         BaseScore = 60
-        Description = "This certificate template uses Schema Version 1 and allows the enrollee to supply the subject name. On a v1 template the CA takes the Application Policies extension (1.3.6.1.4.1.311.21.10) out of the request, so the enrollee adds Client Authentication - or Certificate Request Agent - to a template that has neither, and supplies the subject of any account in the same request. Microsoft patched this as CVE-2024-49019 in November 2024. The patch level of the CA cannot be read over LDAP, which is the same reservation ESC9 carries about StrongCertificateBindingEnforcement, and is why this is reported as a finding on the template rather than scored down to a hint."
+        Description = "This certificate template uses Schema Version 1 and allows the enrollee to supply the subject name. On a v1 template the CA takes the Application Policies extension (1.3.6.1.4.1.311.21.10) out of the request, so the enrollee adds Client Authentication - or Certificate Request Agent - to a template that has neither, and supplies the subject of any account in the same request. A CA with the updates from November 2024 or later does not. Its update level cannot be read over LDAP, which is the same reservation ESC9 carries about StrongCertificateBindingEnforcement, and is why this is reported as a finding on the template rather than scored down to a hint."
         Impact = @(
             "The enrollee injects the EKU: no client-authentication EKU is needed on the template, which is why no other check in this section flags it"
             "That makes it the one ESC that reaches exactly the templates everything else passes as harmless - a web server template is a typical case"
@@ -11780,7 +11769,7 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
             "5. Authenticates as Domain Admin via PKINIT"
         )
         Remediation = @(
-            "Apply CVE-2024-49019 patch (November 2024 Patch Tuesday)"
+            "Keep the CA on the updates from November 2024 or later: they stop it taking Application Policies out of a v1 request"
             "Replace Schema v1 templates with v2+ duplicates"
             "Unpublish default v1 templates that are no longer needed"
             "Remove ENROLLEE_SUPPLIES_SUBJECT if not required"
@@ -11816,7 +11805,7 @@ Remove-CATemplate -Name "$templateName" -Force
 '@
             }
             @{
-                Description = "Disable Application Policies extension on CA (prevents EKUwu attack)"
+                Description = "Disable Application Policies extension on CA (the CA no longer takes them from a request)"
                 Command = @'
 # Run on CA server to block arbitrary Application Policy injection
 certutil -setreg policy\DisableExtensionList +1.3.6.1.4.1.311.21.10
@@ -11830,8 +11819,7 @@ certutil -getreg policy\DisableExtensionList
             }
         )
         References = @(
-            @{ Title = "TrustedSec - EKUwu (ESC15)"; Url = "https://trustedsec.com/blog/ekuwu-not-just-another-ad-cs-esc" }
-            @{ Title = "CVE-2024-49019 - Microsoft"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2024-49019" }
+            @{ Title = "Certipy - ESC15"; Url = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15" }
             @{ Title = "Microsoft Defender for Identity - ESC15"; Url = "https://learn.microsoft.com/en-us/defender-for-identity/security-posture-assessments/certificates" }
         )
         Tools = @("Certipy", "Certify", "PSPKI")
@@ -11893,7 +11881,6 @@ certutil -getreg policy\DisableExtensionList
             "Clear the attributes on accounts that no longer need roaming; disabling the policy does not remove what has already synchronised"
             "Prefer smartcards or Windows Hello for Business with non-exportable, TPM-bound keys, which never roam"
             "Treat the domain backup key as a Tier 0 secret and rotate it after a domain controller compromise, or all roamed material stays decryptable"
-            "Keep clients on the September 2022 patch level or later for CVE-2022-30170, a client-side flaw in how roamed data is written back"
         )
         RemediationCommands = @(
             @{
@@ -11928,7 +11915,6 @@ foreach ($name in 'ms-PKI-AccountCredentials', 'ms-PKI-DPAPIMasterKeys') {
         References = @(
             @{ Title = "Credential Roaming (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming" }
             @{ Title = "Confidential attributes (searchFlags fCONFIDENTIAL)"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/a-searchflags" }
-            @{ Title = "CVE-2022-30170 - Credential Roaming elevation of privilege"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2022-30170" }
         )
         Tools = @("adPEAS", "SharpDPAPI", "Mimikatz")
         MITRE = "T1552.004"
@@ -13180,7 +13166,7 @@ $acl.Access | Where-Object {
             "- Relay NTLM authentication to SMB for code execution"
             "- Intercept or modify SMB traffic in transit"
             "- Perform PsExec/WMI attacks via relayed credentials"
-            "- Use coercion attacks (PetitPotam, PrinterBug) for SMB relay"
+            "- Relay an authentication coerced over MS-EFSR or MS-RPRN to SMB"
         )
         Remediation = @(
             "This is a secure configuration - no remediation needed"
@@ -13302,11 +13288,11 @@ $acl.Access | Where-Object {
         Title = "Account Is Sensitive and Cannot Be Delegated"
         Risk = "Secure"
         BaseScore = 0
-        Description = "This account has the NOT_DELEGATED flag set, meaning it cannot be impersonated through Kerberos delegation. This protects the account from delegation-based attacks including unconstrained, constrained, and resource-based constrained delegation. One condition: the domain controllers must carry the fix for CVE-2020-17049 ('Bronze Bit'). Before it, an attacker holding the key of a service with constrained delegation could alter a service ticket that was not valid for delegation - which is what this flag produces - and the KDC accepted it, so the flag did not stop that path. Microsoft shipped the fix with the December 8, 2020 update and enforces it on every domain controller since the July 13, 2021 update. adPEAS cannot read the patch level of a domain controller over LDAP."
+        Description = "This account has the NOT_DELEGATED flag set, meaning it cannot be impersonated through Kerberos delegation. This protects the account from delegation-based attacks including unconstrained, constrained, and resource-based constrained delegation."
         Impact = @(
-            "Account is protected from Kerberos delegation attacks - on domain controllers that enforce the CVE-2020-17049 fix"
+            "Account is protected from Kerberos delegation attacks"
             "Cannot be impersonated via unconstrained delegation"
-            "Protected from constrained delegation abuse, unless a domain controller still accepts the Bronze Bit alteration"
+            "Protected from constrained delegation abuse"
             "RBCD attacks cannot target this account"
         )
         Attack = @(
@@ -13318,7 +13304,6 @@ $acl.Access | Where-Object {
         )
         Remediation = @(
             "This is a secure configuration - no remediation needed"
-            "Keep every domain controller on Windows updates from July 13, 2021 or later: before them, Bronze Bit (CVE-2020-17049) bypasses this flag and Protected Users alike"
             "Consider adding all privileged accounts to Protected Users group"
             "Document which accounts have this protection"
             "Regularly audit that this flag remains set on sensitive accounts"
@@ -13326,7 +13311,6 @@ $acl.Access | Where-Object {
         References = @(
             @{ Title = "Protected Accounts - Microsoft"; Url = "https://docs.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group" }
             @{ Title = "Delegation Protection"; Url = "https://adsecurity.org/?p=1667" }
-            @{ Title = "Managing deployment of Kerberos S4U changes for CVE-2020-17049 - Microsoft"; Url = "https://support.microsoft.com/en-us/topic/managing-deployment-of-kerberos-s4u-changes-for-cve-2020-17049-569d60b7-3267-e2b0-7d9b-e46d770332ab" }
         )
         Tools = @()
         MITRE = "M1026"
@@ -13349,7 +13333,7 @@ $acl.Access | Where-Object {
         Attack = @(
             "With EPA enabled, attackers cannot:"
             "- Relay NTLM authentication to this endpoint"
-            "- Exploit coercion attacks (PetitPotam, etc.) via relay"
+            "- Relay a coerced authentication (MS-EFSR, MS-RPRN) to it"
             "- Perform ESC8 attacks against ADCS web enrollment"
             "- Use NTLM relay for privilege escalation"
         )
@@ -14145,7 +14129,7 @@ $acl.Access | Where-Object {
         )
         Remediation = @(
             "Review GPO permissions and ensure strict access control"
-            "Reduce the scope with security filtering, and leave Domain Computers a read: since MS16-072 a user policy is fetched in the computer account's context, so removing Authenticated Users without that read stops the GPO applying to users"
+            "Reduce the scope with security filtering, and leave Domain Computers a read: a user policy is fetched in the computer account's context, so removing Authenticated Users without that read stops the GPO applying to users"
             "A WMI filter narrows the scope differently - it runs on the client at every refresh rather than taking the read away - so the two are not interchangeable"
         )
         References = @(
@@ -15844,11 +15828,11 @@ $acl.Access | Where-Object {
         )
     }
 
-    'REGISTRY_ONELOGON' = @{
-        Title = "Vulnerable Netlogon Secure Channel Allow-List (Zerologon/OneLogon)"
+    'REGISTRY_NETLOGON_ALLOWLIST' = @{
+        Title = "Vulnerable Netlogon Secure Channel Allow-List"
         Risk = "Finding"
         BaseScore = 70
-        Description = "A Group Policy populates the Netlogon VulnerableChannelAllowList (the 'Allow vulnerable Netlogon secure channel connections' policy). Accounts on this list may use insecure Netlogon channels, re-opening Zerologon-class attacks against them (OneLogon)."
+        Description = "A Group Policy populates the Netlogon VulnerableChannelAllowList (the 'Allow vulnerable Netlogon secure channel connections' policy). The domain controllers require secure RPC on every Netlogon secure channel except for the accounts on this list, which may set one up without it - and a secure channel without secure RPC can be attacked to take over the account."
         Impact = @(
             "Listed machine/trust accounts can be attacked via insecure Netlogon"
             "Enables meet-in-the-middle and brute-force secure-channel compromise"
@@ -15856,7 +15840,7 @@ $acl.Access | Where-Object {
         )
         Attack = @(
             "1. Identify accounts in the allow-list"
-            "2. Run the OneLogon attack against the insecure Netlogon channel"
+            "2. Attack the Netlogon secure channel such an account may set up without secure RPC"
             "3. Compromise the targeted account / escalate"
         )
         Remediation = @(
@@ -15864,8 +15848,7 @@ $acl.Access | Where-Object {
             "Ensure all clients support secure Netlogon (RPC signing/sealing)"
         )
         References = @(
-            @{ Title = "OneLogon"; Url = "https://github.com/rub-softsec/onelogon" }
-            @{ Title = "Zerologon (CVE-2020-1472)"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2020-1472" }
+            @{ Title = "Attacks on allow-listed Netlogon secure channels (GitHub)"; Url = "https://github.com/rub-softsec/onelogon" }
         )
         Tools = @("OneLogon")
         MITRE = "T1210"
@@ -16219,20 +16202,20 @@ $acl.Access | Where-Object {
         Title = "CredSSP Encryption Oracle Set to Vulnerable via GPO"
         Risk = "Hint"
         BaseScore = 30
-        Description = "A Group Policy sets AllowEncryptionOracle=2 (Vulnerable), permitting CredSSP to talk to unpatched clients/servers. This re-opens CVE-2018-0886, enabling a man-in-the-middle to run code over RDP/CredSSP."
+        Description = "A Group Policy sets AllowEncryptionOracle=2 (Vulnerable), permitting CredSSP to fall back to its pre-2018 version when talking to unpatched clients/servers. In that version a man-in-the-middle can tamper with the CredSSP exchange and run commands on the target over RDP or WinRM."
         Impact = @(
             "CredSSP accepts unpatched peers"
             "MITM can achieve remote code execution over RDP"
         )
         Attack = @(
             "1. MITM a CredSSP/RDP session"
-            "2. Exploit CVE-2018-0886 to run commands on the target"
+            "2. Tamper with the exchange a fallen-back CredSSP session leaves unprotected, to run commands on the target"
         )
         Remediation = @(
             "Set AllowEncryptionOracle to 0 (Force Updated Clients)"
         )
         References = @(
-            @{ Title = "CVE-2018-0886 CredSSP"; Url = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2018-0886" }
+            @{ Title = "Policy CSP - ADMX_CredSsp (Encryption Oracle Remediation)"; Url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-credssp" }
         )
         Tools = @()
         MITRE = "T1557"
@@ -16305,7 +16288,7 @@ $acl.Access | Where-Object {
         BaseScore = 55
         Description = "A Group Policy sets UserAuthentication=0 for Remote Desktop Services, disabling Network Level Authentication. A client reaches the full logon screen - and the RDP protocol stack behind it - before any credential is checked."
         Impact = @(
-            "Unauthenticated exposure to RDP protocol vulnerabilities (the BlueKeep class)"
+            "Unauthenticated exposure to pre-authentication flaws in the RDP protocol"
             "No pre-authentication throttling of credential guessing"
             "Removes the one hardening RDP Restricted Admin mode assumes is already in place"
         )
@@ -16447,7 +16430,7 @@ $acl.Access | Where-Object {
         Impact = @(
             "An attacker in the path can downgrade a connection to SMBv1, which has no pre-authentication integrity"
             "SMBv1 carries no encryption, so an encrypted share is read in the clear over it unless unencrypted access is refused"
-            "Old remote code execution flaws in SMBv1 (EternalBlue, MS17-010) reach every unpatched machine in scope"
+            "Old remote code execution flaws in SMBv1 reach every unpatched machine in scope"
         )
         Attack = @(
             "1. Attacker places itself between a client and a server in the GPO's scope"
@@ -16663,9 +16646,9 @@ $acl.Access | Where-Object {
         Title = "Print Spooler RPC Privacy Hardening Switched Off via GPO"
         Risk = "Hint"
         BaseScore = 30
-        Description = "A Group Policy sets RpcAuthnLevelPrivacyEnabled to 0 under Control\Print. The value belongs to Microsoft's fix for CVE-2021-1678 (KB4599464), which makes the print spooler's IRemoteWinspool interface require RPC packet privacy - what keeps its authentication from being relayed. Since the updates of September 14, 2021 that is the behavior when the value is missing; 0 switches it off again, which Microsoft calls 'not recommended' and says leaves the devices 'not protected'."
+        Description = "A Group Policy sets RpcAuthnLevelPrivacyEnabled to 0 under Control\Print. The value belongs to Microsoft's printer RPC binding change (KB4599464), which makes the print spooler's IRemoteWinspool interface require RPC packet privacy - what keeps its authentication from being relayed. Since the updates of September 14, 2021 that is the behavior when the value is missing; 0 switches it off again, which Microsoft calls 'not recommended' and says leaves the devices 'not protected'."
         Impact = @(
-            "The print spooler accepts IRemoteWinspool calls at the lower authentication level again, which reopens the relay CVE-2021-1678 describes"
+            "The print spooler accepts IRemoteWinspool calls at the lower authentication level again, so its authentication can be relayed"
             "The value is usually set to keep old print clients working, and stays after they are gone"
         )
         Remediation = @(
@@ -16679,7 +16662,7 @@ $acl.Access | Where-Object {
             }
         )
         References = @(
-            @{ Title = "Managing deployment of Printer RPC binding changes for CVE-2021-1678 (KB4599464)"; Url = "https://support.microsoft.com/en-us/topic/managing-deployment-of-printer-rpc-binding-changes-for-cve-2021-1678-kb4599464-12a69652-30b9-3d61-d9f7-7201623a8b25" }
+            @{ Title = "KB4599464 - Managing deployment of printer RPC binding changes"; Url = "https://support.microsoft.com/topic/12a69652-30b9-3d61-d9f7-7201623a8b25" }
         )
         MITRE = "T1557"
         Triggers = @(
@@ -16971,7 +16954,7 @@ $acl.Access | Where-Object {
         Title = "SSL 3.0 or TLS 1.0 Switched On via GPO"
         Risk = "Hint"
         BaseScore = 25
-        Description = "A Group Policy writes an Enabled value other than 0 under SCHANNEL\Protocols\SSL 3.0 or SCHANNEL\Protocols\TLS 1.0, for the server or the client role. That overrides the system default and puts the protocol version on offer again for everything that uses Schannel - IIS, Remote Desktop, LDAPS, WinRM over https. SSL 3.0 is broken by the POODLE attack (CVE-2014-3566); TLS 1.0 is deprecated by RFC 8996."
+        Description = "A Group Policy writes an Enabled value other than 0 under SCHANNEL\Protocols\SSL 3.0 or SCHANNEL\Protocols\TLS 1.0, for the server or the client role. That overrides the system default and puts the protocol version on offer again for everything that uses Schannel - IIS, Remote Desktop, LDAPS, WinRM over https. SSL 3.0 is broken by a padding oracle in its CBC mode and deprecated by RFC 7568; TLS 1.0 is deprecated by RFC 8996."
         Impact = @(
             "Where both ends still offer the old version, a man in the middle can push the connection down to it and attack it there"
             "Compliance baselines such as PCI DSS forbid both versions"
@@ -17210,10 +17193,10 @@ $acl.Access | Where-Object {
     # ========================================================================
 
     'GPO_POINTANDPRINT_EXPLOITABLE' = @{
-        Title = "Point and Print Allows Silent Driver Installation by Non-Administrators (PrintNightmare)"
+        Title = "Point and Print Allows Silent Driver Installation by Non-Administrators"
         Risk = "Finding"
         BaseScore = 75
-        Description = "A Group Policy combines RestrictDriverInstallationToAdministrators=0 with a suppressed elevation prompt (NoWarningNoElevationOnInstall=1 or UpdatePromptSettings=2). Installing a printer driver runs code as SYSTEM, so on every machine in this GPO's scope any domain user can execute code as SYSTEM by pointing the machine at a print server they control. This is the configuration PrintNightmare exploitation relies on."
+        Description = "A Group Policy combines RestrictDriverInstallationToAdministrators=0 with a suppressed elevation prompt (NoWarningNoElevationOnInstall=1 or UpdatePromptSettings=2). Installing a printer driver runs code as SYSTEM, so on every machine in this GPO's scope any domain user can execute code as SYSTEM by pointing the machine at a print server they control."
         Impact = @(
             "Any authenticated user gains SYSTEM on every machine in the GPO scope"
             "The driver payload runs before any user interaction, with no prompt shown"
@@ -17232,10 +17215,9 @@ $acl.Access | Where-Object {
             "Non-administrators can then no longer connect a printer whose driver is not already on the machine or deployed as a package - which is why this value is set to 0 in the first place. Deploy the printers centrally, or package the drivers, before enforcing it; otherwise the change comes back out after the first help desk call"
         )
         References = @(
-            @{ Title = "A Practical Guide to PrintNightmare"; Url = "https://itm4n.github.io/printnightmare-exploitation/" }
             @{ Title = "KB5005652 - Point and Print default driver installation behavior"; Url = "https://support.microsoft.com/en-us/topic/kb5005652-873642bf-2634-49c5-a23b-6d8e9a302872" }
         )
-        Tools = @("PrintNightmare PoCs", "SharpPrintNightmare")
+        Tools = @("Rogue print server")
         MITRE = "T1547.012"
         Triggers = @(
             @{ Attribute = 'Exploitability'; Pattern = '^Exploitable'; Severity = 'Finding' }
@@ -17253,9 +17235,9 @@ $acl.Access | Where-Object {
         Title = "Printer Driver Installation Opened to Non-Administrators"
         Risk = "Hint"
         BaseScore = 45
-        Description = "A Group Policy sets RestrictDriverInstallationToAdministrators=0, reversing the hardening Microsoft made the default with the August 2021 update. Non-administrators may install printer drivers again. An elevation prompt is still shown, so this is not silent code execution on its own - but it removes the only control that reliably blocks PrintNightmare, and a single additional prompt setting turns it into full privilege escalation."
+        Description = "A Group Policy sets RestrictDriverInstallationToAdministrators=0, reversing the hardening Microsoft made the default with the August 2021 update. Non-administrators may install printer drivers again. An elevation prompt is still shown, so this is not silent code execution on its own - but it removes the only control that reliably blocks driver installation by non-administrators, and a single additional prompt setting turns it into full privilege escalation."
         Impact = @(
-            "The post-2021 default that blocks PrintNightmare is explicitly turned off"
+            "The default that keeps non-administrators from installing printer drivers is explicitly turned off"
             "Users can be socially engineered through the remaining elevation prompt"
             "Adding NoWarningNoElevationOnInstall=1 makes the attack silent"
         )
@@ -17271,7 +17253,7 @@ $acl.Access | Where-Object {
         References = @(
             @{ Title = "KB5005010 - Restricting installation of new printer drivers"; Url = "https://support.microsoft.com/en-us/topic/kb5005010-restricting-installation-of-new-printer-drivers-after-applying-the-july-6-2021-updates-31b91c02-05bc-4ada-a7ea-183b129578a7" }
         )
-        Tools = @("PrintNightmare PoCs")
+        Tools = @("Rogue print server")
         MITRE = "T1547.012"
         Triggers = @(
             @{ Attribute = 'Exploitability'; Pattern = '^Weakened'; Severity = 'Hint' }
@@ -17300,10 +17282,10 @@ $acl.Access | Where-Object {
             "Explicitly set RestrictDriverInstallationToAdministrators=1 so the block does not depend on a default"
         )
         References = @(
-            @{ Title = "A Practical Guide to PrintNightmare"; Url = "https://itm4n.github.io/printnightmare-exploitation/" }
+            @{ Title = "KB5005652 - Point and Print default driver installation behavior"; Url = "https://support.microsoft.com/en-us/topic/kb5005652-873642bf-2634-49c5-a23b-6d8e9a302872" }
             @{ Title = "CIS Benchmark 18.7 Printers"; Url = "https://www.cisecurity.org/cis-benchmarks" }
         )
-        Tools = @("PrintNightmare PoCs")
+        Tools = @("Rogue print server")
         MITRE = "T1547.012"
         Triggers = @(
             @{ Attribute = 'Exploitability'; Pattern = '^Latent'; Severity = 'Hint' }
@@ -17361,7 +17343,6 @@ $acl.Access | Where-Object {
         )
         References = @(
             @{ Title = "Package Point and print - Approved servers"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/printing/point-and-print-restrictions" }
-            @{ Title = "A Practical Guide to PrintNightmare"; Url = "https://itm4n.github.io/printnightmare-exploitation/" }
         )
         Tools = @("Rogue print server")
         MITRE = "T1547.012"
@@ -17379,10 +17360,10 @@ $acl.Access | Where-Object {
         Title = "Print Spooler Accepts Remote Client Connections via GPO"
         Risk = "Hint"
         BaseScore = 30
-        Description = "A Group Policy sets RegisterSpoolerRemoteRpcEndPoint=1, which is what the policy 'Allow Print Spooler to accept client connections' writes when it is Enabled. The spooler then exposes its remote RPC endpoint. That endpoint is the entry point for the whole PrintNightmare family and for the MS-RPRN authentication coercion known as the PrinterBug, which is particularly damaging on a Domain Controller. Note the inverted encoding of this value: 2, not 0, is the hardened state."
+        Description = "A Group Policy sets RegisterSpoolerRemoteRpcEndPoint=1, which is what the policy 'Allow Print Spooler to accept client connections' writes when it is Enabled. The spooler then exposes its remote RPC endpoint. That endpoint is the entry point for remote printer driver installation and for authentication coercion over MS-RPRN, which is particularly damaging on a Domain Controller. Note the inverted encoding of this value: 2, not 0, is the hardened state."
         Impact = @(
             "Remote MS-RPRN/MS-PAR attack surface is reachable on every machine in scope"
-            "Enables PrinterBug coercion for NTLM relay, critical on Domain Controllers"
+            "Enables coercion over MS-RPRN for NTLM relay, critical on Domain Controllers"
             "Remote driver installation attacks become reachable over the network"
         )
         Attack = @(
@@ -17396,7 +17377,6 @@ $acl.Access | Where-Object {
         )
         References = @(
             @{ Title = "Disable RegisterSpoolerRemoteRpcEndPoint"; Url = "https://github.com/rdboboia/disable-RegisterSpoolerRemoteRpcEndPoint" }
-            @{ Title = "A Practical Guide to PrintNightmare"; Url = "https://itm4n.github.io/printnightmare-exploitation/" }
         )
         Tools = @("SpoolSample", "PetitPotam", "PrinterBug.py")
         MITRE = "T1187"
@@ -17410,7 +17390,7 @@ $acl.Access | Where-Object {
         Title = "Spooler Copies Arbitrary Queue-Specific Files via GPO"
         Risk = "Finding"
         BaseScore = 45
-        Description = "A Group Policy sets CopyFilesPolicy=2 ('Allow all queue-specific files'), which lets a print server hand the client arbitrary files that the spooler copies locally. This is the vector behind CVE-2021-36958: the file copy happens in a SYSTEM context and is not limited to the colour profiles the default permits. The default, and the value written when the policy limits the copy to colour profiles, is 1."
+        Description = "A Group Policy sets CopyFilesPolicy=2 ('Allow all queue-specific files'), which lets a print server hand the client arbitrary files that the spooler copies locally. The file copy happens in a SYSTEM context and is not limited to the colour profiles the default permits. The default, and the value written when the policy limits the copy to colour profiles, is 1."
         Impact = @(
             "A print server can place arbitrary files on the client via the spooler"
             "File write in a SYSTEM context leads to local code execution"
@@ -17426,7 +17406,7 @@ $acl.Access | Where-Object {
             "Or set it to 'Do not allow Queue-specific files' (value 0) where colour profiles are not needed"
         )
         References = @(
-            @{ Title = "CERT/CC VU#131152 - queue-specific files (CVE-2021-36958)"; Url = "https://kb.cert.org/vuls/id/131152" }
+            @{ Title = "CERT/CC VU#131152 - Print Spooler queue-specific files"; Url = "https://kb.cert.org/vuls/id/131152" }
         )
         Tools = @("Rogue print server")
         MITRE = "T1547.012"
@@ -17441,7 +17421,7 @@ $acl.Access | Where-Object {
         Title = "Printer Driver Delivery Hardening Turned Off via GPO"
         Risk = "Hint"
         BaseScore = 25
-        Description = "A Group Policy explicitly disables one of the secondary printer driver controls: DisableWebPnPDownload=0 permits print driver packages to be downloaded over HTTP, or the Security Option 'Devices: Prevent users from installing printer drivers' (AddPrinterDrivers=0) allows any user to install a printer driver during the local add-printer flow. Neither of these is the control that blocks PrintNightmare - that remains RestrictDriverInstallationToAdministrators - but both widen the ways a driver can reach a machine, and both are recommended settings in the CIS Benchmarks and DISA STIG."
+        Description = "A Group Policy explicitly disables one of the secondary printer driver controls: DisableWebPnPDownload=0 permits print driver packages to be downloaded over HTTP, or the Security Option 'Devices: Prevent users from installing printer drivers' (AddPrinterDrivers=0) allows any user to install a printer driver during the local add-printer flow. Neither of these is the control that blocks driver installation by non-administrators - that remains RestrictDriverInstallationToAdministrators - but both widen the ways a driver can reach a machine, and both are recommended settings in the CIS Benchmarks and DISA STIG."
         Impact = @(
             "Driver packages may be fetched over unauthenticated HTTP and tampered with in transit"
             "Non-administrators may install printer drivers through the local add-printer flow"
@@ -19081,7 +19061,7 @@ function Test-CustomTrigger {
 
         'is_esxadmins_sid' {
             # ESX Admins has no fixed RID either - VMware ESXi matches it by name, which is
-            # the whole of CVE-2024-37085.
+            # the whole of the weakness.
             $sid = if ($Value -is [string] -and $Value -match '^S-1-') { $Value }
                    elseif ($Value -is [PSCustomObject] -and $Value.PSObject.Properties['SID']) { $Value.SID }
                    else { $null }

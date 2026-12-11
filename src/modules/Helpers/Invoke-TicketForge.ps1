@@ -796,7 +796,7 @@ function New-SilverTicket {
 
     Write-Log "[New-SilverTicket] Service: $serviceName, Host: $serviceHost"
 
-    # Build PAC (required by modern DCs due to CVE-2021-42287 enforcement)
+    # Build PAC (domain controllers refuse a ticket without one)
     # AuthTime is used for CLIENT_INFO.ClientId and MUST match EncTicketPart.authtime
     $pacResult = Build-PAC -UserName $UserName -Domain $domainNetBIOS `
         -DnsDomainName $Domain -DomainSID $DomainSID -UserRID $UserRID `

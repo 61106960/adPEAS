@@ -47,15 +47,15 @@ function Get-GPOPointAndPrint {
          reported as an exploitable finding on its own.
       2. RestrictDriverInstallationToAdministrators = 0 re-opens the install, and then
          NoWarningNoElevationOnInstall = 1 or UpdatePromptSettings = 1 or 2 removes the
-         elevation prompt (KB5005010: any non-zero value). That combination is
-         PrintNightmare-style privilege escalation.
+         elevation prompt (KB5005010: any non-zero value). With that combination a
+         non-administrator installs a printer driver, and its code runs as SYSTEM.
       3. Approved-server restrictions (TrustedServers/ServerList, InForest, Package Point and
          Print) never compensate for a suppressed prompt. They are reported as the driver
          source, never as a mitigation of an exploitable configuration.
 
     Also reported, when the GPO sets them, are the related printer hardening values:
     RegisterSpoolerRemoteRpcEndPoint (remote spooler RPC endpoint), CopyFilesPolicy
-    (queue-specific files, CVE-2021-36958), DisableWebPnPDownload and DisableHTTPPrinting
+    (queue-specific files), DisableWebPnPDownload and DisableHTTPPrinting
     (driver delivery over HTTP), and the Security Option "Devices: Prevent users from
     installing printer drivers" (AddPrinterDrivers) read from GptTmpl.inf.
 
@@ -107,7 +107,6 @@ function Get-GPOPointAndPrint {
     Category: GPO
     Author: Alexander Sturz (@_61106960_)
     References:
-    - https://itm4n.github.io/printnightmare-exploitation/
     - https://support.microsoft.com/en-us/topic/kb5005652-873642bf-2634-49c5-a23b-6d8e9a302872
     - https://learn.microsoft.com/en-US/troubleshoot/windows-client/group-policy/point-print-restrictions-policies-ignored
     #>
@@ -611,7 +610,7 @@ function Get-PointAndPrintAssessment {
 
     if ($driverInstallOpen -and $promptSuppressed) {
         return @{
-            Exploitability = 'Exploitable - non-administrators install printer drivers with no elevation prompt (PrintNightmare)'
+            Exploitability = 'Exploitable - non-administrators install printer drivers with no elevation prompt'
             Severity       = 'Critical'
         }
     }
@@ -623,8 +622,8 @@ function Get-PointAndPrintAssessment {
         }
     }
 
-    # High, against Low for the latent case below: this one is the active rollback of the
-    # PrintNightmare countermeasure on every machine in scope.
+    # High, against Low for the latent case below: this one actively takes back the default
+    # that keeps driver installation to administrators, on every machine in scope.
     if ($driverInstallOpen) {
         return @{
             Exploitability = 'Weakened - non-administrators may install printer drivers, an elevation prompt is still shown'
@@ -634,16 +633,16 @@ function Get-PointAndPrintAssessment {
 
     # The secondary printer values, evaluated before the two verdicts that end in Info: the
     # caller suppresses Info by default and counts it as "hardened or control no driver
-    # installation". CopyFilesPolicy = 2 is CVE-2021-36958, RegisterSpoolerRemoteRpcEndPoint
-    # = 1 is the PrinterBug surface, and AddPrinterDrivers = 0 means literally "any user may
-    # install printer drivers".
+    # installation". CopyFilesPolicy = 2 lets a print server have the spooler copy any file,
+    # RegisterSpoolerRemoteRpcEndPoint = 1 opens the endpoint MS-RPRN coercion calls, and
+    # AddPrinterDrivers = 0 means literally "any user may install printer drivers".
     $secondary = @()
     $secondarySeverity = 'Info'
     $severityRank = @{ 'Info' = 0; 'Low' = 1; 'Medium' = 2; 'High' = 3; 'Critical' = 4 }
 
     $copyFiles = Get-PointAndPrintValue -Values $Values -Name 'CopyFilesPolicy'
     if ($null -ne $copyFiles -and [int64]$copyFiles -eq 2) {
-        $secondary += 'the spooler copies arbitrary queue-specific files from the print server (CVE-2021-36958)'
+        $secondary += 'the spooler copies arbitrary queue-specific files from the print server'
         if ($severityRank['High'] -gt $severityRank[$secondarySeverity]) { $secondarySeverity = 'High' }
     }
 
@@ -651,7 +650,7 @@ function Get-PointAndPrintAssessment {
     # state that exposes the endpoint.
     $spoolerRpc = Get-PointAndPrintValue -Values $Values -Name 'RegisterSpoolerRemoteRpcEndPoint'
     if ($null -ne $spoolerRpc -and [int64]$spoolerRpc -eq 1) {
-        $secondary += 'the spooler accepts remote client connections (PrinterBug/SpoolSample coercion surface)'
+        $secondary += 'the spooler accepts remote client connections (MS-RPRN coercion surface)'
         if ($severityRank['Medium'] -gt $severityRank[$secondarySeverity]) { $secondarySeverity = 'Medium' }
     }
 
@@ -935,7 +934,7 @@ function New-PointAndPrintObject {
         $obj | Add-Member -NotePropertyName 'SpoolerClientConnections' -NotePropertyValue $text -Force
     }
 
-    # CopyFilesPolicy - only 2 re-opens the queue-specific file vector (CVE-2021-36958)
+    # CopyFilesPolicy - only 2 lets a print server have arbitrary queue-specific files copied
     $copyFiles = Get-PointAndPrintValue -Values $values -Name 'CopyFilesPolicy'
     if ($null -ne $copyFiles) {
         $text = switch ([int64]$copyFiles) {

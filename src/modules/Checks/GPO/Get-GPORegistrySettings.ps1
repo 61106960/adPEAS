@@ -25,7 +25,7 @@ function Get-GPORegistrySettings {
     hardening value is never reported as a finding, because GPO parsing cannot distinguish
     "not configured in this GPO" from "secure".
 
-    Examples of detected settings: WDigest cleartext caching, the Zerologon/OneLogon
+    Examples of detected settings: WDigest cleartext caching, the Netlogon
     VulnerableChannelAllowList, AlwaysInstallElevated, RDP Restricted Admin, UAC disabled,
     WSUS-over-HTTP, and explicitly disabled defenses. Point and Print has its own check
     (Get-GPOPointAndPrint) because its exploitability depends on a combination of values.

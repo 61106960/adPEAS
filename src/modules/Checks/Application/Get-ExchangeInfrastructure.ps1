@@ -10,10 +10,11 @@ function Get-ExchangeInfrastructure {
     - Exchange organization, accepted domains and send connectors (Configuration partition)
     - Exchange servers, roles, version and lifecycle state
     - Web endpoints with their authentication methods and per-endpoint Extended Protection,
-      including MRSProxy (CVE-2026-62911)
-    - Hybrid deployment with Exchange Online (CVE-2025-53786)
+      including MRSProxy
+    - Hybrid deployment with Exchange Online (a service principal shared with the tenant)
     - SMTP receive connectors that grant relay or sender rights to unauthenticated senders
-    - Whether Exchange holds WriteDACL on the domain object (the PrivExchange escalation path)
+    - Whether Exchange holds WriteDACL on the domain object (a member can grant itself the
+      replication rights DCSync needs)
     - The three Exchange service groups, judged by what does not belong in them
 
     .PARAMETER Domain
@@ -719,8 +720,8 @@ function Get-ExchangeInfrastructure {
 
             # ===== Step 3: Hybrid deployment with Exchange Online =====
             # A hybrid organization shares one service principal between the on-premises
-            # servers and the Exchange Online tenant. CVE-2025-53786 abuses that trust:
-            # administrative access to an on-premises Exchange server reaches the tenant
+            # servers and the Exchange Online tenant. Through that trust, administrative
+            # access to an on-premises Exchange server reaches the tenant
             # without the trace the tenant's own audit trail would show. Whether the
             # dedicated hybrid application has been deployed cannot be read from AD, so this
             # reports the exposure, not the patch state.
@@ -1118,7 +1119,7 @@ function Get-ExchangeInfrastructure {
             # ===== Step 5: Exchange permissions model on the domain object =====
             # In the shared permissions model Exchange setup grants Exchange Windows
             # Permissions WriteDACL on the domain object, so a member can give itself the
-            # replication rights DCSync needs - the payoff half of PrivExchange.
+            # replication rights DCSync needs.
             # Microsoft's mitigation makes that ACE inherit-only, so it no longer applies to
             # the domain object, and AD split permissions removes the model. Reported here
             # because the generic ACL check treats Exchange groups as expected trustees
@@ -1315,7 +1316,7 @@ function Get-ExchangeInfrastructure {
                         # Names the group that holds the ACE: it decides whose membership
                         # has to be reviewed. Why rewriting the domain DACL matters is the
                         # write-up's job, not the row's.
-                        $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL (PrivExchange)" -Force
+                        $modelObj | Add-Member -NotePropertyName 'PermissionsModel' -NotePropertyValue "Shared permissions - $($effectiveHolders -join ' and ') can rewrite the domain DACL" -Force
                         $modelConsoleClass = 'Finding'
                     }
                     elseif (@($modelGroupsUnread).Count -gt 0) {

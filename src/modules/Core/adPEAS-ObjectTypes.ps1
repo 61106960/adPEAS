@@ -437,7 +437,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Infrastructure"
         SectionTitle = "Exchange Servers"
         Summary = "Discovers Microsoft Exchange infrastructure with detailed analysis."
-        WhyItMatters = "Exchange servers often have dangerous AD permissions and are frequently targeted. Vulnerabilities like ProxyLogon/ProxyShell have enabled widespread compromises."
+        WhyItMatters = "Exchange servers often have dangerous AD permissions and are frequently targeted. Pre-authentication flaws in their web endpoints have enabled widespread compromises."
         WhatWeCheck = @(
             "Exchange servers and their versions"
             "Exchange roles (Mailbox, CAS, etc.)"
@@ -453,7 +453,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Infrastructure"
         SectionTitle = "Exchange Servers (Basic)"
         Summary = "Identifies Microsoft Exchange servers from the Configuration partition."
-        WhyItMatters = "Exchange servers have significant AD privileges and are high-value targets. The build number decides whether the server still receives security updates, and ProxyLogon and ProxyShell show what an unpatched one is worth."
+        WhyItMatters = "Exchange servers have significant AD privileges and are high-value targets. The build number decides whether the server still receives security updates; a server that does not stays open to every flaw published after its last one."
         WhatWeCheck = @(
             "msExchExchangeServer objects under CN=Services in the Configuration partition, which is Exchange's own record of its servers"
             "The build carried in serialNumber"
@@ -527,7 +527,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Application"
         Category = "Exchange"
         SectionTitle = "Exchange Permissions Model"
-        Summary = "Reports whether an Exchange group holds WriteDACL on the domain object - the escalation half of PrivExchange."
+        Summary = "Reports whether an Exchange group holds WriteDACL on the domain object - a member can grant itself the replication rights DCSync needs."
         WhyItMatters = "WriteDACL on the domain object means being able to rewrite the domain's own access control list - and an entry granting DS-Replication-Get-Changes and -All is DCSync, every password hash in the domain. In the shared permissions model Exchange setup grants that right to an Exchange group, which is what makes the group's membership worth anything to an attacker. The ACE is not immovable: Microsoft documents narrowing it with the inherit-only flag so it no longer applies to the domain object, and preparing the forest with /ActiveDirectorySplitPermissions removes the Exchange Windows Permissions entries from it entirely. The generic ACL check classifies every Exchange group as an expected trustee and hides it unless -IncludePrivileged is set, on the grounds that Exchange permissions are by design - for this one entry that is not true, which is why the distinction is made here instead. Read the two ACE rows together: the effective one is what the verdict rests on, and the inherit-only ones are listed so a reader can see that the same group's other grants stop at child objects rather than reaching the domain."
         WhatWeCheck = @(
             "WriteDACL, WriteOwner and GenericAll entries on the domain object held by Exchange groups"
@@ -752,7 +752,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Infrastructure"
         SectionTitle = "AD FS"
         Summary = "Discovers Active Directory Federation Services deployments."
-        WhyItMatters = "AD FS issues the SAML tokens that federated applications and the connected cloud tenant trust. Whoever obtains the token-signing key can mint a token for any user - Golden SAML - and neither an on-premises password reset nor MFA enforced at the identity provider revokes it."
+        WhyItMatters = "AD FS issues the SAML tokens that federated applications and the connected cloud tenant trust. Whoever obtains the token-signing key can mint a token for any user, and neither an on-premises password reset nor MFA enforced at the identity provider revokes it."
         WhatWeCheck = @(
             "The DKM container under CN=ADFS,CN=Microsoft,CN=Program Data, which holds the key protecting the token-signing certificate"
             "Computers registering the adfssrv/ service principal name"
@@ -786,7 +786,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Exchange"
         SectionTitle = "Exchange Trusted Subsystem"
         Summary = "Shows the Exchange Trusted Subsystem group and judges each member against what belongs in it."
-        WhyItMatters = "Exchange Trusted Subsystem has WriteDACL permissions on the domain object by default, enabling domain privilege escalation (PrivExchange, Exchange-related vulnerabilities). This is one of the most dangerous Exchange groups."
+        WhyItMatters = "Exchange Trusted Subsystem has WriteDACL permissions on the domain object by default, enabling domain privilege escalation: a member can grant itself the replication rights DCSync needs. This is one of the most dangerous Exchange groups."
         WhatWeCheck = @(
             "Members of Exchange Trusted Subsystem"
             "Computer accounts (typically Exchange servers)"
@@ -1613,7 +1613,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Credentials"
         SectionTitle = "GPP Credential Exposure"
         Summary = "Discovers credentials stored in Group Policy Preference files."
-        WhyItMatters = "GPP passwords are encrypted with a publicly known AES key (MS14-025). Any domain user can decrypt these passwords, providing immediate credential access without any exploitation."
+        WhyItMatters = "GPP passwords are encrypted with a publicly known AES key. Any domain user can decrypt these passwords, providing immediate credential access without any exploitation."
         WhatWeCheck = @(
             "Groups.xml, ScheduledTasks.xml, and similar GPP files"
             "cpassword attributes and their decryption"
@@ -2264,12 +2264,12 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "GPO"
         SectionTitle = "GPO Registry Settings"
         Summary = "Detects security-relevant registry values deployed via Group Policy that, when set, enable an attack."
-        WhyItMatters = "Group Policy can push registry values to every linked system. A single value such as WDigest cleartext caching, AlwaysInstallElevated, RDP Restricted Admin, the Zerologon/OneLogon allow-list, or WSUS-over-HTTP turns the whole scope into an attack surface for credential theft, lateral movement, or privilege escalation. This check parses both delivery mechanisms (Registry.pol and Registry.xml) and reports only values that are actively set to a dangerous state. It sees what is deployed via GPO, not what is set locally on a host."
+        WhyItMatters = "Group Policy can push registry values to every linked system. A single value such as WDigest cleartext caching, AlwaysInstallElevated, RDP Restricted Admin, the Netlogon secure channel allow-list, or WSUS-over-HTTP turns the whole scope into an attack surface for credential theft, lateral movement, or privilege escalation. This check parses both delivery mechanisms (Registry.pol and Registry.xml) and reports only values that are actively set to a dangerous state. It sees what is deployed via GPO, not what is set locally on a host."
         WhatWeCheck = @(
             "Administrative Templates (Registry.pol, PReg binary)"
             "Group Policy Preferences (Registry.xml)"
             "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
-            "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Zerologon allow-list)"
+            "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Netlogon secure channel allow-list)"
             "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures, update server certificate pinning not enforced)"
             "UNC hardening of SYSVOL and NETLOGON switched off or weakened (Hardened UNC Paths)"
             "Remote access and name resolution (WinRM unencrypted or Basic, CredSSP delegation to any server, LLMNR, unsolicited Remote Assistance, LDAP client signing off)"

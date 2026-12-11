@@ -549,7 +549,7 @@ function Get-InfrastructureServers {
             #
             # It matters more than the inventory entry suggests: whoever reads that key,
             # together with the AD FS configuration database, can mint SAML tokens for any
-            # user in the federation - Golden SAML - and that is authentication into the
+            # user in the federation, and that is authentication into the
             # cloud tenant that no on-premises password reset and no MFA on the IdP undoes.
             $domainDN = $Script:LDAPContext.DomainDN
             $dkmUnread = $false

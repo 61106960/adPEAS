@@ -305,7 +305,7 @@ function Get-DomainTrusts {
                     # /setenctypeattr set. Without it a trust supports RC4 and no AES
                     # (KB4492348), and the 2026 change that made AES the default for
                     # accounts leaves trusts alone - "The Kerberos Trust and referral flow
-                    # ... is unaffected" (CVE-2026-20833). A downlevel (NT4) trust carries
+                    # ... is unaffected". A downlevel (NT4) trust carries
                     # no Kerberos and gets no row. The -SK bit asks for AES session keys
                     # and is no type of the key.
                     #

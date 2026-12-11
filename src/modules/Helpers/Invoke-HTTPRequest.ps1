@@ -853,11 +853,11 @@ function Invoke-ExchangeScanInternal {
         Write-Log "[ScanExchange] EWS endpoint responded but is not Exchange (likely load balancer redirect)"
     }
 
-    # ===== Test MRSProxy endpoint (CVE-2026-62911) =====
+    # ===== Test MRSProxy endpoint =====
     # The Mailbox Replication Service proxy is a WCF service published inside the EWS
     # virtual directory. It is probed on its own because Extended Protection is configured
     # per endpoint: a server that enforces EPA on /ews/exchange.asmx can still offer
-    # Negotiate without channel binding here, which is the relay path CVE-2026-62911 uses.
+    # Negotiate without channel binding here, which leaves NTLM relay to it open.
     #
     # A negative result is not proof the service is gone. MRSProxy is only published on the
     # EWS virtual directory when MRSProxyEnabled is set (cross-forest moves, hybrid), and

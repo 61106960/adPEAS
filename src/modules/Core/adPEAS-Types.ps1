@@ -58,7 +58,7 @@ $Script:adPEASOptInModules = @('Shares')
 #
 # The order is by attack surface. It is neither alphabetical nor the probe sequence:
 #
-#   OWA, ECP        the web UIs, and the surface ProxyLogon and ProxyShell reached
+#   OWA, ECP        the web UIs, the most exposed surface of a server
 #   EWS, MRSProxy   the relay and impersonation surface. MRSProxy sits inside the EWS
 #                   virtual directory but carries its own Extended Protection setting,
 #                   so the two belong next to each other - an "EPA: Enabled" on EWS

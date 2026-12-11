@@ -16,7 +16,7 @@ function Get-ADCSVulnerabilities {
     - ESC5: Vulnerable PKI Container Permissions
     - ESC9: No Security Extension + Client Authentication
     - ESC13: Issuance Policy Linked to AD Group
-    - ESC15: Schema v1 + Enrollee-Supplied Subject (CVE-2024-49019)
+    - ESC15: Schema v1 + Enrollee-Supplied Subject
     - Dangerous AD object permissions on Certificate Authorities
 
     .PARAMETER Domain
@@ -1938,13 +1938,13 @@ function Get-ADCSVulnerabilities {
                     }
                 }
 
-                # ===== ESC15: Schema v1 + Enrollee-Supplied Subject (CVE-2024-49019) =====
+                # ===== ESC15: Schema v1 + Enrollee-Supplied Subject =====
                 if ($template.EnrolleeSuppliesSubject -and $template.SchemaVersion -eq 1 -and -not $allEnrollmentPrivileged) {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC15"
-                        Title = "Schema v1 + Enrollee-Supplied Subject (CVE-2024-49019)"
+                        Title = "Schema v1 + Enrollee-Supplied Subject"
                         Severity = "Critical"
-                        Description = "Template allows enrollee to specify subject and uses schema version 1. Vulnerable to CVE-2024-49019."
+                        Description = "Template allows enrollee to specify subject and uses schema version 1, where a CA without the updates from November 2024 takes Application Policies out of the request."
                         Remediation = "Upgrade template to schema version 2+ OR remove 'Enrollee supplies subject' flag."
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15"
                     }

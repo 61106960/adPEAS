@@ -91,7 +91,6 @@ function Get-CredentialRoaming {
     Category: Creds
     Author: Alexander Sturz (@_61106960_)
     Reference: https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming
-    Reference: CVE-2022-30170 - client-side handling of roamed data, patched 09/2022
     #>
 
     [CmdletBinding()]

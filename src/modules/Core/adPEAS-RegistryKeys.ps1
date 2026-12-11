@@ -50,11 +50,11 @@
     Part of adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
     References:
-      - OneLogon / Zerologon allow-list:  https://github.com/rub-softsec/onelogon
+      - Netlogon allow-list:              https://github.com/rub-softsec/onelogon
       - AlwaysInstallElevated:            https://docs.specterops.io/ghostpack-docs/SharpUp-mdx/checks/alwaysinstallelevated
       - LocalAccountTokenFilterPolicy:    https://blog.harmj0y.net/redteaming/pass-the-hash-is-dead-long-live-localaccounttokenfilterpolicy/
       - RDP Restricted Admin (PtH):       https://www.levelblue.com/blogs/spiderlabs-blog/restricted-admin-mode-circumventing-mfa-on-rdp-logons/
-      - Point and Print / PrintNightmare:  see Get-GPOPointAndPrint (dedicated check)
+      - Point and Print:                  see Get-GPOPointAndPrint (dedicated check)
       - WSUS over HTTP (MITM -> SYSTEM):  https://trustedsec.com/blog/wsus-is-sus-ntlm-relay-attacks-in-plain-sight
       - RDP SecurityLayer / UserAuthentication / MinEncryptionLevel policy keys:
                                            https://admx.newyard.nl/gpo/require-use-of-specific-security-layer-for-remote-rdp-connections/
@@ -65,7 +65,7 @@
       - SMBv1 / SMBv2 server and client:   https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3
       - RejectUnencryptedAccess:           https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-security
       - DsrmAdminLogonBehavior:            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/cc732714(v=ws.10)
-      - RpcAuthnLevelPrivacyEnabled:       https://support.microsoft.com/help/4599464 (KB4599464, CVE-2021-1678)
+      - RpcAuthnLevelPrivacyEnabled:       https://support.microsoft.com/help/4599464 (KB4599464)
       - SetProxyBehaviorForUpdateDetection: https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update
                                            (value name and 0/1 read from WindowsUpdate.admx, policy CorpWuURL)
       - Hardened UNC Paths (value format, most specific path wins per property):
@@ -127,7 +127,7 @@ $Script:DangerousRegistryKeys = @(
         RiskReason        = 'LSASS caches plaintext credentials, recoverable with Mimikatz sekurlsa::wdigest'
     }
     @{
-        Id                = 'ONELOGON'
+        Id                = 'NETLOGON_ALLOWLIST'
         Hive              = 'HKLM'
         Key               = 'System\CurrentControlSet\Services\Netlogon\Parameters'
         ValueName         = 'VulnerableChannelAllowList'
@@ -138,9 +138,9 @@ $Script:DangerousRegistryKeys = @(
         MatchValue        = $null
         Severity          = 'Critical'
         ConsoleClass      = 'Finding'
-        FindingId         = 'REGISTRY_ONELOGON'
-        VulnerabilityName = 'Vulnerable Netlogon secure channel allow-list (Zerologon/OneLogon)'
-        RiskReason        = 'Listed accounts may use insecure Netlogon - exploitable via OneLogon/Zerologon'
+        FindingId         = 'REGISTRY_NETLOGON_ALLOWLIST'
+        VulnerabilityName = 'Vulnerable Netlogon secure channel allow-list'
+        RiskReason        = 'Listed accounts may set up a Netlogon secure channel without secure RPC, which can be attacked'
     }
     @{
         Id                = 'AUTOLOGON'
@@ -424,7 +424,7 @@ $Script:DangerousRegistryKeys = @(
         Severity          = 'Medium'
         ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_CREDSSP_ORACLE'
-        VulnerabilityName = 'CredSSP encryption oracle set to Vulnerable (CVE-2018-0886)'
+        VulnerabilityName = 'CredSSP encryption oracle set to Vulnerable'
         RiskReason        = 'CredSSP accepts unpatched clients - MITM remote code execution'
     }
     @{
@@ -518,7 +518,7 @@ $Script:DangerousRegistryKeys = @(
         ConsoleClass      = 'Finding'
         FindingId         = 'REGISTRY_RDP_NLA'
         VulnerabilityName = 'RDP Network Level Authentication disabled'
-        RiskReason        = 'A session reaches the logon screen before any credential is checked - unauthenticated exposure to RDP protocol vulnerabilities (the BlueKeep class) and to unthrottled credential guessing'
+        RiskReason        = 'A session reaches the logon screen before any credential is checked - unauthenticated exposure to RDP protocol vulnerabilities and to unthrottled credential guessing'
     }
     @{
         Id                = 'RDP_SECLAYER_LOW'
@@ -717,8 +717,8 @@ $Script:DangerousRegistryKeys = @(
         RiskReason        = 'Computers drop one of the two protections - mutual authentication or signing - for the shares their policy files and startup scripts come from'
     }
 
-    # KB4599464 (CVE-2021-1678): since the September 14, 2021 updates a missing value means
-    # 1, so only an explicit 0 turns the hardening off - "Not recommended", "not protected".
+    # KB4599464: a missing value means 1, so only an explicit 0 turns the hardening off -
+    # "Not recommended", "not protected".
     @{
         Id                = 'PRINT_RPC_PRIVACY_OFF'
         Hive              = 'HKLM'
@@ -730,7 +730,7 @@ $Script:DangerousRegistryKeys = @(
         ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_PRINT_RPC_PRIVACY'
         VulnerabilityName = 'Print spooler RPC privacy hardening switched off'
-        RiskReason        = 'The spooler accepts IRemoteWinspool calls without packet privacy again - the hardening against relaying them (CVE-2021-1678) is undone'
+        RiskReason        = 'The spooler accepts IRemoteWinspool calls without packet privacy again - the hardening against relaying them is undone'
     }
     # "Specify intranet Microsoft update service location", the proxy element. 0 (default):
     # system proxy only; 1: the user proxy as a fallback. It matters for an http:// update
@@ -900,7 +900,7 @@ $Script:DangerousRegistryKeys = @(
         ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_LEGACY_TLS'
         VulnerabilityName = 'SSL 3.0 switched on for the server role'
-        RiskReason        = 'Clients can negotiate SSL 3.0 with these servers, which the POODLE attack breaks'
+        RiskReason        = 'Clients can negotiate SSL 3.0 with these servers, which a padding oracle in its CBC mode breaks'
     }
     @{
         Id                = 'SSL30_CLIENT'
@@ -913,7 +913,7 @@ $Script:DangerousRegistryKeys = @(
         ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_LEGACY_TLS'
         VulnerabilityName = 'SSL 3.0 switched on for the client role'
-        RiskReason        = 'These computers offer SSL 3.0 to the servers they connect to, which the POODLE attack breaks'
+        RiskReason        = 'These computers offer SSL 3.0 to the servers they connect to, which a padding oracle in its CBC mode breaks'
     }
     @{
         Id                = 'TLS10_SERVER'

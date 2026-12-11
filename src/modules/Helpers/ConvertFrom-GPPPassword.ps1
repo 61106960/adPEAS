@@ -3,7 +3,7 @@
     Decrypts Group Policy Preferences (GPP) passwords using the published AES key.
 
 .DESCRIPTION
-    Microsoft published the AES-256 key used for cpassword encryption in MS14-025 (CVE-2014-1812).
+    Microsoft published the AES-256 key used for cpassword encryption.
     This function decrypts GPP passwords using that known key.
 
     GPP passwords were stored encrypted in XML files:
@@ -65,7 +65,7 @@ function ConvertFrom-GPPPassword {
 
             Write-Log "[ConvertFrom-GPPPassword] Original: $EncryptedPassword, Padded: $paddedPassword"
 
-            # Microsoft's published AES-256 key (MS14-025), This key was intentionally published by Microsoft to deprecate GPP passwords
+            # Microsoft's published AES-256 key. This key was intentionally published by Microsoft to deprecate GPP passwords
             $aesKeyBytes = @(
                 0x4e,0x99,0x06,0xe8,0xfc,0xb6,0x6c,0xc9,
                 0xfa,0xf4,0x93,0x10,0x62,0x0f,0xfe,0xe8,
