@@ -201,7 +201,7 @@ Compare-adPEASReport -Baseline ".\scan_q1.json" -Current ".\scan_q2.json" -Outpu
 | `Delegation` | Unconstrained, constrained, resource-based constrained delegation |
 | `ADCS` | Certificate templates and CAs: ESC1-ESC5, ESC8, ESC9, ESC13, ESC14, ESC15 (ESC10 via the GPO check). The escalation paths that need administrative access to the CA host are out of scope - see [Security Checks](docs/04-Security-Checks.md) |
 | `Accounts` | Privileged accounts, protected users, service accounts, SID history, authentication policy silos, RODC password replication |
-| `GPO` | GPO permissions, local group membership, scheduled tasks, scripts, dangerous registry settings (WDigest, AlwaysInstallElevated, OneLogon/Zerologon, …) and Point and Print printer driver policies (PrintNightmare) deployed via GPO |
+| `GPO` | GPO permissions, local group membership, scheduled tasks, scripts, dangerous registry settings (WDigest, AlwaysInstallElevated, Netlogon secure channel allow-list, …) and Point and Print printer driver policies deployed via GPO |
 | `Computer` | LAPS, outdated systems, infrastructure servers, computer password age, network map |
 | `Application` | Exchange, SCCM, SCOM infrastructure |
 | `Shares` | Share hunting across domain computers (opt-in: only with `-Module Shares`, connects over SMB to every Windows computer) |

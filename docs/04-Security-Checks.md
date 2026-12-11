@@ -368,7 +368,7 @@ Get-CredentialRoaming -IncludePrivileged
 **Purpose**: Detects credential exposure in SYSVOL, NETLOGON scripts, and Group Policy Preferences.
 
 **What it checks**:
-- GPP passwords in SYSVOL XML files (cpassword attribute, MS14-025)
+- GPP passwords in SYSVOL XML files (cpassword attribute, encrypted with the AES key Microsoft published in MS-GPPREF)
 - AutoAdminLogon passwords in Registry.xml (plaintext)
 - Passwords in the free text of preference items: the Description on an item's Common tab, the description of a scheduled task itself (General tab), and the description a Local Users and Groups item writes to the local account or group, read field by field with the patterns of the script scan - not the whole file, where every empty `cpassword=""` would read as a mention
 - Hardcoded credentials in NETLOGON/SYSVOL scripts and configuration files (.bat, .cmd, .ps1, .psm1, .psd1, .vbs, .vbe, .kix, .txt, .ini, .inf, .conf, .cnf, .config, .json, .yml, .yaml, .reg, .vnc, and in SYSVOL/NETLOGON only the JScript and Windows Script File logon scripts .js and .wsf - a custom `-Path` and `Invoke-ShareHunt` leave them out, as a web share's .js code is full of `password:` keys) and in the two comment files of a policy: GPO.cmt, the comment of the policy itself as the Group Policy Management Console shows it, and comment.cmtx, the comments on its settings - both readable by every authenticated user. Files are decoded by their byte order mark, and UTF-16 without one (as GPO.cmt is written) is recognised. Not GptTmpl.inf - every one names the password policy - and not Registry.pol, which is parsed for password values on its own
@@ -851,7 +851,7 @@ Get-ADCSTemplate
 | ESC8  | Web enrollment detection (HTTP/HTTPS + NTLM/EPA config)  |
 | ESC9  | No security extension + client auth                      |
 | ESC13 | Issuance policy linked to AD group, on a template whose certificate can log on |
-| ESC15 | Schema v1 + enrollee-supplied subject (CVE-2024-49019)   |
+| ESC15 | Schema v1 + enrollee-supplied subject (hint: the requester names any subject; a CA that is not on current updates also takes Application Policies out of the request) |
 
 Two more are covered by other checks, because the misconfiguration does not live on a
 template or a CA:
@@ -1576,7 +1576,7 @@ Get-GPOScriptPaths -OPSEC
 
 **What it checks**:
 - Every registry value a policy deploys, from all three places a policy writes one: Administrative Templates (`Registry.pol`), Group Policy Preferences (`Registry.xml`) and Security Options (`GptTmpl.inf`, section `[Registry Values]`)
-- Against a fixed list of known dangerous settings (`adPEAS-RegistryKeys.ps1`): credential theft (WDigest, LM/NTLMv1, LM hashes, more cached logons than the default of 10, logon credentials delegated by CredSSP to any server), privilege escalation (AlwaysInstallElevated in both hives, UAC), Kerberos and certificates (Zerologon allow-list, ESC10, DES or RC4 among the allowed encryption types), switched-off defenses (Defender, LSA protection, Credential Guard, firewall, script block logging), remote access (RDP, WinRM unencrypted or with Basic authentication, unsolicited Remote Assistance), SMB, the UNC hardening of SYSVOL and NETLOGON taken back (`Hardened UNC Paths` with `RequireMutualAuthentication=0` or `RequireIntegrity=0`), LDAP client signing, LLMNR and legacy protocols, updates over HTTP or accepted from the intranet update server with any certificate in Trusted Publishers instead of Microsoft's signature alone (`AcceptTrustedPublisherCerts`) or without the TLS certificate pinning of the update server (`DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection`), and Office macros enabled without a prompt (every Office version and application)
+- Against a fixed list of known dangerous settings (`adPEAS-RegistryKeys.ps1`): credential theft (WDigest, LM/NTLMv1, LM hashes, more cached logons than the default of 10, logon credentials delegated by CredSSP to any server), privilege escalation (AlwaysInstallElevated in both hives, UAC), Kerberos and certificates (Netlogon secure channel allow-list, ESC10, DES or RC4 among the allowed encryption types), switched-off defenses (Defender, LSA protection, Credential Guard, firewall, script block logging), remote access (RDP, WinRM unencrypted or with Basic authentication, unsolicited Remote Assistance), SMB, the UNC hardening of SYSVOL and NETLOGON taken back (`Hardened UNC Paths` with `RequireMutualAuthentication=0` or `RequireIntegrity=0`), LDAP client signing, LLMNR and legacy protocols, updates over HTTP or accepted from the intranet update server with any certificate in Trusted Publishers instead of Microsoft's signature alone (`AcceptTrustedPublisherCerts`) or without the TLS certificate pinning of the update server (`DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection`), and Office macros enabled without a prompt (every Office version and application)
 - Only values set to the dangerous state. A hardening value that is missing is not a finding: a policy that does not configure a setting does not weaken it. A Preferences item that deletes its value or is switched off deploys nothing
 
 **Certificates deployed via GPO**: a card of its own lists every certificate the Public Key Policies deploy - the `Blob` values under `Software\Policies\Microsoft\SystemCertificates\<store>\Certificates`, from `Registry.pol` or a Preferences item, computer and user half: trusted roots, intermediate certification authorities, Trusted Publishers, Trusted People, untrusted certificates and the other stores. Each one shows its store, subject, issuer, validity, intended purposes, public key, signature algorithm and thumbprint. Most of the list is inventory without a verdict; a certificate is a hint where
@@ -1617,10 +1617,10 @@ Get-GPORegistrySettings -IncludeUnknown
 
 **What it checks**: the combination, because no single value decides it:
 1. `RestrictDriverInstallationToAdministrators` 1 or absent blocks the install, and nothing else matters - the default since the 2021-08-10 update, so a policy that suppresses the elevation prompt is inert on a patched machine
-2. `RestrictDriverInstallationToAdministrators` 0 re-opens the install; `NoWarningNoElevationOnInstall` 1 or `UpdatePromptSettings` 1 or 2 then removes the elevation prompt (KB5005010) - PrintNightmare-style privilege escalation
+2. `RestrictDriverInstallationToAdministrators` 0 re-opens the install; `NoWarningNoElevationOnInstall` 1 or `UpdatePromptSettings` 1 or 2 then removes the elevation prompt (KB5005010) - any domain user installs a printer driver, and its code runs as SYSTEM
 3. Approved-server restrictions (`TrustedServers`/`ServerList`, `InForest`, Package Point and Print) never compensate for a suppressed prompt; they are reported as the driver source
 
-Also reported where a policy sets them: `RegisterSpoolerRemoteRpcEndPoint`, `CopyFilesPolicy` (CVE-2021-36958), `DisableWebPnPDownload`, `DisableHTTPPrinting` and the Security Option "Devices: Prevent users from installing printer drivers" from `GptTmpl.inf`. Settings in User Configuration are shown and never scored as exploitable: Windows ignores Point and Print Restrictions in the user context (KB2307161). Only values a policy sets are reported - the Windows default is the secure one, so absence is never a finding. A configuration that exposes nothing - hardened, or controlling no driver installation - is counted and named rather than printed (see above).
+Also reported where a policy sets them: `RegisterSpoolerRemoteRpcEndPoint`, `CopyFilesPolicy` (any queue-specific file copied by the spooler), `DisableWebPnPDownload`, `DisableHTTPPrinting` and the Security Option "Devices: Prevent users from installing printer drivers" from `GptTmpl.inf`. Settings in User Configuration are shown and never scored as exploitable: Windows ignores Point and Print Restrictions in the user context (KB2307161). Only values a policy sets are reported - the Windows default is the secure one, so absence is never a finding. A configuration that exposes nothing - hardened, or controlling no driver installation - is counted and named rather than printed (see above).
 
 **Usage**:
 ```powershell
@@ -1814,15 +1814,15 @@ Analyzes enterprise application infrastructure.
 - Exchange Organization presence (msExchOrganizationContainer), its accepted domains and SMTP send connectors, and which parts of the configuration the account could not read
 - Exchange servers, their roles, version and lifecycle state - from LDAP attributes and HTTP endpoint probing
 - Virtual directories, external host names and SMTP listening ports, from the Configuration partition
-- Hybrid deployment with Exchange Online (CVE-2025-53786)
+- Hybrid deployment with Exchange Online (a service principal shared with the tenant)
 - SMTP receive connectors that grant relay or sender rights to unauthenticated senders, and relay to every domain principal (a hint). On the three connectors Exchange setup creates on each server - Default, Client Frontend and Client Proxy - relay for Authenticated Users is how mail clients submit, and a note
-- Whether Exchange holds WriteDacl on the domain object (the PrivExchange path)
+- Whether Exchange holds WriteDacl on the domain object (a member can grant itself the replication rights DCSync needs)
 - Extended Protection for Authentication (EPA) status on Exchange web endpoints (EWS, MRSProxy, API, Autodiscover, OAB, MAPI, RPC), see [How the EPA probe works](#how-the-epa-probe-works)
 - Exchange Trusted Subsystem group membership (high-privilege service accounts)
 - Exchange Windows Permissions group membership (can have DCSync rights via WriteDacl on domain root). Expected members are the Exchange servers - recognised by their Exchange SPNs - and the groups directly in `OU=Microsoft Exchange Security Groups`; any other account, a computer account created under the machine account quota among them, is a finding
 - Organization Management group membership (full Exchange admin control)
 
-**Security Impact**: Exchange servers often have high privileges in AD. The "Exchange Windows Permissions" group has WriteDacl on the domain root by default, which can be abused for DCSync. "Exchange Trusted Subsystem" members can modify any Exchange object. Outdated Exchange versions have known vulnerabilities (ProxyLogon, ProxyShell). Missing EPA enables NTLM relay attacks against Exchange endpoints.
+**Security Impact**: Exchange servers often have high privileges in AD. The "Exchange Windows Permissions" group has WriteDacl on the domain root by default, which can be abused for DCSync. "Exchange Trusted Subsystem" members can modify any Exchange object. Outdated Exchange versions receive no fix for pre-authentication flaws in their web endpoints. Missing EPA enables NTLM relay attacks against Exchange endpoints.
 
 #### How the EPA probe works
 
