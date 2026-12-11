@@ -234,6 +234,10 @@ function New-DomainGPO {
                     $gpoDisplayName = $DisplayName
                     $ownerSID = $ADOwner.Value
 
+                    # Captured script block, not a direct call: GetNewClosure() binds the block below
+                    # to a new module, which resolves a function name only if it is global.
+                    $logger = { param($m) Write-Log $m }
+
                     # Use Invoke-SMBAccess for authenticated SYSVOL access
                     $smbResult = Invoke-SMBAccess -Description "Create GPO SYSVOL folders" -ErrorHandling Stop -ScriptBlock {
                         param($basePath)
@@ -244,7 +248,7 @@ function New-DomainGPO {
                         $userPath = Join-Path $gpoBasePath "User"
                         $gptIniPath = Join-Path $gpoBasePath "GPT.INI"
 
-                        Write-Log "[New-DomainGPO] Creating folder: $gpoBasePath"
+                        & $logger "[New-DomainGPO] Creating folder: $gpoBasePath"
 
                         # Create GPO folder
                         if (-not (Test-Path $gpoBasePath)) {
@@ -277,9 +281,9 @@ function New-DomainGPO {
                             $ownerIdentity = New-Object System.Security.Principal.SecurityIdentifier($ownerSID)
                             $ownerAcl.SetOwner($ownerIdentity)
                             Set-Acl -Path $gpoBasePath -AclObject $ownerAcl -ErrorAction Stop
-                            Write-Log "[New-DomainGPO] Set SYSVOL owner to: $ownerSID"
+                            & $logger "[New-DomainGPO] Set SYSVOL owner to: $ownerSID"
                         } catch {
-                            Write-Log "[New-DomainGPO] Warning: Could not set SYSVOL owner: $_"
+                            & $logger "[New-DomainGPO] Warning: Could not set SYSVOL owner: $_"
                         }
 
                         # STEP 2: Apply NTFS ACLs that mirror AD ACLs
@@ -303,22 +307,22 @@ function New-DomainGPO {
                                         $aceData.AccessType
                                     )
                                     $acl.AddAccessRule($rule)
-                                    Write-Log "[New-DomainGPO] Added SYSVOL ACE: Trustee=$($aceData.TrusteeSID), Rights=$($aceData.NTFSRights)"
+                                    & $logger "[New-DomainGPO] Added SYSVOL ACE: Trustee=$($aceData.TrusteeSID), Rights=$($aceData.NTFSRights)"
                                 } catch {
-                                    Write-Log "[New-DomainGPO] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
+                                    & $logger "[New-DomainGPO] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
                                 }
                             }
 
                             # Apply ACL to GPO folder
                             Set-Acl -Path $gpoBasePath -AclObject $acl -ErrorAction Stop
-                            Write-Log "[New-DomainGPO] SYSVOL ACLs mirrored from AD successfully"
+                            & $logger "[New-DomainGPO] SYSVOL ACLs mirrored from AD successfully"
 
                             # Also apply to Machine and User subfolders (they inherit, but ensure consistency)
                             Set-Acl -Path $machinePath -AclObject $acl -ErrorAction SilentlyContinue
                             Set-Acl -Path $userPath -AclObject $acl -ErrorAction SilentlyContinue
 
                         } catch {
-                            Write-Log "[New-DomainGPO] Warning: Could not set SYSVOL ACLs: $_"
+                            & $logger "[New-DomainGPO] Warning: Could not set SYSVOL ACLs: $_"
                             # Continue anyway - folder structure was created
                         }
 

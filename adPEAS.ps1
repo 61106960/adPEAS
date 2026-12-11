@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 01:17:16
-    Version: 2.15.0+20261211-0117
+    Build: 2026-12-11 01:19:23
+    Version: 2.15.0+20261211-0119
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -57380,6 +57380,10 @@ function Set-DomainGPO {
             # Where this GPO's clients read its content, so every write below lands there.
             $writeLoc = Resolve-GPOWriteLocation -ContentPath ([string]$TargetGPO.gPCFileSysPath) -GUID ([string]$GPOGUIDResolved) -DomainName ([string]$Script:LDAPContext.Domain)
 
+            # Captured script block, not a direct call: GetNewClosure() binds the block below
+            # to a new module, which resolves a function name only if it is global.
+            $logger = { param($m) Write-Log $m }
+
             switch ($PSCmdlet.ParameterSetName) {
                 'Export' {
                     Write-Log "[Set-DomainGPO] Exporting GPO state for: $GPOName -> $Export"
@@ -57737,6 +57741,7 @@ function Set-DomainGPO {
                         $taskArgumentsVal = $TaskArguments
                         $taskRunAsVal = $TaskRunAs
                         $taskAuthorOverride = $TaskAuthor  # Optional: if empty, auto-detect from session
+                        $taskChangedVal = Format-adPEASDate (Get-Date) 'yyyy-MM-dd HH:mm:ss'
 
                         # Use Invoke-SMBAccess to create ScheduledTasks.xml
                         Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
@@ -57821,7 +57826,7 @@ function Set-DomainGPO {
                             # late. Before that it went through the host culture's calendar, and
                             # on a Thai regional format the trigger was written as year 2569.
                             $taskEntryXml = @"
-  <ImmediateTaskV2 clsid="{9756B581-76EC-4169-9AFC-0CA8D43ADB5F}" name="$([System.Security.SecurityElement]::Escape($taskNameVal))" image="0" changed="$(Format-adPEASDate (Get-Date) 'yyyy-MM-dd HH:mm:ss')" uid="$taskUID">
+  <ImmediateTaskV2 clsid="{9756B581-76EC-4169-9AFC-0CA8D43ADB5F}" name="$([System.Security.SecurityElement]::Escape($taskNameVal))" image="0" changed="$taskChangedVal" uid="$taskUID">
     <Properties action="C" name="$([System.Security.SecurityElement]::Escape($taskNameVal))" runAs="$propertiesRunAs" logonType="$propertiesLogonType">
       <Task version="1.2">
         <RegistrationInfo>
@@ -57889,7 +57894,7 @@ $taskEntryXml
                                 Set-Content -Path $scheduledTasksXmlPath -Value $newContent -Encoding UTF8 -Force -ErrorAction Stop
                             }
 
-                            Write-Log "[Set-DomainGPO] Created/updated ScheduledTasks.xml at: $scheduledTasksXmlPath"
+                            & $logger "[Set-DomainGPO] Created/updated ScheduledTasks.xml at: $scheduledTasksXmlPath"
 
                             return @{
                                 Success = $true
@@ -58019,6 +58024,7 @@ $taskEntryXml
                         Assert-GPOWriteLocation -WriteLocation $writeLoc -Quiet:$PassThru
                         $gpoRelativeTail = $writeLoc.RelativeTail
                         $gpoUNCRoot = $writeLoc.UNCRoot
+                        $groupChangedVal = Format-adPEASDate (Get-Date) 'yyyy-MM-dd HH:mm:ss'
                         $smbResult = Invoke-SMBAccess -UNCPath $gpoUNCRoot -Description "Create GPO Local Group Member" -ErrorHandling Stop -ScriptBlock {
                             param($basePath)
 
@@ -58041,7 +58047,7 @@ $taskEntryXml
 
                             # Build single group entry XML
                             $groupEntryXml = @"
-  <Group clsid="{6D4A79E4-529C-4481-ABD0-F5BD7EA93BA7}" name="$([System.Security.SecurityElement]::Escape($localGroupName)) (built-in)" image="2" changed="$(Format-adPEASDate (Get-Date) 'yyyy-MM-dd HH:mm:ss')" uid="$groupUID">
+  <Group clsid="{6D4A79E4-529C-4481-ABD0-F5BD7EA93BA7}" name="$([System.Security.SecurityElement]::Escape($localGroupName)) (built-in)" image="2" changed="$groupChangedVal" uid="$groupUID">
     <Properties action="U" newName="" description="" deleteAllUsers="0" deleteAllGroups="0" removeAccounts="0" groupSid="$localGroupVal" groupName="$([System.Security.SecurityElement]::Escape($localGroupName)) (built-in)">
       <Members>
         <Member name="$([System.Security.SecurityElement]::Escape($memberNameVal))" action="ADD" sid="$memberSIDVal"/>
@@ -58069,7 +58075,7 @@ $groupEntryXml
                                 Set-Content -Path $groupsXmlPath -Value $newContent -Encoding UTF8 -Force -ErrorAction Stop
                             }
 
-                            Write-Log "[Set-DomainGPO] Created/updated Groups.xml at: $groupsXmlPath"
+                            & $logger "[Set-DomainGPO] Created/updated Groups.xml at: $groupsXmlPath"
 
                             return @{
                                 Success = $true
@@ -58248,7 +58254,7 @@ ${nextIndex}Parameters=$scriptParamsVal
 
                             Set-Content -Path $scriptsIniPath -Value $scriptsIniContent -Force -ErrorAction Stop
 
-                            Write-Log "[Set-DomainGPO] Created startup script at: $scriptFilePath"
+                            & $logger "[Set-DomainGPO] Created startup script at: $scriptFilePath"
 
                             return @{
                                 Success = $true
@@ -58427,7 +58433,7 @@ ${nextIndex}Parameters=$scriptParamsVal
 
                             Set-Content -Path $scriptsIniPath -Value $scriptsIniContent -Force -ErrorAction Stop
 
-                            Write-Log "[Set-DomainGPO] Created logon script at: $scriptFilePath"
+                            & $logger "[Set-DomainGPO] Created logon script at: $scriptFilePath"
 
                             return @{
                                 Success = $true
@@ -58592,7 +58598,7 @@ $serviceEntryXml
                                 Set-Content -Path $servicesXmlPath -Value $newContent -Encoding UTF8 -Force -ErrorAction Stop
                             }
 
-                            Write-Log "[Set-DomainGPO] Created service configuration at: $servicesXmlPath"
+                            & $logger "[Set-DomainGPO] Created service configuration at: $servicesXmlPath"
 
                             return @{
                                 Success = $true
@@ -58729,7 +58735,7 @@ $serviceEntryXml
                                 $sysvolFilePath = Join-Path $preferencesPath $fileName
                                 Copy-Item -Path $sourceFileVal -Destination $sysvolFilePath -Force -ErrorAction Stop
                                 $fromPath = "$gpoClientRoot\Machine\Preferences\Files\$fileName"
-                                Write-Log "[Set-DomainGPO] Copied source file to SYSVOL: $sysvolFilePath"
+                                & $logger "[Set-DomainGPO] Copied source file to SYSVOL: $sysvolFilePath"
                             }
 
                             # XML-escape the fromPath for safe embedding
@@ -58763,7 +58769,7 @@ $fileEntryXml
                                 Set-Content -Path $filesXmlPath -Value $newContent -Encoding UTF8 -Force -ErrorAction Stop
                             }
 
-                            Write-Log "[Set-DomainGPO] Created file deployment at: $filesXmlPath"
+                            & $logger "[Set-DomainGPO] Created file deployment at: $filesXmlPath"
 
                             return @{
                                 Success = $true
@@ -58931,7 +58937,7 @@ $ruleEntryXml
                                 Set-Content -Path $firewallXmlPath -Value $newContent -Encoding UTF8 -Force -ErrorAction Stop
                             }
 
-                            Write-Log "[Set-DomainGPO] Created firewall rule at: $firewallXmlPath"
+                            & $logger "[Set-DomainGPO] Created firewall rule at: $firewallXmlPath"
 
                             return @{
                                 Success = $true
@@ -59282,6 +59288,10 @@ function Sync-GPOSYSVOLPermissions {
         $gpoGuid = $GPOGUID
         $ownerSID = $ADOwner.Value
 
+        # Captured script block, not a direct call: GetNewClosure() binds the block below
+        # to a new module, which resolves a function name only if it is global.
+        $logger = { param($m) Write-Log $m }
+
         # Use Invoke-SMBAccess for authenticated SYSVOL access
         $smbResult = Invoke-SMBAccess -Description "Sync GPO SYSVOL permissions" -ErrorHandling Stop -ScriptBlock {
             param($basePath)
@@ -59292,7 +59302,7 @@ function Sync-GPOSYSVOLPermissions {
                 throw "SYSVOL folder not found: $gpoBasePath"
             }
 
-            Write-Log "[Sync-GPOSYSVOLPermissions] Updating ACLs on: $gpoBasePath"
+            & $logger "[Sync-GPOSYSVOLPermissions] Updating ACLs on: $gpoBasePath"
 
             # Set owner to match AD object. This needs SeRestorePrivilege (or membership in
             # the target principal) to succeed at the filesystem level, which the account
@@ -59307,9 +59317,9 @@ function Sync-GPOSYSVOLPermissions {
                 $ownerIdentity = New-Object System.Security.Principal.SecurityIdentifier($ownerSID)
                 $ownerAcl.SetOwner($ownerIdentity)
                 Set-Acl -Path $gpoBasePath -AclObject $ownerAcl -ErrorAction Stop
-                Write-Log "[Sync-GPOSYSVOLPermissions] Set owner to: $ownerSID"
+                & $logger "[Sync-GPOSYSVOLPermissions] Set owner to: $ownerSID"
             } catch {
-                Write-Log "[Sync-GPOSYSVOLPermissions] Warning: Could not set owner: $_"
+                & $logger "[Sync-GPOSYSVOLPermissions] Warning: Could not set owner: $_"
             }
 
             $acl = Get-Acl -Path $gpoBasePath
@@ -59330,9 +59340,9 @@ function Sync-GPOSYSVOLPermissions {
                         $aceData.AccessType
                     )
                     $acl.AddAccessRule($rule)
-                    Write-Log "[Sync-GPOSYSVOLPermissions] Added ACE: $($aceData.TrusteeSID) = $($aceData.NTFSRights)"
+                    & $logger "[Sync-GPOSYSVOLPermissions] Added ACE: $($aceData.TrusteeSID) = $($aceData.NTFSRights)"
                 } catch {
-                    Write-Log "[Sync-GPOSYSVOLPermissions] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
+                    & $logger "[Sync-GPOSYSVOLPermissions] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
                 }
             }
 
@@ -59348,9 +59358,9 @@ function Sync-GPOSYSVOLPermissions {
                         # Enable inheritance ($false = do NOT protect from parent, $false = do NOT preserve existing)
                         $subAcl.SetAccessRuleProtection($false, $false)
                         Set-Acl -Path $subPath -AclObject $subAcl -ErrorAction SilentlyContinue
-                        Write-Log "[Sync-GPOSYSVOLPermissions] Enabled inheritance on: $subPath"
+                        & $logger "[Sync-GPOSYSVOLPermissions] Enabled inheritance on: $subPath"
                     } catch {
-                        Write-Log "[Sync-GPOSYSVOLPermissions] Warning: Could not enable inheritance on $subPath : $_"
+                        & $logger "[Sync-GPOSYSVOLPermissions] Warning: Could not enable inheritance on $subPath : $_"
                     }
                 }
             }
@@ -59496,6 +59506,10 @@ function Update-GPOVersion {
         $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
         $newVersionVal = $newVersion
 
+        # Captured script block, not a direct call: GetNewClosure() binds the block below
+        # to a new module, which resolves a function name only if it is global.
+        $logger = { param($m) Write-Log $m }
+
         # Invoke-SMBAccess's -ErrorHandling only accepts Silent/Warn/Stop - 'Continue' is not
         # a member of its ValidateSet and threw a parameter-binding exception on every call,
         # caught by this function's own outer catch below and discarding the AD versionNumber
@@ -59508,7 +59522,7 @@ function Update-GPOVersion {
             $gptIniPath = Join-Path $basePath "$relTail\GPT.INI"
 
             if (-not (Test-Path $gptIniPath)) {
-                Write-Log "[Update-GPOVersion] GPT.INI not found, creating new one"
+                & $logger "[Update-GPOVersion] GPT.INI not found, creating new one"
                 $gptIniContent = "[General]`r`nVersion=$newVersionVal"
             } else {
                 $gptIniContent = Get-Content -Path $gptIniPath -Raw
@@ -59526,7 +59540,7 @@ function Update-GPOVersion {
             }
 
             Set-Content -Path $gptIniPath -Value $gptIniContent -Force -ErrorAction Stop
-            Write-Log "[Update-GPOVersion] Updated GPT.INI: $gptIniPath"
+            & $logger "[Update-GPOVersion] Updated GPT.INI: $gptIniPath"
 
             return @{
                 Success = $true
@@ -61577,6 +61591,10 @@ function New-DomainGPO {
                     $gpoDisplayName = $DisplayName
                     $ownerSID = $ADOwner.Value
 
+                    # Captured script block, not a direct call: GetNewClosure() binds the block below
+                    # to a new module, which resolves a function name only if it is global.
+                    $logger = { param($m) Write-Log $m }
+
                     # Use Invoke-SMBAccess for authenticated SYSVOL access
                     $smbResult = Invoke-SMBAccess -Description "Create GPO SYSVOL folders" -ErrorHandling Stop -ScriptBlock {
                         param($basePath)
@@ -61587,7 +61605,7 @@ function New-DomainGPO {
                         $userPath = Join-Path $gpoBasePath "User"
                         $gptIniPath = Join-Path $gpoBasePath "GPT.INI"
 
-                        Write-Log "[New-DomainGPO] Creating folder: $gpoBasePath"
+                        & $logger "[New-DomainGPO] Creating folder: $gpoBasePath"
 
                         # Create GPO folder
                         if (-not (Test-Path $gpoBasePath)) {
@@ -61620,9 +61638,9 @@ function New-DomainGPO {
                             $ownerIdentity = New-Object System.Security.Principal.SecurityIdentifier($ownerSID)
                             $ownerAcl.SetOwner($ownerIdentity)
                             Set-Acl -Path $gpoBasePath -AclObject $ownerAcl -ErrorAction Stop
-                            Write-Log "[New-DomainGPO] Set SYSVOL owner to: $ownerSID"
+                            & $logger "[New-DomainGPO] Set SYSVOL owner to: $ownerSID"
                         } catch {
-                            Write-Log "[New-DomainGPO] Warning: Could not set SYSVOL owner: $_"
+                            & $logger "[New-DomainGPO] Warning: Could not set SYSVOL owner: $_"
                         }
 
                         # STEP 2: Apply NTFS ACLs that mirror AD ACLs
@@ -61646,22 +61664,22 @@ function New-DomainGPO {
                                         $aceData.AccessType
                                     )
                                     $acl.AddAccessRule($rule)
-                                    Write-Log "[New-DomainGPO] Added SYSVOL ACE: Trustee=$($aceData.TrusteeSID), Rights=$($aceData.NTFSRights)"
+                                    & $logger "[New-DomainGPO] Added SYSVOL ACE: Trustee=$($aceData.TrusteeSID), Rights=$($aceData.NTFSRights)"
                                 } catch {
-                                    Write-Log "[New-DomainGPO] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
+                                    & $logger "[New-DomainGPO] Warning: Could not add ACE for $($aceData.TrusteeSID): $_"
                                 }
                             }
 
                             # Apply ACL to GPO folder
                             Set-Acl -Path $gpoBasePath -AclObject $acl -ErrorAction Stop
-                            Write-Log "[New-DomainGPO] SYSVOL ACLs mirrored from AD successfully"
+                            & $logger "[New-DomainGPO] SYSVOL ACLs mirrored from AD successfully"
 
                             # Also apply to Machine and User subfolders (they inherit, but ensure consistency)
                             Set-Acl -Path $machinePath -AclObject $acl -ErrorAction SilentlyContinue
                             Set-Acl -Path $userPath -AclObject $acl -ErrorAction SilentlyContinue
 
                         } catch {
-                            Write-Log "[New-DomainGPO] Warning: Could not set SYSVOL ACLs: $_"
+                            & $logger "[New-DomainGPO] Warning: Could not set SYSVOL ACLs: $_"
                             # Continue anyway - folder structure was created
                         }
 
@@ -171399,7 +171417,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-0117"
+$Script:adPEASVersion = "2.15.0+20261211-0119"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
