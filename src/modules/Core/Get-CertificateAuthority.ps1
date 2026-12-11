@@ -61,8 +61,13 @@ function Get-CertificateAuthority {
     }
 
     process {
-        # Ensure LDAP connection exists
-        if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
+        # Only the connection parameters: Ensure-LDAPConnection knows no -Identity or
+        # -Properties, and a failed binding would skip it and query the current session.
+        $connectionParams = @{}
+        if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
+        if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
+        if ($PSBoundParameters.ContainsKey('Credential')) { $connectionParams['Credential'] = $Credential }
+        if (-not (Ensure-LDAPConnection @connectionParams)) {
             return
         }
 

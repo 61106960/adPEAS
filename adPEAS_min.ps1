@@ -42848,7 +42848,11 @@ function Get-CertificateAuthority {
         Write-Log "[Get-CertificateAuthority] Starting CA enumeration"
     }
     process {
-        if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
+        $connectionParams = @{}
+        if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
+        if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
+        if ($PSBoundParameters.ContainsKey('Credential')) { $connectionParams['Credential'] = $Credential }
+        if (-not (Ensure-LDAPConnection @connectionParams)) {
             return
         }
         $ldapServer = $Script:LDAPContext.Server
@@ -109973,7 +109977,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261211-1128"
+$Script:adPEASVersion = "2.15.0+20261211-1209"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 11:28:47
-    Version: 2.15.0+20261211-1128
+    Build: 2026-12-11 12:09:40
+    Version: 2.15.0+20261211-1209
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -62019,8 +62019,13 @@ function Get-CertificateAuthority {
     }
 
     process {
-        # Ensure LDAP connection exists
-        if (-not (Ensure-LDAPConnection @PSBoundParameters)) {
+        # Only the connection parameters: Ensure-LDAPConnection knows no -Identity or
+        # -Properties, and a failed binding would skip it and query the current session.
+        $connectionParams = @{}
+        if ($PSBoundParameters.ContainsKey('Domain'))     { $connectionParams['Domain'] = $Domain }
+        if ($PSBoundParameters.ContainsKey('Server'))     { $connectionParams['Server'] = $Server }
+        if ($PSBoundParameters.ContainsKey('Credential')) { $connectionParams['Credential'] = $Credential }
+        if (-not (Ensure-LDAPConnection @connectionParams)) {
             return
         }
 
@@ -171667,7 +171672,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-1128"
+$Script:adPEASVersion = "2.15.0+20261211-1209"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
