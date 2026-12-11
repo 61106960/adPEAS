@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 12:58:53
-    Version: 2.15.0+20261211-1258
+    Build: 2026-12-11 16:05:43
+    Version: 2.15.0+20261211-1605
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -76016,36 +76016,35 @@ function New-ASN1ObjectIdentifier {
         [string]$OID
     )
 
-    $components = $OID.Split('.') | ForEach-Object { [int]$_ }
-
-    if ($components.Count -lt 2) {
-        throw "OID must have at least 2 components"
+    if ($OID -notmatch '^\d+(\.\d+)+$') {
+        throw "Invalid OID '$OID': expected at least two dot-separated numbers"
     }
 
-    $bytes = [System.Collections.Generic.List[byte]]::new()
+    # An arc has no size limit (2.25 carries a 128-bit UUID).
+    $components = @($OID.Split('.') | ForEach-Object { [System.Numerics.BigInteger]::Parse($_) })
+    if ($components[0] -gt 2 -or ($components[0] -lt 2 -and $components[1] -gt 39)) {
+        throw "Invalid OID '$OID': the first arc is 0, 1 or 2, and under 0 and 1 the second is at most 39"
+    }
 
-    # First two components are encoded as (c1 * 40) + c2
-    $bytes.Add([byte](($components[0] * 40) + $components[1]))
-
-    # Remaining components use base-128 encoding
+    # X.690 8.19.4: the first two arcs share one subidentifier, X*40+Y. Under arc 2 the
+    # second arc is unbounded, so that subidentifier can take several bytes (2.999).
+    $subIdentifiers = [System.Collections.Generic.List[System.Numerics.BigInteger]]::new()
+    $subIdentifiers.Add($components[0] * 40 + $components[1])
     for ($i = 2; $i -lt $components.Count; $i++) {
-        $value = $components[$i]
+        $subIdentifiers.Add($components[$i])
+    }
 
-        if ($value -eq 0) {
-            $bytes.Add(0x00)
+    # Base 128, most significant group first; every byte but the last has the high bit set
+    $bytes = [System.Collections.Generic.List[byte]]::new()
+    foreach ($value in $subIdentifiers) {
+        $encoded = [System.Collections.Generic.List[byte]]::new()
+        $encoded.Add([byte][int][System.Numerics.BigInteger]::Remainder($value, 128))
+        $value = [System.Numerics.BigInteger]::Divide($value, 128)
+        while ($value -gt 0) {
+            $encoded.Insert(0, [byte]([int][System.Numerics.BigInteger]::Remainder($value, 128) -bor 0x80))
+            $value = [System.Numerics.BigInteger]::Divide($value, 128)
         }
-        else {
-            $encoded = [System.Collections.Generic.List[byte]]::new()
-
-            while ($value -gt 0) {
-                $encoded.Insert(0, [byte](($value -band 0x7F) -bor 0x80))
-                $value = $value -shr 7
-            }
-
-            # Clear high bit on last byte
-            $encoded[$encoded.Count - 1] = $encoded[$encoded.Count - 1] -band 0x7F
-            $bytes.AddRange($encoded)
-        }
+        $bytes.AddRange($encoded)
     }
 
     $tag = [byte]$Script:ASN1_OBJECT_IDENTIFIER
@@ -76496,33 +76495,50 @@ function Read-ASN1ObjectIdentifier {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
         [byte[]]$Content
     )
 
-    if ($Content.Length -eq 0) {
-        return ""
-    }
-
-    $components = [System.Collections.Generic.List[int]]::new()
-
-    # First byte encodes first two components
-    $components.Add([int]($Content[0] / 40))
-    $components.Add([int]($Content[0] % 40))
-
-    # Remaining bytes use base-128 encoding
-    # Use [long] to prevent integer overflow with large OID components
-    [long]$value = 0
-    for ($i = 1; $i -lt $Content.Length; $i++) {
-        $byte = $Content[$i]
-        $value = ($value -shl 7) -bor ($byte -band 0x7F)
-
-        if (-not ($byte -band 0x80)) {
-            $components.Add($value)
-            $value = 0
+    # X.690 8.19: each subidentifier is base 128, the high bit set on every byte but its
+    # last, and never starting with 0x80. Content that breaks this, or is empty, is no
+    # OID and yields an empty string - what Windows' own decoder yields too (measured).
+    # An arc has no size limit (2.25 carries a 128-bit UUID).
+    $arcs = [System.Collections.Generic.List[string]]::new()
+    $value = [System.Numerics.BigInteger]::Zero
+    $atStart = $true
+    foreach ($byte in $Content) {
+        if ($atStart -and $byte -eq 0x80) {
+            return ''
+        }
+        $value = $value * 128 + ($byte -band 0x7F)
+        $atStart = -not ($byte -band 0x80)
+        if ($atStart) {
+            if ($arcs.Count -eq 0) {
+                # The first subidentifier holds two arcs as X*40+Y. X is at most 2, so
+                # 80 and above is arc 2 with a second arc of any size (2.999).
+                if ($value -lt 40) {
+                    $arcs.Add('0')
+                }
+                elseif ($value -lt 80) {
+                    $arcs.Add('1')
+                    $value = $value - 40
+                }
+                else {
+                    $arcs.Add('2')
+                    $value = $value - 80
+                }
+            }
+            $arcs.Add($value.ToString())
+            $value = [System.Numerics.BigInteger]::Zero
         }
     }
 
-    return $components -join '.'
+    # The last byte still had the high bit set: its subidentifier never ended
+    if (-not $atStart) {
+        return ''
+    }
+
+    return $arcs -join '.'
 }
 
 <#
@@ -171876,7 +171892,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-1258"
+$Script:adPEASVersion = "2.15.0+20261211-1605"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

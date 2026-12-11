@@ -50170,26 +50170,28 @@ function New-ASN1ObjectIdentifier {
         [Parameter(Mandatory=$true)]
         [string]$OID
     )
-    $components = $OID.Split('.') | ForEach-Object { [int]$_ }
-    if ($components.Count -lt 2) {
-        throw "OID must have at least 2 components"
+    if ($OID -notmatch '^\d+(\.\d+)+$') {
+        throw "Invalid OID '$OID': expected at least two dot-separated numbers"
+    }
+    $components = @($OID.Split('.') | ForEach-Object { [System.Numerics.BigInteger]::Parse($_) })
+    if ($components[0] -gt 2 -or ($components[0] -lt 2 -and $components[1] -gt 39)) {
+        throw "Invalid OID '$OID': the first arc is 0, 1 or 2, and under 0 and 1 the second is at most 39"
+    }
+    $subIdentifiers = [System.Collections.Generic.List[System.Numerics.BigInteger]]::new()
+    $subIdentifiers.Add($components[0] * 40 + $components[1])
+    for ($i = 2; $i -lt $components.Count; $i++) {
+        $subIdentifiers.Add($components[$i])
     }
     $bytes = [System.Collections.Generic.List[byte]]::new()
-    $bytes.Add([byte](($components[0] * 40) + $components[1]))
-    for ($i = 2; $i -lt $components.Count; $i++) {
-        $value = $components[$i]
-        if ($value -eq 0) {
-            $bytes.Add(0x00)
+    foreach ($value in $subIdentifiers) {
+        $encoded = [System.Collections.Generic.List[byte]]::new()
+        $encoded.Add([byte][int][System.Numerics.BigInteger]::Remainder($value, 128))
+        $value = [System.Numerics.BigInteger]::Divide($value, 128)
+        while ($value -gt 0) {
+            $encoded.Insert(0, [byte]([int][System.Numerics.BigInteger]::Remainder($value, 128) -bor 0x80))
+            $value = [System.Numerics.BigInteger]::Divide($value, 128)
         }
-        else {
-            $encoded = [System.Collections.Generic.List[byte]]::new()
-            while ($value -gt 0) {
-                $encoded.Insert(0, [byte](($value -band 0x7F) -bor 0x80))
-                $value = $value -shr 7
-            }
-            $encoded[$encoded.Count - 1] = $encoded[$encoded.Count - 1] -band 0x7F
-            $bytes.AddRange($encoded)
-        }
+        $bytes.AddRange($encoded)
     }
     $tag = [byte]$Script:ASN1_OBJECT_IDENTIFIER
     $lengthBytes = New-ASN1Length -Length $bytes.Count
@@ -50456,24 +50458,40 @@ function Read-ASN1ObjectIdentifier {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
         [byte[]]$Content
     )
-    if ($Content.Length -eq 0) {
-        return ""
-    }
-    $components = [System.Collections.Generic.List[int]]::new()
-    $components.Add([int]($Content[0] / 40))
-    $components.Add([int]($Content[0] % 40))
-    [long]$value = 0
-    for ($i = 1; $i -lt $Content.Length; $i++) {
-        $byte = $Content[$i]
-        $value = ($value -shl 7) -bor ($byte -band 0x7F)
-        if (-not ($byte -band 0x80)) {
-            $components.Add($value)
-            $value = 0
+    $arcs = [System.Collections.Generic.List[string]]::new()
+    $value = [System.Numerics.BigInteger]::Zero
+    $atStart = $true
+    foreach ($byte in $Content) {
+        if ($atStart -and $byte -eq 0x80) {
+            return ''
+        }
+        $value = $value * 128 + ($byte -band 0x7F)
+        $atStart = -not ($byte -band 0x80)
+        if ($atStart) {
+            if ($arcs.Count -eq 0) {
+                if ($value -lt 40) {
+                    $arcs.Add('0')
+                }
+                elseif ($value -lt 80) {
+                    $arcs.Add('1')
+                    $value = $value - 40
+                }
+                else {
+                    $arcs.Add('2')
+                    $value = $value - 80
+                }
+            }
+            $arcs.Add($value.ToString())
+            $value = [System.Numerics.BigInteger]::Zero
         }
     }
-    return $components -join '.'
+    if (-not $atStart) {
+        return ''
+    }
+    return $arcs -join '.'
 }
 function Read-ASN1GeneralizedTime {
     [CmdletBinding()]
@@ -110106,7 +110124,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261211-1258"
+$Script:adPEASVersion = "2.15.0+20261211-1605"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
