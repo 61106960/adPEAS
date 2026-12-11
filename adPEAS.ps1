@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 16:16:44
-    Version: 2.15.0+20261211-1616
+    Build: 2026-12-11 16:41:19
+    Version: 2.15.0+20261211-1641
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -146171,34 +146171,16 @@ function ConvertFrom-GPOCertificatePurposeList {
     $pos = $outer.Content
     while ($pos -lt $Bytes.Length) {
         $element = & $readHeader $pos $Bytes.Length
-        if ($null -eq $element -or $element.Tag -ne 0x06 -or $element.Length -lt 1) { return $null }
-        $end = $element.Content + $element.Length
-        if ([int]$Bytes[$end - 1] -band 0x80) { return $null }
+        if ($null -eq $element -or $element.Tag -ne 0x06) { return $null }
 
-        # Base 128, the first subidentifier holding the first two arcs: below 40 arc 0,
-        # below 80 arc 1, else arc 2 and the rest.
-        $arcs = New-Object System.Collections.Generic.List[string]
-        [long]$value = 0
-        for ($i = $element.Content; $i -lt $end; $i++) {
-            if ($value -gt 0xFFFFFFFFFFFFL) { return $null }
-            $value = ($value * 128) + ([int]$Bytes[$i] -band 0x7F)
-            if (-not ([int]$Bytes[$i] -band 0x80)) {
-                if ($arcs.Count -eq 0) {
-                    if ($value -lt 40) {
-                        $arcs.Add('0'); $arcs.Add([string]$value)
-                    } elseif ($value -lt 80) {
-                        $arcs.Add('1'); $arcs.Add([string]($value - 40))
-                    } else {
-                        $arcs.Add('2'); $arcs.Add([string]($value - 80))
-                    }
-                } else {
-                    $arcs.Add([string]$value)
-                }
-                $value = 0
-            }
-        }
-        $oids.Add(($arcs -join '.'))
-        $pos = $end
+        # An empty string is content that is no OID (empty, or a subidentifier that starts
+        # with 0x80 or never ends).
+        $content = New-Object byte[] $element.Length
+        [System.Array]::Copy($Bytes, $element.Content, $content, 0, $element.Length)
+        $oid = Read-ASN1ObjectIdentifier -Content $content
+        if ($oid -eq '') { return $null }
+        $oids.Add($oid)
+        $pos = $element.Content + $element.Length
     }
     return ,([string[]]$oids.ToArray())
 }
@@ -171892,7 +171874,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-1616"
+$Script:adPEASVersion = "2.15.0+20261211-1641"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
