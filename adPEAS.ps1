@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 01:19:23
-    Version: 2.15.0+20261211-0119
+    Build: 2026-12-11 09:31:44
+    Version: 2.15.0+20261211-0931
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -57380,9 +57380,10 @@ function Set-DomainGPO {
             # Where this GPO's clients read its content, so every write below lands there.
             $writeLoc = Resolve-GPOWriteLocation -ContentPath ([string]$TargetGPO.gPCFileSysPath) -GUID ([string]$GPOGUIDResolved) -DomainName ([string]$Script:LDAPContext.Domain)
 
-            # Captured script block, not a direct call: GetNewClosure() binds the block below
+            # Captured script blocks, not direct calls: GetNewClosure() binds the blocks below
             # to a new module, which resolves a function name only if it is global.
             $logger = { param($m) Write-Log $m }
+            $readXml = { param($p) Read-GPOXmlForUpdate -Path $p }
 
             switch ($PSCmdlet.ParameterSetName) {
                 'Export' {
@@ -57878,7 +57879,7 @@ $principalXml
                             # Create or update ScheduledTasks.xml (append to existing)
                             if (Test-Path $scheduledTasksXmlPath) {
                                 # Append to existing file using XmlDocument for robust parsing
-                                [xml]$xmlDoc = Get-Content -Path $scheduledTasksXmlPath -Raw
+                                $xmlDoc = & $readXml $scheduledTasksXmlPath
                                 $fragment = $xmlDoc.CreateDocumentFragment()
                                 $fragment.InnerXml = $taskEntryXml
                                 $xmlDoc.ScheduledTasks.AppendChild($fragment) | Out-Null
@@ -58059,7 +58060,7 @@ $taskEntryXml
                             # Create or update Groups.xml (append to existing)
                             if (Test-Path $groupsXmlPath) {
                                 # Append to existing file using XmlDocument for robust parsing
-                                [xml]$xmlDoc = Get-Content -Path $groupsXmlPath -Raw
+                                $xmlDoc = & $readXml $groupsXmlPath
                                 $fragment = $xmlDoc.CreateDocumentFragment()
                                 $fragment.InnerXml = $groupEntryXml
                                 $xmlDoc.Groups.AppendChild($fragment) | Out-Null
@@ -58162,6 +58163,8 @@ $groupEntryXml
                             if (-not (Test-Path $ScriptPath)) {
                                 throw "Script file not found: $ScriptPath"
                             }
+                            # Default code page in, as Set-Content writes it out: every character of a
+                            # script without a byte order mark keeps its bytes (measured).
                             $scriptContentToWrite = Get-Content -Path $ScriptPath -Raw
                             $scriptFileName = if ($ScriptName) { $ScriptName } else { Split-Path $ScriptPath -Leaf }
                         } else {
@@ -58213,6 +58216,8 @@ $groupEntryXml
                             $nextIndex = 0
 
                             if (Test-Path $scriptsIniPath) {
+                                # Default code page in, as Set-Content writes it out: every entry already
+                                # in an ini without a byte order mark keeps its bytes (measured).
                                 $scriptsIniContent = Get-Content -Path $scriptsIniPath -Raw
                                 # Find highest index ONLY within [Startup] section
                                 if ($scriptsIniContent -match '\[Startup\]([^\[]+)') {
@@ -58341,6 +58346,8 @@ ${nextIndex}Parameters=$scriptParamsVal
                             if (-not (Test-Path $ScriptPath)) {
                                 throw "Script file not found: $ScriptPath"
                             }
+                            # Default code page in, as Set-Content writes it out: every character of a
+                            # script without a byte order mark keeps its bytes (measured).
                             $scriptContentToWrite = Get-Content -Path $ScriptPath -Raw
                             $scriptFileName = if ($ScriptName) { $ScriptName } else { Split-Path $ScriptPath -Leaf }
                         } else {
@@ -58392,6 +58399,8 @@ ${nextIndex}Parameters=$scriptParamsVal
                             $nextIndex = 0
 
                             if (Test-Path $scriptsIniPath) {
+                                # Default code page in, as Set-Content writes it out: every entry already
+                                # in an ini without a byte order mark keeps its bytes (measured).
                                 $scriptsIniContent = Get-Content -Path $scriptsIniPath -Raw
                                 # Find highest index ONLY within [Logon] section
                                 if ($scriptsIniContent -match '\[Logon\]([^\[]+)') {
@@ -58582,7 +58591,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                             # Create or update Services.xml
                             if (Test-Path $servicesXmlPath) {
                                 # Append to existing file using XmlDocument for robust parsing
-                                [xml]$xmlDoc = Get-Content -Path $servicesXmlPath -Raw
+                                $xmlDoc = & $readXml $servicesXmlPath
                                 $fragment = $xmlDoc.CreateDocumentFragment()
                                 $fragment.InnerXml = $serviceEntryXml
                                 $xmlDoc.NTServices.AppendChild($fragment) | Out-Null
@@ -58753,7 +58762,7 @@ $serviceEntryXml
                             # Create or update Files.xml
                             if (Test-Path $filesXmlPath) {
                                 # Append to existing file using XmlDocument for robust parsing
-                                [xml]$xmlDoc = Get-Content -Path $filesXmlPath -Raw
+                                $xmlDoc = & $readXml $filesXmlPath
                                 $fragment = $xmlDoc.CreateDocumentFragment()
                                 $fragment.InnerXml = $fileEntryXml
                                 $xmlDoc.Files.AppendChild($fragment) | Out-Null
@@ -58919,7 +58928,7 @@ $fileEntryXml
                             # Create or update WindowsFirewall.xml (GPP format)
                             if (Test-Path $firewallXmlPath) {
                                 # Append to existing file using XmlDocument for robust parsing
-                                [xml]$xmlDoc = Get-Content -Path $firewallXmlPath -Raw
+                                $xmlDoc = & $readXml $firewallXmlPath
                                 $fragment = $xmlDoc.CreateDocumentFragment()
                                 $fragment.InnerXml = $ruleEntryXml
                                 $xmlDoc.WindowsFirewall.FirewallRules.AppendChild($fragment) | Out-Null
@@ -59164,6 +59173,24 @@ function Assert-GPOWriteLocation {
         Show-Line "This GPO's clients read it from a folder other than its own in SYSVOL - acting on that folder" -Class Hint
         Show-KeyValue "Redirected folder:" $WriteLocation.ClientRoot
     }
+}
+
+# Internal helper: loads a policy XML file that is about to be changed and saved back.
+# Decoded as the checks decode it (ConvertFrom-SYSVOLFileBytes): Get-Content on Windows
+# PowerShell 5.1 reads a file without a byte order mark as ANSI - adPEAS on PowerShell 7
+# creates one that way - and the save writes UTF-8, which double-encodes every non-ASCII
+# character already in the file (measured). The bytes come from the file itself, not from
+# Read-GPOContentBytes: that can return a scan's copy of a redirected policy's file, and the
+# save would write that copy back over the live one.
+function Read-GPOXmlForUpdate {
+    [CmdletBinding()]
+    [OutputType([xml])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    return [xml](ConvertFrom-SYSVOLFileBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
 
 # Internal helper function for SYSVOL permission synchronization
@@ -59716,7 +59743,10 @@ function Import-GPOState {
     )
 
     if (-not (Test-Path $Path)) { throw "Backup file not found: $Path" }
-    $backup = Get-Content -Path $Path -Raw | ConvertFrom-Json
+    # UTF-8 named, not left to the default: PowerShell 7 writes the export without a byte
+    # order mark, which 5.1 would read as ANSI - a non-ASCII file name would be restored
+    # under a wrong name, and the real file deleted as added after the backup.
+    $backup = Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($backup.adPEASBackupType -ne 'GPO') { throw "Not an adPEAS GPO backup file: $Path" }
     if ($backup.gpoGuid -and ($backup.gpoGuid -ne $GPOGUID)) {
         Write-Warning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
@@ -59846,13 +59876,16 @@ function Remove-GPOPayloadItem {
     $targetName = $ItemName
     $memberSidVal = $MemberSID
     $typeVal = $Type
+    # Captured script block, not a direct call: GetNewClosure() binds the block below
+    # to a new module, which resolves a function name only if it is global.
+    $readXml = { param($p) Read-GPOXmlForUpdate -Path $p }
 
     $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Remove GPO payload item" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
         $file = Join-Path $basePath "$relTail\$rel"
         if (-not (Test-Path $file)) { return @{ Success = $false; NotFound = $true } }
 
-        [xml]$xml = Get-Content -Path $file -Raw
+        $xml = & $readXml $file
         $removed = 0
 
         if ($typeVal -eq 'FirewallRule') {
@@ -59967,6 +60000,8 @@ function Remove-GPOScriptEntry {
         $sectionEmpty = $true
         $iniDeleted = $false
         if (Test-Path $iniPath) {
+            # Default code page in, as Set-Content writes it out: every script name and parameter
+            # left in an ini without a byte order mark keeps its bytes (measured).
             $lines = Get-Content -Path $iniPath
             $result = New-Object System.Collections.Generic.List[string]
             $inTarget = $false
@@ -171417,7 +171452,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-0119"
+$Script:adPEASVersion = "2.15.0+20261211-0931"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

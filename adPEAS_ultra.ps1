@@ -38886,6 +38886,7 @@ function Set-DomainGPO {
 	        $GPOGUIDResolved = if ($GPODN -match 'CN=(\{[0-9A-Fa-f\-]{36}\})') { $Matches[1] } else { $null }
 	        $writeLoc = Resolve-GPOWriteLocation -ContentPath ([string]$TargetGPO.gPCFileSysPath) -GUID ([string]$GPOGUIDResolved) -DomainName ([string]$Script:LDAPContext.Domain)
 	        $logger = { param($m)  }
+	        $readXml = { param($p) Read-GPOXmlForUpdate -Path $p }
 	        switch ($PSCmdlet.ParameterSetName) {
 	            'Export' {
 	                try {
@@ -39265,7 +39266,7 @@ $principalXml
   </ImmediateTaskV2>
 "@
 	                        if (Test-Path $scheduledTasksXmlPath) {
-	                            [xml]$xmlDoc = Get-Content -Path $scheduledTasksXmlPath -Raw
+	                            $xmlDoc = & $readXml $scheduledTasksXmlPath
 	                            $fragment = $xmlDoc.CreateDocumentFragment()
 	                            $fragment.InnerXml = $taskEntryXml
 	                            $xmlDoc.ScheduledTasks.AppendChild($fragment) | Out-Null
@@ -39401,7 +39402,7 @@ $taskEntryXml
   </Group>
 "@
 	                        if (Test-Path $groupsXmlPath) {
-	                            [xml]$xmlDoc = Get-Content -Path $groupsXmlPath -Raw
+	                            $xmlDoc = & $readXml $groupsXmlPath
 	                            $fragment = $xmlDoc.CreateDocumentFragment()
 	                            $fragment.InnerXml = $groupEntryXml
 	                            $xmlDoc.Groups.AppendChild($fragment) | Out-Null
@@ -39790,7 +39791,7 @@ ${nextIndex}Parameters=$scriptParamsVal
     </NTService>
 "@
 	                        if (Test-Path $servicesXmlPath) {
-	                            [xml]$xmlDoc = Get-Content -Path $servicesXmlPath -Raw
+	                            $xmlDoc = & $readXml $servicesXmlPath
 	                            $fragment = $xmlDoc.CreateDocumentFragment()
 	                            $fragment.InnerXml = $serviceEntryXml
 	                            $xmlDoc.NTServices.AppendChild($fragment) | Out-Null
@@ -39916,7 +39917,7 @@ $serviceEntryXml
     </File>
 "@
 	                        if (Test-Path $filesXmlPath) {
-	                            [xml]$xmlDoc = Get-Content -Path $filesXmlPath -Raw
+	                            $xmlDoc = & $readXml $filesXmlPath
 	                            $fragment = $xmlDoc.CreateDocumentFragment()
 	                            $fragment.InnerXml = $fileEntryXml
 	                            $xmlDoc.Files.AppendChild($fragment) | Out-Null
@@ -40034,7 +40035,7 @@ $fileEntryXml
         </$($ruleDirection)boundRule>
 "@
 	                        if (Test-Path $firewallXmlPath) {
-	                            [xml]$xmlDoc = Get-Content -Path $firewallXmlPath -Raw
+	                            $xmlDoc = & $readXml $firewallXmlPath
 	                            $fragment = $xmlDoc.CreateDocumentFragment()
 	                            $fragment.InnerXml = $ruleEntryXml
 	                            $xmlDoc.WindowsFirewall.FirewallRules.AppendChild($fragment) | Out-Null
@@ -40225,6 +40226,15 @@ function Assert-GPOWriteLocation {
 	    Show-Line "This GPO's clients read it from a folder other than its own in SYSVOL - acting on that folder" -Class Hint
 	    Show-KeyValue "Redirected folder:" $WriteLocation.ClientRoot
 	}
+}
+function Read-GPOXmlForUpdate {
+	[CmdletBinding()]
+	[OutputType([xml])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    [string]$Path
+	)
+	return [xml](ConvertFrom-SYSVOLFileBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
 }
 function Sync-GPOSYSVOLPermissions {
 	[CmdletBinding()]
@@ -40580,7 +40590,7 @@ function Import-GPOState {
 	    [PSCustomObject]$WriteLocation
 	)
 	if (-not (Test-Path $Path)) { throw "Backup file not found: $Path" }
-	$backup = Get-Content -Path $Path -Raw | ConvertFrom-Json
+	$backup = Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
 	if ($backup.adPEASBackupType -ne 'GPO') { throw "Not an adPEAS GPO backup file: $Path" }
 	if ($backup.gpoGuid -and ($backup.gpoGuid -ne $GPOGUID)) {
 	    Write-Warning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
@@ -40677,11 +40687,12 @@ function Remove-GPOPayloadItem {
 	$targetName = $ItemName
 	$memberSidVal = $MemberSID
 	$typeVal = $Type
+	$readXml = { param($p) Read-GPOXmlForUpdate -Path $p }
 	$smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Remove GPO payload item" -ErrorHandling Stop -ScriptBlock {
 	    param($basePath)
 	    $file = Join-Path $basePath "$relTail\$rel"
 	    if (-not (Test-Path $file)) { return @{ Success = $false; NotFound = $true } }
-	    [xml]$xml = Get-Content -Path $file -Raw
+	    $xml = & $readXml $file
 	    $removed = 0
 	    if ($typeVal -eq 'FirewallRule') {
 	        $rulesNode = $xml.SelectSingleNode("//FirewallRules")
@@ -106572,7 +106583,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261211-0119"
+$Script:adPEASVersion = "2.15.0+20261211-0931"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
