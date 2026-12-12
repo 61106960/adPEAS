@@ -13460,6 +13460,48 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
             @{ Attribute = 'RelayStatus'; Pattern = '^Broad sender spoofing'; Severity = 'Finding' }
         )
     }
+    'EXCHANGE_SMTP_CONNECTOR_EXTERNALLY_SECURED' = @{
+        Title = "SMTP Receive Connector Trusts Its Remote IP Ranges (ExternalAuthoritative)"
+        Risk = "Finding"
+        BaseScore = 65
+        Description = "The connector's authentication mechanism is ExternalAuthoritative. Exchange then treats every session from an address in the connector's remote IP ranges as secured outside Exchange - by IPsec or a dedicated network - and gives it the rights of an Exchange server without a credential: relay to any recipient domain, any sender address including internal ones, and no anti-spam filtering. Microsoft documents it as one way to let applications relay. The connector's permissions do not show it; the mechanism is read from the connector's inbound security flag. Where the ranges take every address, or cannot be read, any host that reaches the port is such a session. Where they are restricted, whoever controls a host in them can send mail as anyone in the organization."
+        Impact = @(
+            "Hosts in the remote IP ranges relay to any recipient domain without authenticating"
+            "They may use any internal sender address - mail that appears to come from an executive passes as internal mail"
+            "Their mail bypasses the anti-spam and malware filters on the connector"
+        )
+        Attack = @(
+            "1. Reach the connector's listening port from an address inside its remote IP ranges"
+            "2. Open an SMTP session without authenticating"
+            "3. Issue MAIL FROM with an internal address and RCPT TO with any recipient"
+            "4. Exchange accepts the message as if an Exchange server had sent it"
+        )
+        Remediation = @(
+            "Narrow the remote IP ranges to the hosts that actually need to relay"
+            "Where applications only need to relay, prefer an anonymous relay connector that grants ms-Exch-SMTP-Accept-Any-Recipient to Anonymous Logon alone - it does not let them claim internal senders or bypass anti-spam"
+            "Use ExternalAuthoritative only where the network path is secured, as the mechanism assumes"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the connectors that use ExternalAuthoritative, with the ranges they trust"
+                Command = "Get-ReceiveConnector | Where-Object { `$_.AuthMechanism -like '*ExternalAuthoritative*' } | Select-Object Identity,Bindings,RemoteIPRanges,AuthMechanism,PermissionGroups"
+            }
+            @{
+                Description = "Restrict a connector to the hosts that need it"
+                Command = "Set-ReceiveConnector 'SERVER\CONNECTOR_NAME' -RemoteIPRanges 192.0.2.10,192.0.2.11"
+            }
+        )
+        References = @(
+            @{ Title = "Allow anonymous relay on Exchange servers"; Url = "https://learn.microsoft.com/en-us/exchange/mail-flow/connectors/allow-anonymous-relay" }
+            @{ Title = "Receive connector authentication mechanisms"; Url = "https://learn.microsoft.com/en-us/exchange/receive-connector-authentication-mechanisms-exchange-2013-help" }
+        )
+        Tools = @("swaks", "telnet")
+        MITRE = "T1566"
+        Triggers = @(
+            @{ Attribute = 'RelayStatus'; Pattern = '^Externally secured relay'; Severity = 'Finding' }
+            @{ Attribute = 'RelayStatus'; Pattern = '^Restricted externally secured relay'; Severity = 'Hint' }
+        )
+    }
     'EXCHANGE_SMTP_CONNECTOR_AUTHENTICATED' = @{
         Title = "SMTP Receive Connector Requires Authentication"
         Risk = "Secure"
@@ -95192,12 +95234,12 @@ function Get-ExchangeInfrastructure {
                     'ms-exch-smtp-accept-authentication-flag'         = 'have messages treated as authenticated'
                 }
                 try {
-                    $rightNameFilters = @($smtpRightMeaning.Keys | ForEach-Object { "(displayName=$_)" })
+                    $rightNameFilters = @($smtpRightMeaning.Keys | ForEach-Object { "(cn=$_)" })
                     $rightsFilter = '(&(objectClass=controlAccessRight)(|' + ($rightNameFilters -join '') + '))'
-                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'displayName','rightsGuid' @connectionParams)
+                    $smtpRights = @(Get-DomainObject -LDAPFilter $rightsFilter -SearchBase "CN=Extended-Rights,$configDN" -Properties 'cn','rightsGuid' @connectionParams)
                     foreach ($right in $smtpRights) {
-                        if ($right.rightsGuid -and $right.displayName) {
-                            $smtpRightsByGuid[([string]$right.rightsGuid).ToLower()] = ([string]$right.displayName).ToLower()
+                        if ($right.rightsGuid -and $right.cn) {
+                            $smtpRightsByGuid[([string]$right.rightsGuid).ToLower()] = ([string]$right.cn).ToLower()
                         }
                     }
                     Write-Log "[Get-ExchangeInfrastructure] Resolved $($smtpRightsByGuid.Count) SMTP extended right(s) from the Configuration partition"
@@ -95290,17 +95332,44 @@ function Get-ExchangeInfrastructure {
                             Write-Log "[Get-ExchangeInfrastructure] Error parsing connector ACL for ${connectorDN}: $_" -Level Error
                         }
                     }
+                    $rangeList = @()
+                    $remoteRanges = $connector.msExchSMTPReceiveRemoteIPRanges
+                    if ($remoteRanges) {
+                        $rangeList = if ($remoteRanges -is [array]) { @($remoteRanges | ForEach-Object { [string]$_ }) } else { @([string]$remoteRanges) }
+                    }
+                    $printableRanges = @($rangeList | Where-Object { $_ -match '^[0-9a-fA-F:.\-/]+$' })
+                    $rangesReadable = (@($rangeList).Count -gt 0 -and @($printableRanges).Count -eq @($rangeList).Count)
+                    $wholeAddressSpace = @('0.0.0.0-255.255.255.255', '::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', '0.0.0.0/0', '::/0')
+                    $rangesUnrestricted = @($rangeList | Where-Object { $wholeAddressSpace -contains ([string]$_).Trim().ToLower() }).Count -gt 0
+                    $externallySecured = $false
+                    $securityFlagValue = 0L
+                    if ($null -ne $connector.msExchSMTPReceiveInboundSecurityFlag -and
+                        [int64]::TryParse([string]$connector.msExchSMTPReceiveInboundSecurityFlag, [ref]$securityFlagValue)) {
+                        $externallySecured = (($securityFlagValue -band 0x20) -ne 0)
+                    }
                     $anonymousRights = @($anonymousGrants | ForEach-Object { $_.Right })
                     $broadRights = @($broadGrants | ForEach-Object { $_.Right })
                     $verdict = $null
                     $consoleClass = 'Standard'
-                    if (-not $descriptorRead) {
+                    if (-not $descriptorRead -and -not $externallySecured) {
                         $verdict = 'Unknown - the connector security descriptor could not be read'
                         $consoleClass = 'Hint'
                     }
                     elseif ($anonymousRights -contains 'ms-exch-smtp-accept-any-recipient') {
                         $verdict = 'Open relay - unauthenticated senders can relay to any recipient domain'
                         $consoleClass = 'Finding'
+                    }
+                    elseif ($externallySecured -and ($rangesUnrestricted -or -not $rangesReadable)) {
+                        $verdict = if ($rangesUnrestricted) {
+                            'Externally secured relay - every address may relay and send as an internal sender without a credential'
+                        } else {
+                            'Externally secured relay - the remote IP ranges could not be read; every host in them may relay and send as an internal sender without a credential'
+                        }
+                        $consoleClass = 'Finding'
+                    }
+                    elseif ($externallySecured) {
+                        $verdict = 'Restricted externally secured relay - the hosts in the remote IP ranges may relay and send as an internal sender without a credential'
+                        $consoleClass = 'Hint'
                     }
                     elseif (($anonymousRights -contains 'ms-exch-smtp-accept-authoritative-domain-sender') -or
                             ($anonymousRights -contains 'ms-exch-smtp-accept-any-sender')) {
@@ -95358,13 +95427,8 @@ function Get-ExchangeInfrastructure {
                         $bindingList = if ($connectorBindings -is [array]) { @($connectorBindings | ForEach-Object { [string]$_ }) } else { @([string]$connectorBindings) }
                         $connectorObj | Add-Member -NotePropertyName 'Bindings' -NotePropertyValue $bindingList -Force
                     }
-                    $remoteRanges = $connector.msExchSMTPReceiveRemoteIPRanges
-                    if ($remoteRanges) {
-                        $rangeList = if ($remoteRanges -is [array]) { @($remoteRanges | ForEach-Object { [string]$_ }) } else { @([string]$remoteRanges) }
-                        $printableRanges = @($rangeList | Where-Object { $_ -match '^[0-9a-fA-F:.\-/]+$' })
-                        if (@($printableRanges).Count -eq @($rangeList).Count -and @($rangeList).Count -gt 0) {
-                            $connectorObj | Add-Member -NotePropertyName 'RemoteIPRanges' -NotePropertyValue $rangeList -Force
-                        }
+                    if ($rangesReadable) {
+                        $connectorObj | Add-Member -NotePropertyName 'RemoteIPRanges' -NotePropertyValue $rangeList -Force
                     }
                     $allGrants = @($anonymousGrants + $broadGrants | ForEach-Object { $_.Display })
                     if (@($allGrants).Count -gt 0) {
@@ -95377,6 +95441,7 @@ function Get-ExchangeInfrastructure {
                 }
                 $riskyConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Finding' })
                 $broadRelayConnectors = @($connectorResults | Where-Object { $_.ConsoleClass -eq 'Hint' -and $_.RelayStatus -like 'Broad*' })
+                $restrictedRelayConnectors = @($connectorResults | Where-Object { $_.RelayStatus -like 'Restricted externally secured relay*' })
                 $unreadConnectors = @($connectorResults | Where-Object { $_.RelayStatus -like 'Unknown*' })
                 if ($unreadConnectors.Count -gt 0) {
                     Show-Line "$($unreadConnectors.Count) of $(@($connectorResults).Count) receive connector(s) could not be assessed - their permissions are unknown, not clean" -Class Hint
@@ -95388,8 +95453,16 @@ function Get-ExchangeInfrastructure {
                     if ($broadRiskyCount -gt 0) { $whom += "$broadRiskyCount for all domain principals" }
                     Show-Line "Found $($riskyConnectors.Count) of $(@($connectorResults).Count) receive connector(s) with abusable SMTP rights - $($whom -join ', '):" -Class Finding
                 }
-                elseif ($broadRelayConnectors.Count -gt 0) {
-                    Show-Line "Found $($broadRelayConnectors.Count) of $(@($connectorResults).Count) receive connector(s) that let every domain principal relay:" -Class Hint
+                elseif ($broadRelayConnectors.Count -gt 0 -or $restrictedRelayConnectors.Count -gt 0) {
+                    $hintParts = @()
+                    if ($broadRelayConnectors.Count -gt 0) {
+                        $hintParts += "$($broadRelayConnectors.Count) of $(@($connectorResults).Count) receive connector(s) that let every domain principal relay"
+                    }
+                    if ($restrictedRelayConnectors.Count -gt 0) {
+                        $ofTotal = if ($hintParts) { '' } else { " of $(@($connectorResults).Count)" }
+                        $hintParts += "$($restrictedRelayConnectors.Count)$ofTotal receive connector(s) that let the hosts in their remote IP ranges relay without a credential"
+                    }
+                    Show-Line "Found $($hintParts -join ', '):" -Class Hint
                 }
                 elseif ($unreadConnectors.Count -eq 0) {
                     Show-Line "No receive connector grants relay or sender-spoofing rights to unauthenticated senders" -Class Secure
@@ -110015,7 +110088,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-1720"
+$Script:adPEASVersion = "2.15.0+20261212-1803"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

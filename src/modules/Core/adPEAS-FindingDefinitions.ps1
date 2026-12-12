@@ -9498,6 +9498,51 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
         )
     }
 
+    'EXCHANGE_SMTP_CONNECTOR_EXTERNALLY_SECURED' = @{
+        Title = "SMTP Receive Connector Trusts Its Remote IP Ranges (ExternalAuthoritative)"
+        # Finding when the ranges take every address or cannot be read, Hint when they are
+        # restricted (user decision).
+        Risk = "Finding"
+        BaseScore = 65
+        Description = "The connector's authentication mechanism is ExternalAuthoritative. Exchange then treats every session from an address in the connector's remote IP ranges as secured outside Exchange - by IPsec or a dedicated network - and gives it the rights of an Exchange server without a credential: relay to any recipient domain, any sender address including internal ones, and no anti-spam filtering. Microsoft documents it as one way to let applications relay. The connector's permissions do not show it; the mechanism is read from the connector's inbound security flag. Where the ranges take every address, or cannot be read, any host that reaches the port is such a session. Where they are restricted, whoever controls a host in them can send mail as anyone in the organization."
+        Impact = @(
+            "Hosts in the remote IP ranges relay to any recipient domain without authenticating"
+            "They may use any internal sender address - mail that appears to come from an executive passes as internal mail"
+            "Their mail bypasses the anti-spam and malware filters on the connector"
+        )
+        Attack = @(
+            "1. Reach the connector's listening port from an address inside its remote IP ranges"
+            "2. Open an SMTP session without authenticating"
+            "3. Issue MAIL FROM with an internal address and RCPT TO with any recipient"
+            "4. Exchange accepts the message as if an Exchange server had sent it"
+        )
+        Remediation = @(
+            "Narrow the remote IP ranges to the hosts that actually need to relay"
+            "Where applications only need to relay, prefer an anonymous relay connector that grants ms-Exch-SMTP-Accept-Any-Recipient to Anonymous Logon alone - it does not let them claim internal senders or bypass anti-spam"
+            "Use ExternalAuthoritative only where the network path is secured, as the mechanism assumes"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the connectors that use ExternalAuthoritative, with the ranges they trust"
+                Command = "Get-ReceiveConnector | Where-Object { `$_.AuthMechanism -like '*ExternalAuthoritative*' } | Select-Object Identity,Bindings,RemoteIPRanges,AuthMechanism,PermissionGroups"
+            }
+            @{
+                Description = "Restrict a connector to the hosts that need it"
+                Command = "Set-ReceiveConnector 'SERVER\CONNECTOR_NAME' -RemoteIPRanges 192.0.2.10,192.0.2.11"
+            }
+        )
+        References = @(
+            @{ Title = "Allow anonymous relay on Exchange servers"; Url = "https://learn.microsoft.com/en-us/exchange/mail-flow/connectors/allow-anonymous-relay" }
+            @{ Title = "Receive connector authentication mechanisms"; Url = "https://learn.microsoft.com/en-us/exchange/receive-connector-authentication-mechanisms-exchange-2013-help" }
+        )
+        Tools = @("swaks", "telnet")
+        MITRE = "T1566"
+        Triggers = @(
+            @{ Attribute = 'RelayStatus'; Pattern = '^Externally secured relay'; Severity = 'Finding' }
+            @{ Attribute = 'RelayStatus'; Pattern = '^Restricted externally secured relay'; Severity = 'Hint' }
+        )
+    }
+
     'EXCHANGE_SMTP_CONNECTOR_AUTHENTICATED' = @{
         Title = "SMTP Receive Connector Requires Authentication"
         Risk = "Secure"

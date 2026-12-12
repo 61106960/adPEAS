@@ -1817,6 +1817,7 @@ Analyzes enterprise application infrastructure.
 - Virtual directories, external host names and SMTP listening ports, from the Configuration partition
 - Hybrid deployment with Exchange Online (a service principal shared with the tenant)
 - SMTP receive connectors that grant relay or sender rights to unauthenticated senders, and relay to every domain principal (a hint). On the three connectors Exchange setup creates on each server - Default, Client Frontend and Client Proxy - relay for Authenticated Users is how mail clients submit, and a note
+- SMTP receive connectors whose authentication mechanism is ExternalAuthoritative: every host in the connector's remote IP ranges relays and may send as an internal sender without a credential. A finding when the ranges take every address or cannot be read, a hint when they are restricted. The mechanism is read from bit 0x20 of the connector's inbound security flag (measured); its permissions do not show it.
 - Whether Exchange holds WriteDacl on the domain object (a member can grant itself the replication rights DCSync needs)
 - Extended Protection for Authentication (EPA) status on Exchange web endpoints (EWS, MRSProxy, API, Autodiscover, OAB, MAPI, RPC), see [How the EPA probe works](#how-the-epa-probe-works)
 - Exchange Trusted Subsystem group membership (high-privilege service accounts)
