@@ -21771,17 +21771,6 @@ function Get-AttributeSeverity {
             $IsComputer = $true
         }
     }
-    if ($Name -eq 'TemplateACL' -and $Value) {
-        $entries = if ($Value -is [array]) { $Value } else { @($Value) }
-        foreach ($entry in $entries) {
-            if (-not $entry.SID) { continue }
-            $privResult = Test-IsPrivileged -Identity $entry.SID
-            if (-not $privResult.IsPrivileged) {
-                return 'Note'
-            }
-        }
-        return 'Standard'
-    }
     $triggerSeverity = Get-SeverityFromTrigger -Name $Name -Value $Value `
         -IsComputer $IsComputer -SourceObject $SourceObject
     if ($null -ne $triggerSeverity) {
@@ -22256,39 +22245,6 @@ function Convert-InheritedFromToRenderValues {
     }
     $maxSev = Get-MaxSeverityFromValues -Values $renderValues
     return @{
-        RowType             = 'MultiValue'
-        OverallSeverity     = $maxSev
-        ForceAttributeClass = ($maxSev -ne 'Standard')
-        Values              = $renderValues
-    }
-}
-function Convert-TemplateACLToRenderValues {
-    [CmdletBinding()]
-    param([string]$Name, $Value, $Context)
-    $aces = @($Value)
-    if ($aces.Count -eq 0) { return $null }
-    $renderValues = @()
-    foreach ($ace in $aces) {
-        if ($ace -isnot [PSCustomObject]) { continue }
-        $display = "$($ace.Identity): $($ace.Right)"
-        $sid = $ace.SID
-        $severity = 'Standard'
-        if ($sid) {
-            $privCheck = Test-IsPrivileged -Identity $sid
-            $severity = switch ($privCheck.Category) {
-                'Privileged'  { 'Standard' }
-                'BroadGroup'  { 'Finding' }
-                default       { 'Hint' }
-            }
-        }
-        $findingId = if ($severity -ne 'Standard') { 'ESC4_TEMPLATE' } else { $null }
-        $renderValues += New-RenderValue -Display $display -Severity $severity `
-            -FindingId $findingId -RawValue $ace
-    }
-    if ($renderValues.Count -eq 0) { return $null }
-    $maxSev = Get-MaxSeverityFromValues -Values $renderValues
-    return @{
-        DisplayName         = 'templateACL'
         RowType             = 'MultiValue'
         OverallSeverity     = $maxSev
         ForceAttributeClass = ($maxSev -ne 'Standard')
@@ -22819,7 +22775,6 @@ $Script:AttributeTransformers['inheritedFrom']               = ${function:Conver
 $Script:AttributeTransformers['DangerousACEs']               = ${function:Convert-DangerousACEsToRenderValues}
 $Script:AttributeTransformers['MembersAdded']               = ${function:Convert-MembersAddedToRenderValues}
 $Script:AttributeTransformers['TargetGroup']                 = ${function:Convert-TargetGroupToRenderValues}
-$Script:AttributeTransformers['TemplateACL']                 = ${function:Convert-TemplateACLToRenderValues}
 $Script:AttributeTransformers['DangerousPermissions']        = ${function:Convert-DangerousPermToRenderValues}
 $Script:AttributeTransformers['SysvolPermissions']           = ${function:Convert-DangerousPermToRenderValues}
 $Script:AttributeTransformers['EnrollmentPrincipals']        = ${function:Convert-EnrollPrincipalsToRenderValues}
@@ -92880,54 +92835,6 @@ function Get-ADCSTemplate {
                 $template | Add-Member -NotePropertyName 'enrollmentDeniedPrincipals' -NotePropertyValue @($enrollmentDenied) -Force
             }
             $template | Add-Member -NotePropertyName 'EnrollmentRightsRead' -NotePropertyValue (@($sdACEs).Count -gt 0)
-            $templateACL = @()
-            $writeRights = @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner')
-            if (@($sdACEs).Count -gt 0) {
-                $seenSIDs = @{}
-                foreach ($ace in $sdACEs) {
-                    if ($ace.Type -ne 'Allow') { continue }
-                    if (-not $ace.SID) { continue }
-                    if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
-                    $hasWriteRight = $false
-                    $matchedRight = ""
-                    if (-not $ace.ObjectType) {
-                        foreach ($right in $writeRights) {
-                            if ($ace.Rights -match $right) {
-                                $hasWriteRight = $true
-                                $matchedRight = $right
-                                break
-                            }
-                        }
-                    }
-                    if (-not $hasWriteRight -and $ace.Rights -match 'WriteProperty') {
-                        if (-not $ace.ObjectType) {
-                            $hasWriteRight = $true
-                            $matchedRight = "WriteProperty"
-                        }
-                    }
-                    if (-not $hasWriteRight) { continue }
-                    $dedupeKey = "$($ace.SID)|$matchedRight"
-                    if ($seenSIDs.ContainsKey($dedupeKey)) { continue }
-                    $seenSIDs[$dedupeKey] = $true
-                    $templateACL += [PSCustomObject]@{
-                        Identity = if ($ace.Name) { $ace.Name } else { $ace.SID }
-                        SID      = $ace.SID
-                        Right    = $matchedRight
-                    }
-                }
-            }
-            if ($coreTemplate.nTSecurityDescriptor -and $coreTemplate.nTSecurityDescriptor.Owner) {
-                $ownerSID  = $coreTemplate.nTSecurityDescriptor.Owner.SID
-                $ownerName = $coreTemplate.nTSecurityDescriptor.Owner.Name
-                if ($ownerSID -and -not ($templateACL | Where-Object { $_.SID -eq $ownerSID -and $_.Right -eq 'Owner' })) {
-                    $templateACL += [PSCustomObject]@{
-                        Identity = if ($ownerName) { $ownerName } else { $ownerSID }
-                        SID      = $ownerSID
-                        Right    = 'Owner'
-                    }
-                }
-            }
-            $template | Add-Member -NotePropertyName 'TemplateACL' -NotePropertyValue $templateACL
             Write-Output $template
         }
         if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing certificate templates" -Completed }
@@ -110108,7 +110015,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-1642"
+$Script:adPEASVersion = "2.15.0+20261212-1720"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 16:42:01
-    Version: 2.15.0+20261212-1642
+    Build: 2026-12-12 17:20:30
+    Version: 2.15.0+20261212-1720
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -28657,20 +28657,6 @@ function Get-AttributeSeverity {
         }
     }
 
-    # TemplateACL: promote to Primary (Note severity) only when a low-privileged identity
-    # has write/modify rights on the template. All-privileged ACLs stay in Extended (Standard).
-    if ($Name -eq 'TemplateACL' -and $Value) {
-        $entries = if ($Value -is [array]) { $Value } else { @($Value) }
-        foreach ($entry in $entries) {
-            if (-not $entry.SID) { continue }
-            $privResult = Test-IsPrivileged -Identity $entry.SID
-            if (-not $privResult.IsPrivileged) {
-                return 'Note'   # Non-Standard -> auto-promoted to Primary
-            }
-        }
-        return 'Standard'   # All privileged -> stays in Extended
-    }
-
     # Delegate to FindingDefinitions triggers (Single Source of Truth)
     $triggerSeverity = Get-SeverityFromTrigger -Name $Name -Value $Value `
         -IsComputer $IsComputer -SourceObject $SourceObject
@@ -29370,51 +29356,6 @@ function Convert-InheritedFromToRenderValues {
 
     $maxSev = Get-MaxSeverityFromValues -Values $renderValues
     return @{
-        RowType             = 'MultiValue'
-        OverallSeverity     = $maxSev
-        ForceAttributeClass = ($maxSev -ne 'Standard')
-        Values              = $renderValues
-    }
-}
-
-# --- TemplateACL Transformer ---
-# Displays write/modify permissions on certificate templates (owner + dangerous rights)
-# Color-coding: Standard = expected admin, Hint = operator/unknown, Finding = non-privileged
-function Convert-TemplateACLToRenderValues {
-    [CmdletBinding()]
-    param([string]$Name, $Value, $Context)
-
-    $aces = @($Value)
-    if ($aces.Count -eq 0) { return $null }
-
-    $renderValues = @()
-    foreach ($ace in $aces) {
-        if ($ace -isnot [PSCustomObject]) { continue }
-
-        $display = "$($ace.Identity): $($ace.Right)"
-        $sid = $ace.SID
-
-        # Determine severity based on privilege level
-        $severity = 'Standard'
-        if ($sid) {
-            $privCheck = Test-IsPrivileged -Identity $sid
-            $severity = switch ($privCheck.Category) {
-                'Privileged'  { 'Standard' }   # Domain Admins, Enterprise Admins, SYSTEM - expected
-                'BroadGroup'  { 'Finding' }    # Everyone, Auth Users, Domain Users - dangerous
-                default       { 'Hint' }       # Operator-level or unknown
-            }
-        }
-
-        $findingId = if ($severity -ne 'Standard') { 'ESC4_TEMPLATE' } else { $null }
-        $renderValues += New-RenderValue -Display $display -Severity $severity `
-            -FindingId $findingId -RawValue $ace
-    }
-
-    if ($renderValues.Count -eq 0) { return $null }
-
-    $maxSev = Get-MaxSeverityFromValues -Values $renderValues
-    return @{
-        DisplayName         = 'templateACL'
         RowType             = 'MultiValue'
         OverallSeverity     = $maxSev
         ForceAttributeClass = ($maxSev -ne 'Standard')
@@ -30181,7 +30122,6 @@ $Script:AttributeTransformers['inheritedFrom']               = ${function:Conver
 $Script:AttributeTransformers['DangerousACEs']               = ${function:Convert-DangerousACEsToRenderValues}
 $Script:AttributeTransformers['MembersAdded']               = ${function:Convert-MembersAddedToRenderValues}
 $Script:AttributeTransformers['TargetGroup']                 = ${function:Convert-TargetGroupToRenderValues}
-$Script:AttributeTransformers['TemplateACL']                 = ${function:Convert-TemplateACLToRenderValues}
 $Script:AttributeTransformers['DangerousPermissions']        = ${function:Convert-DangerousPermToRenderValues}
 # The NTFS half of a GPO, rendered the same way: one row per rule, each resolved against
 # its own attribute name - which is why the transformer above reads $Name instead of
@@ -148159,72 +148099,6 @@ function Get-ADCSTemplate {
             # from. Get-ADCSVulnerabilities tells the two apart.
             $template | Add-Member -NotePropertyName 'EnrollmentRightsRead' -NotePropertyValue (@($sdACEs).Count -gt 0)
 
-            # Rights that modify the template itself (ESC4 context), for display
-            $templateACL = @()
-            $writeRights = @('GenericAll', 'GenericWrite', 'WriteDacl', 'WriteOwner')
-
-            if (@($sdACEs).Count -gt 0) {
-                $seenSIDs = @{}
-                foreach ($ace in $sdACEs) {
-                    if ($ace.Type -ne 'Allow') { continue }
-                    if (-not $ace.SID) { continue }
-
-                    # The same two readings as for enrollment: an inherit-only ACE does not
-                    # apply to the template, and a scoped one grants its mask on the
-                    # attribute or child class it names only - GenericAll scoped that way
-                    # is no control over the template.
-                    if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
-
-                    $hasWriteRight = $false
-                    $matchedRight = ""
-
-                    if (-not $ace.ObjectType) {
-                        foreach ($right in $writeRights) {
-                            if ($ace.Rights -match $right) {
-                                $hasWriteRight = $true
-                                $matchedRight = $right
-                                break
-                            }
-                        }
-                    }
-
-                    # WriteProperty on all properties (empty ObjectType = all properties)
-                    if (-not $hasWriteRight -and $ace.Rights -match 'WriteProperty') {
-                        if (-not $ace.ObjectType) {
-                            $hasWriteRight = $true
-                            $matchedRight = "WriteProperty"
-                        }
-                    }
-
-                    if (-not $hasWriteRight) { continue }
-
-                    $dedupeKey = "$($ace.SID)|$matchedRight"
-                    if ($seenSIDs.ContainsKey($dedupeKey)) { continue }
-                    $seenSIDs[$dedupeKey] = $true
-
-                    $templateACL += [PSCustomObject]@{
-                        Identity = if ($ace.Name) { $ace.Name } else { $ace.SID }
-                        SID      = $ace.SID
-                        Right    = $matchedRight
-                    }
-                }
-            }
-
-            # The owner holds WRITE_DAC implicitly
-            if ($coreTemplate.nTSecurityDescriptor -and $coreTemplate.nTSecurityDescriptor.Owner) {
-                $ownerSID  = $coreTemplate.nTSecurityDescriptor.Owner.SID
-                $ownerName = $coreTemplate.nTSecurityDescriptor.Owner.Name
-                if ($ownerSID -and -not ($templateACL | Where-Object { $_.SID -eq $ownerSID -and $_.Right -eq 'Owner' })) {
-                    $templateACL += [PSCustomObject]@{
-                        Identity = if ($ownerName) { $ownerName } else { $ownerSID }
-                        SID      = $ownerSID
-                        Right    = 'Owner'
-                    }
-                }
-            }
-
-            $template | Add-Member -NotePropertyName 'TemplateACL' -NotePropertyValue $templateACL
-
             Write-Output $template
         }
         if ($totalTemplates -gt $Script:ProgressThreshold) { Show-Progress -Activity "Analyzing certificate templates" -Completed }
@@ -171941,7 +171815,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1642"
+$Script:adPEASVersion = "2.15.0+20261212-1720"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

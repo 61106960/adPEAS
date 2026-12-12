@@ -79,20 +79,6 @@ function Get-AttributeSeverity {
         }
     }
 
-    # TemplateACL: promote to Primary (Note severity) only when a low-privileged identity
-    # has write/modify rights on the template. All-privileged ACLs stay in Extended (Standard).
-    if ($Name -eq 'TemplateACL' -and $Value) {
-        $entries = if ($Value -is [array]) { $Value } else { @($Value) }
-        foreach ($entry in $entries) {
-            if (-not $entry.SID) { continue }
-            $privResult = Test-IsPrivileged -Identity $entry.SID
-            if (-not $privResult.IsPrivileged) {
-                return 'Note'   # Non-Standard -> auto-promoted to Primary
-            }
-        }
-        return 'Standard'   # All privileged -> stays in Extended
-    }
-
     # Delegate to FindingDefinitions triggers (Single Source of Truth)
     $triggerSeverity = Get-SeverityFromTrigger -Name $Name -Value $Value `
         -IsComputer $IsComputer -SourceObject $SourceObject
@@ -792,51 +778,6 @@ function Convert-InheritedFromToRenderValues {
 
     $maxSev = Get-MaxSeverityFromValues -Values $renderValues
     return @{
-        RowType             = 'MultiValue'
-        OverallSeverity     = $maxSev
-        ForceAttributeClass = ($maxSev -ne 'Standard')
-        Values              = $renderValues
-    }
-}
-
-# --- TemplateACL Transformer ---
-# Displays write/modify permissions on certificate templates (owner + dangerous rights)
-# Color-coding: Standard = expected admin, Hint = operator/unknown, Finding = non-privileged
-function Convert-TemplateACLToRenderValues {
-    [CmdletBinding()]
-    param([string]$Name, $Value, $Context)
-
-    $aces = @($Value)
-    if ($aces.Count -eq 0) { return $null }
-
-    $renderValues = @()
-    foreach ($ace in $aces) {
-        if ($ace -isnot [PSCustomObject]) { continue }
-
-        $display = "$($ace.Identity): $($ace.Right)"
-        $sid = $ace.SID
-
-        # Determine severity based on privilege level
-        $severity = 'Standard'
-        if ($sid) {
-            $privCheck = Test-IsPrivileged -Identity $sid
-            $severity = switch ($privCheck.Category) {
-                'Privileged'  { 'Standard' }   # Domain Admins, Enterprise Admins, SYSTEM - expected
-                'BroadGroup'  { 'Finding' }    # Everyone, Auth Users, Domain Users - dangerous
-                default       { 'Hint' }       # Operator-level or unknown
-            }
-        }
-
-        $findingId = if ($severity -ne 'Standard') { 'ESC4_TEMPLATE' } else { $null }
-        $renderValues += New-RenderValue -Display $display -Severity $severity `
-            -FindingId $findingId -RawValue $ace
-    }
-
-    if ($renderValues.Count -eq 0) { return $null }
-
-    $maxSev = Get-MaxSeverityFromValues -Values $renderValues
-    return @{
-        DisplayName         = 'templateACL'
         RowType             = 'MultiValue'
         OverallSeverity     = $maxSev
         ForceAttributeClass = ($maxSev -ne 'Standard')
@@ -1603,7 +1544,6 @@ $Script:AttributeTransformers['inheritedFrom']               = ${function:Conver
 $Script:AttributeTransformers['DangerousACEs']               = ${function:Convert-DangerousACEsToRenderValues}
 $Script:AttributeTransformers['MembersAdded']               = ${function:Convert-MembersAddedToRenderValues}
 $Script:AttributeTransformers['TargetGroup']                 = ${function:Convert-TargetGroupToRenderValues}
-$Script:AttributeTransformers['TemplateACL']                 = ${function:Convert-TemplateACLToRenderValues}
 $Script:AttributeTransformers['DangerousPermissions']        = ${function:Convert-DangerousPermToRenderValues}
 # The NTFS half of a GPO, rendered the same way: one row per rule, each resolved against
 # its own attribute name - which is why the transformer above reads $Name instead of
