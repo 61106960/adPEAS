@@ -248,31 +248,16 @@ function Get-SMBSigningStatus {
                             if ($null -ne $serverRequire -or $null -ne $serverEnable -or
                                 $null -ne $clientRequire -or $null -ne $clientEnable) {
 
-                                # Determine Server Status
-                                $serverStatus = if ($null -eq $serverRequire -and $null -eq $serverEnable) {
-                                    "Not configured"
-                                } elseif ($serverRequire -eq 1) {
-                                    "Required"
-                                } elseif ($serverEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($serverRequire -eq 0 -or $serverEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
+                                $serverStatus = ConvertTo-SMBSigningStatus -Require $serverRequire -Enable $serverEnable
+                                $clientStatus = ConvertTo-SMBSigningStatus -Require $clientRequire -Enable $clientEnable
 
-                                # Determine Client Status
-                                $clientStatus = if ($null -eq $clientRequire -and $null -eq $clientEnable) {
-                                    "Not configured"
-                                } elseif ($clientRequire -eq 1) {
-                                    "Required"
-                                } elseif ($clientEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($clientRequire -eq 0 -or $clientEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
+                                # The four values themselves, for the precedence: each is a
+                                # setting of its own, and a policy that sets only one of them
+                                # leaves the other to a policy below it.
+                                $gpo | Add-Member -NotePropertyName '_ServerRequire' -NotePropertyValue $serverRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ServerEnable' -NotePropertyValue $serverEnable -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientRequire' -NotePropertyValue $clientRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientEnable' -NotePropertyValue $clientEnable -Force
 
                                 # Get GPO linkage
                                 $gpoLinkage = Get-GPOLinkage
@@ -408,7 +393,19 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
+                # Require and Enable are two settings: a policy above the Default Domain
+                # Controllers Policy that sets only EnableSecuritySignature leaves its
+                # RequireSecuritySignature in force. Each is decided on its own, and the
+                # status in force - and the policy it is credited to - built from the winners.
+                $smbRawSettings = @(
+                    @{ Property = '_ServerRequire'; Label = 'server require' }
+                    @{ Property = '_ServerEnable';  Label = 'server enable' }
+                    @{ Property = '_ClientRequire'; Label = 'client require' }
+                    @{ Property = '_ClientEnable';  Label = 'client enable' }
+                )
+                $dcSigning = Resolve-SMBSigningWinner -RawWinner (
+                    Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbRawSettings -GPOStatusMap $gpoStatusMap)
+                $settingWinners = $dcSigning.Winner
 
                 # The verdict goes out as a sentence. In the contest it names which of the
                 # policy's settings are in force and who overrides the rest; elsewhere it
@@ -473,8 +470,8 @@ function Get-SMBSigningStatus {
                 # the rows above carry - the Domain Controllers default - is not in force.
                 if ($null -ne $gpoLinkageForEff) {
                     $posture = [PSCustomObject]@{
-                        ServerSigning = $(if ($settingWinners['ServerSigning']) { $settingWinners['ServerSigning'].ServerSigning } else { 'Not configured' })
-                        ClientSigning = $(if ($settingWinners['ClientSigning']) { $settingWinners['ClientSigning'].ClientSigning } else { 'Not configured' })
+                        ServerSigning = $dcSigning.Status['ServerSigning']
+                        ClientSigning = $dcSigning.Status['ClientSigning']
                         decidedBy     = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $settingWinners
                     }
                     $posture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigning' -Force
@@ -530,14 +527,16 @@ function Get-SMBSigningStatus {
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
                     # Also for the policies that weaken signing below, card or not.
-                    $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
+                    $memberSigning = Resolve-SMBSigningWinner -RawWinner (
+                        Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbRawSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap)
+                    $memberWinners = $memberSigning.Winner
 
                     # The domain root and the sites decide the card: a policy there that requires
                     # server signing, and wins, covers every member. One on an OU covers that OU
                     # only - named on the card, a Hint then, since this check does not know
                     # whether any computer is outside those OUs (user decision). CN=Computers,
                     # where a join puts a computer, takes no policy link at all.
-                    $baselineRequired = $memberWinners['ServerSigning'] -and "$($memberWinners['ServerSigning'].ServerSigning)" -eq 'Required'
+                    $baselineRequired = $memberSigning.Status['ServerSigning'] -eq 'Required'
                     $requiredOn = @(foreach ($policy in $memberRequired) {
                         foreach ($link in @($gpoLinkage[$policy.Name.ToUpper()])) {
                             if ($link -and $link.LinkStatus -ne 'Disabled' -and $link.Scope -eq 'OU' -and
@@ -558,11 +557,11 @@ function Get-SMBSigningStatus {
                         # from running.
                         $memberServer = "$notRequired (Windows default before Server 2025)"
                         if ($memberWinners['ServerSigning']) {
-                            $memberServer = "$notRequired ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
+                            $memberServer = "$notRequired ($($memberSigning.Status['ServerSigning']) by policy)"
                         }
                         $memberClient = 'Not configured'
                         if ($memberWinners['ClientSigning']) {
-                            $memberClient = $memberWinners['ClientSigning'].ClientSigning
+                            $memberClient = $memberSigning.Status['ClientSigning']
                         }
                         # Short; what is not read here is the card's to say.
                         $memberSource = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $memberWinners
@@ -650,4 +649,87 @@ function Get-SMBSigningStatus {
     end {
         Write-Log "[Get-SMBSigningStatus] Check completed"
     }
+}
+
+<#
+.SYNOPSIS
+    Names the SMB signing state one half (server or client) is left in by its Require and
+    Enable values.
+
+.DESCRIPTION
+    Required when RequireSecuritySignature is 1, Optional when only EnableSecuritySignature
+    is, Disabled when one of them is set to 0 and neither to 1, Not configured when neither
+    is set.
+
+.NOTES
+    Internal helper function
+#>
+function ConvertTo-SMBSigningStatus {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Require,
+
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Enable
+    )
+
+    if ($null -eq $Require -and $null -eq $Enable) { return 'Not configured' }
+    if ($Require -eq 1) { return 'Required' }
+    if ($Enable -eq 1) { return 'Optional' }
+    if ($Require -eq 0 -or $Enable -eq 0) { return 'Disabled' }
+    return 'Not configured'
+}
+
+<#
+.SYNOPSIS
+    Builds the SMB signing state in force from the winners of the four raw values.
+
+.DESCRIPTION
+    Takes what Resolve-GPOSettingPrecedence or Resolve-GPOMemberBaselinePrecedence decided
+    for _ServerRequire, _ServerEnable, _ClientRequire and _ClientEnable, and returns the
+    status of each half together with the policy it is credited to: the policy whose
+    Require value wins when that value is set, since it alone makes the half required or
+    keeps it from being required; otherwise the policy whose Enable value wins.
+
+.OUTPUTS
+    [hashtable] @{ Status = @{ ServerSigning; ClientSigning }; Winner = @{ ServerSigning;
+    ClientSigning } } - Winner holds a policy only for a half some policy configures.
+
+.NOTES
+    Internal helper function
+#>
+function Resolve-SMBSigningWinner {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [hashtable]$RawWinner
+    )
+
+    if ($null -eq $RawWinner) { $RawWinner = @{} }
+    $status = @{}
+    $winner = @{}
+    foreach ($half in @(
+            @{ Property = 'ServerSigning'; Require = '_ServerRequire'; Enable = '_ServerEnable' }
+            @{ Property = 'ClientSigning'; Require = '_ClientRequire'; Enable = '_ClientEnable' })) {
+        $requirePolicy = $RawWinner[$half.Require]
+        $enablePolicy = $RawWinner[$half.Enable]
+        $requireValue = $null
+        $enableValue = $null
+        if ($requirePolicy) { $requireValue = $requirePolicy.($half.Require) }
+        if ($enablePolicy) { $enableValue = $enablePolicy.($half.Enable) }
+
+        $status[$half.Property] = ConvertTo-SMBSigningStatus -Require $requireValue -Enable $enableValue
+        if ($requirePolicy) {
+            $winner[$half.Property] = $requirePolicy
+        } elseif ($enablePolicy) {
+            $winner[$half.Property] = $enablePolicy
+        }
+    }
+    return @{ Status = $status; Winner = $winner }
 }

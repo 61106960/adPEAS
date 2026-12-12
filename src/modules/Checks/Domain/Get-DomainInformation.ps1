@@ -191,11 +191,12 @@ function Get-DomainInformation {
                 }
                 $KrbtgtAccount = @(Get-DomainObject -LDAPFilter $krbtgtFilter @PSBoundParameters)[0]
 
-                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet) {
-                    # pwdLastSet is already converted to DateTime by Get-DomainObject
+                # A DateTime from Get-DomainObject, or the raw 0 ConvertFrom-LDAPAttribute
+                # passes through - a string, so truthy, and subtracting it threw.
+                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet -is [datetime]) {
                     $PwdLastSet = $KrbtgtAccount.pwdLastSet
 
-                    $PasswordAge = (Get-Date) - $PwdLastSet
+                    $PasswordAge = (Get-adPEASReferenceTime).ToUniversalTime() - $PwdLastSet.ToUniversalTime()
                     $KrbtgtPasswordAge = $PasswordAge.Days
 
                     # Determine severity
@@ -635,7 +636,13 @@ function Get-DomainInformation {
             } else {
                 # Said rather than skipped: the krbtgt password age is the Golden Ticket
                 # window, and silence here reads as "in order".
-                $unknownAge = if ($KrbtgtAccount) { 'Unknown - pwdLastSet of the krbtgt account could not be read' } else { 'Unknown - the krbtgt account could not be read' }
+                $unknownAge = if (-not $KrbtgtAccount) {
+                    'Unknown - the krbtgt account could not be read'
+                } elseif ($null -ne $KrbtgtAccount.pwdLastSet -and "$($KrbtgtAccount.pwdLastSet)" -ne '') {
+                    'Unknown - pwdLastSet of the krbtgt account holds no date'
+                } else {
+                    'Unknown - pwdLastSet of the krbtgt account could not be read'
+                }
                 $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
             }
 

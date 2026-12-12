@@ -1042,8 +1042,7 @@ function ConvertTo-UnixTimestamp {
     param($FileTime)
 
     # Built rather than read from [DateTime]::UnixEpoch, which exists from .NET Core 2.1 on
-    # only. In Windows PowerShell 5.1 it is $null, every subtraction below threw, and every
-    # timestamp of the export - lastlogon, pwdlastset, whencreated - came out as -1, never.
+    # only: in Windows PowerShell 5.1 it is $null.
     $unixEpoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 
     if ($null -eq $FileTime -or $FileTime -eq 0 -or $FileTime -eq 9223372036854775807) {
@@ -1055,10 +1054,15 @@ function ConvertTo-UnixTimestamp {
         if ($FileTime -is [DateTime]) {
             return [int64]($FileTime.ToUniversalTime() - $unixEpoch).TotalSeconds
         }
-        # Handle LDAP Generalized Time strings ("20220412123456.0Z")
-        if ($FileTime -is [string] -and $FileTime.Length -ge 14) {
+        # Handle LDAP Generalized Time strings ("20220412123456.0Z"). Matched by shape: a
+        # FILETIME kept as text (the raw value of an unconverted attribute) is 18 digits,
+        # and its first 14 are no date.
+        if ($FileTime -is [string] -and $FileTime -match '^\d{14}(\.\d+)?Z?$') {
             $dt = [DateTime]::ParseExact($FileTime.Substring(0, 14), 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal)
             return [int64]($dt.ToUniversalTime() - $unixEpoch).TotalSeconds
+        }
+        if ($FileTime -is [string]) {
+            $FileTime = [int64]::Parse($FileTime, [System.Globalization.CultureInfo]::InvariantCulture)
         }
         # Handle Windows FILETIME (int64)
         $date = [DateTime]::FromFileTimeUtc($FileTime)

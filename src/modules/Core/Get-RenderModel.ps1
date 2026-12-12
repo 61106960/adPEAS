@@ -492,9 +492,11 @@ function ConvertTo-ActivityDate {
             try { return [DateTime]::FromFileTime($parsed) } catch { return $null }
         }
 
-        # Generic DateTime string
+        # Generic DateTime string. InvariantCulture: under th-TH the host calendar reads
+        # "2026-..." as a Buddhist year (1483), and the order of day and month in
+        # "03/04/2026" would depend on the host.
         $parsedDate = [DateTime]::MinValue
-        if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+        if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
             return $parsedDate
         }
     }

@@ -65,7 +65,8 @@ function Test-AccountActivity {
     Filter for accounts with password changed AFTER specific year (exclusive: year > value).
 
     .PARAMETER PasswordNeverSet
-    Filter for accounts where password was never set.
+    Filter for accounts whose pwdLastSet is 0: never set, or reset to "must change at next
+    logon". An object without a readable pwdLastSet does not pass.
 
     .PARAMETER PasswordNeverExpires
     Filter for accounts with PASSWORD_NEVER_EXPIRES flag set.
@@ -222,12 +223,7 @@ function Test-AccountActivity {
         # sits in the directory - and the decoded flag names, which is what every object
         # that came through Invoke-LDAPSearch carries, because ConvertFrom-LDAPAttribute
         # replaces the number with @('WORKSTATION_TRUST_ACCOUNT', 'ACCOUNTDISABLE', ...).
-        #
-        # Only the integer used to be understood. The decoded form fell through to zero, so
-        # a disabled account passed -IsEnabled and was reported as IsEnabled = $true. It
-        # stayed invisible wherever the LDAP query already filtered on the bit server-side,
-        # and showed up as disabled machines listed as live infrastructure wherever it did
-        # not.
+        # Read as zero, the decoded form would let a disabled account pass -IsEnabled.
         # A missing attribute reads as a mask with no bits set, which is what "enabled,
         # nothing special" looks like - the safe answer for a caller that only tests bits.
         $uac = ConvertTo-UACValue -Value $ADObject.userAccountControl -Default 0
@@ -290,8 +286,10 @@ function Test-AccountActivity {
                 }
             }
 
-            $cutoffDate = (Get-Date).AddDays(-$effectiveInactiveDays)
-            $isAccountActive = $lastActivityDate -gt $cutoffDate
+            # In UTC on both sides: DateTime arithmetic ignores Kind, and local minus local is
+            # an hour off across a change of daylight saving time.
+            $cutoffDate = [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays)
+            $isAccountActive = $lastActivityDate.ToUniversalTime() -gt $cutoffDate
 
             if ($IsActive -and -not $isAccountActive) {
                 return  # Filter out: wanted active, but inactive
@@ -302,21 +300,24 @@ function Test-AccountActivity {
         }
 
         # ===== Parse pwdLastSet =====
+        # Never set means the attribute holds 0. A user object always carries pwdLastSet, so
+        # an absent one is unreadable to this bind, and its age is unknown rather than never.
         $pwdLastSet = $ADObject.pwdLastSet
+        if ($pwdLastSet -is [array]) {
+            $pwdLastSet = @($pwdLastSet)[0]
+        }
         $passwordSetDate = $null
         $passwordYear = $null
         $daysSincePasswordChange = $null
-        $passwordWasNeverSet = $true
+        $passwordWasNeverSet = $false
 
-        if ($pwdLastSet) {
-            if ($pwdLastSet -is [array]) {
-                $pwdLastSet = $pwdLastSet[0]
-            }
+        if ($null -ne $pwdLastSet -and "$pwdLastSet" -ne '') {
             $passwordSetDate = Convert-ADTimestamp -Value $pwdLastSet
             if ($passwordSetDate) {
-                $passwordWasNeverSet = $false
                 $passwordYear = $passwordSetDate.Year
-                $daysSincePasswordChange = [math]::Floor(((Get-Date) - $passwordSetDate).TotalDays)
+                $daysSincePasswordChange = [math]::Floor(([DateTime]::UtcNow - $passwordSetDate.ToUniversalTime()).TotalDays)
+            } else {
+                $passwordWasNeverSet = $true
             }
         }
 
@@ -326,27 +327,28 @@ function Test-AccountActivity {
         }
 
         # ===== Check password age filters =====
+        # Only a date passes an age filter: never set and unreadable both have no age.
         if ($PasswordAgeDays -gt 0) {
             # Use < (not <=) so -PasswordAgeDays 90 includes passwords exactly 90 days old
-            if ($passwordWasNeverSet -or $daysSincePasswordChange -lt $PasswordAgeDays) {
-                return  # Filter out: password not old enough (or never set)
+            if ($null -eq $passwordSetDate -or $daysSincePasswordChange -lt $PasswordAgeDays) {
+                return  # Filter out: password not old enough (or no date)
             }
         }
 
         if ($PasswordChangedInYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ne $PasswordChangedInYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ne $PasswordChangedInYear) {
                 return  # Filter out: password not from target year
             }
         }
 
         if ($PasswordChangedBeforeYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ge $PasswordChangedBeforeYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ge $PasswordChangedBeforeYear) {
                 return  # Filter out: password not before target year
             }
         }
 
         if ($PasswordChangedAfterYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -le $PasswordChangedAfterYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -le $PasswordChangedAfterYear) {
                 return  # Filter out: password not after target year
             }
         }
@@ -356,9 +358,9 @@ function Test-AccountActivity {
             # Add analysis details to the object
             $details = [PSCustomObject]@{
                 IsEnabled = $accountEnabled
-                IsActive = if ($hasEverLoggedIn) { $lastActivityDate -gt (Get-Date).AddDays(-$effectiveInactiveDays) } else { $false }
+                IsActive = if ($hasEverLoggedIn) { $lastActivityDate.ToUniversalTime() -gt [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays) } else { $false }
                 LastActivity = $lastActivityDate
-                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(((Get-Date) - $lastActivityDate).TotalDays) } else { $null }
+                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(([DateTime]::UtcNow - $lastActivityDate.ToUniversalTime()).TotalDays) } else { $null }
                 NeverLoggedIn = -not $hasEverLoggedIn
                 PasswordLastSet = $passwordSetDate
                 PasswordYear = $passwordYear
@@ -429,9 +431,10 @@ function Convert-ADTimestamp {
                 return [DateTime]::FromFileTime($parsed)
             }
 
-            # Try parsing as DateTime string
+            # Try parsing as DateTime string. InvariantCulture: the host calendar would
+            # read a Gregorian year as a Buddhist one under th-TH.
             $parsedDate = [DateTime]::MinValue
-            if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+            if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
                 return $parsedDate
             }
         }

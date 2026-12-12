@@ -245,9 +245,9 @@ function Get-ShareFileCandidate {
     $directories = 0
     $denied = 0
     $skippedLarge = 0
-    # Two different things, which one variable used to conflate: a limit that STOPPED the
-    # walk (time, entries) and one that only left something out of it (depth). Setting the
-    # stop flag for the depth limit abandoned the rest of the level being walked.
+    # Two different things: a limit that STOPPED the walk (time, entries) and one that only
+    # left something out of it (depth). The depth limit does not stop the walk - the rest
+    # of the level being walked still counts.
     $truncated = $null
     $depthLimited = $false
     $maxBytes = [long]$MaxFileSizeKB * 1024
@@ -270,14 +270,14 @@ function Get-ShareFileCandidate {
             # first step of the enumerator, which is why the whole loop is in the try.
             #
             # Counted once per directory, whichever of the two listings below fails: for a
-            # directory that cannot be opened at all both do, and Denied was twice the
-            # number of directories the walk had missed.
+            # directory that cannot be opened at all both do.
             $listingFailed = $false
             try {
                 $directories++
                 foreach ($file in [System.IO.Directory]::EnumerateFiles($directory)) {
-                    $examined++
+                    # Before counting: the limit is reached only by a file beyond it.
                     if ($examined -ge $MaxEntries) { $truncated = "the limit of $MaxEntries file(s)"; break }
+                    $examined++
                     if (($examined % $ClockEvery) -eq 0 -and (Get-WalkClock) -gt $stopAt) { $truncated = 'the time limit'; break }
 
                     $info = $null

@@ -994,6 +994,9 @@ $Script:ExcludeAttributes = @(
     # Precedence bookkeeping behind the EffectiveSetting sentence. _IsEffective is the
     # boolean the row colouring still needs; the sentence is what a reader gets.
     '_IsEffective', '_HasAnyLink',
+    # The four SMB signing registry values per policy, decided one by one in the
+    # precedence; ServerSigning and ClientSigning are what a reader gets.
+    '_ServerRequire', '_ServerEnable', '_ClientRequire', '_ClientEnable',
     # Which half of the policy a finding depends on, so Split-GPOFindingByReach can judge
     # it per finding rather than per check, and the reach verdict where a check stamps it
     # instead of partitioning. Internal bookkeeping, never a row.

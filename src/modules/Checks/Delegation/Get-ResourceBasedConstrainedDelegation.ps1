@@ -215,9 +215,11 @@ function Get-ResourceBasedConstrainedDelegation {
                                 # the entry may still grant delegation, and nobody can tell
                                 # from the report who holds it.
                                 $risks += "${principalText}: unresolved - a principal of another domain that may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             } else {
                                 $risks += "${principalText}: unresolved - a principal that could not be identified and may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             }
                         }

@@ -4274,6 +4274,7 @@ $Script:ExcludeAttributes = @(
     '_adPEASObjectType', '_adPEASContext', '_Severity', '_Risk', '_isExchangeGroup',
     '_gmsaReaderVerdicts', '_gmsaReaderLabels',
     '_IsEffective', '_HasAnyLink',
+    '_ServerRequire', '_ServerEnable', '_ClientRequire', '_ClientEnable',
     '_ReachScope', '_ReachInactive', '_ReachUnlinked',
     '_DeletesTask', '_UNCCard', '_CommandSeverity', '_RunAsSeverity',
     '_certTitle', '_certWeakKey', '_certWeakSignature', '_certSelfSignedPublisher',
@@ -4734,7 +4735,7 @@ function ConvertTo-ActivityDate {
             try { return [DateTime]::FromFileTime($parsed) } catch { return $null }
         }
         $parsedDate = [DateTime]::MinValue
-        if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+        if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
             return $parsedDate
         }
     }
@@ -8695,57 +8696,6 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         MITRE = "T1098"
         Triggers = @(
             @{ Attribute = 'dangerousRights'; Pattern = ' - may .+ every protected (group|account)'; Severity = 'Finding' }
-        )
-    }
-    'OU_PERM_DNS_HOST_NAME_ATTRIBUTES' = @{
-        Title = "WriteProperty (DNS-Host-Name-Attributes) on OU"
-        Risk = "Finding"
-        BaseScore = 50
-        Description = "A principal can write to the DNS-Host-Name-Attributes property set on computer accounts in this OU. This property set includes dNSHostName and msDS-AdditionalDnsHostName, enabling DNS-based identity attacks."
-        Impact = @(
-            "Includes all dNSHostName write impacts"
-            "Also allows modifying additional DNS host names"
-            "Property set grants access to multiple DNS-related attributes"
-            "Can enable computer impersonation attacks"
-        )
-        Attack = @(
-            "1. Attacker uses DNS-Host-Name-Attributes write access"
-            "2. Modifies dNSHostName or adds additional DNS names"
-            "3. Performs Kerberos relay attacks using modified identity"
-            "4. May evade detection that only monitors dNSHostName directly"
-        )
-        Remediation = @(
-            "Remove DNS-Host-Name-Attributes property set permissions"
-            "Grant Validated-DNS-Host-Name instead for legitimate delegation"
-            "Only computer accounts should manage their own DNS names"
-            "Monitor for DNS attribute changes on computer accounts"
-            "If the finding names an inherited source the entry is not on this OU - remove it where it is defined, or break inheritance here with SetAccessRuleProtection, which also cuts every other permission this OU inherits"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "View current ACL for DNS-Host-Name-Attributes property set on OU"
-                Command = "(Get-Acl 'AD:\OU=Computers,DC=domain,DC=com').Access | Where-Object {`$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'} | Format-Table IdentityReference,ActiveDirectoryRights,AccessControlType -AutoSize"
-            }
-            @{
-                Description = "Remove WriteProperty permission for DNS-Host-Name-Attributes property set from specific principal"
-                Command = "`$acl = Get-Acl 'AD:\OU=Computers,DC=domain,DC=com'; `$ace = `$acl.Access | Where-Object {`$_.IdentityReference -eq 'DOMAIN\User' -and `$_.ActiveDirectoryRights -match 'WriteProperty' -and `$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'}; `$ace | ForEach-Object {`$acl.RemoveAccessRule(`$_)}; Set-Acl -Path 'AD:\OU=Computers,DC=domain,DC=com' -AclObject `$acl"
-            }
-            @{
-                Description = "Grant the Validated-DNS-Host-Name validated write instead - a Self right on 72e39547-7b18-11d1-adef-00c04fd8d5cd, not an extended right"
-                Command = "`$ouPath = 'AD:\OU=Computers,DC=domain,DC=com'; `$acl = Get-Acl `$ouPath; `$sid = (Get-ADGroup 'DOMAIN\GroupName').SID; `$ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule(`$sid, 'Self', 'Allow', '72e39547-7b18-11d1-adef-00c04fd8d5cd', 'Descendents', 'bf967a86-0de6-11d0-a285-00aa003049e2'); `$acl.AddAccessRule(`$ace); Set-Acl -Path `$ouPath -AclObject `$acl"
-            }
-            @{
-                Description = "Find all computers with non-default dNSHostName values (potential indicators of modification)"
-                Command = "Get-ADComputer -Filter * -Properties dNSHostName | Where-Object { `$_.dNSHostName -ne (`$_.Name + '.' + (Get-ADDomain).DNSRoot) } | Select-Object Name,dNSHostName,DistinguishedName"
-            }
-        )
-        References = @(
-            @{ Title = "AD Property Sets"; Url = "https://docs.microsoft.com/en-us/windows/win32/adschema/property-sets" }
-        )
-        Tools = @("Impacket", "krbrelayx", "PowerView")
-        MITRE = "T1557.001"
-        Triggers = @(
-            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(DNS-Host-Name-Attributes\)'; Severity = 'Finding' }
         )
     }
     'OU_PERM_VALIDATED_DNS' = @{
@@ -21794,7 +21744,7 @@ function Get-DateFromValue {
         }
     }
     $dtValue = [DateTime]::MinValue
-    if ([DateTime]::TryParse($strValue, [ref]$dtValue)) {
+    if ([DateTime]::TryParse($strValue, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dtValue)) {
         return $dtValue
     }
     return $null
@@ -42912,11 +42862,20 @@ function Format-adPEASDate {
     [OutputType([string])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
         [Parameter(Mandatory = $false, Position = 1)]
         [string]$Format = 'yyyy-MM-dd HH:mm:ss'
     )
+    $Date = ConvertTo-adPEASDateArgument $Date
     return $Date.ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
+}
+function ConvertTo-adPEASDateArgument {
+    param($Value)
+    if ($Value -is [datetime]) { return [datetime]$Value }
+    if ($Value -is [ValueType]) {
+        throw [System.ArgumentException]::new("Not a point in time: $($Value.GetType().Name) '$Value'. A FILETIME needs [DateTime]::FromFileTime first.")
+    }
+    return [datetime]$Value
 }
 function ConvertFrom-adPEASGeneralizedTime {
     [CmdletBinding()]
@@ -42928,9 +42887,15 @@ function ConvertFrom-adPEASGeneralizedTime {
         $Value
     )
     if ($null -eq $Value) { return $null }
+    $first = @($Value)[0]
+    if ($first -is [datetime]) {
+        if ($first.Kind -eq [System.DateTimeKind]::Utc) { return $first.ToLocalTime() }
+        return [datetime]::SpecifyKind($first, [System.DateTimeKind]::Local)
+    }
     if ($Value -is [byte[]]) { $Value = [System.Text.Encoding]::ASCII.GetString($Value) }
     $text = [string]@($Value)[0]
     if ($text -notmatch '^(\d{14})') { return $null }
+    if ($Matches[1] -eq '16010101000000') { return $null }
     $parsed = [DateTime]::MinValue
     $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
     if (-not [DateTime]::TryParseExact($Matches[1], 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)) {
@@ -42982,11 +42947,12 @@ function Format-adPEASTime {
     [OutputType([string])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
         [Parameter(Mandatory = $false, Position = 1)]
         [ValidateSet('Seconds', 'Minutes')]
         [string]$Precision = 'Seconds'
     )
+    $Date = ConvertTo-adPEASDateArgument $Date
     try {
         return (Get-adPEASTimeText -UtcTime $Date.ToUniversalTime() -Minutes ($Precision -eq 'Minutes') -AsUtc ([bool]$Script:adPEASTimeUtc))
     } catch {
@@ -48452,8 +48418,8 @@ function Test-AccountActivity {
                     return
                 }
             }
-            $cutoffDate = (Get-Date).AddDays(-$effectiveInactiveDays)
-            $isAccountActive = $lastActivityDate -gt $cutoffDate
+            $cutoffDate = [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays)
+            $isAccountActive = $lastActivityDate.ToUniversalTime() -gt $cutoffDate
             if ($IsActive -and -not $isAccountActive) {
                 return
             }
@@ -48462,50 +48428,51 @@ function Test-AccountActivity {
             }
         }
         $pwdLastSet = $ADObject.pwdLastSet
+        if ($pwdLastSet -is [array]) {
+            $pwdLastSet = @($pwdLastSet)[0]
+        }
         $passwordSetDate = $null
         $passwordYear = $null
         $daysSincePasswordChange = $null
-        $passwordWasNeverSet = $true
-        if ($pwdLastSet) {
-            if ($pwdLastSet -is [array]) {
-                $pwdLastSet = $pwdLastSet[0]
-            }
+        $passwordWasNeverSet = $false
+        if ($null -ne $pwdLastSet -and "$pwdLastSet" -ne '') {
             $passwordSetDate = Convert-ADTimestamp -Value $pwdLastSet
             if ($passwordSetDate) {
-                $passwordWasNeverSet = $false
                 $passwordYear = $passwordSetDate.Year
-                $daysSincePasswordChange = [math]::Floor(((Get-Date) - $passwordSetDate).TotalDays)
+                $daysSincePasswordChange = [math]::Floor(([DateTime]::UtcNow - $passwordSetDate.ToUniversalTime()).TotalDays)
+            } else {
+                $passwordWasNeverSet = $true
             }
         }
         if ($PasswordNeverSet -and -not $passwordWasNeverSet) {
             return
         }
         if ($PasswordAgeDays -gt 0) {
-            if ($passwordWasNeverSet -or $daysSincePasswordChange -lt $PasswordAgeDays) {
+            if ($null -eq $passwordSetDate -or $daysSincePasswordChange -lt $PasswordAgeDays) {
                 return
             }
         }
         if ($PasswordChangedInYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ne $PasswordChangedInYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ne $PasswordChangedInYear) {
                 return
             }
         }
         if ($PasswordChangedBeforeYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ge $PasswordChangedBeforeYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ge $PasswordChangedBeforeYear) {
                 return
             }
         }
         if ($PasswordChangedAfterYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -le $PasswordChangedAfterYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -le $PasswordChangedAfterYear) {
                 return
             }
         }
         if ($IncludeDetails) {
             $details = [PSCustomObject]@{
                 IsEnabled = $accountEnabled
-                IsActive = if ($hasEverLoggedIn) { $lastActivityDate -gt (Get-Date).AddDays(-$effectiveInactiveDays) } else { $false }
+                IsActive = if ($hasEverLoggedIn) { $lastActivityDate.ToUniversalTime() -gt [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays) } else { $false }
                 LastActivity = $lastActivityDate
-                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(((Get-Date) - $lastActivityDate).TotalDays) } else { $null }
+                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(([DateTime]::UtcNow - $lastActivityDate.ToUniversalTime()).TotalDays) } else { $null }
                 NeverLoggedIn = -not $hasEverLoggedIn
                 PasswordLastSet = $passwordSetDate
                 PasswordYear = $passwordYear
@@ -48546,7 +48513,7 @@ function Convert-ADTimestamp {
                 return [DateTime]::FromFileTime($parsed)
             }
             $parsedDate = [DateTime]::MinValue
-            if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+            if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
                 return $parsedDate
             }
         }
@@ -60034,7 +60001,7 @@ function Get-LAPSGPOConfig {
             }
             $gpoGuidToPath = Get-GPOPathMap -GPO $GPOs
             Write-Log "[Get-LAPSGPOConfig] Built mapping for $($gpoGuidToName.Count) GPOs"
-            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{} }
+            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{}; Complete = $true }
             Invoke-SMBAccess -Description "Scanning GPO Registry.pol for LAPS settings" -ScriptBlock {
                 try {
                     $polFiles = @(Get-CachedSYSVOLFiles -Filter "Registry.pol")
@@ -60044,6 +60011,7 @@ function Get-LAPSGPOConfig {
                     }
                     Write-Log "[Get-LAPSGPOConfig] Found $($polFiles.Count) Registry.pol files"
                     foreach ($polFile in $polFiles) {
+                        if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^MACHINE\\') { continue }
                         $gpoGuid = Get-GPOFileGUID -File $polFile
                         if ($gpoGuid) {
                             $gpoGuid = $gpoGuid.ToUpper()
@@ -60055,6 +60023,7 @@ function Get-LAPSGPOConfig {
                             Write-Log "[Get-LAPSGPOConfig] Checking GPO '$gpoName' at: $($polFile.FullName)"
                             try {
                                 $Metadata = Get-LAPSMetadataFromPol -PolFilePath $polFile.FullName
+                                if ($Metadata.Unreadable) { $Script:lapsGPOResults.Complete = $false }
                                 $sourceFile = Get-GPORelativePath -Path $polFile.FullName
                                 $gpoPath = $gpoGuidToPath[$gpoGuid]
                                 if ($Metadata.Legacy) {
@@ -60075,11 +60044,13 @@ function Get-LAPSGPOConfig {
                                 }
                             } catch {
                                 Write-Log "[Get-LAPSGPOConfig] Failed to parse Registry.pol for GPO '$gpoName': $_"
+                                $Script:lapsGPOResults.Complete = $false
                             }
                         }
                     }
                 } catch {
                     Write-Log "[Get-LAPSGPOConfig] Error during recursive search: $_"
+                    $Script:lapsGPOResults.Complete = $false
                 }
             }
             $LAPSGPOSettings = $Script:lapsGPOResults
@@ -60087,7 +60058,7 @@ function Get-LAPSGPOConfig {
             return $LAPSGPOSettings
         } catch {
             Write-Log "[Get-LAPSGPOConfig] Error: $_"
-            return @{ Legacy = @{}; Native = @{} }
+            return @{ Legacy = @{}; Native = @{}; Complete = $false }
         }
     }
     end {
@@ -60134,6 +60105,7 @@ function Get-LAPSMetadataFromPol {
         return $result
     } catch {
         Write-Log "[Get-LAPSMetadataFromPol] Error parsing Registry.pol: $_"
+        $result.Unreadable = $true
         return $result
     }
 }
@@ -62903,12 +62875,15 @@ function Get-OUPermissions {
                 $cached = $Script:OUPermissionsCache[$cacheKey]
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
+                $cachedEntries = @(@($cached.NeutralisedEntries) | Where-Object { $_ -and $_.CheckType -in $CheckType })
+                $cachedKeys = @($cachedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
                 return [PSCustomObject]@{
-                    OU                = $DistinguishedName
-                    Findings          = $filteredFindings
-                    Read              = $true
-                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
-                    NeutralisedKeys   = @($cached.NeutralisedKeys)
+                    OU                 = $DistinguishedName
+                    Findings           = $filteredFindings
+                    Read               = $true
+                    NeutralisedByDeny  = $cachedKeys.Count
+                    NeutralisedKeys    = $cachedKeys
+                    NeutralisedEntries = $cachedEntries
                 }
             }
             Write-Log "[Get-OUPermissions] Analyzing: $DistinguishedName"
@@ -62926,8 +62901,7 @@ function Get-OUPermissions {
             $denyACEs = @($AccessRules | Where-Object {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
-            $neutralisedByDeny = 0
-            $neutralisedKeys = @()
+            $neutralisedEntries = @()
             $LAPSAttributeGUIDs = @{}
             if ($CheckType -contains 'LAPS') {
                 try {
@@ -62960,16 +62934,9 @@ function Get-OUPermissions {
                 if ($ExcludeInherited -and $ACE.IsInherited) {
                     continue
                 }
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                $aceDenied = ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules))
+                if ($aceDenied) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
-                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
-                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
-                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
-                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
-                        $neutralisedByDeny++
-                    }
-                    continue
                 }
                 $TrusteeSID = $ACE.IdentityReference.Value
                 $TrusteeName = ConvertFrom-SID -SID $TrusteeSID
@@ -63254,28 +63221,6 @@ function Get-OUPermissions {
                 if ($CheckType -contains 'DNSHostName') {
                     if ($HasWriteProperty -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['dNSHostName']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (dNSHostName)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        elseif ($ACE.ObjectType -eq $Script:PropertySetGUIDs['DNS-Host-Name-Attributes']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (DNS-Host-Name-Attributes)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        elseif ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
                             $Findings += [PSCustomObject]@{
                                 CheckType     = "DNSHostName"
@@ -63632,13 +63577,24 @@ function Get-OUPermissions {
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementChildren' -NotePropertyValue ([bool]$AppliesToChildren) -Force
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementDirectOnly' -NotePropertyValue ([bool]$isNoPropagate) -Force
                 }
+                if ($aceDenied) {
+                    $deniedKey = "$($ACE.IdentityReference.Value)|$($ACE.ActiveDirectoryRights)|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                        $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                    for ($findingIndex = $aceFindingStart; $findingIndex -lt @($Findings).Count; $findingIndex++) {
+                        if ($Findings[$findingIndex].Severity -ne 'Info') {
+                            $neutralisedEntries += [PSCustomObject]@{ Key = $deniedKey; CheckType = [string]$Findings[$findingIndex].CheckType }
+                        }
+                    }
+                    $Findings = @(@($Findings) | Select-Object -First $aceFindingStart)
+                }
             }
             $result = [PSCustomObject]@{
                 OU       = $DistinguishedName
                 Findings = $Findings
                 Read     = $true
-                NeutralisedByDeny = $neutralisedByDeny
-                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
+                NeutralisedByDeny  = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique).Count
+                NeutralisedKeys    = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
+                NeutralisedEntries = @($neutralisedEntries)
             }
             if ($isFullScan) {
                 $Script:OUPermissionsCache[$cacheKey] = $result
@@ -68641,8 +68597,8 @@ function Get-ShareFileCandidate {
             try {
                 $directories++
                 foreach ($file in [System.IO.Directory]::EnumerateFiles($directory)) {
-                    $examined++
                     if ($examined -ge $MaxEntries) { $truncated = "the limit of $MaxEntries file(s)"; break }
+                    $examined++
                     if (($examined % $ClockEvery) -eq 0 -and (Get-WalkClock) -gt $stopAt) { $truncated = 'the time limit'; break }
                     $info = $null
                     try { $info = New-Object System.IO.FileInfo $file } catch { continue }
@@ -76218,9 +76174,9 @@ function Get-DomainInformation {
                     "(sAMAccountName=krbtgt)"
                 }
                 $KrbtgtAccount = @(Get-DomainObject -LDAPFilter $krbtgtFilter @PSBoundParameters)[0]
-                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet) {
+                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet -is [datetime]) {
                     $PwdLastSet = $KrbtgtAccount.pwdLastSet
-                    $PasswordAge = (Get-Date) - $PwdLastSet
+                    $PasswordAge = (Get-adPEASReferenceTime).ToUniversalTime() - $PwdLastSet.ToUniversalTime()
                     $KrbtgtPasswordAge = $PasswordAge.Days
                     if ($KrbtgtPasswordAge -gt 730) {
                         $KrbtgtSeverity = "Critical"
@@ -76521,7 +76477,13 @@ function Get-DomainInformation {
                     $kerberosSeverity = "Hint"
                 }
             } else {
-                $unknownAge = if ($KrbtgtAccount) { 'Unknown - pwdLastSet of the krbtgt account could not be read' } else { 'Unknown - the krbtgt account could not be read' }
+                $unknownAge = if (-not $KrbtgtAccount) {
+                    'Unknown - the krbtgt account could not be read'
+                } elseif ($null -ne $KrbtgtAccount.pwdLastSet -and "$($KrbtgtAccount.pwdLastSet)" -ne '') {
+                    'Unknown - pwdLastSet of the krbtgt account holds no date'
+                } else {
+                    'Unknown - pwdLastSet of the krbtgt account could not be read'
+                }
                 $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
             }
             Show-Line "Found Kerberos policy:" -Class $kerberosSeverity
@@ -78189,28 +78151,12 @@ function Get-SMBSigningStatus {
                             }
                             if ($null -ne $serverRequire -or $null -ne $serverEnable -or
                                 $null -ne $clientRequire -or $null -ne $clientEnable) {
-                                $serverStatus = if ($null -eq $serverRequire -and $null -eq $serverEnable) {
-                                    "Not configured"
-                                } elseif ($serverRequire -eq 1) {
-                                    "Required"
-                                } elseif ($serverEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($serverRequire -eq 0 -or $serverEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
-                                $clientStatus = if ($null -eq $clientRequire -and $null -eq $clientEnable) {
-                                    "Not configured"
-                                } elseif ($clientRequire -eq 1) {
-                                    "Required"
-                                } elseif ($clientEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($clientRequire -eq 0 -or $clientEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
+                                $serverStatus = ConvertTo-SMBSigningStatus -Require $serverRequire -Enable $serverEnable
+                                $clientStatus = ConvertTo-SMBSigningStatus -Require $clientRequire -Enable $clientEnable
+                                $gpo | Add-Member -NotePropertyName '_ServerRequire' -NotePropertyValue $serverRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ServerEnable' -NotePropertyValue $serverEnable -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientRequire' -NotePropertyValue $clientRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientEnable' -NotePropertyValue $clientEnable -Force
                                 $gpoLinkage = Get-GPOLinkage
                                 $gpoGUIDUpper = $gpoGUID.ToUpper()
                                 $links = $null
@@ -78291,7 +78237,15 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
+                $smbRawSettings = @(
+                    @{ Property = '_ServerRequire'; Label = 'server require' }
+                    @{ Property = '_ServerEnable';  Label = 'server enable' }
+                    @{ Property = '_ClientRequire'; Label = 'client require' }
+                    @{ Property = '_ClientEnable';  Label = 'client enable' }
+                )
+                $dcSigning = Resolve-SMBSigningWinner -RawWinner (
+                    Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbRawSettings -GPOStatusMap $gpoStatusMap)
+                $settingWinners = $dcSigning.Winner
                 foreach ($gpoFinding in $gpoFindings) {
                     if ($gpoFinding._PrecedenceScope -in @('DomainControllers', 'Domain', 'Site')) {
                         $winsSomething = @($smbSettings | Where-Object {
@@ -78327,8 +78281,8 @@ function Get-SMBSigningStatus {
                 Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
                 if ($null -ne $gpoLinkageForEff) {
                     $posture = [PSCustomObject]@{
-                        ServerSigning = $(if ($settingWinners['ServerSigning']) { $settingWinners['ServerSigning'].ServerSigning } else { 'Not configured' })
-                        ClientSigning = $(if ($settingWinners['ClientSigning']) { $settingWinners['ClientSigning'].ClientSigning } else { 'Not configured' })
+                        ServerSigning = $dcSigning.Status['ServerSigning']
+                        ClientSigning = $dcSigning.Status['ClientSigning']
                         decidedBy     = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $settingWinners
                     }
                     $posture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigning' -Force
@@ -78355,8 +78309,10 @@ function Get-SMBSigningStatus {
                         }).Count -gt 0
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
-                    $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
-                    $baselineRequired = $memberWinners['ServerSigning'] -and "$($memberWinners['ServerSigning'].ServerSigning)" -eq 'Required'
+                    $memberSigning = Resolve-SMBSigningWinner -RawWinner (
+                        Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbRawSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap)
+                    $memberWinners = $memberSigning.Winner
+                    $baselineRequired = $memberSigning.Status['ServerSigning'] -eq 'Required'
                     $requiredOn = @(foreach ($policy in $memberRequired) {
                         foreach ($link in @($gpoLinkage[$policy.Name.ToUpper()])) {
                             if ($link -and $link.LinkStatus -ne 'Disabled' -and $link.Scope -eq 'OU' -and
@@ -78374,11 +78330,11 @@ function Get-SMBSigningStatus {
                         }
                         $memberServer = "$notRequired (Windows default before Server 2025)"
                         if ($memberWinners['ServerSigning']) {
-                            $memberServer = "$notRequired ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
+                            $memberServer = "$notRequired ($($memberSigning.Status['ServerSigning']) by policy)"
                         }
                         $memberClient = 'Not configured'
                         if ($memberWinners['ClientSigning']) {
-                            $memberClient = $memberWinners['ClientSigning'].ClientSigning
+                            $memberClient = $memberSigning.Status['ClientSigning']
                         }
                         $memberSource = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $memberWinners
                         if (@($memberSource).Count -eq 1 -and [string]$memberSource -eq 'None') {
@@ -78449,6 +78405,52 @@ function Get-SMBSigningStatus {
     end {
         Write-Log "[Get-SMBSigningStatus] Check completed"
     }
+}
+function ConvertTo-SMBSigningStatus {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Require,
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Enable
+    )
+    if ($null -eq $Require -and $null -eq $Enable) { return 'Not configured' }
+    if ($Require -eq 1) { return 'Required' }
+    if ($Enable -eq 1) { return 'Optional' }
+    if ($Require -eq 0 -or $Enable -eq 0) { return 'Disabled' }
+    return 'Not configured'
+}
+function Resolve-SMBSigningWinner {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [hashtable]$RawWinner
+    )
+    if ($null -eq $RawWinner) { $RawWinner = @{} }
+    $status = @{}
+    $winner = @{}
+    foreach ($half in @(
+            @{ Property = 'ServerSigning'; Require = '_ServerRequire'; Enable = '_ServerEnable' }
+            @{ Property = 'ClientSigning'; Require = '_ClientRequire'; Enable = '_ClientEnable' })) {
+        $requirePolicy = $RawWinner[$half.Require]
+        $enablePolicy = $RawWinner[$half.Enable]
+        $requireValue = $null
+        $enableValue = $null
+        if ($requirePolicy) { $requireValue = $requirePolicy.($half.Require) }
+        if ($enablePolicy) { $enableValue = $enablePolicy.($half.Enable) }
+        $status[$half.Property] = ConvertTo-SMBSigningStatus -Require $requireValue -Enable $enableValue
+        if ($requirePolicy) {
+            $winner[$half.Property] = $requirePolicy
+        } elseif ($enablePolicy) {
+            $winner[$half.Property] = $enablePolicy
+        }
+    }
+    return @{ Status = $status; Winner = $winner }
 }
 function Get-PrivilegedGroupMembers {
     [CmdletBinding()]
@@ -83088,9 +83090,11 @@ function Get-ResourceBasedConstrainedDelegation {
                                 $evalName = $sidState.SID
                             } elseif ($sidState.State -eq 'Foreign') {
                                 $risks += "${principalText}: unresolved - a principal of another domain that may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             } else {
                                 $risks += "${principalText}: unresolved - a principal that could not be identified and may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             }
                         }
@@ -85001,8 +85005,8 @@ function Check-GPOAddComputerRights {
                 }
                 $content = Get-CachedSYSVOLContent -Path $file.FullName
                 if ($content) {
-                    if ($content -match '(?is)\[Privilege Rights\](.*?)(\[|$)') {
-                        $privilegeRightsSection = $Matches[1]
+                    $privilegeRightsSection = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if ($privilegeRightsSection) {
                         if ($privilegeRightsSection -match '(?im)^[ \t]*SeMachineAccountPrivilege[ \t]*=[ \t]*([^\r\n]*)') {
                             $accountsLine = $Matches[1].Trim()
                             $accounts = $accountsLine -split ',' | ForEach-Object { $_.Trim().TrimStart('*') }
@@ -85173,8 +85177,8 @@ function Get-GPOUserRightsAssignment {
                     }
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
                     $links = $null
                     if ($linkage) {
                         $links = @()
@@ -85487,8 +85491,8 @@ function Get-GPOLogonRestrictions {
                     if ((Get-GPORelativePath -Path $file.FullName) -notmatch '(?i)^MACHINE\\') { continue }
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
                     $denials = [ordered]@{}
                     foreach ($right in $Script:LogonDenyRights.Keys) {
                         $m = [regex]::Match($section, '(?im)^[ \t]*' + [regex]::Escape($right) + '[ \t]*=[ \t]*([^\r\n]*)')
@@ -86131,7 +86135,7 @@ function Get-LAPSPermissions {
                     Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
                 }
                 $sysvolCoverage = Get-SYSVOLCacheCoverage
-                $policiesComplete = ($null -ne $lapsGPOConfig) -and
+                $policiesComplete = ($null -ne $lapsGPOConfig) -and ($lapsGPOConfig['Complete'] -ne $false) -and
                     -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
                     @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
                 if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
@@ -86811,7 +86815,14 @@ function Get-LAPSConfiguration {
                 Show-Line "Windows LAPS Native schema present" -Class "Note"
             }
             Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
+            $sysvolCoverage = Get-SYSVOLCacheCoverage
+            $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
+                -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
             if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
+                if (-not $lapsPoliciesComplete) {
+                    Show-Line "Not every policy in SYSVOL could be read - one not read may configure LAPS as well" -Class Note
+                }
                 $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
                 $gpoCount = @($gpoConfigObjects | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique).Count
                 $gpoEntries = @(foreach ($gpoConfigObject in $gpoConfigObjects) { [PSCustomObject]@{ Object = $gpoConfigObject; Class = 'Hint' } })
@@ -86823,6 +86834,8 @@ function Get-LAPSConfiguration {
                 Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+            } elseif (-not $lapsPoliciesComplete) {
+                Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
             } else {
                 Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
             }
@@ -89771,8 +89784,8 @@ function Parse-RestrictedGroups {
         $content = Get-CachedSYSVOLContent -Path $FilePath
         if (-not $content) { return @() }
         $findings = @()
-        if ($content -match '(?s)\[Group Membership\](.*?)(\[|$)') {
-            $groupMembershipSection = $Matches[1]
+        $groupMembershipSection = Get-GptTmplSection -Content $content -Name 'Group Membership'
+        if ($groupMembershipSection) {
             $lines = $groupMembershipSection -split "`n"
             foreach ($line in $lines) {
                 $line = $line.Trim()
@@ -99644,7 +99657,11 @@ function Build-ScoringContext {
         }
         $scoringNow = if ($finding.Timestamp -is [datetime]) { $finding.Timestamp.ToUniversalTime() } else { (Get-adPEASReferenceTime).ToUniversalTime() }
         if ($obj.pwdLastSet -and -not $acctInfo.pwdLastSet) {
-            $acctInfo.pwdLastSet = $obj.pwdLastSet
+            $acctInfo.pwdLastSet = if ($obj.pwdLastSet -is [datetime]) {
+                $obj.pwdLastSet.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            } else {
+                [string]$obj.pwdLastSet
+            }
             try {
                 if ($obj.pwdLastSet -is [datetime]) {
                     $acctInfo.pwdAgeDays = [math]::Floor(($scoringNow - $obj.pwdLastSet.ToUniversalTime()).TotalDays)
@@ -108541,9 +108558,12 @@ function ConvertTo-UnixTimestamp {
         if ($FileTime -is [DateTime]) {
             return [int64]($FileTime.ToUniversalTime() - $unixEpoch).TotalSeconds
         }
-        if ($FileTime -is [string] -and $FileTime.Length -ge 14) {
+        if ($FileTime -is [string] -and $FileTime -match '^\d{14}(\.\d+)?Z?$') {
             $dt = [DateTime]::ParseExact($FileTime.Substring(0, 14), 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal)
             return [int64]($dt.ToUniversalTime() - $unixEpoch).TotalSeconds
+        }
+        if ($FileTime -is [string]) {
+            $FileTime = [int64]::Parse($FileTime, [System.Globalization.CultureInfo]::InvariantCulture)
         }
         $date = [DateTime]::FromFileTimeUtc($FileTime)
         return [int64]($date - $unixEpoch).TotalSeconds
@@ -110082,7 +110102,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261211-1925"
+$Script:adPEASVersion = "2.15.0+20261212-1504"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

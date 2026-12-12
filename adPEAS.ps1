@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-11 19:25:29
-    Version: 2.15.0+20261211-1925
+    Build: 2026-12-12 15:04:13
+    Version: 2.15.0+20261212-1504
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -1143,9 +1143,8 @@ $Script:GenericADRightsMap = @(
     "$ACE.ActiveDirectoryRights -band [ActiveDirectoryRights]::X" test fails for a
     GA-only ACE against every right X, GenericAll included: the ACE is invisible to the
     check, not merely misclassified. RBCD descriptors written as "O:BAD:(A;;GA;;;<sid>)"
-    exist in real directories - Invoke-RBCDOperation itself wrote that form until
-    2026-11-12, when it was measured that the KDC honours no generic bit there - so this
-    is not a theoretical case.
+    exist in real directories, although the KDC honours no generic bit there (measured),
+    so this is not a theoretical case.
 
     Get-ObjectACL's .Rights/.RightsRaw already go through this mapping (via
     ConvertTo-ADRightsList below), so a check that reads those two properties does not
@@ -1272,19 +1271,16 @@ function ConvertTo-ExpandedADRightsName {
     Turns an ACE's ActiveDirectoryRights bitmask into the list of right names.
 
 .DESCRIPTION
-    Get-ObjectACL and ConvertTo-FormattedACE both render ACEs and used to carry their own
-    copy of this loop. Two defects lived in both copies.
+    The one loop Get-ObjectACL and ConvertTo-FormattedACE render ACEs with.
 
-    The first was the generic access rights - see ConvertTo-ExpandedADRightsValue, which
-    now does this mapping (moved out of this function, unchanged otherwise). That is not
-    a corner case: RBCD descriptors written as "O:BAD:(A;;GA;;;<sid>)" exist in real
-    directories (Invoke-RBCDOperation wrote that form until 2026-11-12), so the most
-    permissive ACE there used to be displayed as blank.
+    The generic access rights are mapped first (ConvertTo-ExpandedADRightsValue). RBCD
+    descriptors written as "O:BAD:(A;;GA;;;<sid>)" exist in real directories, and without
+    the mapping the most permissive ACE there would show no right at all.
 
-    The second was the substitution of a resolved extended right for the generic
-    "ExtendedRight" label. Filtering with Where-Object collapses a one-element result to a
-    bare string, and += on a string concatenates: an ACE holding ReadProperty and
-    ExtendedRight came out as "ReadPropertyDS-Replication-Get-Changes".
+    A resolved extended right replaces the generic "ExtendedRight" label. The list is kept
+    a list throughout: Where-Object collapses a one-element result to a bare string, and +=
+    on a string concatenates - ReadProperty and ExtendedRight would come out as
+    "ReadPropertyDS-Replication-Get-Changes".
 
 .PARAMETER Rights
     The ACE's ActiveDirectoryRights value (or the equivalent integer mask).
@@ -8192,6 +8188,9 @@ $Script:ExcludeAttributes = @(
     # Precedence bookkeeping behind the EffectiveSetting sentence. _IsEffective is the
     # boolean the row colouring still needs; the sentence is what a reader gets.
     '_IsEffective', '_HasAnyLink',
+    # The four SMB signing registry values per policy, decided one by one in the
+    # precedence; ServerSigning and ClientSigning are what a reader gets.
+    '_ServerRequire', '_ServerEnable', '_ClientRequire', '_ClientEnable',
     # Which half of the policy a finding depends on, so Split-GPOFindingByReach can judge
     # it per finding rather than per check, and the reach verdict where a check stamps it
     # instead of partitioning. Internal bookkeeping, never a row.
@@ -9032,9 +9031,11 @@ function ConvertTo-ActivityDate {
             try { return [DateTime]::FromFileTime($parsed) } catch { return $null }
         }
 
-        # Generic DateTime string
+        # Generic DateTime string. InvariantCulture: under th-TH the host calendar reads
+        # "2026-..." as a Buddhist year (1483), and the order of day and month in
+        # "03/04/2026" would depend on the host.
         $parsedDate = [DateTime]::MinValue
-        if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+        if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
             return $parsedDate
         }
     }
@@ -13609,58 +13610,6 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
             # The rows Get-PrivilegedGroupMembers writes for AdminSDHolder; their wording
             # names every protected group or account, which no other producer does.
             @{ Attribute = 'dangerousRights'; Pattern = ' - may .+ every protected (group|account)'; Severity = 'Finding' }
-        )
-    }
-
-    'OU_PERM_DNS_HOST_NAME_ATTRIBUTES' = @{
-        Title = "WriteProperty (DNS-Host-Name-Attributes) on OU"
-        Risk = "Finding"
-        BaseScore = 50
-        Description = "A principal can write to the DNS-Host-Name-Attributes property set on computer accounts in this OU. This property set includes dNSHostName and msDS-AdditionalDnsHostName, enabling DNS-based identity attacks."
-        Impact = @(
-            "Includes all dNSHostName write impacts"
-            "Also allows modifying additional DNS host names"
-            "Property set grants access to multiple DNS-related attributes"
-            "Can enable computer impersonation attacks"
-        )
-        Attack = @(
-            "1. Attacker uses DNS-Host-Name-Attributes write access"
-            "2. Modifies dNSHostName or adds additional DNS names"
-            "3. Performs Kerberos relay attacks using modified identity"
-            "4. May evade detection that only monitors dNSHostName directly"
-        )
-        Remediation = @(
-            "Remove DNS-Host-Name-Attributes property set permissions"
-            "Grant Validated-DNS-Host-Name instead for legitimate delegation"
-            "Only computer accounts should manage their own DNS names"
-            "Monitor for DNS attribute changes on computer accounts"
-            "If the finding names an inherited source the entry is not on this OU - remove it where it is defined, or break inheritance here with SetAccessRuleProtection, which also cuts every other permission this OU inherits"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "View current ACL for DNS-Host-Name-Attributes property set on OU"
-                Command = "(Get-Acl 'AD:\OU=Computers,DC=domain,DC=com').Access | Where-Object {`$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'} | Format-Table IdentityReference,ActiveDirectoryRights,AccessControlType -AutoSize"
-            }
-            @{
-                Description = "Remove WriteProperty permission for DNS-Host-Name-Attributes property set from specific principal"
-                Command = "`$acl = Get-Acl 'AD:\OU=Computers,DC=domain,DC=com'; `$ace = `$acl.Access | Where-Object {`$_.IdentityReference -eq 'DOMAIN\User' -and `$_.ActiveDirectoryRights -match 'WriteProperty' -and `$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'}; `$ace | ForEach-Object {`$acl.RemoveAccessRule(`$_)}; Set-Acl -Path 'AD:\OU=Computers,DC=domain,DC=com' -AclObject `$acl"
-            }
-            @{
-                Description = "Grant the Validated-DNS-Host-Name validated write instead - a Self right on 72e39547-7b18-11d1-adef-00c04fd8d5cd, not an extended right"
-                Command = "`$ouPath = 'AD:\OU=Computers,DC=domain,DC=com'; `$acl = Get-Acl `$ouPath; `$sid = (Get-ADGroup 'DOMAIN\GroupName').SID; `$ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule(`$sid, 'Self', 'Allow', '72e39547-7b18-11d1-adef-00c04fd8d5cd', 'Descendents', 'bf967a86-0de6-11d0-a285-00aa003049e2'); `$acl.AddAccessRule(`$ace); Set-Acl -Path `$ouPath -AclObject `$acl"
-            }
-            @{
-                Description = "Find all computers with non-default dNSHostName values (potential indicators of modification)"
-                Command = "Get-ADComputer -Filter * -Properties dNSHostName | Where-Object { `$_.dNSHostName -ne (`$_.Name + '.' + (Get-ADDomain).DNSRoot) } | Select-Object Name,dNSHostName,DistinguishedName"
-            }
-        )
-        References = @(
-            @{ Title = "AD Property Sets"; Url = "https://docs.microsoft.com/en-us/windows/win32/adschema/property-sets" }
-        )
-        Tools = @("Impacket", "krbrelayx", "PowerView")
-        MITRE = "T1557.001"
-        Triggers = @(
-            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(DNS-Host-Name-Attributes\)'; Severity = 'Finding' }
         )
     }
 
@@ -28602,9 +28551,10 @@ function Get-DateFromValue {
         }
     }
 
-    # Try parsing as DateTime
+    # Try parsing as DateTime. InvariantCulture: the host calendar would read a Gregorian
+    # year as a Buddhist one under th-TH.
     $dtValue = [DateTime]::MinValue
-    if ([DateTime]::TryParse($strValue, [ref]$dtValue)) {
+    if ([DateTime]::TryParse($strValue, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dtValue)) {
         return $dtValue
     }
 
@@ -62182,14 +62132,34 @@ function Format-adPEASDate {
     [CmdletBinding()]
     [OutputType([string])]
     param(
+        # Untyped: see ConvertTo-adPEASDateArgument.
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
 
         [Parameter(Mandatory = $false, Position = 1)]
         [string]$Format = 'yyyy-MM-dd HH:mm:ss'
     )
 
+    $Date = ConvertTo-adPEASDateArgument $Date
     return $Date.ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+<#
+.SYNOPSIS
+    The date argument of the formatters: a DateTime, or a string the binder would convert.
+.DESCRIPTION
+    A [datetime] parameter binds a number as ticks: a raw FILETIME such as 133000000000000000
+    became a date in the year 0422, without an error. A number is refused here; a FILETIME
+    goes through [DateTime]::FromFileTime first, as ConvertFrom-LDAPAttribute does.
+#>
+function ConvertTo-adPEASDateArgument {
+    param($Value)
+
+    if ($Value -is [datetime]) { return [datetime]$Value }
+    if ($Value -is [ValueType]) {
+        throw [System.ArgumentException]::new("Not a point in time: $($Value.GetType().Name) '$Value'. A FILETIME needs [DateTime]::FromFileTime first.")
+    }
+    return [datetime]$Value
 }
 
 <#
@@ -62215,9 +62185,13 @@ function Format-adPEASDate {
 
 .PARAMETER Value
     The value as LDAP returns it, "yyyyMMddHHmmss.0Z"; digits beyond the seconds are ignored.
+    A DateTime - an attribute Get-DomainObject already converted - comes back as local time.
 
 .OUTPUTS
-    [datetime] of Kind Local, or $null for a value that is not a Generalized Time.
+    [datetime] of Kind Local, or $null for a value that is not a Generalized Time and for
+    16010101000000.0Z, the zero time (dSCorePropagationData carries it, measured). Like the
+    FILETIME 0, it stays the raw value in ConvertFrom-LDAPAttribute instead of a date in 1601
+    that reads as real.
 
 .EXAMPLE
     ConvertFrom-adPEASGeneralizedTime '20261116194017.0Z'
@@ -62233,9 +62207,16 @@ function ConvertFrom-adPEASGeneralizedTime {
     )
 
     if ($null -eq $Value) { return $null }
+    $first = @($Value)[0]
+    if ($first -is [datetime]) {
+        # Kind as Format-adPEASTime reads it: an Unspecified value is local time.
+        if ($first.Kind -eq [System.DateTimeKind]::Utc) { return $first.ToLocalTime() }
+        return [datetime]::SpecifyKind($first, [System.DateTimeKind]::Local)
+    }
     if ($Value -is [byte[]]) { $Value = [System.Text.Encoding]::ASCII.GetString($Value) }
     $text = [string]@($Value)[0]
     if ($text -notmatch '^(\d{14})') { return $null }
+    if ($Matches[1] -eq '16010101000000') { return $null }
 
     $parsed = [DateTime]::MinValue
     $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
@@ -62374,14 +62355,16 @@ function Format-adPEASTime {
     [CmdletBinding()]
     [OutputType([string])]
     param(
+        # Untyped: see ConvertTo-adPEASDateArgument.
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
 
         [Parameter(Mandatory = $false, Position = 1)]
         [ValidateSet('Seconds', 'Minutes')]
         [string]$Precision = 'Seconds'
     )
 
+    $Date = ConvertTo-adPEASDateArgument $Date
     try {
         return (Get-adPEASTimeText -UtcTime $Date.ToUniversalTime() -Minutes ($Precision -eq 'Minutes') -AsUtc ([bool]$Script:adPEASTimeUtc))
     } catch {
@@ -72508,7 +72491,8 @@ function Test-AccountActivity {
     Filter for accounts with password changed AFTER specific year (exclusive: year > value).
 
     .PARAMETER PasswordNeverSet
-    Filter for accounts where password was never set.
+    Filter for accounts whose pwdLastSet is 0: never set, or reset to "must change at next
+    logon". An object without a readable pwdLastSet does not pass.
 
     .PARAMETER PasswordNeverExpires
     Filter for accounts with PASSWORD_NEVER_EXPIRES flag set.
@@ -72665,12 +72649,7 @@ function Test-AccountActivity {
         # sits in the directory - and the decoded flag names, which is what every object
         # that came through Invoke-LDAPSearch carries, because ConvertFrom-LDAPAttribute
         # replaces the number with @('WORKSTATION_TRUST_ACCOUNT', 'ACCOUNTDISABLE', ...).
-        #
-        # Only the integer used to be understood. The decoded form fell through to zero, so
-        # a disabled account passed -IsEnabled and was reported as IsEnabled = $true. It
-        # stayed invisible wherever the LDAP query already filtered on the bit server-side,
-        # and showed up as disabled machines listed as live infrastructure wherever it did
-        # not.
+        # Read as zero, the decoded form would let a disabled account pass -IsEnabled.
         # A missing attribute reads as a mask with no bits set, which is what "enabled,
         # nothing special" looks like - the safe answer for a caller that only tests bits.
         $uac = ConvertTo-UACValue -Value $ADObject.userAccountControl -Default 0
@@ -72733,8 +72712,10 @@ function Test-AccountActivity {
                 }
             }
 
-            $cutoffDate = (Get-Date).AddDays(-$effectiveInactiveDays)
-            $isAccountActive = $lastActivityDate -gt $cutoffDate
+            # In UTC on both sides: DateTime arithmetic ignores Kind, and local minus local is
+            # an hour off across a change of daylight saving time.
+            $cutoffDate = [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays)
+            $isAccountActive = $lastActivityDate.ToUniversalTime() -gt $cutoffDate
 
             if ($IsActive -and -not $isAccountActive) {
                 return  # Filter out: wanted active, but inactive
@@ -72745,21 +72726,24 @@ function Test-AccountActivity {
         }
 
         # ===== Parse pwdLastSet =====
+        # Never set means the attribute holds 0. A user object always carries pwdLastSet, so
+        # an absent one is unreadable to this bind, and its age is unknown rather than never.
         $pwdLastSet = $ADObject.pwdLastSet
+        if ($pwdLastSet -is [array]) {
+            $pwdLastSet = @($pwdLastSet)[0]
+        }
         $passwordSetDate = $null
         $passwordYear = $null
         $daysSincePasswordChange = $null
-        $passwordWasNeverSet = $true
+        $passwordWasNeverSet = $false
 
-        if ($pwdLastSet) {
-            if ($pwdLastSet -is [array]) {
-                $pwdLastSet = $pwdLastSet[0]
-            }
+        if ($null -ne $pwdLastSet -and "$pwdLastSet" -ne '') {
             $passwordSetDate = Convert-ADTimestamp -Value $pwdLastSet
             if ($passwordSetDate) {
-                $passwordWasNeverSet = $false
                 $passwordYear = $passwordSetDate.Year
-                $daysSincePasswordChange = [math]::Floor(((Get-Date) - $passwordSetDate).TotalDays)
+                $daysSincePasswordChange = [math]::Floor(([DateTime]::UtcNow - $passwordSetDate.ToUniversalTime()).TotalDays)
+            } else {
+                $passwordWasNeverSet = $true
             }
         }
 
@@ -72769,27 +72753,28 @@ function Test-AccountActivity {
         }
 
         # ===== Check password age filters =====
+        # Only a date passes an age filter: never set and unreadable both have no age.
         if ($PasswordAgeDays -gt 0) {
             # Use < (not <=) so -PasswordAgeDays 90 includes passwords exactly 90 days old
-            if ($passwordWasNeverSet -or $daysSincePasswordChange -lt $PasswordAgeDays) {
-                return  # Filter out: password not old enough (or never set)
+            if ($null -eq $passwordSetDate -or $daysSincePasswordChange -lt $PasswordAgeDays) {
+                return  # Filter out: password not old enough (or no date)
             }
         }
 
         if ($PasswordChangedInYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ne $PasswordChangedInYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ne $PasswordChangedInYear) {
                 return  # Filter out: password not from target year
             }
         }
 
         if ($PasswordChangedBeforeYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -ge $PasswordChangedBeforeYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -ge $PasswordChangedBeforeYear) {
                 return  # Filter out: password not before target year
             }
         }
 
         if ($PasswordChangedAfterYear -gt 0) {
-            if ($passwordWasNeverSet -or $passwordYear -le $PasswordChangedAfterYear) {
+            if ($null -eq $passwordSetDate -or $passwordYear -le $PasswordChangedAfterYear) {
                 return  # Filter out: password not after target year
             }
         }
@@ -72799,9 +72784,9 @@ function Test-AccountActivity {
             # Add analysis details to the object
             $details = [PSCustomObject]@{
                 IsEnabled = $accountEnabled
-                IsActive = if ($hasEverLoggedIn) { $lastActivityDate -gt (Get-Date).AddDays(-$effectiveInactiveDays) } else { $false }
+                IsActive = if ($hasEverLoggedIn) { $lastActivityDate.ToUniversalTime() -gt [DateTime]::UtcNow.AddDays(-$effectiveInactiveDays) } else { $false }
                 LastActivity = $lastActivityDate
-                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(((Get-Date) - $lastActivityDate).TotalDays) } else { $null }
+                DaysSinceActivity = if ($lastActivityDate) { [math]::Floor(([DateTime]::UtcNow - $lastActivityDate.ToUniversalTime()).TotalDays) } else { $null }
                 NeverLoggedIn = -not $hasEverLoggedIn
                 PasswordLastSet = $passwordSetDate
                 PasswordYear = $passwordYear
@@ -72872,9 +72857,10 @@ function Convert-ADTimestamp {
                 return [DateTime]::FromFileTime($parsed)
             }
 
-            # Try parsing as DateTime string
+            # Try parsing as DateTime string. InvariantCulture: the host calendar would
+            # read a Gregorian year as a Buddhist one under th-TH.
             $parsedDate = [DateTime]::MinValue
-            if ([DateTime]::TryParse($Value, [ref]$parsedDate)) {
+            if ([DateTime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
                 return $parsedDate
             }
         }
@@ -92339,7 +92325,9 @@ function Get-LAPSGPOConfig {
 
             Write-Log "[Get-LAPSGPOConfig] Built mapping for $($gpoGuidToName.Count) GPOs"
 
-            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{} }
+            # Complete turns $false when a Registry.pol could not be read: "no LAPS policy
+            # found" is then not a statement about the domain.
+            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{}; Complete = $true }
 
             # Uses the shared SYSVOL file cache (Get-CachedSYSVOLFiles, in Invoke-SMBAccess.ps1)
             # instead of a self-built path from gPCFileSysPath. That attribute stores the domain
@@ -92360,6 +92348,10 @@ function Get-LAPSGPOConfig {
                     Write-Log "[Get-LAPSGPOConfig] Found $($polFiles.Count) Registry.pol files"
 
                     foreach ($polFile in $polFiles) {
+                        # LAPS is a computer policy: the client reads only Machine\Registry.pol
+                        # for it, and the parser below reads every file as the Machine hive.
+                        if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^MACHINE\\') { continue }
+
                         $gpoGuid = Get-GPOFileGUID -File $polFile
                         if ($gpoGuid) {
                             $gpoGuid = $gpoGuid.ToUpper()
@@ -92374,20 +92366,15 @@ function Get-LAPSGPOConfig {
 
                             try {
                                 $Metadata = Get-LAPSMetadataFromPol -PolFilePath $polFile.FullName
+                                if ($Metadata.Unreadable) { $Script:lapsGPOResults.Complete = $false }
 
                                 # Keyed by GUID, with the display name carried alongside.
-                                #
                                 # Display names are not unique on groupPolicyContainer - a GPO
                                 # restored into another domain, or a template copied twice,
-                                # produces two policies called the same thing - and the key
-                                # decided which one survived. The second one silently replaced
-                                # the first, so one policy's LAPS settings vanished from the
-                                # report entirely. The GUID is also the folder under SYSVOL, so
-                                # it is the identifier a reader can act on.
-                                #
-                                # A GPO carrying LAPS settings in both its Machine and its User
-                                # half still keeps the last file seen: the GUID is identical
-                                # either way, the path is not.
+                                # produces two policies called the same thing - and keyed by
+                                # name, one would replace the other. The GUID is also the
+                                # folder under SYSVOL, so it is the identifier a reader can act
+                                # on.
                                 $sourceFile = Get-GPORelativePath -Path $polFile.FullName
                                 $gpoPath = $gpoGuidToPath[$gpoGuid]
                                 if ($Metadata.Legacy) {
@@ -92408,11 +92395,13 @@ function Get-LAPSGPOConfig {
                                 }
                             } catch {
                                 Write-Log "[Get-LAPSGPOConfig] Failed to parse Registry.pol for GPO '$gpoName': $_"
+                                $Script:lapsGPOResults.Complete = $false
                             }
                         }
                     }
                 } catch {
                     Write-Log "[Get-LAPSGPOConfig] Error during recursive search: $_"
+                    $Script:lapsGPOResults.Complete = $false
                 }
             }
 
@@ -92423,7 +92412,7 @@ function Get-LAPSGPOConfig {
 
         } catch {
             Write-Log "[Get-LAPSGPOConfig] Error: $_"
-            return @{ Legacy = @{}; Native = @{} }
+            return @{ Legacy = @{}; Native = @{}; Complete = $false }
         }
     }
 
@@ -92529,6 +92518,9 @@ function Get-LAPSMetadataFromPol {
 
     } catch {
         Write-Log "[Get-LAPSMetadataFromPol] Error parsing Registry.pol: $_"
+        # Told apart from a file without LAPS settings: the caller reports the policies as
+        # not read completely.
+        $result.Unreadable = $true
         return $result
     }
 }
@@ -98259,14 +98251,17 @@ function Get-OUPermissions {
                 # Filter cached full-scan results for requested CheckType
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
-                # The Deny count is taken before any CheckType test, so the cached one is
-                # this call's as well.
+                # The cancelled delegations of the requested check types only, like the
+                # findings.
+                $cachedEntries = @(@($cached.NeutralisedEntries) | Where-Object { $_ -and $_.CheckType -in $CheckType })
+                $cachedKeys = @($cachedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
                 return [PSCustomObject]@{
-                    OU                = $DistinguishedName
-                    Findings          = $filteredFindings
-                    Read              = $true
-                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
-                    NeutralisedKeys   = @($cached.NeutralisedKeys)
+                    OU                 = $DistinguishedName
+                    Findings           = $filteredFindings
+                    Read               = $true
+                    NeutralisedByDeny  = $cachedKeys.Count
+                    NeutralisedKeys    = $cachedKeys
+                    NeutralisedEntries = $cachedEntries
                 }
             }
 
@@ -98296,8 +98291,7 @@ function Get-OUPermissions {
             $denyACEs = @($AccessRules | Where-Object {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
-            $neutralisedByDeny = 0
-            $neutralisedKeys = @()
+            $neutralisedEntries = @()
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
             # They are assigned per forest, so a table cannot hold them. An attribute
@@ -98362,19 +98356,12 @@ function Get-OUPermissions {
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                # It still runs through the matching below, so that it counts as cancelled
+                # only where it would have been reported: its findings are taken back at the
+                # end of this iteration.
+                $aceDenied = ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules))
+                if ($aceDenied) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    # Counted where it would have been worth reporting - a right that writes or
-                    # controls, held by a principal that is not privileged - and keyed, so that
-                    # an inherited pair counts once and not once for every OU it reaches.
-                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
-                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
-                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
-                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
-                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
-                        $neutralisedByDeny++
-                    }
-                    continue
                 }
 
                 # IdentityReference is always a SecurityIdentifier (guaranteed by GetAccessRules above)
@@ -98797,41 +98784,16 @@ function Get-OUPermissions {
                     }
                 }
 
-                # Check 5b: DNS Host Name Modification (dNSHostName or DNS-Host-Name-Attributes Property Set)
+                # Check 5b: DNS Host Name Modification
                 # Note: GUID::Empty is handled by generic "WriteProperty (All Properties)" above
                 # dNSHostName exists on Computer objects - modification can enable machine account attacks
-                # DNS-Host-Name-Attributes Property Set includes dNSHostName
-                # Validated-DNS-Host-Name is commonly used for delegation via Self right
+                # dNSHostName's schemaIDGUID is also the rightsGuid of the DNS-Host-Name-Attributes
+                # property set and of Validated-DNS-Host-Name (adschema), so one comparison
+                # covers all three: WriteProperty with it writes dNSHostName unvalidated, and
+                # Self with it is the validated write below.
                 if ($CheckType -contains 'DNSHostName') {
-                    # Check WriteProperty on dNSHostName attribute
                     if ($HasWriteProperty -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['dNSHostName']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (dNSHostName)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        # Check for DNS-Host-Name-Attributes Property Set
-                        elseif ($ACE.ObjectType -eq $Script:PropertySetGUIDs['DNS-Host-Name-Attributes']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (DNS-Host-Name-Attributes)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        # Check for WriteProperty on Validated-DNS-Host-Name GUID
-                        # Note: This is unusual - WriteProperty on a Validated Write GUID effectively
-                        # grants direct dNSHostName modification without validation. Report as dNSHostName.
-                        elseif ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
                             $Findings += [PSCustomObject]@{
                                 CheckType     = "DNSHostName"
@@ -99403,6 +99365,21 @@ function Get-OUPermissions {
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementChildren' -NotePropertyValue ([bool]$AppliesToChildren) -Force
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementDirectOnly' -NotePropertyValue ([bool]$isNoPropagate) -Force
                 }
+
+                if ($aceDenied) {
+                    # Counted where it would have been reported to everyone - Info is this
+                    # module's word for a privileged holder - once per check type, so that a
+                    # cached full scan answers a narrower call; and keyed, so that an
+                    # inherited pair counts once and not once for every OU it reaches.
+                    $deniedKey = "$($ACE.IdentityReference.Value)|$($ACE.ActiveDirectoryRights)|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                        $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                    for ($findingIndex = $aceFindingStart; $findingIndex -lt @($Findings).Count; $findingIndex++) {
+                        if ($Findings[$findingIndex].Severity -ne 'Info') {
+                            $neutralisedEntries += [PSCustomObject]@{ Key = $deniedKey; CheckType = [string]$Findings[$findingIndex].CheckType }
+                        }
+                    }
+                    $Findings = @(@($Findings) | Select-Object -First $aceFindingStart)
+                }
             }
 
             $result = [PSCustomObject]@{
@@ -99413,8 +99390,9 @@ function Get-OUPermissions {
                 # conclusion rather than leaving the reader to wonder why a delegation
                 # they know about is missing - a Deny is a fragile control, and one
                 # removed ACE brings the access back.
-                NeutralisedByDeny = $neutralisedByDeny
-                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
+                NeutralisedByDeny  = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique).Count
+                NeutralisedKeys    = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
+                NeutralisedEntries = @($neutralisedEntries)
             }
 
             # Cache full-scan results for cross-module reuse
@@ -100936,7 +100914,7 @@ function New-EPASspiIdentity {
       organisation, it would hand that host the logon of the tester's own account.
 
     A session that forced Kerberos for LDAP still has a password and is probed with it
-    (decided 2026-11-15) - EPA is a question about NTLM, and only an NTLM logon answers it.
+    (user decision) - EPA is a question about NTLM, and only an NTLM logon answers it.
 .OUTPUTS
     PSCustomObject with Kind ('Hash', 'Sspi' or 'None'), Name, Source, UserName, Domain,
     NTHash (Kind Hash only) and Reason (Kind None only).
@@ -101022,7 +101000,7 @@ function Resolve-EPAProbeIdentity {
     - -UseWindowsAuth                 the current Windows logon, through SSPI
 
     Nothing named is an error before any connection is made, and so is more than one
-    (decided 2026-11-15). Such a usage mistake throws System.ArgumentException, which
+    (user decision). Such a usage mistake throws System.ArgumentException, which
     Invoke-HTTPRequest shows with Show-EPAProbeIdentityError; any other exception is a
     failure and passes through. The current Windows logon is never taken without being named:
     run by hand against a host of another organisation, it would hand that host the logon
@@ -107979,9 +107957,9 @@ function Get-ShareFileCandidate {
     $directories = 0
     $denied = 0
     $skippedLarge = 0
-    # Two different things, which one variable used to conflate: a limit that STOPPED the
-    # walk (time, entries) and one that only left something out of it (depth). Setting the
-    # stop flag for the depth limit abandoned the rest of the level being walked.
+    # Two different things: a limit that STOPPED the walk (time, entries) and one that only
+    # left something out of it (depth). The depth limit does not stop the walk - the rest
+    # of the level being walked still counts.
     $truncated = $null
     $depthLimited = $false
     $maxBytes = [long]$MaxFileSizeKB * 1024
@@ -108004,14 +107982,14 @@ function Get-ShareFileCandidate {
             # first step of the enumerator, which is why the whole loop is in the try.
             #
             # Counted once per directory, whichever of the two listings below fails: for a
-            # directory that cannot be opened at all both do, and Denied was twice the
-            # number of directories the walk had missed.
+            # directory that cannot be opened at all both do.
             $listingFailed = $false
             try {
                 $directories++
                 foreach ($file in [System.IO.Directory]::EnumerateFiles($directory)) {
-                    $examined++
+                    # Before counting: the limit is reached only by a file beyond it.
                     if ($examined -ge $MaxEntries) { $truncated = "the limit of $MaxEntries file(s)"; break }
+                    $examined++
                     if (($examined % $ClockEvery) -eq 0 -and (Get-WalkClock) -gt $stopAt) { $truncated = 'the time limit'; break }
 
                     $info = $null
@@ -108184,7 +108162,7 @@ function Invoke-RBCDOperation {
             # and the KDC's access check does not map a generic right found in an ACE, so
             # an O:BAD:(A;;GA;;;<sid>) descriptor grants nothing - S4U2Proxy was refused with
             # KDC_ERR_BADOPTION until the same principal was written with the specific
-            # mask (measured against a Server 2019 DC, 2026-11-12).
+            # mask (measured against a Server 2019 DC).
             $RBCDAccessMask = 0x000F01FF
 
             $AlreadyExists = $false
@@ -108213,9 +108191,9 @@ function Invoke-RBCDOperation {
                             $AlreadyExists = $true
                             Write-Log "$FunctionPrefix ACE for $DelegateSID already exists"
                         } else {
-                            # An entry without the specific rights - GA as adPEAS wrote it before
-                            # 2026-11-12 - names the principal but grants it nothing. Reporting it
-                            # as present would leave the delegation inert; rewrite its mask.
+                            # An entry without the specific rights - GA, as some tools write
+                            # it - names the principal but grants it nothing. Reporting it as
+                            # present would leave the delegation inert; rewrite its mask.
                             Write-Log "$FunctionPrefix ACE for $DelegateSID has mask 0x$('{0:X8}' -f $commonAce.AccessMask), rewriting it to 0x$('{0:X8}' -f $RBCDAccessMask)"
                             $commonAce.AccessMask = $RBCDAccessMask
                             $Repaired = $true
@@ -119723,11 +119701,12 @@ function Get-DomainInformation {
                 }
                 $KrbtgtAccount = @(Get-DomainObject -LDAPFilter $krbtgtFilter @PSBoundParameters)[0]
 
-                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet) {
-                    # pwdLastSet is already converted to DateTime by Get-DomainObject
+                # A DateTime from Get-DomainObject, or the raw 0 ConvertFrom-LDAPAttribute
+                # passes through - a string, so truthy, and subtracting it threw.
+                if ($KrbtgtAccount -and $KrbtgtAccount.pwdLastSet -is [datetime]) {
                     $PwdLastSet = $KrbtgtAccount.pwdLastSet
 
-                    $PasswordAge = (Get-Date) - $PwdLastSet
+                    $PasswordAge = (Get-adPEASReferenceTime).ToUniversalTime() - $PwdLastSet.ToUniversalTime()
                     $KrbtgtPasswordAge = $PasswordAge.Days
 
                     # Determine severity
@@ -120167,7 +120146,13 @@ function Get-DomainInformation {
             } else {
                 # Said rather than skipped: the krbtgt password age is the Golden Ticket
                 # window, and silence here reads as "in order".
-                $unknownAge = if ($KrbtgtAccount) { 'Unknown - pwdLastSet of the krbtgt account could not be read' } else { 'Unknown - the krbtgt account could not be read' }
+                $unknownAge = if (-not $KrbtgtAccount) {
+                    'Unknown - the krbtgt account could not be read'
+                } elseif ($null -ne $KrbtgtAccount.pwdLastSet -and "$($KrbtgtAccount.pwdLastSet)" -ne '') {
+                    'Unknown - pwdLastSet of the krbtgt account holds no date'
+                } else {
+                    'Unknown - pwdLastSet of the krbtgt account could not be read'
+                }
                 $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
             }
 
@@ -123069,31 +123054,16 @@ function Get-SMBSigningStatus {
                             if ($null -ne $serverRequire -or $null -ne $serverEnable -or
                                 $null -ne $clientRequire -or $null -ne $clientEnable) {
 
-                                # Determine Server Status
-                                $serverStatus = if ($null -eq $serverRequire -and $null -eq $serverEnable) {
-                                    "Not configured"
-                                } elseif ($serverRequire -eq 1) {
-                                    "Required"
-                                } elseif ($serverEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($serverRequire -eq 0 -or $serverEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
+                                $serverStatus = ConvertTo-SMBSigningStatus -Require $serverRequire -Enable $serverEnable
+                                $clientStatus = ConvertTo-SMBSigningStatus -Require $clientRequire -Enable $clientEnable
 
-                                # Determine Client Status
-                                $clientStatus = if ($null -eq $clientRequire -and $null -eq $clientEnable) {
-                                    "Not configured"
-                                } elseif ($clientRequire -eq 1) {
-                                    "Required"
-                                } elseif ($clientEnable -eq 1) {
-                                    "Optional"
-                                } elseif ($clientRequire -eq 0 -or $clientEnable -eq 0) {
-                                    "Disabled"
-                                } else {
-                                    "Not configured"
-                                }
+                                # The four values themselves, for the precedence: each is a
+                                # setting of its own, and a policy that sets only one of them
+                                # leaves the other to a policy below it.
+                                $gpo | Add-Member -NotePropertyName '_ServerRequire' -NotePropertyValue $serverRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ServerEnable' -NotePropertyValue $serverEnable -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientRequire' -NotePropertyValue $clientRequire -Force
+                                $gpo | Add-Member -NotePropertyName '_ClientEnable' -NotePropertyValue $clientEnable -Force
 
                                 # Get GPO linkage
                                 $gpoLinkage = Get-GPOLinkage
@@ -123229,7 +123199,19 @@ function Get-SMBSigningStatus {
                     @{ Property = 'ServerSigning'; Label = 'server signing' }
                     @{ Property = 'ClientSigning'; Label = 'client signing' }
                 )
-                $settingWinners = Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbSettings -GPOStatusMap $gpoStatusMap
+                # Require and Enable are two settings: a policy above the Default Domain
+                # Controllers Policy that sets only EnableSecuritySignature leaves its
+                # RequireSecuritySignature in force. Each is decided on its own, and the
+                # status in force - and the policy it is credited to - built from the winners.
+                $smbRawSettings = @(
+                    @{ Property = '_ServerRequire'; Label = 'server require' }
+                    @{ Property = '_ServerEnable';  Label = 'server enable' }
+                    @{ Property = '_ClientRequire'; Label = 'client require' }
+                    @{ Property = '_ClientEnable';  Label = 'client enable' }
+                )
+                $dcSigning = Resolve-SMBSigningWinner -RawWinner (
+                    Resolve-GPOSettingPrecedence -Finding $gpoFindings -Setting $smbRawSettings -GPOStatusMap $gpoStatusMap)
+                $settingWinners = $dcSigning.Winner
 
                 # The verdict goes out as a sentence. In the contest it names which of the
                 # policy's settings are in force and who overrides the rest; elsewhere it
@@ -123294,8 +123276,8 @@ function Get-SMBSigningStatus {
                 # the rows above carry - the Domain Controllers default - is not in force.
                 if ($null -ne $gpoLinkageForEff) {
                     $posture = [PSCustomObject]@{
-                        ServerSigning = $(if ($settingWinners['ServerSigning']) { $settingWinners['ServerSigning'].ServerSigning } else { 'Not configured' })
-                        ClientSigning = $(if ($settingWinners['ClientSigning']) { $settingWinners['ClientSigning'].ClientSigning } else { 'Not configured' })
+                        ServerSigning = $dcSigning.Status['ServerSigning']
+                        ClientSigning = $dcSigning.Status['ClientSigning']
                         decidedBy     = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $settingWinners
                     }
                     $posture | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'EffectiveSMBSigning' -Force
@@ -123351,14 +123333,16 @@ function Get-SMBSigningStatus {
                     })
                     $memberRequired = @($memberReaching | Where-Object { $_.ServerSigning -eq 'Required' })
                     # Also for the policies that weaken signing below, card or not.
-                    $memberWinners = Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap
+                    $memberSigning = Resolve-SMBSigningWinner -RawWinner (
+                        Resolve-GPOMemberBaselinePrecedence -Finding $memberReaching -Setting $smbRawSettings -Linkage $gpoLinkage -GPOStatusMap $gpoStatusMap)
+                    $memberWinners = $memberSigning.Winner
 
                     # The domain root and the sites decide the card: a policy there that requires
                     # server signing, and wins, covers every member. One on an OU covers that OU
                     # only - named on the card, a Hint then, since this check does not know
                     # whether any computer is outside those OUs (user decision). CN=Computers,
                     # where a join puts a computer, takes no policy link at all.
-                    $baselineRequired = $memberWinners['ServerSigning'] -and "$($memberWinners['ServerSigning'].ServerSigning)" -eq 'Required'
+                    $baselineRequired = $memberSigning.Status['ServerSigning'] -eq 'Required'
                     $requiredOn = @(foreach ($policy in $memberRequired) {
                         foreach ($link in @($gpoLinkage[$policy.Name.ToUpper()])) {
                             if ($link -and $link.LinkStatus -ne 'Disabled' -and $link.Scope -eq 'OU' -and
@@ -123379,11 +123363,11 @@ function Get-SMBSigningStatus {
                         # from running.
                         $memberServer = "$notRequired (Windows default before Server 2025)"
                         if ($memberWinners['ServerSigning']) {
-                            $memberServer = "$notRequired ($($memberWinners['ServerSigning'].ServerSigning) by policy)"
+                            $memberServer = "$notRequired ($($memberSigning.Status['ServerSigning']) by policy)"
                         }
                         $memberClient = 'Not configured'
                         if ($memberWinners['ClientSigning']) {
-                            $memberClient = $memberWinners['ClientSigning'].ClientSigning
+                            $memberClient = $memberSigning.Status['ClientSigning']
                         }
                         # Short; what is not read here is the card's to say.
                         $memberSource = Get-GPOSettingPostureSource -Setting $smbSettings -Winner $memberWinners
@@ -123471,6 +123455,89 @@ function Get-SMBSigningStatus {
     end {
         Write-Log "[Get-SMBSigningStatus] Check completed"
     }
+}
+
+<#
+.SYNOPSIS
+    Names the SMB signing state one half (server or client) is left in by its Require and
+    Enable values.
+
+.DESCRIPTION
+    Required when RequireSecuritySignature is 1, Optional when only EnableSecuritySignature
+    is, Disabled when one of them is set to 0 and neither to 1, Not configured when neither
+    is set.
+
+.NOTES
+    Internal helper function
+#>
+function ConvertTo-SMBSigningStatus {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Require,
+
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        $Enable
+    )
+
+    if ($null -eq $Require -and $null -eq $Enable) { return 'Not configured' }
+    if ($Require -eq 1) { return 'Required' }
+    if ($Enable -eq 1) { return 'Optional' }
+    if ($Require -eq 0 -or $Enable -eq 0) { return 'Disabled' }
+    return 'Not configured'
+}
+
+<#
+.SYNOPSIS
+    Builds the SMB signing state in force from the winners of the four raw values.
+
+.DESCRIPTION
+    Takes what Resolve-GPOSettingPrecedence or Resolve-GPOMemberBaselinePrecedence decided
+    for _ServerRequire, _ServerEnable, _ClientRequire and _ClientEnable, and returns the
+    status of each half together with the policy it is credited to: the policy whose
+    Require value wins when that value is set, since it alone makes the half required or
+    keeps it from being required; otherwise the policy whose Enable value wins.
+
+.OUTPUTS
+    [hashtable] @{ Status = @{ ServerSigning; ClientSigning }; Winner = @{ ServerSigning;
+    ClientSigning } } - Winner holds a policy only for a half some policy configures.
+
+.NOTES
+    Internal helper function
+#>
+function Resolve-SMBSigningWinner {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [hashtable]$RawWinner
+    )
+
+    if ($null -eq $RawWinner) { $RawWinner = @{} }
+    $status = @{}
+    $winner = @{}
+    foreach ($half in @(
+            @{ Property = 'ServerSigning'; Require = '_ServerRequire'; Enable = '_ServerEnable' }
+            @{ Property = 'ClientSigning'; Require = '_ClientRequire'; Enable = '_ClientEnable' })) {
+        $requirePolicy = $RawWinner[$half.Require]
+        $enablePolicy = $RawWinner[$half.Enable]
+        $requireValue = $null
+        $enableValue = $null
+        if ($requirePolicy) { $requireValue = $requirePolicy.($half.Require) }
+        if ($enablePolicy) { $enableValue = $enablePolicy.($half.Enable) }
+
+        $status[$half.Property] = ConvertTo-SMBSigningStatus -Require $requireValue -Enable $enableValue
+        if ($requirePolicy) {
+            $winner[$half.Property] = $requirePolicy
+        } elseif ($enablePolicy) {
+            $winner[$half.Property] = $enablePolicy
+        }
+    }
+    return @{ Status = $status; Winner = $winner }
 }
 
 
@@ -131249,9 +131316,11 @@ function Get-ResourceBasedConstrainedDelegation {
                                 # the entry may still grant delegation, and nobody can tell
                                 # from the report who holds it.
                                 $risks += "${principalText}: unresolved - a principal of another domain that may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             } else {
                                 $risks += "${principalText}: unresolved - a principal that could not be identified and may still hold the delegation"
+                                $rbcdClass = 'Finding'
                                 continue
                             }
                         }
@@ -134389,8 +134458,8 @@ function Check-GPOAddComputerRights {
 
                 $content = Get-CachedSYSVOLContent -Path $file.FullName
                 if ($content) {
-                    if ($content -match '(?is)\[Privilege Rights\](.*?)(\[|$)') {
-                        $privilegeRightsSection = $Matches[1]
+                    $privilegeRightsSection = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if ($privilegeRightsSection) {
 
                         # [ \t] and [^\r\n], not \s: \s matches a newline, so an empty
                         # "SeMachineAccountPrivilege =" would capture the next line as its
@@ -134750,8 +134819,8 @@ function Get-GPOUserRightsAssignment {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
 
                     # ----- Where this policy applies -----
                     #
@@ -135333,8 +135402,8 @@ function Get-GPOLogonRestrictions {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
 
                     # Each deny right the section sets, and whom it names. An emptied right is
                     # a statement as well: it removes the Guest account the default denies.
@@ -136424,7 +136493,7 @@ function Get-LAPSPermissions {
                     Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
                 }
                 $sysvolCoverage = Get-SYSVOLCacheCoverage
-                $policiesComplete = ($null -ne $lapsGPOConfig) -and
+                $policiesComplete = ($null -ne $lapsGPOConfig) -and ($lapsGPOConfig['Complete'] -ne $false) -and
                     -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
                     @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
                 if ($lapsGPOConfig -and $lapsGPOConfig.Native) {
@@ -137614,7 +137683,15 @@ function Get-LAPSConfiguration {
             # A header of its own whatever it finds: without one, its line would stand on the
             # schema card.
             Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
+            # Whether every Registry.pol was read: a policy not read may configure LAPS too.
+            $sysvolCoverage = Get-SYSVOLCacheCoverage
+            $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
+                -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
             if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
+                if (-not $lapsPoliciesComplete) {
+                    Show-Line "Not every policy in SYSVOL could be read - one not read may configure LAPS as well" -Class Note
+                }
                 $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
                 # One object per generation: a GPO that sets both is two objects and one GPO.
                 $gpoCount = @($gpoConfigObjects | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique).Count
@@ -137627,6 +137704,8 @@ function Get-LAPSConfiguration {
                 Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+            } elseif (-not $lapsPoliciesComplete) {
+                Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
             } else {
                 Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
             }
@@ -142721,8 +142800,8 @@ function Parse-RestrictedGroups {
         if (-not $content) { return @() }
         $findings = @()
 
-        if ($content -match '(?s)\[Group Membership\](.*?)(\[|$)') {
-            $groupMembershipSection = $Matches[1]
+        $groupMembershipSection = Get-GptTmplSection -Content $content -Name 'Group Membership'
+        if ($groupMembershipSection) {
             $lines = $groupMembershipSection -split "`n"
 
             foreach ($line in $lines) {
@@ -159126,7 +159205,7 @@ function Export-HTMLReport {
         # The date of the scan, not of this export. Convert-adPEASReport rebuilds a report
         # long after the scan and hands the original start in $Script:adPEASScanStart; the
         # header then names both. Every time carries its own zone (Format-adPEASTime): one
-        # offset in the header was wrong for every value from the other half of the year.
+        # offset in the header would be wrong for every value from the other half of the year.
         $generatedAt = Get-Date
         $scanAt = if ($Script:adPEASScanStart -is [datetime]) { $Script:adPEASScanStart } else { $generatedAt }
         $generatedDate = ConvertTo-HtmlTimeSpans (ConvertTo-HtmlEncode (Format-adPEASTime $scanAt))
@@ -159167,9 +159246,7 @@ function Export-HTMLReport {
         # Group findings by category for navigation (using card-based counts)
         $categories = $cardCounts.Categories
 
-        # Build navigation HTML. It needs the category counts and nothing else - it used to
-        # take the findings as well, which cost a pass over all of them for a parameter the
-        # sidebar never read.
+        # Build navigation HTML. It needs the category counts and nothing else.
         $navHtml = Build-NavigationHtml -Categories $categories
 
         # Build findings sections HTML (pass all findings to preserve structure)
@@ -159284,9 +159361,10 @@ function Get-FindingCardGroups {
 
         if ($finding.Type -eq 'Header') {
             # A group only exists inside a section and under a subheader, and only if
-            # something landed in it. The counting loop used to ignore Header entirely, so
-            # content between a Header and the next SubHeader was added to the group of the
-            # previous section - counted at the top of the report, and rendered nowhere.
+            # something landed in it. A Header closes the open group: content between a
+            # Header and the next SubHeader belongs to no card, and added to the previous
+            # section's group it would be counted at the top of the report and rendered
+            # nowhere.
             if ($currentHeader -and $currentSubHeader -and $currentFindings.Count -gt 0) {
                 [void]$groups.Add([PSCustomObject]@{
                     SectionIndex = $currentSectionIndex
@@ -159396,8 +159474,7 @@ function Get-CardBasedCounts {
     $categoryCounts = @{}
 
     # One grouping for the whole report: these numbers describe the cards a reader gets to
-    # see, card for card. They used to come from a loop of their own that ignored Header,
-    # so the summary could count items that were never rendered.
+    # see, card for card, so the summary never counts an item that is not rendered.
     foreach ($group in (Get-FindingCardGroups -AllFindings $AllFindings)) {
         $groupCount = Get-GroupItemCount -Findings $group.Findings
         $groupSeverity = Get-GroupSeverity -Findings $group.Findings
@@ -159581,9 +159658,9 @@ function Build-ScoringContext {
                     # and are tier0 like the identity gate considers them, not tier2. Cert
                     # Publishers (-517) is tier1: it can write userCertificate but is not a
                     # direct takeover without a matching altSecurityIdentities mapping or
-                    # template. Group Policy Creator Owners (-520) is tier1 as well since
-                    # 2026-10-21: it creates policies, and linking one needs write access to
-                    # gPLink, which the group does not give.
+                    # template. Group Policy Creator Owners (-520) is tier1 as well: it
+                    # creates policies, and linking one needs write access to gPLink, which
+                    # the group does not give.
                     # A bare SID string never touches LDAP (Test-IsPrivileged's
                     # sIDHistory/group-membership phases are gated on
                     # $Script:LdapConnection, unset during offline report generation), so
@@ -159626,7 +159703,13 @@ function Build-ScoringContext {
         # report rebuilt later must score the password age the scan saw.
         $scoringNow = if ($finding.Timestamp -is [datetime]) { $finding.Timestamp.ToUniversalTime() } else { (Get-adPEASReferenceTime).ToUniversalTime() }
         if ($obj.pwdLastSet -and -not $acctInfo.pwdLastSet) {
-            $acctInfo.pwdLastSet = $obj.pwdLastSet
+            # As a UTC round-trip string: a DateTime would go into the page's JSON as
+            # "\/Date(...)\/" from Windows PowerShell 5.1 and as an ISO string from pwsh 7.
+            $acctInfo.pwdLastSet = if ($obj.pwdLastSet -is [datetime]) {
+                $obj.pwdLastSet.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            } else {
+                [string]$obj.pwdLastSet
+            }
             # Calculate password age in days
             try {
                 if ($obj.pwdLastSet -is [datetime]) {
@@ -159645,20 +159728,13 @@ function Build-ScoringContext {
 
         # Extract encryption types (for Kerberoast analysis)
         #
-        # Two shapes can arrive here and the one that actually does was not handled.
-        # ConvertFrom-LDAPAttribute decodes msDS-SupportedEncryptionTypes into an array of
-        # flag names long before a check sees it - "RC4-HMAC",
-        # "AES256-CTS-HMAC-SHA1-96", or "Not configured" when the attribute is absent -
-        # while this block tested for [int] and for a numeric string. Neither matches an
-        # array, so $encValue stayed 0 for every account and encryptionTypes stayed empty.
-        # The RC4/AES factor in report-scripts.js has therefore been dead code, and the
-        # check card still says the encryption type was examined: an RC4-only service
-        # account and an AES-only one were indistinguishable in the report, although the
-        # difference is orders of magnitude of offline cracking effort.
-        #
-        # The names are normalised to the three tokens the report script compares with
-        # Array.includes - RC4-HMAC, AES128, AES256. Passing the long names through would
-        # leave hasRC4Only true for every account that supports RC4 and AES, which is the
+        # ConvertFrom-LDAPAttribute decodes msDS-SupportedEncryptionTypes into flag names
+        # before a check sees it - "RC4-HMAC", "AES256-CTS-HMAC-SHA1-96", or "Not
+        # configured" when the attribute is absent. An RC4-only and an AES-only service
+        # account differ by orders of magnitude of offline cracking effort, which the
+        # RC4/AES factor in report-scripts.js scores. The names are normalised to the three
+        # tokens it compares with Array.includes - RC4-HMAC, AES128, AES256; the long names
+        # would leave hasRC4Only true for every account that supports RC4 and AES, the
         # opposite of what that flag means.
         $encRaw = $obj.'msDS-SupportedEncryptionTypes'
         if ($null -ne $encRaw) {
@@ -159685,8 +159761,7 @@ function Build-ScoringContext {
                 # feature flags (FAST, compound identity, claims - 0x10000 upwards) say
                 # nothing about how a ticket is encrypted, and neither does the -SK bit,
                 # which asks for AES session keys - 0x24 still encrypts the ticket with RC4
-                # (MS-KILE 2.2.7). It used to count as AES256 here, so an account set to
-                # RC4 with AES session keys was no longer RC4-only for the scoring.
+                # (MS-KILE 2.2.7), so such an account stays RC4-only for the scoring.
                 if ($encText -like '*-SK')            { continue }
                 if ($encText -like 'RC4*')            { $encNames += 'RC4-HMAC' }
                 elseif ($encText -like 'AES128*')     { $encNames += 'AES128' }
@@ -159791,9 +159866,8 @@ function Build-ScoringContext {
     # This eliminates the need for DOM traversal in JavaScript
     # Each entry represents one finding card (SubHeader group)
     # findingCards[N] is read by the card rendered with data-card-index="N", so this array
-    # and the cards have to be built from the same grouping. They used to be two loops with
-    # slightly different rules; where they disagreed, every card from that point on showed
-    # another card's score.
+    # and the cards have to be built from the same grouping: where two groupings disagreed,
+    # every card from that point on would show another card's score.
     $scoringContext.findingCards = @()
 
     foreach ($group in (Get-FindingCardGroups -AllFindings $AllFindings)) {
@@ -159832,8 +159906,7 @@ function Build-FindingCardMetadata {
     )
 
     # The severity the JavaScript scoring reads for this card. Same ranking as the badge
-    # and the summary count, because all three go through Get-GroupSeverity - this used to
-    # be a third copy of that loop, with Hint ranked above Secure.
+    # and the summary count, because all three go through Get-GroupSeverity.
     $cardSeverity = (Get-GroupSeverity -Findings $Findings).ToLower()
 
     # Count objects
@@ -159862,11 +159935,11 @@ function Build-FindingCardMetadata {
     # this string, and its DOM fallback reads the section title - "Accounts" - so this has
     # to be the category as a reader sees it, not the slug the caller passes for ids.
     #
-    # The guard used to test CheckTitle and then return Category: a card whose first
-    # finding named no check fell through to the slug, so the same list showed "Accounts"
-    # and "accounts" next to each other depending on a property that has nothing to do
-    # with it. Every finding that reaches a group carries a Category - Get-FindingCardGroups
-    # drops the ones that do not - so the fallback is only for a direct call.
+    # The guard tests Category itself, not CheckTitle: a card whose first finding names no
+    # check would otherwise fall through to the slug, and the list would show "Accounts"
+    # and "accounts" next to each other. Every finding that reaches a group carries a
+    # Category - Get-FindingCardGroups drops the ones that do not - so the fallback is only
+    # for a direct call.
     $section = if ($Findings.Count -gt 0 -and $Findings[0].Category) {
         $Findings[0].Category
     } else {
@@ -160031,10 +160104,10 @@ function Build-NavigationHtml {
         # [a-z0-9-], i.e. unable to end the JavaScript string literal it sits in.
         $catId = ConvertTo-CategorySlug -Category $catName
 
-        # The report's own encoder, like everywhere else in this file. The sidebar used
-        # [System.Net.WebUtility]::HtmlEncode, which also escapes non-ASCII: a localized
-        # category name came out as "Dom&#228;nen" in the sidebar and with the umlaut
-        # itself in its own section title, in the same UTF-8 document.
+        # The report's own encoder, like everywhere else in this file.
+        # [System.Net.WebUtility]::HtmlEncode also escapes non-ASCII: a localized category
+        # name would read "Dom&#228;nen" in the sidebar and carry the umlaut itself in its
+        # own section title, in the same UTF-8 document.
         $catNameEncoded = ConvertTo-HtmlEncode $catName
         $catIdEncoded = ConvertTo-HtmlEncode $catId
 
@@ -169680,8 +169753,7 @@ function ConvertTo-UnixTimestamp {
     param($FileTime)
 
     # Built rather than read from [DateTime]::UnixEpoch, which exists from .NET Core 2.1 on
-    # only. In Windows PowerShell 5.1 it is $null, every subtraction below threw, and every
-    # timestamp of the export - lastlogon, pwdlastset, whencreated - came out as -1, never.
+    # only: in Windows PowerShell 5.1 it is $null.
     $unixEpoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 
     if ($null -eq $FileTime -or $FileTime -eq 0 -or $FileTime -eq 9223372036854775807) {
@@ -169693,10 +169765,15 @@ function ConvertTo-UnixTimestamp {
         if ($FileTime -is [DateTime]) {
             return [int64]($FileTime.ToUniversalTime() - $unixEpoch).TotalSeconds
         }
-        # Handle LDAP Generalized Time strings ("20220412123456.0Z")
-        if ($FileTime -is [string] -and $FileTime.Length -ge 14) {
+        # Handle LDAP Generalized Time strings ("20220412123456.0Z"). Matched by shape: a
+        # FILETIME kept as text (the raw value of an unconverted attribute) is 18 digits,
+        # and its first 14 are no date.
+        if ($FileTime -is [string] -and $FileTime -match '^\d{14}(\.\d+)?Z?$') {
             $dt = [DateTime]::ParseExact($FileTime.Substring(0, 14), 'yyyyMMddHHmmss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal)
             return [int64]($dt.ToUniversalTime() - $unixEpoch).TotalSeconds
+        }
+        if ($FileTime -is [string]) {
+            $FileTime = [int64]::Parse($FileTime, [System.Globalization.CultureInfo]::InvariantCulture)
         }
         # Handle Windows FILETIME (int64)
         $date = [DateTime]::FromFileTimeUtc($FileTime)
@@ -171848,7 +171925,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261211-1925"
+$Script:adPEASVersion = "2.15.0+20261212-1504"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

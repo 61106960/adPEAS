@@ -4296,58 +4296,6 @@ Set-Acl -Path "AD:\`$ou" -AclObject `$acl
         )
     }
 
-    'OU_PERM_DNS_HOST_NAME_ATTRIBUTES' = @{
-        Title = "WriteProperty (DNS-Host-Name-Attributes) on OU"
-        Risk = "Finding"
-        BaseScore = 50
-        Description = "A principal can write to the DNS-Host-Name-Attributes property set on computer accounts in this OU. This property set includes dNSHostName and msDS-AdditionalDnsHostName, enabling DNS-based identity attacks."
-        Impact = @(
-            "Includes all dNSHostName write impacts"
-            "Also allows modifying additional DNS host names"
-            "Property set grants access to multiple DNS-related attributes"
-            "Can enable computer impersonation attacks"
-        )
-        Attack = @(
-            "1. Attacker uses DNS-Host-Name-Attributes write access"
-            "2. Modifies dNSHostName or adds additional DNS names"
-            "3. Performs Kerberos relay attacks using modified identity"
-            "4. May evade detection that only monitors dNSHostName directly"
-        )
-        Remediation = @(
-            "Remove DNS-Host-Name-Attributes property set permissions"
-            "Grant Validated-DNS-Host-Name instead for legitimate delegation"
-            "Only computer accounts should manage their own DNS names"
-            "Monitor for DNS attribute changes on computer accounts"
-            "If the finding names an inherited source the entry is not on this OU - remove it where it is defined, or break inheritance here with SetAccessRuleProtection, which also cuts every other permission this OU inherits"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "View current ACL for DNS-Host-Name-Attributes property set on OU"
-                Command = "(Get-Acl 'AD:\OU=Computers,DC=domain,DC=com').Access | Where-Object {`$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'} | Format-Table IdentityReference,ActiveDirectoryRights,AccessControlType -AutoSize"
-            }
-            @{
-                Description = "Remove WriteProperty permission for DNS-Host-Name-Attributes property set from specific principal"
-                Command = "`$acl = Get-Acl 'AD:\OU=Computers,DC=domain,DC=com'; `$ace = `$acl.Access | Where-Object {`$_.IdentityReference -eq 'DOMAIN\User' -and `$_.ActiveDirectoryRights -match 'WriteProperty' -and `$_.ObjectType -eq '72e39547-7b18-11d1-adef-00c04fd8d5cd'}; `$ace | ForEach-Object {`$acl.RemoveAccessRule(`$_)}; Set-Acl -Path 'AD:\OU=Computers,DC=domain,DC=com' -AclObject `$acl"
-            }
-            @{
-                Description = "Grant the Validated-DNS-Host-Name validated write instead - a Self right on 72e39547-7b18-11d1-adef-00c04fd8d5cd, not an extended right"
-                Command = "`$ouPath = 'AD:\OU=Computers,DC=domain,DC=com'; `$acl = Get-Acl `$ouPath; `$sid = (Get-ADGroup 'DOMAIN\GroupName').SID; `$ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule(`$sid, 'Self', 'Allow', '72e39547-7b18-11d1-adef-00c04fd8d5cd', 'Descendents', 'bf967a86-0de6-11d0-a285-00aa003049e2'); `$acl.AddAccessRule(`$ace); Set-Acl -Path `$ouPath -AclObject `$acl"
-            }
-            @{
-                Description = "Find all computers with non-default dNSHostName values (potential indicators of modification)"
-                Command = "Get-ADComputer -Filter * -Properties dNSHostName | Where-Object { `$_.dNSHostName -ne (`$_.Name + '.' + (Get-ADDomain).DNSRoot) } | Select-Object Name,dNSHostName,DistinguishedName"
-            }
-        )
-        References = @(
-            @{ Title = "AD Property Sets"; Url = "https://docs.microsoft.com/en-us/windows/win32/adschema/property-sets" }
-        )
-        Tools = @("Impacket", "krbrelayx", "PowerView")
-        MITRE = "T1557.001"
-        Triggers = @(
-            @{ Attribute = 'dangerousRights'; Pattern = 'WriteProperty \(DNS-Host-Name-Attributes\)'; Severity = 'Finding' }
-        )
-    }
-
     'OU_PERM_VALIDATED_DNS' = @{
         Title = "Validated-DNS-Host-Name Rights on OU"
         Risk = "Hint"
@@ -19286,9 +19234,10 @@ function Get-DateFromValue {
         }
     }
 
-    # Try parsing as DateTime
+    # Try parsing as DateTime. InvariantCulture: the host calendar would read a Gregorian
+    # year as a Buddhist one under th-TH.
     $dtValue = [DateTime]::MinValue
-    if ([DateTime]::TryParse($strValue, [ref]$dtValue)) {
+    if ([DateTime]::TryParse($strValue, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$dtValue)) {
         return $dtValue
     }
 

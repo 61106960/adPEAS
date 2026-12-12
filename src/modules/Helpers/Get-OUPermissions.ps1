@@ -406,14 +406,17 @@ function Get-OUPermissions {
                 # Filter cached full-scan results for requested CheckType
                 $filteredFindings = @($cached.Findings | Where-Object { $_.CheckType -in $CheckType })
                 Write-Log "[Get-OUPermissions] Cache hit for OU: $DistinguishedName ($(@($filteredFindings).Count) findings for requested types)"
-                # The Deny count is taken before any CheckType test, so the cached one is
-                # this call's as well.
+                # The cancelled delegations of the requested check types only, like the
+                # findings.
+                $cachedEntries = @(@($cached.NeutralisedEntries) | Where-Object { $_ -and $_.CheckType -in $CheckType })
+                $cachedKeys = @($cachedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
                 return [PSCustomObject]@{
-                    OU                = $DistinguishedName
-                    Findings          = $filteredFindings
-                    Read              = $true
-                    NeutralisedByDeny = [int]$cached.NeutralisedByDeny
-                    NeutralisedKeys   = @($cached.NeutralisedKeys)
+                    OU                 = $DistinguishedName
+                    Findings           = $filteredFindings
+                    Read               = $true
+                    NeutralisedByDeny  = $cachedKeys.Count
+                    NeutralisedKeys    = $cachedKeys
+                    NeutralisedEntries = $cachedEntries
                 }
             }
 
@@ -443,8 +446,7 @@ function Get-OUPermissions {
             $denyACEs = @($AccessRules | Where-Object {
                 $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Deny
             })
-            $neutralisedByDeny = 0
-            $neutralisedKeys = @()
+            $neutralisedEntries = @()
 
             # The schemaIDGUIDs of the LAPS attributes, as this forest's schema has them.
             # They are assigned per forest, so a table cannot hold them. An attribute
@@ -509,19 +511,12 @@ function Get-OUPermissions {
                 # An Allow a Deny cancels completely grants nothing. Tested once here
                 # rather than at each emit site: only a Deny covering the whole mask
                 # qualifies, so it is a property of the ACE, not of a single right.
-                if ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules)) {
+                # It still runs through the matching below, so that it counts as cancelled
+                # only where it would have been reported: its findings are taken back at the
+                # end of this iteration.
+                $aceDenied = ($denyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyACEs -AccessRules $AccessRules))
+                if ($aceDenied) {
                     Write-Log "[Get-OUPermissions] ACE neutralised by a preceding Deny for the same trustee: $($ACE.IdentityReference.Value) on $DistinguishedName"
-                    # Counted where it would have been worth reporting - a right that writes or
-                    # controls, held by a principal that is not privileged - and keyed, so that
-                    # an inherited pair counts once and not once for every OU it reaches.
-                    $deniedRights = ConvertTo-ExpandedADRightsName -Rights $ACE.ActiveDirectoryRights
-                    if ($deniedRights -match 'GenericAll|GenericWrite|WriteProperty|WriteDacl|WriteOwner|ExtendedRight|CreateChild|DeleteChild|DeleteTree|Delete|Self' -and
-                        -not (Test-IsPrivileged -Identity $ACE.IdentityReference.Value).IsPrivileged) {
-                        $neutralisedKeys += "$($ACE.IdentityReference.Value)|$deniedRights|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
-                            $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
-                        $neutralisedByDeny++
-                    }
-                    continue
                 }
 
                 # IdentityReference is always a SecurityIdentifier (guaranteed by GetAccessRules above)
@@ -944,41 +939,16 @@ function Get-OUPermissions {
                     }
                 }
 
-                # Check 5b: DNS Host Name Modification (dNSHostName or DNS-Host-Name-Attributes Property Set)
+                # Check 5b: DNS Host Name Modification
                 # Note: GUID::Empty is handled by generic "WriteProperty (All Properties)" above
                 # dNSHostName exists on Computer objects - modification can enable machine account attacks
-                # DNS-Host-Name-Attributes Property Set includes dNSHostName
-                # Validated-DNS-Host-Name is commonly used for delegation via Self right
+                # dNSHostName's schemaIDGUID is also the rightsGuid of the DNS-Host-Name-Attributes
+                # property set and of Validated-DNS-Host-Name (adschema), so one comparison
+                # covers all three: WriteProperty with it writes dNSHostName unvalidated, and
+                # Self with it is the validated write below.
                 if ($CheckType -contains 'DNSHostName') {
-                    # Check WriteProperty on dNSHostName attribute
                     if ($HasWriteProperty -and -not $IsAllProperties -and $AppliesToComputers -and $AppliesToChildren) {
                         if ($ACE.ObjectType -eq $PropertyGUIDs['dNSHostName']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (dNSHostName)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        # Check for DNS-Host-Name-Attributes Property Set
-                        elseif ($ACE.ObjectType -eq $Script:PropertySetGUIDs['DNS-Host-Name-Attributes']) {
-                            $Severity = if ($IsPrivileged) { "Info" } else { "High" }
-                            $Findings += [PSCustomObject]@{
-                                CheckType     = "DNSHostName"
-                                Right         = "WriteProperty (DNS-Host-Name-Attributes)$childReachNote"
-                                Principal     = $TrusteeName
-                                SID           = $TrusteeSID
-                                Severity      = $Severity
-                                InheritedFrom = $InheritedFrom
-                            }
-                        }
-                        # Check for WriteProperty on Validated-DNS-Host-Name GUID
-                        # Note: This is unusual - WriteProperty on a Validated Write GUID effectively
-                        # grants direct dNSHostName modification without validation. Report as dNSHostName.
-                        elseif ($ACE.ObjectType -eq $Script:ValidatedWriteGUIDs['Validated-DNS-Host-Name']) {
                             $Severity = if ($IsPrivileged) { "Info" } else { "High" }
                             $Findings += [PSCustomObject]@{
                                 CheckType     = "DNSHostName"
@@ -1550,6 +1520,21 @@ function Get-OUPermissions {
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementChildren' -NotePropertyValue ([bool]$AppliesToChildren) -Force
                     $Findings[$findingIndex] | Add-Member -NotePropertyName '_ElementDirectOnly' -NotePropertyValue ([bool]$isNoPropagate) -Force
                 }
+
+                if ($aceDenied) {
+                    # Counted where it would have been reported to everyone - Info is this
+                    # module's word for a privileged holder - once per check type, so that a
+                    # cached full scan answers a narrower call; and keyed, so that an
+                    # inherited pair counts once and not once for every OU it reaches.
+                    $deniedKey = "$($ACE.IdentityReference.Value)|$($ACE.ActiveDirectoryRights)|$($ACE.ObjectType)|$($ACE.InheritedObjectType)|" +
+                        $(if ($ACE.IsInherited) { 'inherited' } else { $DistinguishedName })
+                    for ($findingIndex = $aceFindingStart; $findingIndex -lt @($Findings).Count; $findingIndex++) {
+                        if ($Findings[$findingIndex].Severity -ne 'Info') {
+                            $neutralisedEntries += [PSCustomObject]@{ Key = $deniedKey; CheckType = [string]$Findings[$findingIndex].CheckType }
+                        }
+                    }
+                    $Findings = @(@($Findings) | Select-Object -First $aceFindingStart)
+                }
             }
 
             $result = [PSCustomObject]@{
@@ -1560,8 +1545,9 @@ function Get-OUPermissions {
                 # conclusion rather than leaving the reader to wonder why a delegation
                 # they know about is missing - a Deny is a fragile control, and one
                 # removed ACE brings the access back.
-                NeutralisedByDeny = $neutralisedByDeny
-                NeutralisedKeys   = @($neutralisedKeys | Select-Object -Unique)
+                NeutralisedByDeny  = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique).Count
+                NeutralisedKeys    = @($neutralisedEntries | ForEach-Object { $_.Key } | Select-Object -Unique)
+                NeutralisedEntries = @($neutralisedEntries)
             }
 
             # Cache full-scan results for cross-module reuse

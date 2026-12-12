@@ -77,7 +77,9 @@ function Get-LAPSGPOConfig {
 
             Write-Log "[Get-LAPSGPOConfig] Built mapping for $($gpoGuidToName.Count) GPOs"
 
-            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{} }
+            # Complete turns $false when a Registry.pol could not be read: "no LAPS policy
+            # found" is then not a statement about the domain.
+            $Script:lapsGPOResults = @{ Legacy = @{}; Native = @{}; Complete = $true }
 
             # Uses the shared SYSVOL file cache (Get-CachedSYSVOLFiles, in Invoke-SMBAccess.ps1)
             # instead of a self-built path from gPCFileSysPath. That attribute stores the domain
@@ -98,6 +100,10 @@ function Get-LAPSGPOConfig {
                     Write-Log "[Get-LAPSGPOConfig] Found $($polFiles.Count) Registry.pol files"
 
                     foreach ($polFile in $polFiles) {
+                        # LAPS is a computer policy: the client reads only Machine\Registry.pol
+                        # for it, and the parser below reads every file as the Machine hive.
+                        if ((Get-GPORelativePath -Path $polFile.FullName) -notmatch '(?i)^MACHINE\\') { continue }
+
                         $gpoGuid = Get-GPOFileGUID -File $polFile
                         if ($gpoGuid) {
                             $gpoGuid = $gpoGuid.ToUpper()
@@ -112,20 +118,15 @@ function Get-LAPSGPOConfig {
 
                             try {
                                 $Metadata = Get-LAPSMetadataFromPol -PolFilePath $polFile.FullName
+                                if ($Metadata.Unreadable) { $Script:lapsGPOResults.Complete = $false }
 
                                 # Keyed by GUID, with the display name carried alongside.
-                                #
                                 # Display names are not unique on groupPolicyContainer - a GPO
                                 # restored into another domain, or a template copied twice,
-                                # produces two policies called the same thing - and the key
-                                # decided which one survived. The second one silently replaced
-                                # the first, so one policy's LAPS settings vanished from the
-                                # report entirely. The GUID is also the folder under SYSVOL, so
-                                # it is the identifier a reader can act on.
-                                #
-                                # A GPO carrying LAPS settings in both its Machine and its User
-                                # half still keeps the last file seen: the GUID is identical
-                                # either way, the path is not.
+                                # produces two policies called the same thing - and keyed by
+                                # name, one would replace the other. The GUID is also the
+                                # folder under SYSVOL, so it is the identifier a reader can act
+                                # on.
                                 $sourceFile = Get-GPORelativePath -Path $polFile.FullName
                                 $gpoPath = $gpoGuidToPath[$gpoGuid]
                                 if ($Metadata.Legacy) {
@@ -146,11 +147,13 @@ function Get-LAPSGPOConfig {
                                 }
                             } catch {
                                 Write-Log "[Get-LAPSGPOConfig] Failed to parse Registry.pol for GPO '$gpoName': $_"
+                                $Script:lapsGPOResults.Complete = $false
                             }
                         }
                     }
                 } catch {
                     Write-Log "[Get-LAPSGPOConfig] Error during recursive search: $_"
+                    $Script:lapsGPOResults.Complete = $false
                 }
             }
 
@@ -161,7 +164,7 @@ function Get-LAPSGPOConfig {
 
         } catch {
             Write-Log "[Get-LAPSGPOConfig] Error: $_"
-            return @{ Legacy = @{}; Native = @{} }
+            return @{ Legacy = @{}; Native = @{}; Complete = $false }
         }
     }
 
@@ -267,6 +270,9 @@ function Get-LAPSMetadataFromPol {
 
     } catch {
         Write-Log "[Get-LAPSMetadataFromPol] Error parsing Registry.pol: $_"
+        # Told apart from a file without LAPS settings: the caller reports the policies as
+        # not read completely.
+        $result.Unreadable = $true
         return $result
     }
 }

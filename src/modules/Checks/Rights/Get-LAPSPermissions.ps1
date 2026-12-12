@@ -382,7 +382,7 @@ function Get-LAPSPermissions {
                     Write-Log "[Get-LAPSPermissions] Windows LAPS policies could not be read: $_"
                 }
                 $sysvolCoverage = Get-SYSVOLCacheCoverage
-                $policiesComplete = ($null -ne $lapsGPOConfig) -and
+                $policiesComplete = ($null -ne $lapsGPOConfig) -and ($lapsGPOConfig['Complete'] -ne $false) -and
                     -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
                     @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
                 if ($lapsGPOConfig -and $lapsGPOConfig.Native) {

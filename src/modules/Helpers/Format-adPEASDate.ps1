@@ -52,14 +52,34 @@ function Format-adPEASDate {
     [CmdletBinding()]
     [OutputType([string])]
     param(
+        # Untyped: see ConvertTo-adPEASDateArgument.
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
 
         [Parameter(Mandatory = $false, Position = 1)]
         [string]$Format = 'yyyy-MM-dd HH:mm:ss'
     )
 
+    $Date = ConvertTo-adPEASDateArgument $Date
     return $Date.ToString($Format, [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+<#
+.SYNOPSIS
+    The date argument of the formatters: a DateTime, or a string the binder would convert.
+.DESCRIPTION
+    A [datetime] parameter binds a number as ticks: a raw FILETIME such as 133000000000000000
+    became a date in the year 0422, without an error. A number is refused here; a FILETIME
+    goes through [DateTime]::FromFileTime first, as ConvertFrom-LDAPAttribute does.
+#>
+function ConvertTo-adPEASDateArgument {
+    param($Value)
+
+    if ($Value -is [datetime]) { return [datetime]$Value }
+    if ($Value -is [ValueType]) {
+        throw [System.ArgumentException]::new("Not a point in time: $($Value.GetType().Name) '$Value'. A FILETIME needs [DateTime]::FromFileTime first.")
+    }
+    return [datetime]$Value
 }
 
 <#
@@ -85,9 +105,13 @@ function Format-adPEASDate {
 
 .PARAMETER Value
     The value as LDAP returns it, "yyyyMMddHHmmss.0Z"; digits beyond the seconds are ignored.
+    A DateTime - an attribute Get-DomainObject already converted - comes back as local time.
 
 .OUTPUTS
-    [datetime] of Kind Local, or $null for a value that is not a Generalized Time.
+    [datetime] of Kind Local, or $null for a value that is not a Generalized Time and for
+    16010101000000.0Z, the zero time (dSCorePropagationData carries it, measured). Like the
+    FILETIME 0, it stays the raw value in ConvertFrom-LDAPAttribute instead of a date in 1601
+    that reads as real.
 
 .EXAMPLE
     ConvertFrom-adPEASGeneralizedTime '20261116194017.0Z'
@@ -103,9 +127,16 @@ function ConvertFrom-adPEASGeneralizedTime {
     )
 
     if ($null -eq $Value) { return $null }
+    $first = @($Value)[0]
+    if ($first -is [datetime]) {
+        # Kind as Format-adPEASTime reads it: an Unspecified value is local time.
+        if ($first.Kind -eq [System.DateTimeKind]::Utc) { return $first.ToLocalTime() }
+        return [datetime]::SpecifyKind($first, [System.DateTimeKind]::Local)
+    }
     if ($Value -is [byte[]]) { $Value = [System.Text.Encoding]::ASCII.GetString($Value) }
     $text = [string]@($Value)[0]
     if ($text -notmatch '^(\d{14})') { return $null }
+    if ($Matches[1] -eq '16010101000000') { return $null }
 
     $parsed = [DateTime]::MinValue
     $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
@@ -244,14 +275,16 @@ function Format-adPEASTime {
     [CmdletBinding()]
     [OutputType([string])]
     param(
+        # Untyped: see ConvertTo-adPEASDateArgument.
         [Parameter(Mandatory = $true, Position = 0)]
-        [datetime]$Date,
+        $Date,
 
         [Parameter(Mandatory = $false, Position = 1)]
         [ValidateSet('Seconds', 'Minutes')]
         [string]$Precision = 'Seconds'
     )
 
+    $Date = ConvertTo-adPEASDateArgument $Date
     try {
         return (Get-adPEASTimeText -UtcTime $Date.ToUniversalTime() -Minutes ($Precision -eq 'Minutes') -AsUtc ([bool]$Script:adPEASTimeUtc))
     } catch {

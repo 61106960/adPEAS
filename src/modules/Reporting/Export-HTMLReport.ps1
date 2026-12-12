@@ -103,7 +103,7 @@ function Export-HTMLReport {
         # The date of the scan, not of this export. Convert-adPEASReport rebuilds a report
         # long after the scan and hands the original start in $Script:adPEASScanStart; the
         # header then names both. Every time carries its own zone (Format-adPEASTime): one
-        # offset in the header was wrong for every value from the other half of the year.
+        # offset in the header would be wrong for every value from the other half of the year.
         $generatedAt = Get-Date
         $scanAt = if ($Script:adPEASScanStart -is [datetime]) { $Script:adPEASScanStart } else { $generatedAt }
         $generatedDate = ConvertTo-HtmlTimeSpans (ConvertTo-HtmlEncode (Format-adPEASTime $scanAt))
@@ -144,9 +144,7 @@ function Export-HTMLReport {
         # Group findings by category for navigation (using card-based counts)
         $categories = $cardCounts.Categories
 
-        # Build navigation HTML. It needs the category counts and nothing else - it used to
-        # take the findings as well, which cost a pass over all of them for a parameter the
-        # sidebar never read.
+        # Build navigation HTML. It needs the category counts and nothing else.
         $navHtml = Build-NavigationHtml -Categories $categories
 
         # Build findings sections HTML (pass all findings to preserve structure)
@@ -261,9 +259,10 @@ function Get-FindingCardGroups {
 
         if ($finding.Type -eq 'Header') {
             # A group only exists inside a section and under a subheader, and only if
-            # something landed in it. The counting loop used to ignore Header entirely, so
-            # content between a Header and the next SubHeader was added to the group of the
-            # previous section - counted at the top of the report, and rendered nowhere.
+            # something landed in it. A Header closes the open group: content between a
+            # Header and the next SubHeader belongs to no card, and added to the previous
+            # section's group it would be counted at the top of the report and rendered
+            # nowhere.
             if ($currentHeader -and $currentSubHeader -and $currentFindings.Count -gt 0) {
                 [void]$groups.Add([PSCustomObject]@{
                     SectionIndex = $currentSectionIndex
@@ -373,8 +372,7 @@ function Get-CardBasedCounts {
     $categoryCounts = @{}
 
     # One grouping for the whole report: these numbers describe the cards a reader gets to
-    # see, card for card. They used to come from a loop of their own that ignored Header,
-    # so the summary could count items that were never rendered.
+    # see, card for card, so the summary never counts an item that is not rendered.
     foreach ($group in (Get-FindingCardGroups -AllFindings $AllFindings)) {
         $groupCount = Get-GroupItemCount -Findings $group.Findings
         $groupSeverity = Get-GroupSeverity -Findings $group.Findings
@@ -558,9 +556,9 @@ function Build-ScoringContext {
                     # and are tier0 like the identity gate considers them, not tier2. Cert
                     # Publishers (-517) is tier1: it can write userCertificate but is not a
                     # direct takeover without a matching altSecurityIdentities mapping or
-                    # template. Group Policy Creator Owners (-520) is tier1 as well since
-                    # 2026-10-21: it creates policies, and linking one needs write access to
-                    # gPLink, which the group does not give.
+                    # template. Group Policy Creator Owners (-520) is tier1 as well: it
+                    # creates policies, and linking one needs write access to gPLink, which
+                    # the group does not give.
                     # A bare SID string never touches LDAP (Test-IsPrivileged's
                     # sIDHistory/group-membership phases are gated on
                     # $Script:LdapConnection, unset during offline report generation), so
@@ -603,7 +601,13 @@ function Build-ScoringContext {
         # report rebuilt later must score the password age the scan saw.
         $scoringNow = if ($finding.Timestamp -is [datetime]) { $finding.Timestamp.ToUniversalTime() } else { (Get-adPEASReferenceTime).ToUniversalTime() }
         if ($obj.pwdLastSet -and -not $acctInfo.pwdLastSet) {
-            $acctInfo.pwdLastSet = $obj.pwdLastSet
+            # As a UTC round-trip string: a DateTime would go into the page's JSON as
+            # "\/Date(...)\/" from Windows PowerShell 5.1 and as an ISO string from pwsh 7.
+            $acctInfo.pwdLastSet = if ($obj.pwdLastSet -is [datetime]) {
+                $obj.pwdLastSet.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            } else {
+                [string]$obj.pwdLastSet
+            }
             # Calculate password age in days
             try {
                 if ($obj.pwdLastSet -is [datetime]) {
@@ -622,20 +626,13 @@ function Build-ScoringContext {
 
         # Extract encryption types (for Kerberoast analysis)
         #
-        # Two shapes can arrive here and the one that actually does was not handled.
-        # ConvertFrom-LDAPAttribute decodes msDS-SupportedEncryptionTypes into an array of
-        # flag names long before a check sees it - "RC4-HMAC",
-        # "AES256-CTS-HMAC-SHA1-96", or "Not configured" when the attribute is absent -
-        # while this block tested for [int] and for a numeric string. Neither matches an
-        # array, so $encValue stayed 0 for every account and encryptionTypes stayed empty.
-        # The RC4/AES factor in report-scripts.js has therefore been dead code, and the
-        # check card still says the encryption type was examined: an RC4-only service
-        # account and an AES-only one were indistinguishable in the report, although the
-        # difference is orders of magnitude of offline cracking effort.
-        #
-        # The names are normalised to the three tokens the report script compares with
-        # Array.includes - RC4-HMAC, AES128, AES256. Passing the long names through would
-        # leave hasRC4Only true for every account that supports RC4 and AES, which is the
+        # ConvertFrom-LDAPAttribute decodes msDS-SupportedEncryptionTypes into flag names
+        # before a check sees it - "RC4-HMAC", "AES256-CTS-HMAC-SHA1-96", or "Not
+        # configured" when the attribute is absent. An RC4-only and an AES-only service
+        # account differ by orders of magnitude of offline cracking effort, which the
+        # RC4/AES factor in report-scripts.js scores. The names are normalised to the three
+        # tokens it compares with Array.includes - RC4-HMAC, AES128, AES256; the long names
+        # would leave hasRC4Only true for every account that supports RC4 and AES, the
         # opposite of what that flag means.
         $encRaw = $obj.'msDS-SupportedEncryptionTypes'
         if ($null -ne $encRaw) {
@@ -662,8 +659,7 @@ function Build-ScoringContext {
                 # feature flags (FAST, compound identity, claims - 0x10000 upwards) say
                 # nothing about how a ticket is encrypted, and neither does the -SK bit,
                 # which asks for AES session keys - 0x24 still encrypts the ticket with RC4
-                # (MS-KILE 2.2.7). It used to count as AES256 here, so an account set to
-                # RC4 with AES session keys was no longer RC4-only for the scoring.
+                # (MS-KILE 2.2.7), so such an account stays RC4-only for the scoring.
                 if ($encText -like '*-SK')            { continue }
                 if ($encText -like 'RC4*')            { $encNames += 'RC4-HMAC' }
                 elseif ($encText -like 'AES128*')     { $encNames += 'AES128' }
@@ -768,9 +764,8 @@ function Build-ScoringContext {
     # This eliminates the need for DOM traversal in JavaScript
     # Each entry represents one finding card (SubHeader group)
     # findingCards[N] is read by the card rendered with data-card-index="N", so this array
-    # and the cards have to be built from the same grouping. They used to be two loops with
-    # slightly different rules; where they disagreed, every card from that point on showed
-    # another card's score.
+    # and the cards have to be built from the same grouping: where two groupings disagreed,
+    # every card from that point on would show another card's score.
     $scoringContext.findingCards = @()
 
     foreach ($group in (Get-FindingCardGroups -AllFindings $AllFindings)) {
@@ -809,8 +804,7 @@ function Build-FindingCardMetadata {
     )
 
     # The severity the JavaScript scoring reads for this card. Same ranking as the badge
-    # and the summary count, because all three go through Get-GroupSeverity - this used to
-    # be a third copy of that loop, with Hint ranked above Secure.
+    # and the summary count, because all three go through Get-GroupSeverity.
     $cardSeverity = (Get-GroupSeverity -Findings $Findings).ToLower()
 
     # Count objects
@@ -839,11 +833,11 @@ function Build-FindingCardMetadata {
     # this string, and its DOM fallback reads the section title - "Accounts" - so this has
     # to be the category as a reader sees it, not the slug the caller passes for ids.
     #
-    # The guard used to test CheckTitle and then return Category: a card whose first
-    # finding named no check fell through to the slug, so the same list showed "Accounts"
-    # and "accounts" next to each other depending on a property that has nothing to do
-    # with it. Every finding that reaches a group carries a Category - Get-FindingCardGroups
-    # drops the ones that do not - so the fallback is only for a direct call.
+    # The guard tests Category itself, not CheckTitle: a card whose first finding names no
+    # check would otherwise fall through to the slug, and the list would show "Accounts"
+    # and "accounts" next to each other. Every finding that reaches a group carries a
+    # Category - Get-FindingCardGroups drops the ones that do not - so the fallback is only
+    # for a direct call.
     $section = if ($Findings.Count -gt 0 -and $Findings[0].Category) {
         $Findings[0].Category
     } else {
@@ -1008,10 +1002,10 @@ function Build-NavigationHtml {
         # [a-z0-9-], i.e. unable to end the JavaScript string literal it sits in.
         $catId = ConvertTo-CategorySlug -Category $catName
 
-        # The report's own encoder, like everywhere else in this file. The sidebar used
-        # [System.Net.WebUtility]::HtmlEncode, which also escapes non-ASCII: a localized
-        # category name came out as "Dom&#228;nen" in the sidebar and with the umlaut
-        # itself in its own section title, in the same UTF-8 document.
+        # The report's own encoder, like everywhere else in this file.
+        # [System.Net.WebUtility]::HtmlEncode also escapes non-ASCII: a localized category
+        # name would read "Dom&#228;nen" in the sidebar and carry the umlaut itself in its
+        # own section title, in the same UTF-8 document.
         $catNameEncoded = ConvertTo-HtmlEncode $catName
         $catIdEncoded = ConvertTo-HtmlEncode $catId
 
@@ -1466,9 +1460,9 @@ function Build-ObjectDetailHtml {
 # same files from templates/, so a dot-sourced run serves identical content.
 #
 # Marked by region rather than matched against the wording of the doc comment
-# below, which is what the build used to do - rewording it broke the match, and
-# where the build only warned, the artifact shipped this development version,
-# which finds no templates/ directory beside itself and returns nothing.
+# below: a reworded comment would break such a match, and an artifact that shipped
+# this development version finds no templates/ directory beside itself and returns
+# nothing.
 <#
 .SYNOPSIS
     Returns the HTML template with CSS and JavaScript.
@@ -1485,7 +1479,7 @@ function Get-HTMLTemplate {
         # The guard on .Path is what makes the third step below reachable: Split-Path
         # -Parent throws on a null argument rather than returning nothing, so a function
         # that has neither $PSScriptRoot nor an invocation path - one defined in memory
-        # rather than dot-sourced from a file - used to die here instead of falling through
+        # rather than dot-sourced from a file - would die here instead of falling through
         # to the current location.
         $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
     }

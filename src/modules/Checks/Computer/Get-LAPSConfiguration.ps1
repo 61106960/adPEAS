@@ -923,7 +923,15 @@ function Get-LAPSConfiguration {
             # A header of its own whatever it finds: without one, its line would stand on the
             # schema card.
             Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
+            # Whether every Registry.pol was read: a policy not read may configure LAPS too.
+            $sysvolCoverage = Get-SYSVOLCacheCoverage
+            $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
+                -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
             if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
+                if (-not $lapsPoliciesComplete) {
+                    Show-Line "Not every policy in SYSVOL could be read - one not read may configure LAPS as well" -Class Note
+                }
                 $gpoConfigObjects = @(Get-LAPSGPOConfigObjects -LAPSGPOSettings $lapsGPOSettings)
                 # One object per generation: a GPO that sets both is two objects and one GPO.
                 $gpoCount = @($gpoConfigObjects | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique).Count
@@ -936,6 +944,8 @@ function Get-LAPSConfiguration {
                 Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+            } elseif (-not $lapsPoliciesComplete) {
+                Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
             } else {
                 Show-Line "No LAPS-related GPO settings found in SYSVOL - LAPS may be managed via Intune/CSP or local policy instead of GPO" -Class "Hint"
             }
