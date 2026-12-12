@@ -15938,11 +15938,11 @@ $acl.Access | Where-Object {
         Title = "AlwaysInstallElevated Enabled via GPO"
         Risk = "Finding"
         BaseScore = 65
-        Description = "A Group Policy sets AlwaysInstallElevated=1 in both HKLM and HKCU. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. adPEAS only reports this when BOTH hives are set, which is the exploitable condition."
+        Description = "AlwaysInstallElevated=1 is set in HKLM, by a computer policy, and in HKCU, by a user policy. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. Both halves are needed, and adPEAS reports them as one: set by one policy, or by two - ConfiguredValue then names the policy that sets HKCU. A pair of two policies takes effect where a user in scope of the second logs on to a computer in scope of the first; adPEAS does not check that overlap. One half alone is not exploitable and is not reported."
         Impact = @(
             "Any user installs MSI packages as SYSTEM"
             "Direct local privilege escalation to SYSTEM"
-            "Applies to every computer in the GPO scope"
+            "Applies to the computers the HKLM policy reaches, for the users the HKCU policy reaches"
         )
         Attack = @(
             "1. Craft a malicious MSI (e.g. msfvenom)"
@@ -15950,7 +15950,8 @@ $acl.Access | Where-Object {
             "3. Gain SYSTEM"
         )
         Remediation = @(
-            "Set AlwaysInstallElevated=0 in both HKLM and HKCU (or remove the policy)"
+            "Remove AlwaysInstallElevated from the policy that sets HKLM, or set it to 0 there - one half is not exploitable"
+            "Remove it from the HKCU policy as well, so a later HKLM setting does not complete the pair"
         )
         References = @(
             @{ Title = "AlwaysInstallElevated"; Url = "https://docs.specterops.io/ghostpack-docs/SharpUp-mdx/checks/alwaysinstallelevated" }

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 19:14:52
-    Version: 2.15.0+20261212-1914
+    Build: 2026-12-12 19:53:44
+    Version: 2.15.0+20261212-1953
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -25261,11 +25261,11 @@ $acl.Access | Where-Object {
         Title = "AlwaysInstallElevated Enabled via GPO"
         Risk = "Finding"
         BaseScore = 65
-        Description = "A Group Policy sets AlwaysInstallElevated=1 in both HKLM and HKCU. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. adPEAS only reports this when BOTH hives are set, which is the exploitable condition."
+        Description = "AlwaysInstallElevated=1 is set in HKLM, by a computer policy, and in HKCU, by a user policy. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. Both halves are needed, and adPEAS reports them as one: set by one policy, or by two - ConfiguredValue then names the policy that sets HKCU. A pair of two policies takes effect where a user in scope of the second logs on to a computer in scope of the first; adPEAS does not check that overlap. One half alone is not exploitable and is not reported."
         Impact = @(
             "Any user installs MSI packages as SYSTEM"
             "Direct local privilege escalation to SYSTEM"
-            "Applies to every computer in the GPO scope"
+            "Applies to the computers the HKLM policy reaches, for the users the HKCU policy reaches"
         )
         Attack = @(
             "1. Craft a malicious MSI (e.g. msfvenom)"
@@ -25273,7 +25273,8 @@ $acl.Access | Where-Object {
             "3. Gain SYSTEM"
         )
         Remediation = @(
-            "Set AlwaysInstallElevated=0 in both HKLM and HKCU (or remove the policy)"
+            "Remove AlwaysInstallElevated from the policy that sets HKLM, or set it to 0 there - one half is not exploitable"
+            "Remove it from the HKCU policy as well, so a later HKLM setting does not complete the pair"
         )
         References = @(
             @{ Title = "AlwaysInstallElevated"; Url = "https://docs.specterops.io/ghostpack-docs/SharpUp-mdx/checks/alwaysinstallelevated" }
@@ -145529,8 +145530,25 @@ function Get-GPORegistrySettings {
                 Show-Line $unjudgedText -Class Note
             }
 
+            # The user halves of AlwaysInstallElevated that apply: a policy linked nowhere
+            # completes no pair with the machine half of another policy.
+            $aieUserHalves = @(foreach ($rawMatch in $rawMatches) {
+                if ($rawMatch.Entry.Id -ne 'AIE_HKCU') { continue }
+                [PSCustomObject]@{
+                    GPOGUID     = $rawMatch.GPOGUID
+                    GPOName     = $rawMatch.GPOName
+                    _ReachScope = (Get-GPOHalfFromSource -SourceFile $rawMatch.SourceFile -RegistryKey 'HKCU')
+                }
+            })
+            $applyingUserHalves = @()
+            if ($aieUserHalves.Count -gt 0) {
+                $aieUserSplit = Split-GPOFindingByReach -Finding $aieUserHalves -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $applyingUserHalves = @(@($aieUserSplit.Active) | ForEach-Object { [string]$_.GPOGUID })
+            }
+
             # Resolve findings (handles AlwaysInstallElevated two-hive correlation)
-            $findings = @(Resolve-RegistryFindings -RawMatches $rawMatches)
+            $findings = @(Resolve-RegistryFindings -RawMatches $rawMatches -ApplyingUserHalfGUID $applyingUserHalves)
 
             if ($findings.Count -gt 0) {
                 # Most severe first. Resolve-RegistryFindings appends the correlated
@@ -146560,7 +146578,13 @@ function Resolve-RegistryFindings {
     param(
         [Parameter(Mandatory=$true)]
         [AllowEmptyCollection()]
-        [array]$RawMatches
+        [array]$RawMatches,
+
+        # The GPOs whose user half of AlwaysInstallElevated applies. Only these complete a
+        # pair with the machine half of another policy; not bound, every one does.
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$ApplyingUserHalfGUID
     )
 
     $findings = @()
@@ -146574,19 +146598,39 @@ function Resolve-RegistryFindings {
         $findings += (New-RegistryFinding -RegMatch $m)
     }
 
-    # AlwaysInstallElevated is only exploitable when BOTH HKLM and HKCU are set to 1
-    # within the same GPO. Single-hive matches are suppressed.
+    # AlwaysInstallElevated takes effect only where both are 1: HKLM from the computer
+    # policy, HKCU from the user policy of whoever installs. A single half is not
+    # exploitable - users cannot write HKCU\Software\Policies - and is not reported. The
+    # halves are often deployed by two policies, a computer one and a user one: such a pair
+    # is reported on the policy that sets HKLM, naming the ones that set HKCU (user
+    # decision). Whether a user in scope of the one logs on to a computer in scope of the
+    # other is not checked.
+    $userHalves = @($aieMatches | Where-Object { $_.Entry.Id -eq 'AIE_HKCU' })
+    if ($PSBoundParameters.ContainsKey('ApplyingUserHalfGUID')) {
+        $userHalves = @($userHalves | Where-Object { @($ApplyingUserHalfGUID) -contains [string]$_.GPOGUID })
+    }
     $aieByGpo = $aieMatches | Group-Object -Property GPOGUID
     foreach ($group in $aieByGpo) {
-        $ids = @($group.Group | ForEach-Object { $_.Entry.Id } | Sort-Object -Unique)
-        if ($ids -contains 'AIE_HKLM' -and $ids -contains 'AIE_HKCU') {
-            $hklmMatch = @($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKLM' })[0]
+        $hklmMatch = @($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKLM' })[0]
+        if (-not $hklmMatch) {
+            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set only in HKCU by GPO $($group.Name) - reported with a policy that sets HKLM, if any"
+            continue
+        }
+        if (@($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKCU' }).Count -gt 0) {
             $finding = New-RegistryFinding -RegMatch $hklmMatch
             $finding.RegistryKey = 'HKLM+HKCU\Software\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated'
             $finding.ConfiguredValue = '1 (both HKLM and HKCU)'
             $findings += $finding
+            continue
+        }
+        $partners = @($userHalves | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique)
+        if ($partners.Count -gt 0) {
+            $finding = New-RegistryFinding -RegMatch $hklmMatch
+            $finding.RegistryKey = 'HKLM+HKCU\Software\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated'
+            $finding.ConfiguredValue = "1 (HKLM here, HKCU in $(($partners | ForEach-Object { "'$_'" }) -join ', '))"
+            $findings += $finding
         } else {
-            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set in only one hive for GPO $($group.Name) - not exploitable, skipping"
+            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set only in HKLM by GPO $($group.Name), and no applying policy sets HKCU - not exploitable, skipping"
         }
     }
 
@@ -171867,7 +171911,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1914"
+$Script:adPEASVersion = "2.15.0+20261212-1953"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

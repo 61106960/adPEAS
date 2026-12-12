@@ -19271,11 +19271,11 @@ $acl.Access | Where-Object {
         Title = "AlwaysInstallElevated Enabled via GPO"
         Risk = "Finding"
         BaseScore = 65
-        Description = "A Group Policy sets AlwaysInstallElevated=1 in both HKLM and HKCU. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. adPEAS only reports this when BOTH hives are set, which is the exploitable condition."
+        Description = "AlwaysInstallElevated=1 is set in HKLM, by a computer policy, and in HKCU, by a user policy. Any user can then install a Windows Installer (MSI) package with SYSTEM privileges - a direct, reliable local privilege escalation. Both halves are needed, and adPEAS reports them as one: set by one policy, or by two - ConfiguredValue then names the policy that sets HKCU. A pair of two policies takes effect where a user in scope of the second logs on to a computer in scope of the first; adPEAS does not check that overlap. One half alone is not exploitable and is not reported."
         Impact = @(
             "Any user installs MSI packages as SYSTEM"
             "Direct local privilege escalation to SYSTEM"
-            "Applies to every computer in the GPO scope"
+            "Applies to the computers the HKLM policy reaches, for the users the HKCU policy reaches"
         )
         Attack = @(
             "1. Craft a malicious MSI (e.g. msfvenom)"
@@ -19283,7 +19283,8 @@ $acl.Access | Where-Object {
             "3. Gain SYSTEM"
         )
         Remediation = @(
-            "Set AlwaysInstallElevated=0 in both HKLM and HKCU (or remove the policy)"
+            "Remove AlwaysInstallElevated from the policy that sets HKLM, or set it to 0 there - one half is not exploitable"
+            "Remove it from the HKCU policy as well, so a later HKLM setting does not complete the pair"
         )
         References = @(
             @{ Title = "AlwaysInstallElevated"; Url = "https://docs.specterops.io/ghostpack-docs/SharpUp-mdx/checks/alwaysinstallelevated" }
@@ -91364,7 +91365,21 @@ function Get-GPORegistrySettings {
                 if (-not $IncludeUnknown -and $null -eq $Script:adPEAS_CurrentCheckContext) { $unjudgedText += ' (-IncludeUnknown to list)' }
                 Show-Line $unjudgedText -Class Note
             }
-            $findings = @(Resolve-RegistryFindings -RawMatches $rawMatches)
+            $aieUserHalves = @(foreach ($rawMatch in $rawMatches) {
+                if ($rawMatch.Entry.Id -ne 'AIE_HKCU') { continue }
+                [PSCustomObject]@{
+                    GPOGUID     = $rawMatch.GPOGUID
+                    GPOName     = $rawMatch.GPOName
+                    _ReachScope = (Get-GPOHalfFromSource -SourceFile $rawMatch.SourceFile -RegistryKey 'HKCU')
+                }
+            })
+            $applyingUserHalves = @()
+            if ($aieUserHalves.Count -gt 0) {
+                $aieUserSplit = Split-GPOFindingByReach -Finding $aieUserHalves -GPOStatusMap $gpoStatusMap `
+                    -GPOLinkage $gpoLinkage -ScopeProperty '_ReachScope'
+                $applyingUserHalves = @(@($aieUserSplit.Active) | ForEach-Object { [string]$_.GPOGUID })
+            }
+            $findings = @(Resolve-RegistryFindings -RawMatches $rawMatches -ApplyingUserHalfGUID $applyingUserHalves)
             if ($findings.Count -gt 0) {
                 $severityRank = @{ 'Critical' = 0; 'High' = 1; 'Medium' = 2; 'Low' = 3; 'Info' = 4 }
                 $findings = @($findings | Sort-Object -Property `
@@ -91986,7 +92001,10 @@ function Resolve-RegistryFindings {
     param(
         [Parameter(Mandatory=$true)]
         [AllowEmptyCollection()]
-        [array]$RawMatches
+        [array]$RawMatches,
+        [Parameter(Mandatory=$false)]
+        [AllowEmptyCollection()]
+        [string[]]$ApplyingUserHalfGUID
     )
     $findings = @()
     $aieMatches = @()
@@ -91997,17 +92015,32 @@ function Resolve-RegistryFindings {
         }
         $findings += (New-RegistryFinding -RegMatch $m)
     }
+    $userHalves = @($aieMatches | Where-Object { $_.Entry.Id -eq 'AIE_HKCU' })
+    if ($PSBoundParameters.ContainsKey('ApplyingUserHalfGUID')) {
+        $userHalves = @($userHalves | Where-Object { @($ApplyingUserHalfGUID) -contains [string]$_.GPOGUID })
+    }
     $aieByGpo = $aieMatches | Group-Object -Property GPOGUID
     foreach ($group in $aieByGpo) {
-        $ids = @($group.Group | ForEach-Object { $_.Entry.Id } | Sort-Object -Unique)
-        if ($ids -contains 'AIE_HKLM' -and $ids -contains 'AIE_HKCU') {
-            $hklmMatch = @($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKLM' })[0]
+        $hklmMatch = @($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKLM' })[0]
+        if (-not $hklmMatch) {
+            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set only in HKCU by GPO $($group.Name) - reported with a policy that sets HKLM, if any"
+            continue
+        }
+        if (@($group.Group | Where-Object { $_.Entry.Id -eq 'AIE_HKCU' }).Count -gt 0) {
             $finding = New-RegistryFinding -RegMatch $hklmMatch
             $finding.RegistryKey = 'HKLM+HKCU\Software\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated'
             $finding.ConfiguredValue = '1 (both HKLM and HKCU)'
             $findings += $finding
+            continue
+        }
+        $partners = @($userHalves | ForEach-Object { [string]$_.GPOName } | Sort-Object -Unique)
+        if ($partners.Count -gt 0) {
+            $finding = New-RegistryFinding -RegMatch $hklmMatch
+            $finding.RegistryKey = 'HKLM+HKCU\Software\Policies\Microsoft\Windows\Installer\AlwaysInstallElevated'
+            $finding.ConfiguredValue = "1 (HKLM here, HKCU in $(($partners | ForEach-Object { "'$_'" }) -join ', '))"
+            $findings += $finding
         } else {
-            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set in only one hive for GPO $($group.Name) - not exploitable, skipping"
+            Write-Log "[Get-GPORegistrySettings] AlwaysInstallElevated set only in HKLM by GPO $($group.Name), and no applying policy sets HKCU - not exploitable, skipping"
         }
     }
     return $findings
@@ -110050,7 +110083,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-1914"
+$Script:adPEASVersion = "2.15.0+20261212-1953"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
