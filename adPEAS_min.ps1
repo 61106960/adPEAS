@@ -22761,7 +22761,7 @@ function Convert-FileTimeSentinelToRenderValues {
             $isComputerAccount = (& $hasFlag 'WORKSTATION_TRUST_ACCOUNT' 0x1000) -or (& $hasFlag 'SERVER_TRUST_ACCOUNT' 0x2000)
             $passwordNotRequired = & $hasFlag 'PASSWD_NOTREQD' 0x20
             if ($isComputerAccount -and $passwordNotRequired) { 'Never set' }
-            elseif ($neverExpires) { 'Never' }
+            elseif ($neverExpires) { 'Unknown - no time recorded' }
             else { 'Never - must change at next logon' }
         }
         'lockoutTime' { 'Not locked out' }
@@ -81234,10 +81234,9 @@ function Get-AdminPasswordNeverExpires {
             Show-SubHeader "Searching for privileged accounts with password never expires..." -ObjectType "PasswordNeverExpires"
             $thresholdDate = (Get-Date).AddDays(-$PasswordAgeDays)
             $thresholdFileTime = $thresholdDate.ToFileTime()
-            $passwordSetFilter = '(pwdLastSet>=1)'
             Write-Log "[Get-AdminPasswordNeverExpires] Password age threshold: $PasswordAgeDays days (before $(Format-adPEASDate $thresholdDate 'yyyy-MM-dd'))"
             $privilegedFilter = Get-PrivilegedAccountFilter -IncludeOperators @connectionParams
-            $candidates = Get-DomainUser -PasswordNeverExpires -LDAPFilter "(&$privilegedFilter$passwordSetFilter)" -ShowOwner @connectionParams
+            $candidates = Get-DomainUser -PasswordNeverExpires -LDAPFilter $privilegedFilter -ShowOwner @connectionParams
             if (-not $candidates -or @($candidates).Count -eq 0) {
                 Show-Line "No privileged account has 'password never expires' set" -Class Secure
                 return
@@ -81245,6 +81244,7 @@ function Get-AdminPasswordNeverExpires {
             $candidates = @($candidates | Test-AccountActivity -IncludeDetails)
             Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s), verifying actual privilege status..."
             $vulnerableAccounts = @()
+            $unknownAgeCount = 0
             $recentAccounts = @()
             $smartcardCount = 0
             $totalCandidates = @($candidates).Count
@@ -81266,7 +81266,11 @@ function Get-AdminPasswordNeverExpires {
                         $passwordDays = $user.ActivityDetails.DaysSincePasswordChange
                     }
                     if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') { $smartcardCount++ }
-                    if ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
+                    if ($null -eq $passwordDays) {
+                        $unknownAgeCount++
+                        $vulnerableAccounts += $user
+                    }
+                    elseif ($passwordDays -ge $PasswordAgeDays) {
                         $vulnerableAccounts += $user
                     }
                     else {
@@ -81284,10 +81288,12 @@ function Get-AdminPasswordNeverExpires {
                 Show-Line "$smartcardCount of the accounts below require a smart card - their NT hash does not roll either while the password never expires" -Class Note
             }
             if (@($vulnerableAccounts).Count -gt 0) {
-                Show-Line "Found $(@($vulnerableAccounts).Count) privileged account(s) with password never expires (password > $PasswordAgeDays days old):" -Class Finding
+                $ageText = "password > $PasswordAgeDays days old"
+                if ($unknownAgeCount -gt 0) { $ageText = "password > $PasswordAgeDays days old or of unknown age" }
+                Show-Line "Found $(@($vulnerableAccounts).Count) privileged account(s) with password never expires ($ageText):" -Class Hint
                 foreach ($user in $vulnerableAccounts) {
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNeverExpires' -Force
-                    Show-Object $user -Class Finding
+                    Show-Object $user -Class Hint
                 }
             }
             if (@($recentAccounts).Count -gt 0) {
@@ -110102,7 +110108,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-1504"
+$Script:adPEASVersion = "2.15.0+20261212-1548"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

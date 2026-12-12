@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 15:04:13
-    Version: 2.15.0+20261212-1504
+    Build: 2026-12-12 15:48:26
+    Version: 2.15.0+20261212-1548
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -30060,7 +30060,8 @@ function Convert-EncryptionTypesToRenderValues {
 # pwdLastSet 0 is the "User must change password at next logon" box: "If this value is set
 # to 0 and the User-Account-Control attribute does not contain the UF_DONT_EXPIRE_PASSWD
 # flag, then the user must set the password at the next logon" (Pwd-Last-Set, Microsoft).
-# With that flag there is only no time recorded. lockoutTime 0 is written on unlock as well,
+# With that flag there is only no time recorded: the password stays valid and the logon
+# works with it (measured), so its age is unknown rather than never. lockoutTime 0 is written on unlock as well,
 # so it says "not locked out" rather than "never".
 function Convert-FileTimeSentinelToRenderValues {
     [CmdletBinding()]
@@ -30095,7 +30096,7 @@ function Convert-FileTimeSentinelToRenderValues {
             # box and said the opposite, right above that check's verdict. A user keeps the
             # documented reading.
             if ($isComputerAccount -and $passwordNotRequired) { 'Never set' }
-            elseif ($neverExpires) { 'Never' }
+            elseif ($neverExpires) { 'Unknown - no time recorded' }
             else { 'Never - must change at next logon' }
         }
         'lockoutTime' { 'Not locked out' }
@@ -127982,10 +127983,11 @@ function Get-AdminPasswordNeverExpires {
     members of a privileged group and the accounts with adminCount=1; Test-IsPrivileged
     confirms each, so an orphaned adminCount is not reported.
 
-    A password older than -PasswordAgeDays is a finding, a newer one a hint - an account that
-    requires a smart card to log on as well: its NT hash does not roll while the password
-    never expires. An account whose password must be changed at the next logon (pwdLastSet 0)
-    is left out.
+    Every account found is a hint (user decision), in two groups: a password older than
+    -PasswordAgeDays or of unknown age, and a newer one - an account that requires a smart
+    card to log on as well: its NT hash does not roll while the password never expires.
+    pwdLastSet 0 counts as unknown age: with the flag set it does not force a change at the
+    next logon, the password keeps working and only its time is gone (measured).
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -128052,17 +128054,10 @@ function Get-AdminPasswordNeverExpires {
             $thresholdDate = (Get-Date).AddDays(-$PasswordAgeDays)
             $thresholdFileTime = $thresholdDate.ToFileTime()
 
-            # The age is a grading now, not an entry condition. The flag says the password
-            # will never rotate; the age only says how long that has already been true. A
-            # Domain Admin with DONT_EXPIRE_PASSWORD whose password was set last month is
-            # the same configuration as one set in 2017 - and demanding both in the filter
-            # made that account invisible, so this check printed "No privileged accounts
-            # with password never expires and password older than N days found" as a green
-            # verdict over a domain full of them.
-            #
-            # pwdLastSet = 0 stays out: that is "must change at next logon", which the DC
-            # honours over the flag.
-            $passwordSetFilter = '(pwdLastSet>=1)'
+            # The age is a grading, not an entry condition: the flag says the password will
+            # never rotate, the age only how long that has been true. pwdLastSet 0 is no
+            # exception: DONT_EXPIRE_PASSWD wins over it, so the password is not expired and
+            # the logon works with it (measured) - it is a password of unknown age.
 
             Write-Log "[Get-AdminPasswordNeverExpires] Password age threshold: $PasswordAgeDays days (before $(Format-adPEASDate $thresholdDate 'yyyy-MM-dd'))"
 
@@ -128071,7 +128066,7 @@ function Get-AdminPasswordNeverExpires {
             # privileged or operator - Group Policy Creator Owners has no adminCount at all - and it
             # propagates hourly, so an account added this morning is not marked yet.
             $privilegedFilter = Get-PrivilegedAccountFilter -IncludeOperators @connectionParams
-            $candidates = Get-DomainUser -PasswordNeverExpires -LDAPFilter "(&$privilegedFilter$passwordSetFilter)" -ShowOwner @connectionParams
+            $candidates = Get-DomainUser -PasswordNeverExpires -LDAPFilter $privilegedFilter -ShowOwner @connectionParams
 
             if (-not $candidates -or @($candidates).Count -eq 0) {
                 Show-Line "No privileged account has 'password never expires' set" -Class Secure
@@ -128084,8 +128079,10 @@ function Get-AdminPasswordNeverExpires {
 
             Write-Log "[Get-AdminPasswordNeverExpires] Found $(@($candidates).Count) candidate(s), verifying actual privilege status..."
 
-            # Verify each candidate is actually privileged (not just orphaned adminCount)
+            # Verify each candidate is actually privileged (not just orphaned adminCount).
+            # A password older than the threshold, or of unknown age.
             $vulnerableAccounts = @()
+            $unknownAgeCount = 0
             # The accounts that carry the flag but whose password is newer than the
             # threshold - reported, not dropped.
             $recentAccounts = @()
@@ -128126,7 +128123,11 @@ function Get-AdminPasswordNeverExpires {
                     }
 
                     if (@($user.userAccountControl) -contains 'SMARTCARD_REQUIRED') { $smartcardCount++ }
-                    if ($null -ne $passwordDays -and $passwordDays -ge $PasswordAgeDays) {
+                    if ($null -eq $passwordDays) {
+                        $unknownAgeCount++
+                        $vulnerableAccounts += $user
+                    }
+                    elseif ($passwordDays -ge $PasswordAgeDays) {
                         $vulnerableAccounts += $user
                     }
                     else {
@@ -128149,12 +128150,16 @@ function Get-AdminPasswordNeverExpires {
                 Show-Line "$smartcardCount of the accounts below require a smart card - their NT hash does not roll either while the password never expires" -Class Note
             }
 
+            # Hint, old passwords included (user decision): an indicator, not a weakness to
+            # exploit on its own.
             if (@($vulnerableAccounts).Count -gt 0) {
-                Show-Line "Found $(@($vulnerableAccounts).Count) privileged account(s) with password never expires (password > $PasswordAgeDays days old):" -Class Finding
+                $ageText = "password > $PasswordAgeDays days old"
+                if ($unknownAgeCount -gt 0) { $ageText = "password > $PasswordAgeDays days old or of unknown age" }
+                Show-Line "Found $(@($vulnerableAccounts).Count) privileged account(s) with password never expires ($ageText):" -Class Hint
 
                 foreach ($user in $vulnerableAccounts) {
                     $user | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'PasswordNeverExpires' -Force
-                    Show-Object $user -Class Finding
+                    Show-Object $user -Class Hint
                 }
             }
 
@@ -171925,7 +171930,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1504"
+$Script:adPEASVersion = "2.15.0+20261212-1548"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

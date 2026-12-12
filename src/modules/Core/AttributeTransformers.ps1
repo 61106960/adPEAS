@@ -1492,7 +1492,8 @@ function Convert-EncryptionTypesToRenderValues {
 # pwdLastSet 0 is the "User must change password at next logon" box: "If this value is set
 # to 0 and the User-Account-Control attribute does not contain the UF_DONT_EXPIRE_PASSWD
 # flag, then the user must set the password at the next logon" (Pwd-Last-Set, Microsoft).
-# With that flag there is only no time recorded. lockoutTime 0 is written on unlock as well,
+# With that flag there is only no time recorded: the password stays valid and the logon
+# works with it (measured), so its age is unknown rather than never. lockoutTime 0 is written on unlock as well,
 # so it says "not locked out" rather than "never".
 function Convert-FileTimeSentinelToRenderValues {
     [CmdletBinding()]
@@ -1527,7 +1528,7 @@ function Convert-FileTimeSentinelToRenderValues {
             # box and said the opposite, right above that check's verdict. A user keeps the
             # documented reading.
             if ($isComputerAccount -and $passwordNotRequired) { 'Never set' }
-            elseif ($neverExpires) { 'Never' }
+            elseif ($neverExpires) { 'Unknown - no time recorded' }
             else { 'Never - must change at next logon' }
         }
         'lockoutTime' { 'Not locked out' }

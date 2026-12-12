@@ -1143,7 +1143,8 @@ Get-InactiveAdminAccounts
 **What it checks**:
 - Password expiration flag on privileged accounts
 - Which admin accounts bypass password rotation
-- A password older than `-PasswordAgeDays` is a finding, a newer one a hint - an account that requires a smart card as well: the password is no logon credential then, but the NT hash behind it rolls only when it expires, so a hash taken once stays valid for NTLM
+- Every account found is a hint, in two groups: a password older than `-PasswordAgeDays` or of unknown age, and a newer one - an account that requires a smart card as well: the password is no logon credential then, but the NT hash behind it rolls only when it expires, so a hash taken once stays valid for NTLM
+- `pwdLastSet` 0 counts as unknown age: while the flag is set it forces no change at the next logon, the password keeps working and only its time is gone
 
 **Security Impact**: Violates password rotation policies and increases exposure window. Compromised passwords remain valid indefinitely.
 
