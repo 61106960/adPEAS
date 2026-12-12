@@ -158,7 +158,7 @@ $Script:PrimaryAttributes = @{
     GPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
         # LDAP security settings
-        'LDAPSigning', 'ChannelBinding', 'anonymousSamEnumeration', 'anonymousSidNameTranslation', 'ServerSigning', 'ClientSigning',
+        'LDAPSigning', 'ChannelBinding', 'anonymousSidNameTranslation', 'ServerSigning', 'ClientSigning',
         # Security findings
         'DangerousPermissions', 'SysvolPermissions', 'GPOOwner', 'DangerousSettings',
         # Linkage
@@ -183,7 +183,7 @@ $Script:PrimaryAttributes = @{
     # they are SMB and RPC controls and have a section of their own.
     NullSessionGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
-        'anonymousSamEnumeration', 'anonymousSidNameTranslation',
+        'anonymousSidNameTranslation',
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
@@ -417,9 +417,9 @@ $Script:PrimaryAttributes = @{
         'decidedBy'
     )
 
-    # The same for the two null session settings (Get-LDAPConfiguration)
+    # The same for the null session setting (Get-LDAPConfiguration)
     EffectiveNullSession = @(
-        'anonymousSamEnumeration', 'anonymousSidNameTranslation', 'decidedBy'
+        'anonymousSidNameTranslation', 'decidedBy'
     )
 
     # The same for SMB signing (Get-SMBSigningStatus)

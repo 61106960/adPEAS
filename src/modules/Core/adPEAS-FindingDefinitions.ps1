@@ -13079,36 +13079,6 @@ $acl.Access | Where-Object {
         )
     }
 
-    'ANONYMOUS_SAM_ENUMERATION_ALLOWED' = @{
-        Title = "Anonymous Enumeration of SAM Accounts and Shares Allowed"
-        Risk = "Hint"
-        BaseScore = 20
-        Description = "A GPO sets RestrictAnonymous to 0, which is 'Network access: Do not allow anonymous enumeration of SAM accounts and shares' turned off. An unauthenticated SMB session can then list local accounts and shares of the machines the policy reaches. This is a null-session control over SMB and says nothing about LDAP - the LDAP question is dsHeuristics, which this check reads separately."
-        Impact = @(
-            "An unauthenticated SMB client can list local accounts and shares"
-            "Useful for reconnaissance before an authenticated attack"
-            "0 is also the operating system default, so an explicit 0 is often a baseline stating the default rather than a decision"
-        )
-        Attack = @(
-            "1. Attacker opens a null session to a machine in scope"
-            "2. Enumerates local accounts and shares"
-            "3. Uses the names for password spraying or share hunting"
-        )
-        Remediation = @(
-            "Set 'Network access: Do not allow anonymous enumeration of SAM accounts and shares' to Enabled"
-            "Expect legacy clients and some NAS and print devices to depend on null sessions - check before enforcing"
-        )
-        References = @(
-            @{ Title = "Network access: Do not allow anonymous enumeration of SAM accounts and shares"; Url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-do-not-allow-anonymous-enumeration-of-sam-accounts-and-shares" }
-        )
-        Tools = @("enum4linux", "smbclient")
-        MITRE = "T1087.001"
-        Triggers = @(
-            @{ Attribute = 'anonymousSamEnumeration'; Pattern = '^Allowed$'; Severity = 'Hint' }
-            @{ Attribute = 'anonymousSamEnumeration'; Pattern = '^Restricted$'; Severity = 'Secure' }
-        )
-    }
-
     'ANONYMOUS_SID_NAME_TRANSLATION_ALLOWED' = @{
         Title = "Anonymous SID/Name Translation Allowed"
         Risk = "Hint"

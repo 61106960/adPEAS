@@ -235,6 +235,12 @@ Get-DomainTrusts
   A character outside the values the specification defines is reported as unknown, not
   given a meaning - as is the value 3 of characters 28 and 29, which exists from Windows
   version 26H1 without a documented meaning.
+- Anonymous SID/name translation (`LSAAnonymousNameLookup`) as deployed to the domain
+  controllers, in a section of its own - a null-session control over RPC, not LDAP.
+  `RestrictAnonymous` and `RestrictAnonymousSAM` are not read here: Microsoft documents both
+  as without effect on domain controllers, and a domain controller refused anonymous SAM and
+  share enumeration under every combination of them. Get-GPORegistrySettings reports them
+  for the machines they reach.
 
 **Security Impact**: Without LDAP signing, attackers can perform man-in-the-middle attacks. Anonymous access enables reconnaissance without credentials. An operator group outside AdminSDHolder protection keeps whatever rights are granted on it and its members, and those groups lead to the domain controllers. With the SPN alias check off, a principal that may write SPNs can claim a server's service for an account it controls. While the checks on computer objects only audit, whoever may create a computer account - with the default machine account quota, any domain user - sets attributes and permissions on it that its default security descriptor denies, and rewrites its DACL as its owner.
 

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 18:37:18
-    Version: 2.15.0+20261212-1837
+    Build: 2026-12-12 19:14:52
+    Version: 2.15.0+20261212-1914
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7358,7 +7358,7 @@ $Script:PrimaryAttributes = @{
     GPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
         # LDAP security settings
-        'LDAPSigning', 'ChannelBinding', 'anonymousSamEnumeration', 'anonymousSidNameTranslation', 'ServerSigning', 'ClientSigning',
+        'LDAPSigning', 'ChannelBinding', 'anonymousSidNameTranslation', 'ServerSigning', 'ClientSigning',
         # Security findings
         'DangerousPermissions', 'SysvolPermissions', 'GPOOwner', 'DangerousSettings',
         # Linkage
@@ -7383,7 +7383,7 @@ $Script:PrimaryAttributes = @{
     # they are SMB and RPC controls and have a section of their own.
     NullSessionGPO = @(
         'displayName', 'Name', 'distinguishedName', 'gPCFileSysPath',
-        'anonymousSamEnumeration', 'anonymousSidNameTranslation',
+        'anonymousSidNameTranslation',
         'LinkedOUs', 'GPOStatus', 'EffectiveSetting'
     )
 
@@ -7617,9 +7617,9 @@ $Script:PrimaryAttributes = @{
         'decidedBy'
     )
 
-    # The same for the two null session settings (Get-LDAPConfiguration)
+    # The same for the null session setting (Get-LDAPConfiguration)
     EffectiveNullSession = @(
-        'anonymousSamEnumeration', 'anonymousSidNameTranslation', 'decidedBy'
+        'anonymousSidNameTranslation', 'decidedBy'
     )
 
     # The same for SMB signing (Get-SMBSigningStatus)
@@ -22402,36 +22402,6 @@ $acl.Access | Where-Object {
         )
     }
 
-    'ANONYMOUS_SAM_ENUMERATION_ALLOWED' = @{
-        Title = "Anonymous Enumeration of SAM Accounts and Shares Allowed"
-        Risk = "Hint"
-        BaseScore = 20
-        Description = "A GPO sets RestrictAnonymous to 0, which is 'Network access: Do not allow anonymous enumeration of SAM accounts and shares' turned off. An unauthenticated SMB session can then list local accounts and shares of the machines the policy reaches. This is a null-session control over SMB and says nothing about LDAP - the LDAP question is dsHeuristics, which this check reads separately."
-        Impact = @(
-            "An unauthenticated SMB client can list local accounts and shares"
-            "Useful for reconnaissance before an authenticated attack"
-            "0 is also the operating system default, so an explicit 0 is often a baseline stating the default rather than a decision"
-        )
-        Attack = @(
-            "1. Attacker opens a null session to a machine in scope"
-            "2. Enumerates local accounts and shares"
-            "3. Uses the names for password spraying or share hunting"
-        )
-        Remediation = @(
-            "Set 'Network access: Do not allow anonymous enumeration of SAM accounts and shares' to Enabled"
-            "Expect legacy clients and some NAS and print devices to depend on null sessions - check before enforcing"
-        )
-        References = @(
-            @{ Title = "Network access: Do not allow anonymous enumeration of SAM accounts and shares"; Url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-access-do-not-allow-anonymous-enumeration-of-sam-accounts-and-shares" }
-        )
-        Tools = @("enum4linux", "smbclient")
-        MITRE = "T1087.001"
-        Triggers = @(
-            @{ Attribute = 'anonymousSamEnumeration'; Pattern = '^Allowed$'; Severity = 'Hint' }
-            @{ Attribute = 'anonymousSamEnumeration'; Pattern = '^Restricted$'; Severity = 'Secure' }
-        )
-    }
-
     'ANONYMOUS_SID_NAME_TRANSLATION_ALLOWED' = @{
         Title = "Anonymous SID/Name Translation Allowed"
         Risk = "Hint"
@@ -31246,22 +31216,22 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         SecureMessage = "LDAP signing and channel binding are properly configured via GPO. All Domain Controllers require LDAP signing and enforce channel binding, blocking NTLM relay attacks against LDAP services."
     }
 
-    # The two null session settings, read in the same SYSVOL scan as LDAP signing and
-    # reported in a section of their own: they are SMB and RPC controls, not LDAP.
+    # The null session setting, read in the same SYSVOL scan as LDAP signing and reported
+    # in a section of its own: an RPC control, not LDAP.
     'NullSessionGPO' = @{
         TitleFormat = "Null Session GPO: {Name}"
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Null Session Configuration"
-        Summary = "Checks which GPOs set the null session controls for anonymous SAM enumeration and anonymous SID/name translation."
-        WhyItMatters = "A null session is an anonymous connection over SMB. Where anonymous enumeration of SAM accounts and shares is allowed, it lists the accounts and shares of the machine; where anonymous SID/name translation is allowed, it turns SIDs into account names and back. On a domain controller that is the account list of the domain, without a password."
+        Summary = "Checks which GPOs set the null session control for anonymous SID/name translation."
+        WhyItMatters = "A null session is an anonymous connection. Where anonymous SID/name translation is allowed, it turns SIDs into account names and back. On a domain controller that resolves the accounts of the domain, the renamed built-in administrator included, without a password."
         WhatWeCheck = @(
-            "anonymousSamEnumeration - RestrictAnonymous, 'Network access: Do not allow anonymous enumeration of SAM accounts and shares': Allowed at 0"
             "anonymousSidNameTranslation - LSAAnonymousNameLookup, 'Network access: Allow anonymous SID/Name translation': Allowed at 1"
             "Which policy reaches the domain controllers, and which value is in force there"
             "Not tested: anonymous LDAP, which is decided by dsHeuristics in its own section"
+            "Not read: RestrictAnonymous and RestrictAnonymousSAM, 'Do not allow anonymous enumeration of SAM accounts (and shares)' - Microsoft documents both as without effect on domain controllers; the GPO registry settings check reports them for the machines they reach"
         )
-        SecureMessage = "The policies in force on the domain controllers restrict anonymous SAM enumeration and anonymous SID/name translation."
+        SecureMessage = "The policies in force on the domain controllers restrict anonymous SID/name translation."
     }
 
     # dsHeuristics, read by Get-LDAPConfiguration in a section of its own ahead of the GPO
@@ -31326,7 +31296,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Module = "Domain"
         Category = "Domain"
         SectionTitle = "Null Sessions in Force on the Domain Controllers"
-        Summary = "The two null session values in force on the domain controllers, each taken from the highest-ranked policy that sets it."
+        Summary = "The null session value in force on the domain controllers, taken from the highest-ranked policy that sets it."
         WhyItMatters = "Group Policy precedence is per setting: a policy that leaves a value unset does not override another policy's value for it. What the domain controllers enforce is therefore assembled from several policies, and reading one policy alone gives the wrong answer."
         WhatWeCheck = @(
             "Every policy linked to the Domain Controllers OU or the domain root"
@@ -31335,7 +31305,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Not Configured: no policy that reaches the domain controllers sets the value, and they keep the OS default"
             "Not tested: the registry of the domain controllers. The values are read from the policies, and a value a policy wrote can stay on a domain controller after the policy stops applying (tattooing) - the registry is the ground truth"
         )
-        SecureMessage = "The policies in force on the domain controllers restrict anonymous SAM enumeration and anonymous SID/name translation."
+        SecureMessage = "The policies in force on the domain controllers restrict anonymous SID/name translation."
     }
 
     'EffectiveSMBSigning' = @{
@@ -121961,7 +121931,7 @@ function Show-DCPolicySettingSection {
 
     .DESCRIPTION
     The part of Get-LDAPConfiguration after the SYSVOL scan, run once per group of
-    settings - LDAP signing and channel binding, and the two null session settings. Ranks
+    settings - LDAP signing and channel binding, and the null session setting. Ranks
     each policy in the contest for the domain controllers, says per policy which of its
     values are in force, holds back the policies that reach no machine, lists the rest and
     closes with the values in force, value by value, and the policy each comes from.
@@ -122196,10 +122166,12 @@ function Get-LDAPConfiguration {
        - 29: the implicit owner rights of a non-admin on a computer object
        - 31: the encrypted connection Windows Server 2025 requires for confidential attributes
 
-    4. The two null session settings Group Policy deploys to the domain controllers, in a
-       section of their own - they are SMB and RPC controls, not LDAP:
-       - RestrictAnonymous: anonymous enumeration of SAM accounts and shares
+    4. The null session setting Group Policy deploys to the domain controllers, in a
+       section of its own - an RPC control, not LDAP:
        - LSAAnonymousNameLookup: anonymous SID/name translation
+       RestrictAnonymous and RestrictAnonymousSAM are not read here: Microsoft documents
+       both as without effect on domain controllers. Get-GPORegistrySettings reports them
+       for the machines they reach.
 
     .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -122466,7 +122438,6 @@ function Get-LDAPConfiguration {
                     if ($content) {
                         $ldapSigningValue = $null
                         $ldapChannelBindingValue = $null
-                        $restrictAnonymous = $null
                         $lsaAnonymousNameLookup = $null
 
                         # Get-GptTmplRegistrySection ends the section at the next line
@@ -122480,17 +122451,12 @@ function Get-LDAPConfiguration {
                             # GptTmpl.inf format: MACHINE\...\LDAPServerIntegrity=4,<value> (4 = REG_DWORD)
                             #
                             # The value name is anchored with \s*=\s* instead of .*?=.*? on purpose.
-                            # The loose form also matches a LONGER value name sharing the same prefix:
-                            # 'RestrictAnonymous' matches 'RestrictAnonymousSAM=4,1', and that line
-                            # comes first in a normal DC baseline.
+                            # The loose form also matches a LONGER value name sharing the same prefix.
                             if ($registrySection -match 'MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LDAPServerIntegrity\s*=\s*4\s*,\s*(\d+)') {
                                 $ldapSigningValue = [int]$Matches[1]
                             }
                             if ($registrySection -match 'MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LdapEnforceChannelBinding\s*=\s*4\s*,\s*(\d+)') {
                                 $ldapChannelBindingValue = [int]$Matches[1]
-                            }
-                            if ($registrySection -match 'MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\RestrictAnonymous\s*=\s*4\s*,\s*(\d+)') {
-                                $restrictAnonymous = [int]$Matches[1]
                             }
                         }
 
@@ -122523,7 +122489,7 @@ function Get-LDAPConfiguration {
                         # session value is no LDAP configuration GPO, and must not decide the
                         # LDAP posture's decidedBy row.
                         $ldapConfigured = ($null -ne $ldapSigningValue -or $null -ne $ldapChannelBindingValue)
-                        $nullSessionConfigured = ($null -ne $restrictAnonymous -or $null -ne $lsaAnonymousNameLookup)
+                        $nullSessionConfigured = ($null -ne $lsaAnonymousNameLookup)
                         if ($ldapConfigured -or $nullSessionConfigured) {
 
                             $signingLevel = if ($null -ne $ldapSigningValue) {
@@ -122546,23 +122512,19 @@ function Get-LDAPConfiguration {
                                 }
                             } else { "Not Configured" }
 
-                            # Two settings, two statements, and neither of them is about
-                            # LDAP. RestrictAnonymous is "Network access: Do not allow
-                            # anonymous enumeration of SAM accounts and shares" and
                             # LSAAnonymousNameLookup is "Network access: Allow anonymous
-                            # SID/Name translation" - both null-session controls over SMB.
-                            # RestrictAnonymous=0 is the OS default and appears in
-                            # baselines; it opens no anonymous LDAP path.
+                            # SID/Name translation", a null-session control over RPC, not
+                            # LDAP. What governs anonymous LDAP is dsHeuristics, read above
+                            # at forest level, and Get-DomainInformation runs the real
+                            # anonymous bind test.
                             #
-                            # What actually governs anonymous LDAP is dsHeuristics, read
-                            # above at forest level, and Get-DomainInformation runs the real
-                            # anonymous bind test. The two are reported in a section of
-                            # their own.
-                            $samEnumerationStatus = "Not Configured"
-                            if ($null -ne $restrictAnonymous) {
-                                $samEnumerationStatus = if ($restrictAnonymous -eq 0) { "Allowed" } else { "Restricted" }
-                            }
-
+                            # RestrictAnonymous and RestrictAnonymousSAM, the "Do not allow
+                            # anonymous enumeration of SAM accounts (and shares)" policies,
+                            # are not read: Microsoft documents both as without effect on
+                            # domain controllers, and a domain controller refused anonymous
+                            # SAM and share enumeration under every combination of them
+                            # (measured). Get-GPORegistrySettings reports them for the
+                            # machines they reach (user decision).
                             $sidNameTranslationStatus = "Not Configured"
                             if ($null -ne $lsaAnonymousNameLookup) {
                                 $sidNameTranslationStatus = if ($lsaAnonymousNameLookup -eq 1) { "Allowed" } else { "Restricted" }
@@ -122630,7 +122592,6 @@ function Get-LDAPConfiguration {
                                     Name                        = $gpo.Name
                                     distinguishedName           = $gpo.distinguishedName
                                     gPCFileSysPath              = $gpo.gPCFileSysPath
-                                    anonymousSamEnumeration     = $samEnumerationStatus
                                     anonymousSidNameTranslation = $sidNameTranslationStatus
                                     CoversDCs                   = $coversDCs
                                     LinkedOUs                   = $linkedOUsDisplay
@@ -122761,14 +122722,13 @@ function Get-LDAPConfiguration {
             }
             Show-DCPolicySettingSection -Finding $gpoFindings -GPOStatusMap $gpoStatusMap -IncludeInactive:$IncludeInactive @ldapSection
 
-            # The two null session settings, from the same scan, in a section of their own:
-            # they are SMB and RPC controls, not LDAP. Unset, each leaves the domain
-            # controllers on the OS default, which this check does not judge.
+            # The null session setting, from the same scan, in a section of its own: an RPC
+            # control, not LDAP. Unset, it leaves the domain controllers on the OS default,
+            # which this check does not judge.
             & $showNullSessionHeader
             $nullSessionClass = { param($Value) switch ($Value) { 'Allowed' { 'Hint' } 'Restricted' { 'Secure' } default { 'Note' } } }
             $nullSessionSection = @{
                 Setting           = @(
-                    @{ Property = 'anonymousSamEnumeration';     Label = 'anonymous SAM enumeration' }
                     @{ Property = 'anonymousSidNameTranslation'; Label = 'anonymous SID/name translation' }
                 )
                 ObjectType        = 'NullSessionGPO'
@@ -122778,7 +122738,6 @@ function Get-LDAPConfiguration {
                 NoneFoundText     = 'No null session setting found in any GPO - the domain controllers keep the OS defaults'
                 NoneClass         = 'Note'
                 ValueClass        = @{
-                    anonymousSamEnumeration     = $nullSessionClass
                     anonymousSidNameTranslation = $nullSessionClass
                 }
                 PostureHeader     = { Show-SubHeader "Checking which null session values are in force on the domain controllers..." -ObjectType "EffectiveNullSession" }
@@ -171908,7 +171867,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1837"
+$Script:adPEASVersion = "2.15.0+20261212-1914"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
