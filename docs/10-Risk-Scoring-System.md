@@ -90,7 +90,7 @@ These findings can lead to immediate domain compromise.
 | `esc6` | 65 | Get-ADCSVulnerabilities | ADCS ESC6 - EDITF_ATTRIBUTESUBJECTALTNAME2 on CA |
 | `esc7` | 65 | Get-ADCSVulnerabilities | ADCS ESC7 - dangerous CA permissions |
 | `esc8` | 70 | Get-ADCSVulnerabilities | ADCS ESC8 - NTLM relay to web enrollment |
-| `esc9` | 60 | Get-ADCSVulnerabilities | ADCS ESC9 - template without security extension |
+| `esc9` | 40 | Get-ADCSVulnerabilities | ADCS ESC9 - template without security extension (Hint: open only where a domain controller still maps by UPN) |
 | `esc10` | 60 | Get-ADCSVulnerabilities | ADCS ESC10 - weak certificate mapping |
 | `esc15` | 30 | Get-ADCSVulnerabilities | ADCS ESC15 - schema v1 template with enrollee subject |
 | `unconstrained delegation` | 85 | Get-UnconstrainedDelegation | Can capture TGTs |

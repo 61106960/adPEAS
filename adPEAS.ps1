@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 15:48:26
-    Version: 2.15.0+20261212-1548
+    Build: 2026-12-12 16:42:01
+    Version: 2.15.0+20261212-1642
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -4138,6 +4138,11 @@ $Script:DangerousRegistryKeys = @(
     # up here and not in the AD CS checks - and why this check only sees them when they are
     # deployed by Group Policy. A value set locally on a domain controller is invisible from
     # the directory, and the finding text says so.
+    # Domain controllers with the Windows updates since September 2025 no longer read
+    # StrongCertificateBindingEnforcement and always enforce the SID mapping (KB5014754), so
+    # a policy setting it takes effect only on a domain controller without those updates.
+    # Both KDC entries are hints for that reason (user decision); the Schannel value is
+    # unaffected and stays a finding.
     @{
         Id                = 'ESC10_KDC_BINDING'
         Hive              = 'HKLM'
@@ -4145,18 +4150,19 @@ $Script:DangerousRegistryKeys = @(
         ValueName         = 'StrongCertificateBindingEnforcement'
         Match             = 'Equals'
         MatchValue        = 0
-        Severity          = 'High'
-        ConsoleClass      = 'Finding'
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_ESC10_KDC_BINDING'
         VulnerabilityName = 'Kerberos ignores the certificate SID extension (ESC10)'
-        RiskReason        = 'Value 0 makes the KDC skip the SID extension even when it is present, so every certificate maps by UPN alone - a UPN an attacker who can write that attribute chooses. Value 2 is full enforcement; 1 only validates the extension when a certificate carries one'
+        RiskReason        = 'Value 0 makes the KDC skip the SID extension even when it is present, so every certificate maps by UPN alone - a UPN an attacker who can write that attribute chooses. Domain controllers with the updates since September 2025 ignore the value and always enforce; it takes effect only on one without them'
     }
     # Value 1 is the other half of the same setting, and it has to come after the entry
     # above: the matcher takes the first entry whose condition holds, and 0 is the worse
     # case. Compatibility mode validates the SID extension only when the certificate
     # carries one - and a certificate without that extension is precisely what a template
-    # with CT_FLAG_NO_SECURITY_EXTENSION issues. So this value is the second precondition
-    # for ESC9, which adPEAS reports on the template side and could not confirm here.
+    # with CT_FLAG_NO_SECURITY_EXTENSION issues. So on a domain controller without the
+    # updates since September 2025 this value is the second precondition for ESC9, which
+    # adPEAS reports on the template side.
     @{
         Id                = 'ESC10_KDC_BINDING_COMPAT'
         Hive              = 'HKLM'
@@ -4165,10 +4171,10 @@ $Script:DangerousRegistryKeys = @(
         Match             = 'Equals'
         MatchValue        = 1
         Severity          = 'Medium'
-        ConsoleClass      = 'Finding'
+        ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_ESC10_KDC_BINDING_COMPAT'
         VulnerabilityName = 'Kerberos accepts a certificate without a SID extension (ESC10 / ESC9 precondition)'
-        RiskReason        = 'Compatibility mode validates the SID extension only when the certificate has one. A template carrying CT_FLAG_NO_SECURITY_EXTENSION issues certificates without it, and those map by UPN alone - which is the ESC9 attack and needs this value to be 1 or 0. Full enforcement is 2, and has been the default since February 2025'
+        RiskReason        = 'Compatibility mode validates the SID extension only when the certificate has one. A template carrying CT_FLAG_NO_SECURITY_EXTENSION issues certificates without it, and those map by UPN alone - which is the ESC9 attack and needs this value to be 1 or 0. Domain controllers with the updates since September 2025 ignore the value and always enforce; it takes effect only on one without them'
     }
 
     @{
@@ -20022,25 +20028,27 @@ Set-ADAccountPassword -Identity 'ACCOUNTNAME' -Reset -NewPassword (Read-Host -As
 
     'ESC9_CT_NO_SECURITY_EXTENSION' = @{
         Title = "ESC9 - Certificate Template Without Security Extension"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "The certificate template does not include the szOID_NTDS_CA_SECURITY_EXT security extension, which contains the requestor's SID, so the certificates it issues map to an account by UPN alone. Whether that is exploitable depends on a second condition on the domain controllers: StrongCertificateBindingEnforcement must be 0 or 1. It has defaulted to 2 (full enforcement) since February 2025, and a Group Policy lowering it is reported in the GPO registry section of this report as REGISTRY_ESC10_KDC_BINDING or REGISTRY_ESC10_KDC_BINDING_COMPAT. Where enforcement is 2, this template is a latent misconfiguration - it becomes a live path the moment somebody lowers the value or a machine is built from an older image."
+        # Hint (user decision): a domain controller with current updates always requires the
+        # SID mapping for Kerberos; the patch level is not visible over LDAP, and Schannel's
+        # mapping methods only where a Group Policy sets them.
+        Risk = "Hint"
+        BaseScore = 40
+        Description = "The certificate template carries CT_FLAG_NO_SECURITY_EXTENSION and allows client authentication, so the certificates it issues contain no SID extension and map to an account by its UPN alone. A principal that can write userPrincipalName on an account allowed to enroll sets it to the target's name, enrolls, and sets it back - the certificate then names the target. Domain controllers with the Windows updates since September 2025 always require the SID mapping for Kerberos; StrongCertificateBindingEnforcement is no longer read. The path stays open on a domain controller without those updates, and over Schannel (LDAPS) where CertificateMappingMethods includes UPN mapping (0x4). adPEAS cannot see the patch level, and sees that registry value only where a Group Policy sets it - reported in the GPO registry section as REGISTRY_ESC10_SCHANNEL_UPN. Without such a report this is a latent misconfiguration rather than a confirmed path."
         Impact = @(
-            "Certificates not cryptographically bound to requestor"
-            "Stolen certificates can be used by anyone"
-            "No SID validation during authentication"
-            "Enables certificate theft attacks"
+            "Certificates from this template map to an account by UPN alone"
+            "Whoever can change the UPN of an account allowed to enroll obtains a certificate that names another account"
+            "Live on a domain controller without the updates since September 2025, or over Schannel with UPN mapping"
         )
         Attack = @(
-            "1. Attacker obtains certificate (theft, file share, etc.)"
-            "2. Certificate not bound to original requestor's SID"
-            "3. Attacker uses certificate to authenticate as original user"
-            "4. No way to detect that wrong user is using certificate"
+            "1. Gain write access to userPrincipalName of an account allowed to enroll on the template (GenericWrite, GenericAll, or the account itself)"
+            "2. Set that account's userPrincipalName to the target's sAMAccountName"
+            "3. Enroll on the template as that account - the certificate carries the target's name and no SID"
+            "4. Set the UPN back and authenticate with the certificate: a domain controller that maps by UPN maps it to the target"
         )
         Remediation = @(
-            "Enable StrongCertificateBindingEnforcement on DCs"
-            "Include szOID_NTDS_CA_SECURITY_EXT in certificate templates"
-            "Monitor for certificate-based authentication anomalies"
+            "Remove CT_FLAG_NO_SECURITY_EXTENSION from the template"
+            "Keep every domain controller on current updates - full enforcement of the SID mapping is the only Kerberos mode since September 2025"
+            "Remove UPN mapping (0x4) from CertificateMappingMethods on the domain controllers"
         )
         RemediationCommands = @(
             @{
@@ -20062,13 +20070,12 @@ Set-ADObject -Identity $templateDN -Replace @{'msPKI-Enrollment-Flag' = $newFlag
 '@
             }
             @{
-                Description = "Enable StrongCertificateBindingEnforcement on all Domain Controllers"
+                Description = "Show whether Schannel maps certificates by UPN on each domain controller (bit 0x4 of CertificateMappingMethods)"
                 Command = @'
-# Set registry value on all DCs (run via GPO or remotely)
-$DCs = Get-ADDomainController -Filter *
-foreach ($DC in $DCs) {
-    Invoke-Command -ComputerName $DC.HostName -ScriptBlock {
-        Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Kdc' -Name 'StrongCertificateBindingEnforcement' -Value 2 -Type DWord
+Get-ADDomainController -Filter * | ForEach-Object {
+    Invoke-Command -ComputerName $_.HostName -ScriptBlock {
+        $value = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\Schannel' -Name 'CertificateMappingMethods' -ErrorAction SilentlyContinue).CertificateMappingMethods
+        [PSCustomObject]@{ DC = $env:COMPUTERNAME; CertificateMappingMethods = $value; UpnMapping = ($null -ne $value -and ($value -band 0x4) -ne 0) }
     }
 }
 '@
@@ -20096,12 +20103,11 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Tools = @("Certipy", "Certify")
         MITRE = "T1649"
         Triggers = @(
-            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC9'; Severity = 'Finding' }
+            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC9'; Severity = 'Hint' }
             # Colour only. CT_FLAG_NO_SECURITY_EXTENSION suppresses the SID extension,
-            # which matters when the KDC is in compatibility mode and a principal can
-            # enroll with a subject of their choosing. The flag by itself is set on
-            # templates issued for perfectly ordinary reasons.
-            @{ Attribute = 'NoSecurityExtension'; Pattern = '^(True|Yes)$'; Severity = 'Finding'; SeverityOnly = $true }
+            # which matters where a domain controller still maps by UPN. The flag by itself
+            # is set on templates issued for perfectly ordinary reasons.
+            @{ Attribute = 'NoSecurityExtension'; Pattern = '^(True|Yes)$'; Severity = 'Hint'; SeverityOnly = $true }
         )
     }
 
@@ -24965,13 +24971,14 @@ $acl.Access | Where-Object {
 
     'REGISTRY_ESC10_KDC_BINDING' = @{
         Title = "ESC10 - Kerberos Ignores the Certificate SID Extension (via GPO)"
-        Risk = "Finding"
-        BaseScore = 80
-        Description = "A Group Policy sets StrongCertificateBindingEnforcement=0 under the KDC key. The SID extension a CA writes into a certificate is what binds it to exactly one account; at 0 the domain controller skips that extension even when the certificate carries it, and every certificate maps by UPN alone. Value 2 is full enforcement. Value 1 validates the extension only when a certificate has one, which KB5014754 treats as a transitional state."
+        # Hint (user decision): domain controllers with current updates no longer read the value.
+        Risk = "Hint"
+        BaseScore = 50
+        Description = "A Group Policy sets StrongCertificateBindingEnforcement=0 under the KDC key. The SID extension a CA writes into a certificate is what binds it to exactly one account; at 0 the domain controller skips that extension even when the certificate carries it, and every certificate maps by UPN alone. Domain controllers with the Windows updates since September 2025 no longer read the value and always enforce the SID mapping (KB5014754), so the policy takes effect only on a domain controller without those updates - there it opens the path for every template with client authentication. A policy that still sets the value is a leftover of the migration."
         Impact = @(
-            "A certificate authenticates as whichever account holds the UPN in its SAN"
+            "On a domain controller without the updates since September 2025, a certificate authenticates as whichever account holds the UPN in its SAN"
             "An attacker who can write userPrincipalName on an account they control sets it to a target's UPN, enrols, and authenticates as the target"
-            "The certificate template needs no misconfiguration at all - the binding is broken domain-wide"
+            "The certificate template needs no misconfiguration at all - the binding is broken on every domain controller the policy reaches and the updates have not"
         )
         Attack = @(
             "1. Change the UPN of a controlled account to that of the target"
@@ -24980,8 +24987,9 @@ $acl.Access | Where-Object {
             "4. Authenticate with the certificate as the target"
         )
         Remediation = @(
-            "Set StrongCertificateBindingEnforcement=2 (full enforcement) on every domain controller"
-            "Re-issue certificates that predate the SID extension before switching to 2"
+            "Keep every domain controller on current updates - since September 2025 full enforcement is the only Kerberos mode"
+            "Remove the value from the Group Policy, so a domain controller that misses the updates is not opened by it"
+            "Re-issue certificates that predate the SID extension, which is what the value was lowered for"
             "Restrict who may write userPrincipalName"
         )
         References = @(
@@ -24990,15 +24998,16 @@ $acl.Access | Where-Object {
         )
         Tools = @("Certipy")
         Triggers = @(
-            @{ Attribute = 'VulnerabilityName'; Pattern = 'Kerberos ignores the certificate SID extension'; Severity = 'Finding' }
+            @{ Attribute = 'VulnerabilityName'; Pattern = 'Kerberos ignores the certificate SID extension'; Severity = 'Hint' }
         )
     }
 
     'REGISTRY_ESC10_KDC_BINDING_COMPAT' = @{
         Title = "ESC10 - Kerberos Accepts a Certificate Without a SID Extension (via GPO)"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "A Group Policy sets StrongCertificateBindingEnforcement=1 under the KDC key. Compatibility mode validates the SID extension only when the certificate carries one, and falls back to mapping by UPN when it does not. That is not a theoretical gap: a template with CT_FLAG_NO_SECURITY_EXTENSION issues certificates without the extension on purpose, which is the ESC9 misconfiguration adPEAS reports on the template side. This value is the second half of that attack's precondition, and full enforcement (2) has been the default since February 2025."
+        # Hint (user decision): domain controllers with current updates no longer read the value.
+        Risk = "Hint"
+        BaseScore = 40
+        Description = "A Group Policy sets StrongCertificateBindingEnforcement=1 under the KDC key. Compatibility mode validates the SID extension only when the certificate carries one, and falls back to mapping by UPN when it does not. That is not a theoretical gap: a template with CT_FLAG_NO_SECURITY_EXTENSION issues certificates without the extension on purpose, which is the ESC9 misconfiguration adPEAS reports on the template side. This value is the second half of that attack's precondition - on a domain controller without the Windows updates since September 2025. Domain controllers with them no longer read the value and always enforce the SID mapping (KB5014754)."
         Impact = @(
             "A certificate issued without a SID extension maps by UPN alone"
             "An ESC9 template hands out exactly such certificates to anyone who may enrol"
@@ -25012,8 +25021,9 @@ $acl.Access | Where-Object {
             "4. Restore the original UPN and authenticate with the certificate as the target"
         )
         Remediation = @(
-            "Set StrongCertificateBindingEnforcement=2 on every domain controller - compatibility mode was a migration state, not a setting"
-            "Before switching, re-issue or retire certificates that predate the SID extension, which is what the value was lowered for"
+            "Keep every domain controller on current updates - since September 2025 full enforcement is the only Kerberos mode"
+            "Remove the value from the Group Policy - compatibility mode was a migration state, not a setting"
+            "Re-issue or retire certificates that predate the SID extension, which is what the value was lowered for"
             "Clear CT_FLAG_NO_SECURITY_EXTENSION on any template that carries it, so no new certificate is issued without the extension"
             "Restrict who may write userPrincipalName"
         )
@@ -25033,7 +25043,7 @@ $acl.Access | Where-Object {
         )
         Tools = @("Certipy")
         Triggers = @(
-            @{ Attribute = 'VulnerabilityName'; Pattern = 'Kerberos accepts a certificate without a SID extension'; Severity = 'Finding' }
+            @{ Attribute = 'VulnerabilityName'; Pattern = 'Kerberos accepts a certificate without a SID extension'; Severity = 'Hint' }
         )
     }
 
@@ -29742,7 +29752,8 @@ function Convert-EnrollFlagToRenderValues {
         $severity = 'Standard'
         $findingId = $null
         if ($flagStr -eq 'NO_SECURITY_EXTENSION') {
-            $severity = 'Finding'
+            # Hint, like the ESC9 card it names (user decision).
+            $severity = 'Hint'
             $findingId = 'ESC9_CT_NO_SECURITY_EXTENSION'
         }
         elseif ($flagStr -eq 'PEND_ALL_REQUESTS') {
@@ -150027,9 +150038,9 @@ function Get-ADCSVulnerabilities {
                     $templateVulns += [PSCustomObject]@{
                         ESC = "ESC9"
                         Title = "No Security Extension + Client Authentication"
-                        Severity = "High"
-                        Description = "Template has NO_SECURITY_EXTENSION flag and supports client authentication, so the certificates it issues carry no SID extension and map by UPN alone. Exploiting that also needs StrongCertificateBindingEnforcement to be 0 or 1 on the domain controllers - the value has defaulted to 2 since February 2025, and a Group Policy lowering it is reported separately in the GPO registry section. Where it is 2, this template is a latent misconfiguration rather than a live path."
-                        Remediation = "Remove NO_SECURITY_EXTENSION flag OR remove client authentication EKUs, and confirm StrongCertificateBindingEnforcement is 2 on every domain controller."
+                        Severity = "Medium"
+                        Description = "Template has NO_SECURITY_EXTENSION flag and supports client authentication, so the certificates it issues carry no SID extension and map by UPN alone. Domain controllers with the updates since September 2025 always require the SID mapping for Kerberos; the path stays open on one without them, and over Schannel where CertificateMappingMethods includes UPN mapping (0x4)."
+                        Remediation = "Remove NO_SECURITY_EXTENSION flag OR remove client authentication EKUs, keep the domain controllers on current updates, and remove UPN mapping (0x4) from CertificateMappingMethods."
                         Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc9"
                     }
                 }
@@ -171930,7 +171941,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1548"
+$Script:adPEASVersion = "2.15.0+20261212-1642"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

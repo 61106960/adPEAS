@@ -1174,7 +1174,8 @@ function Convert-EnrollFlagToRenderValues {
         $severity = 'Standard'
         $findingId = $null
         if ($flagStr -eq 'NO_SECURITY_EXTENSION') {
-            $severity = 'Finding'
+            # Hint, like the ESC9 card it names (user decision).
+            $severity = 'Hint'
             $findingId = 'ESC9_CT_NO_SECURITY_EXTENSION'
         }
         elseif ($flagStr -eq 'PEND_ALL_REQUESTS') {

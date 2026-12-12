@@ -276,6 +276,11 @@ $Script:DangerousRegistryKeys = @(
     # up here and not in the AD CS checks - and why this check only sees them when they are
     # deployed by Group Policy. A value set locally on a domain controller is invisible from
     # the directory, and the finding text says so.
+    # Domain controllers with the Windows updates since September 2025 no longer read
+    # StrongCertificateBindingEnforcement and always enforce the SID mapping (KB5014754), so
+    # a policy setting it takes effect only on a domain controller without those updates.
+    # Both KDC entries are hints for that reason (user decision); the Schannel value is
+    # unaffected and stays a finding.
     @{
         Id                = 'ESC10_KDC_BINDING'
         Hive              = 'HKLM'
@@ -283,18 +288,19 @@ $Script:DangerousRegistryKeys = @(
         ValueName         = 'StrongCertificateBindingEnforcement'
         Match             = 'Equals'
         MatchValue        = 0
-        Severity          = 'High'
-        ConsoleClass      = 'Finding'
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_ESC10_KDC_BINDING'
         VulnerabilityName = 'Kerberos ignores the certificate SID extension (ESC10)'
-        RiskReason        = 'Value 0 makes the KDC skip the SID extension even when it is present, so every certificate maps by UPN alone - a UPN an attacker who can write that attribute chooses. Value 2 is full enforcement; 1 only validates the extension when a certificate carries one'
+        RiskReason        = 'Value 0 makes the KDC skip the SID extension even when it is present, so every certificate maps by UPN alone - a UPN an attacker who can write that attribute chooses. Domain controllers with the updates since September 2025 ignore the value and always enforce; it takes effect only on one without them'
     }
     # Value 1 is the other half of the same setting, and it has to come after the entry
     # above: the matcher takes the first entry whose condition holds, and 0 is the worse
     # case. Compatibility mode validates the SID extension only when the certificate
     # carries one - and a certificate without that extension is precisely what a template
-    # with CT_FLAG_NO_SECURITY_EXTENSION issues. So this value is the second precondition
-    # for ESC9, which adPEAS reports on the template side and could not confirm here.
+    # with CT_FLAG_NO_SECURITY_EXTENSION issues. So on a domain controller without the
+    # updates since September 2025 this value is the second precondition for ESC9, which
+    # adPEAS reports on the template side.
     @{
         Id                = 'ESC10_KDC_BINDING_COMPAT'
         Hive              = 'HKLM'
@@ -303,10 +309,10 @@ $Script:DangerousRegistryKeys = @(
         Match             = 'Equals'
         MatchValue        = 1
         Severity          = 'Medium'
-        ConsoleClass      = 'Finding'
+        ConsoleClass      = 'Hint'
         FindingId         = 'REGISTRY_ESC10_KDC_BINDING_COMPAT'
         VulnerabilityName = 'Kerberos accepts a certificate without a SID extension (ESC10 / ESC9 precondition)'
-        RiskReason        = 'Compatibility mode validates the SID extension only when the certificate has one. A template carrying CT_FLAG_NO_SECURITY_EXTENSION issues certificates without it, and those map by UPN alone - which is the ESC9 attack and needs this value to be 1 or 0. Full enforcement is 2, and has been the default since February 2025'
+        RiskReason        = 'Compatibility mode validates the SID extension only when the certificate has one. A template carrying CT_FLAG_NO_SECURITY_EXTENSION issues certificates without it, and those map by UPN alone - which is the ESC9 attack and needs this value to be 1 or 0. Domain controllers with the updates since September 2025 ignore the value and always enforce; it takes effect only on one without them'
     }
 
     @{
