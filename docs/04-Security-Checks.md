@@ -92,7 +92,7 @@ Checks that ask the directory for enabled accounts only:
 | Check | Why |
 |-------|-----|
 | **Get-KerberoastableAccounts** | The KDC issues no service ticket for a disabled principal, so there is no hash to crack |
-| **Get-ASREPRoastableAccounts** | Same: no AS-REP for a disabled account |
+| **Get-ASREPRoastableAccounts** | Same: no AS-REP for a disabled account. Expired accounts are left out as well, the KDC answers them the same way |
 | **Get-UnconstrainedDelegation** | Delegation is performed by an account that can authenticate |
 | **Get-ConstrainedDelegation** | As above, for both of its populations |
 | **Get-ResourceBasedConstrainedDelegation** | As above |
@@ -477,7 +477,7 @@ Get-KerberoastableAccounts
 
 **What it checks**:
 - Accounts with DONT_REQUIRE_PREAUTH flag
-- Account enabled status
+- Enabled and not expired (the KDC refuses an expired account like a disabled one)
 
 **Security Impact**: AS-REP can be requested without credentials and cracked offline. Output includes Hashcat-compatible hashes.
 

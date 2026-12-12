@@ -96720,8 +96720,10 @@ function Get-ASREPRoastableAccounts {
                 return
             }
             Show-SubHeader "Searching for AS-REP Roastable accounts (DONT_REQ_PREAUTH)..." -ObjectType "ASREPRoastable"
-            $asrepRoastableUsers = @(Get-DomainUser -PreauthNotRequired -Enabled -ShowOwner @connectionParams)
-            $asrepRoastableMSAs = @(Get-DomainUser -GMSA -PreauthNotRequired -Enabled -ShowOwner @connectionParams)
+            $nowFileTime = (Get-adPEASReferenceTime).ToFileTime()
+            $notExpiredFilter = "(|(!(accountExpires=*))(accountExpires=0)(accountExpires>=$nowFileTime))"
+            $asrepRoastableUsers = @(Get-DomainUser -PreauthNotRequired -Enabled -LDAPFilter $notExpiredFilter -ShowOwner @connectionParams)
+            $asrepRoastableMSAs = @(Get-DomainUser -GMSA -PreauthNotRequired -Enabled -LDAPFilter $notExpiredFilter -ShowOwner @connectionParams)
             foreach ($msa in $asrepRoastableMSAs) {
                 $msa | Add-Member -NotePropertyName 'accountKind' -NotePropertyValue 'Managed service account' -Force
             }
@@ -110088,7 +110090,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-1803"
+$Script:adPEASVersion = "2.15.0+20261212-1837"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

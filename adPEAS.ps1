@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 18:03:10
-    Version: 2.15.0+20261212-1803
+    Build: 2026-12-12 18:37:18
+    Version: 2.15.0+20261212-1837
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -154300,7 +154300,12 @@ function Get-ASREPRoastableAccounts {
             # -Enabled for the same reason Get-KerberoastableAccounts uses it: a disabled
             # account cannot be roasted, the KDC answers KDC_ERR_CLIENT_REVOKED, and
             # reporting it is noise that hides the accounts an attacker can actually use.
-            $asrepRoastableUsers = @(Get-DomainUser -PreauthNotRequired -Enabled -ShowOwner @connectionParams)
+            # An expired account gets the same answer (measured): no hash, and no
+            # Kerberoasting through it either. Left out the same way (user decision).
+            # Never expiring is 0, no value, or 0x7FFFFFFFFFFFFFFF, which is above any time.
+            $nowFileTime = (Get-adPEASReferenceTime).ToFileTime()
+            $notExpiredFilter = "(|(!(accountExpires=*))(accountExpires=0)(accountExpires>=$nowFileTime))"
+            $asrepRoastableUsers = @(Get-DomainUser -PreauthNotRequired -Enabled -LDAPFilter $notExpiredFilter -ShowOwner @connectionParams)
 
             # And the managed service accounts. objectCategory is single-valued and carries
             # the most specific class, so an MSA is neither (objectCategory=person) nor
@@ -154309,7 +154314,7 @@ function Get-ASREPRoastableAccounts {
             # Its password is 240 random bytes, which makes its own hash impractical to
             # crack: the account is damped to a hint below, unless it opens Kerberoasting
             # for everybody, which needs no crack at all.
-            $asrepRoastableMSAs = @(Get-DomainUser -GMSA -PreauthNotRequired -Enabled -ShowOwner @connectionParams)
+            $asrepRoastableMSAs = @(Get-DomainUser -GMSA -PreauthNotRequired -Enabled -LDAPFilter $notExpiredFilter -ShowOwner @connectionParams)
             foreach ($msa in $asrepRoastableMSAs) {
                 $msa | Add-Member -NotePropertyName 'accountKind' -NotePropertyValue 'Managed service account' -Force
             }
@@ -171903,7 +171908,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1803"
+$Script:adPEASVersion = "2.15.0+20261212-1837"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
