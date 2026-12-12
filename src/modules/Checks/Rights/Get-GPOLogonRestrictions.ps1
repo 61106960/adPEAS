@@ -163,8 +163,8 @@ function Get-GPOLogonRestrictions {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
 
                     # Each deny right the section sets, and whom it names. An emptied right is
                     # a statement as well: it removes the Guest account the default denies.

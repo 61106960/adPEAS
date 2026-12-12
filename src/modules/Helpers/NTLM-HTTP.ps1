@@ -1036,7 +1036,7 @@ function New-EPASspiIdentity {
       organisation, it would hand that host the logon of the tester's own account.
 
     A session that forced Kerberos for LDAP still has a password and is probed with it
-    (decided 2026-11-15) - EPA is a question about NTLM, and only an NTLM logon answers it.
+    (user decision) - EPA is a question about NTLM, and only an NTLM logon answers it.
 .OUTPUTS
     PSCustomObject with Kind ('Hash', 'Sspi' or 'None'), Name, Source, UserName, Domain,
     NTHash (Kind Hash only) and Reason (Kind None only).
@@ -1122,7 +1122,7 @@ function Resolve-EPAProbeIdentity {
     - -UseWindowsAuth                 the current Windows logon, through SSPI
 
     Nothing named is an error before any connection is made, and so is more than one
-    (decided 2026-11-15). Such a usage mistake throws System.ArgumentException, which
+    (user decision). Such a usage mistake throws System.ArgumentException, which
     Invoke-HTTPRequest shows with Show-EPAProbeIdentityError; any other exception is a
     failure and passes through. The current Windows logon is never taken without being named:
     run by hand against a host of another organisation, it would hand that host the logon

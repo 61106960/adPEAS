@@ -654,8 +654,8 @@ function Parse-RestrictedGroups {
         if (-not $content) { return @() }
         $findings = @()
 
-        if ($content -match '(?s)\[Group Membership\](.*?)(\[|$)') {
-            $groupMembershipSection = $Matches[1]
+        $groupMembershipSection = Get-GptTmplSection -Content $content -Name 'Group Membership'
+        if ($groupMembershipSection) {
             $lines = $groupMembershipSection -split "`n"
 
             foreach ($line in $lines) {

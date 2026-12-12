@@ -773,9 +773,8 @@ $Script:GenericADRightsMap = @(
     "$ACE.ActiveDirectoryRights -band [ActiveDirectoryRights]::X" test fails for a
     GA-only ACE against every right X, GenericAll included: the ACE is invisible to the
     check, not merely misclassified. RBCD descriptors written as "O:BAD:(A;;GA;;;<sid>)"
-    exist in real directories - Invoke-RBCDOperation itself wrote that form until
-    2026-11-12, when it was measured that the KDC honours no generic bit there - so this
-    is not a theoretical case.
+    exist in real directories, although the KDC honours no generic bit there (measured),
+    so this is not a theoretical case.
 
     Get-ObjectACL's .Rights/.RightsRaw already go through this mapping (via
     ConvertTo-ADRightsList below), so a check that reads those two properties does not
@@ -902,19 +901,16 @@ function ConvertTo-ExpandedADRightsName {
     Turns an ACE's ActiveDirectoryRights bitmask into the list of right names.
 
 .DESCRIPTION
-    Get-ObjectACL and ConvertTo-FormattedACE both render ACEs and used to carry their own
-    copy of this loop. Two defects lived in both copies.
+    The one loop Get-ObjectACL and ConvertTo-FormattedACE render ACEs with.
 
-    The first was the generic access rights - see ConvertTo-ExpandedADRightsValue, which
-    now does this mapping (moved out of this function, unchanged otherwise). That is not
-    a corner case: RBCD descriptors written as "O:BAD:(A;;GA;;;<sid>)" exist in real
-    directories (Invoke-RBCDOperation wrote that form until 2026-11-12), so the most
-    permissive ACE there used to be displayed as blank.
+    The generic access rights are mapped first (ConvertTo-ExpandedADRightsValue). RBCD
+    descriptors written as "O:BAD:(A;;GA;;;<sid>)" exist in real directories, and without
+    the mapping the most permissive ACE there would show no right at all.
 
-    The second was the substitution of a resolved extended right for the generic
-    "ExtendedRight" label. Filtering with Where-Object collapses a one-element result to a
-    bare string, and += on a string concatenates: an ACE holding ReadProperty and
-    ExtendedRight came out as "ReadPropertyDS-Replication-Get-Changes".
+    A resolved extended right replaces the generic "ExtendedRight" label. The list is kept
+    a list throughout: Where-Object collapses a one-element result to a bare string, and +=
+    on a string concatenates - ReadProperty and ExtendedRight would come out as
+    "ReadPropertyDS-Replication-Get-Changes".
 
 .PARAMETER Rights
     The ACE's ActiveDirectoryRights value (or the equivalent integer mask).

@@ -208,8 +208,8 @@ function Get-GPOUserRightsAssignment {
 
                     $content = Get-CachedSYSVOLContent -Path $file.FullName
                     if (-not $content) { continue }
-                    if ($content -notmatch '(?is)\[Privilege Rights\](.*?)(\[|$)') { continue }
-                    $section = $Matches[1]
+                    $section = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if (-not $section) { continue }
 
                     # ----- Where this policy applies -----
                     #

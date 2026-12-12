@@ -558,8 +558,8 @@ function Check-GPOAddComputerRights {
 
                 $content = Get-CachedSYSVOLContent -Path $file.FullName
                 if ($content) {
-                    if ($content -match '(?is)\[Privilege Rights\](.*?)(\[|$)') {
-                        $privilegeRightsSection = $Matches[1]
+                    $privilegeRightsSection = Get-GptTmplSection -Content $content -Name 'Privilege Rights'
+                    if ($privilegeRightsSection) {
 
                         # [ \t] and [^\r\n], not \s: \s matches a newline, so an empty
                         # "SeMachineAccountPrivilege =" would capture the next line as its
