@@ -941,9 +941,9 @@ function Get-LAPSConfiguration {
                     Show-Object $gpoConfigObject -Class Hint
                 }
             } elseif ($lapsGPOSettings -isnot [hashtable]) {
-                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
+                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Hint
             } elseif ((Test-SysvolAccessible) -eq $false) {
-                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Hint
             } elseif (-not $lapsPoliciesComplete) {
                 Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
             } else {

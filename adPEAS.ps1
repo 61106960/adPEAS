@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-12 19:53:44
-    Version: 2.15.0+20261212-1953
+    Build: 2026-12-12 20:58:34
+    Version: 2.15.0+20261212-2058
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -134282,7 +134282,7 @@ function Get-AddComputerRights {
                 }
                 Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
-                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
+                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Hint
             } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
                 # The SYSVOL walk skips a Policies folder it may not read, and the policy
                 # for the domain controllers may be in it.
@@ -135141,7 +135141,7 @@ function Get-GPOUserRightsAssignment {
                 Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
-                Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
+                Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class Hint
             } elseif (-not $sysvolScanned) {
                 # SYSVOL answers in general, but this scan never got to read the Policies
                 # path. Without this branch the check would fall through to the Secure
@@ -135428,7 +135428,7 @@ function Get-GPOLogonRestrictions {
 
             if (-not $scanned) {
                 if ((Test-SysvolAccessible) -eq $false) {
-                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Note' }
+                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Hint' }
                 } else {
                     $blindLine = @{ Text = "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)"; Class = 'Finding' }
                 }
@@ -137662,9 +137662,9 @@ function Get-LAPSConfiguration {
                     Show-Object $gpoConfigObject -Class Hint
                 }
             } elseif ($lapsGPOSettings -isnot [hashtable]) {
-                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
+                Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Hint
             } elseif ((Test-SysvolAccessible) -eq $false) {
-                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+                Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Hint
             } elseif (-not $lapsPoliciesComplete) {
                 Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
             } else {
@@ -171911,7 +171911,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261212-1953"
+$Script:adPEASVersion = "2.15.0+20261212-2058"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

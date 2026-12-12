@@ -82214,7 +82214,7 @@ function Get-AddComputerRights {
 	            }
 	            Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
 	        } elseif (-not $gpoScan['Complete']) {
-	            Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
+	            Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Hint
 	        } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
 	            Show-Line "No readable policy sets SeMachineAccountPrivilege" -Class Note
 	        } else {
@@ -82667,7 +82667,7 @@ function Get-GPOUserRightsAssignment {
 	            }
 	            Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
 	        } elseif ((Test-SysvolAccessible) -eq $false) {
-	            Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
+	            Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class Hint
 	        } elseif (-not $sysvolScanned) {
 	            Show-Line "SYSVOL access failed - GPO user rights could not be evaluated - SMB access failed (authentication/network issue)" -Class "Finding"
 	        } else {
@@ -82823,7 +82823,7 @@ function Get-GPOLogonRestrictions {
 	        $Script:gpoLogonRestrictionsScanned = $null
 	        if (-not $scanned) {
 	            if ((Test-SysvolAccessible) -eq $false) {
-	                $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Note' }
+	                $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Hint' }
 	            } else {
 	                $blindLine = @{ Text = "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)"; Class = 'Finding' }
 	            }
@@ -84090,9 +84090,9 @@ function Get-LAPSConfiguration {
 	                Show-Object $gpoConfigObject -Class Hint
 	            }
 	        } elseif ($lapsGPOSettings -isnot [hashtable]) {
-	            Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Note
+	            Show-Line "The LAPS policies in SYSVOL could not be read - not checked" -Class Hint
 	        } elseif ((Test-SysvolAccessible) -eq $false) {
-	            Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Note
+	            Show-Line "SYSVOL is not accessible - the LAPS policies were not checked" -Class Hint
 	        } elseif (-not $lapsPoliciesComplete) {
 	            Show-Line "No LAPS-related GPO settings in the policies read - not every policy in SYSVOL could be read" -Class Note
 	        } else {
@@ -106873,7 +106873,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261212-1953"
+$Script:adPEASVersion = "2.15.0+20261212-2058"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

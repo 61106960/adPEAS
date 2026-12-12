@@ -228,7 +228,7 @@ function Get-GPOLogonRestrictions {
 
             if (-not $scanned) {
                 if ((Test-SysvolAccessible) -eq $false) {
-                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Note' }
+                    $blindLine = @{ Text = "SYSVOL is not accessible - GPO logon restrictions could not be evaluated"; Class = 'Hint' }
                 } else {
                     $blindLine = @{ Text = "SYSVOL access failed - GPO logon restrictions could not be evaluated - SMB access failed (authentication/network issue)"; Class = 'Finding' }
                 }

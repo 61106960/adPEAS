@@ -421,7 +421,7 @@ function Get-AddComputerRights {
                 }
                 Show-GPOInactiveGroups -Dormant $dormantGPOs -Listed:$IncludeInactive
             } elseif (-not $gpoScan['Complete']) {
-                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Note
+                Show-Line "The policies in SYSVOL could not be read - SeMachineAccountPrivilege was not checked" -Class Hint
             } elseif ($(if ($null -eq $sysvolPartial) { [bool](Show-SYSVOLCoverageNote -FileFilter @('GptTmpl.inf')) } else { $sysvolPartial })) {
                 # The SYSVOL walk skips a Policies folder it may not read, and the policy
                 # for the domain controllers may be in it.

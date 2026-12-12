@@ -569,7 +569,7 @@ function Get-GPOUserRightsAssignment {
                 Show-GPOInactiveGroups -Dormant $split.Dormant -Listed:$IncludeInactive
             } elseif ((Test-SysvolAccessible) -eq $false) {
                 # SYSVOL could not be read - report honestly instead of implying a clean result
-                Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class "Note"
+                Show-Line "SYSVOL is not accessible - GPO user rights could not be evaluated" -Class Hint
             } elseif (-not $sysvolScanned) {
                 # SYSVOL answers in general, but this scan never got to read the Policies
                 # path. Without this branch the check would fall through to the Secure
