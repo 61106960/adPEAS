@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 20:47:36
-    Version: 2.15.0+20261213-2047
+    Build: 2026-12-13 21:13:14
+    Version: 2.15.0+20261213-2113
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32333,7 +32333,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Excludes krbtgt, DC$, and gMSA accounts (not applicable)"
         )
         SecureMessage = "All Tier-0 accounts are members of the Protected Users group. Credential theft via NTLM capture, delegation abuse, and ticket attacks is effectively mitigated for administrative accounts."
-        PrimaryFindingId = 'PRIVILEGED_GROUP_MEMBERSHIP'
+        PrimaryFindingId = 'TIER0_NOT_IN_PROTECTED_USERS'
     }
 
     'PrivilegedGroupMember' = @{
@@ -172159,7 +172159,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2047"
+$Script:adPEASVersion = "2.15.0+20261213-2113"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

@@ -1328,7 +1328,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Excludes krbtgt, DC$, and gMSA accounts (not applicable)"
         )
         SecureMessage = "All Tier-0 accounts are members of the Protected Users group. Credential theft via NTLM capture, delegation abuse, and ticket attacks is effectively mitigated for administrative accounts."
-        PrimaryFindingId = 'PRIVILEGED_GROUP_MEMBERSHIP'
+        PrimaryFindingId = 'TIER0_NOT_IN_PROTECTED_USERS'
     }
 
     'PrivilegedGroupMember' = @{
