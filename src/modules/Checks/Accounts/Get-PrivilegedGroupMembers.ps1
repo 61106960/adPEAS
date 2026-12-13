@@ -66,27 +66,13 @@ function Get-PrivilegedGroupMembers {
     begin {
         Write-Log "[Get-PrivilegedGroupMembers] Starting privileged group enumeration"
 
-        # Built-in privileged groups (well-known SIDs)
-        $Script:PrivilegedGroupSIDs = @{
-            'S-1-5-32-544' = 'Administrators'
-            'S-1-5-32-548' = 'Account Operators'
-            'S-1-5-32-549' = 'Server Operators'
-            'S-1-5-32-550' = 'Print Operators'
-            'S-1-5-32-551' = 'Backup Operators'
-            'S-1-5-32-578' = 'Hyper-V Administrators'
-            'S-1-5-32-580' = 'Remote Management Users'
-        }
-
-        # Domain-specific privileged groups (RIDs)
-        $Script:PrivilegedGroupRIDs = @{
-            '512' = 'Domain Admins'
-            '519' = 'Enterprise Admins'
-            '518' = 'Schema Admins'
-            '520' = 'Group Policy Creator Owners'
-            '526' = 'Key Admins'
-            '527' = 'Enterprise Key Admins'
-            '517' = 'Cert Publishers'
-        }
+        # The groups this check lists, shared with Get-PasswordResetRights
+        # ($Script:PrivilegedMemberGroupSIDs/RIDs) and walked in that order. These two
+        # tables are only the name lookups.
+        $Script:PrivilegedGroupSIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { $Script:PrivilegedGroupSIDs[$memberGroup.SID] = $memberGroup.Name }
+        $Script:PrivilegedGroupRIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { $Script:PrivilegedGroupRIDs[$memberGroup.RID] = $memberGroup.Name }
 
         # The three domain-controller groups, for the primaryGroupID query ONLY. They are
         # privileged ($Script:PrivilegedRIDSuffixes) but not enumerated: every domain
@@ -617,7 +603,7 @@ function Get-PrivilegedGroupMembers {
                 $primaryGroupsRead = $false
             }
 
-            foreach ($RID in $Script:PrivilegedGroupRIDs.Keys) {
+            foreach ($RID in @($Script:PrivilegedMemberGroupRIDs | ForEach-Object { $_.RID })) {
                 try {
                     $GroupSID = "$DomainSID-$RID"
                     $GroupNameEN = $Script:PrivilegedGroupRIDs[$RID]
@@ -689,7 +675,7 @@ function Get-PrivilegedGroupMembers {
             }
 
             # ===== STEP 2: Query Built-in Privileged Groups =====
-            foreach ($SID in $Script:PrivilegedGroupSIDs.Keys) {
+            foreach ($SID in @($Script:PrivilegedMemberGroupSIDs | ForEach-Object { $_.SID })) {
                 try {
                     $GroupNameEN = $Script:PrivilegedGroupSIDs[$SID]
                     Write-Log "[Get-PrivilegedGroupMembers] Checking built-in group: $GroupNameEN (SID: $SID)"

@@ -181,6 +181,44 @@ $Script:Tier0ExcludedFromProtectionRIDs = @(
 )
 
 # ============================================================================
+# PRIVILEGED MEMBER GROUPS
+# ============================================================================
+
+<#
+.SYNOPSIS
+    The groups whose members are the privileged accounts of Get-PrivilegedGroupMembers and
+    Get-PasswordResetRights.
+.DESCRIPTION
+    One list for both checks, so that the accounts one lists are the accounts the other
+    protects. Walked in this order: in Get-PasswordResetRights the first group whose members
+    sit in an OU names that OU.
+
+    Wider than the Tier 0 and operator tables: Hyper-V Administrators and Remote Management
+    Users are listed because membership in them is worth reviewing. The domain-relative
+    groups are built from the scanned domain's SID, so Enterprise Admins, Schema Admins and
+    Enterprise Key Admins are found in the forest root domain only.
+#>
+$Script:PrivilegedMemberGroupRIDs = @(
+    @{ RID = '512'; Name = 'Domain Admins' }
+    @{ RID = '519'; Name = 'Enterprise Admins' }
+    @{ RID = '518'; Name = 'Schema Admins' }
+    @{ RID = '520'; Name = 'Group Policy Creator Owners' }
+    @{ RID = '526'; Name = 'Key Admins' }
+    @{ RID = '527'; Name = 'Enterprise Key Admins' }
+    @{ RID = '517'; Name = 'Cert Publishers' }
+)
+
+$Script:PrivilegedMemberGroupSIDs = @(
+    @{ SID = 'S-1-5-32-544'; Name = 'Administrators' }
+    @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' }
+    @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' }
+    @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' }
+    @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' }
+    @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' }
+    @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+)
+
+# ============================================================================
 # DCSYNC-SPECIFIC SIDs AND RIDs (Stricter Subset)
 # ============================================================================
 # For DCSync vulnerability checks, we use a STRICTER definition of "privileged".

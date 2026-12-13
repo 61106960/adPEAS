@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 12:11:20
-    Version: 2.15.0+20261213-1211
+    Build: 2026-12-13 12:46:13
+    Version: 2.15.0+20261213-1246
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -2337,6 +2337,44 @@ $Script:Tier0ExcludedFromProtectionRIDs = @(
     '-502',   # krbtgt (service account)
     '-516',   # Domain Controllers (computer accounts)
     '-521'    # Read-only Domain Controllers (computer accounts)
+)
+
+# ============================================================================
+# PRIVILEGED MEMBER GROUPS
+# ============================================================================
+
+<#
+.SYNOPSIS
+    The groups whose members are the privileged accounts of Get-PrivilegedGroupMembers and
+    Get-PasswordResetRights.
+.DESCRIPTION
+    One list for both checks, so that the accounts one lists are the accounts the other
+    protects. Walked in this order: in Get-PasswordResetRights the first group whose members
+    sit in an OU names that OU.
+
+    Wider than the Tier 0 and operator tables: Hyper-V Administrators and Remote Management
+    Users are listed because membership in them is worth reviewing. The domain-relative
+    groups are built from the scanned domain's SID, so Enterprise Admins, Schema Admins and
+    Enterprise Key Admins are found in the forest root domain only.
+#>
+$Script:PrivilegedMemberGroupRIDs = @(
+    @{ RID = '512'; Name = 'Domain Admins' }
+    @{ RID = '519'; Name = 'Enterprise Admins' }
+    @{ RID = '518'; Name = 'Schema Admins' }
+    @{ RID = '520'; Name = 'Group Policy Creator Owners' }
+    @{ RID = '526'; Name = 'Key Admins' }
+    @{ RID = '527'; Name = 'Enterprise Key Admins' }
+    @{ RID = '517'; Name = 'Cert Publishers' }
+)
+
+$Script:PrivilegedMemberGroupSIDs = @(
+    @{ SID = 'S-1-5-32-544'; Name = 'Administrators' }
+    @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' }
+    @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' }
+    @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' }
+    @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' }
+    @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' }
+    @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
 )
 
 # ============================================================================
@@ -123698,27 +123736,13 @@ function Get-PrivilegedGroupMembers {
     begin {
         Write-Log "[Get-PrivilegedGroupMembers] Starting privileged group enumeration"
 
-        # Built-in privileged groups (well-known SIDs)
-        $Script:PrivilegedGroupSIDs = @{
-            'S-1-5-32-544' = 'Administrators'
-            'S-1-5-32-548' = 'Account Operators'
-            'S-1-5-32-549' = 'Server Operators'
-            'S-1-5-32-550' = 'Print Operators'
-            'S-1-5-32-551' = 'Backup Operators'
-            'S-1-5-32-578' = 'Hyper-V Administrators'
-            'S-1-5-32-580' = 'Remote Management Users'
-        }
-
-        # Domain-specific privileged groups (RIDs)
-        $Script:PrivilegedGroupRIDs = @{
-            '512' = 'Domain Admins'
-            '519' = 'Enterprise Admins'
-            '518' = 'Schema Admins'
-            '520' = 'Group Policy Creator Owners'
-            '526' = 'Key Admins'
-            '527' = 'Enterprise Key Admins'
-            '517' = 'Cert Publishers'
-        }
+        # The groups this check lists, shared with Get-PasswordResetRights
+        # ($Script:PrivilegedMemberGroupSIDs/RIDs) and walked in that order. These two
+        # tables are only the name lookups.
+        $Script:PrivilegedGroupSIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { $Script:PrivilegedGroupSIDs[$memberGroup.SID] = $memberGroup.Name }
+        $Script:PrivilegedGroupRIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { $Script:PrivilegedGroupRIDs[$memberGroup.RID] = $memberGroup.Name }
 
         # The three domain-controller groups, for the primaryGroupID query ONLY. They are
         # privileged ($Script:PrivilegedRIDSuffixes) but not enumerated: every domain
@@ -124249,7 +124273,7 @@ function Get-PrivilegedGroupMembers {
                 $primaryGroupsRead = $false
             }
 
-            foreach ($RID in $Script:PrivilegedGroupRIDs.Keys) {
+            foreach ($RID in @($Script:PrivilegedMemberGroupRIDs | ForEach-Object { $_.RID })) {
                 try {
                     $GroupSID = "$DomainSID-$RID"
                     $GroupNameEN = $Script:PrivilegedGroupRIDs[$RID]
@@ -124321,7 +124345,7 @@ function Get-PrivilegedGroupMembers {
             }
 
             # ===== STEP 2: Query Built-in Privileged Groups =====
-            foreach ($SID in $Script:PrivilegedGroupSIDs.Keys) {
+            foreach ($SID in @($Script:PrivilegedMemberGroupSIDs | ForEach-Object { $_.SID })) {
                 try {
                     $GroupNameEN = $Script:PrivilegedGroupSIDs[$SID]
                     Write-Log "[Get-PrivilegedGroupMembers] Checking built-in group: $GroupNameEN (SID: $SID)"
@@ -133408,7 +133432,8 @@ function Get-UntaggedInheritanceSource {
     who have password reset extended rights. Password reset rights allow an account to
     reset another user's password without knowing the current password.
 
-    Privileged groups analyzed (SID-based, language-independent):
+    Privileged groups analyzed (SID-based, language-independent) - the groups
+    Get-PrivilegedGroupMembers lists:
 
     Domain Groups:
     - Domain Admins (RID 512)
@@ -133554,25 +133579,12 @@ function Get-PasswordResetRights {
 
             # The privileged accounts and the OUs they sit in, in both modes. With -IncludeAllOUs
             # they decide which delegation reaches one - a finding - and which only reaches
-            # ordinary accounts - a hint (user decision). The groups by SID: domain-relative
-            # RIDs and well-known SIDs in one list.
+            # ordinary accounts - a hint (user decision). The groups are the ones
+            # Get-PrivilegedGroupMembers lists ($Script:PrivilegedMemberGroupRIDs/SIDs), in
+            # their order: the first group whose members sit in an OU names it.
             $privilegedGroups = @(
-                # Domain-relative groups (RID combined with domain SID)
-                @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
-                @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
-                @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
-                @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
-                @{ SID = "$domainSID-526"; Name = 'Key Admins' },
-                @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
-                @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
-                # Well-known built-in groups (fixed SIDs)
-                @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
-                @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
-                @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
-                @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
-                @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
-                @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
-                @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { @{ SID = "$domainSID-$($memberGroup.RID)"; Name = $memberGroup.Name } }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { @{ SID = $memberGroup.SID; Name = $memberGroup.Name } }
             )
 
             # Process all privileged groups (using LDAP_MATCHING_RULE_IN_CHAIN for recursive lookup)
@@ -172095,7 +172107,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1211"
+$Script:adPEASVersion = "2.15.0+20261213-1246"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

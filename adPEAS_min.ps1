@@ -929,6 +929,24 @@ $Script:Tier0ExcludedFromProtectionRIDs = @(
     '-516',
     '-521'
 )
+$Script:PrivilegedMemberGroupRIDs = @(
+    @{ RID = '512'; Name = 'Domain Admins' }
+    @{ RID = '519'; Name = 'Enterprise Admins' }
+    @{ RID = '518'; Name = 'Schema Admins' }
+    @{ RID = '520'; Name = 'Group Policy Creator Owners' }
+    @{ RID = '526'; Name = 'Key Admins' }
+    @{ RID = '527'; Name = 'Enterprise Key Admins' }
+    @{ RID = '517'; Name = 'Cert Publishers' }
+)
+$Script:PrivilegedMemberGroupSIDs = @(
+    @{ SID = 'S-1-5-32-544'; Name = 'Administrators' }
+    @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' }
+    @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' }
+    @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' }
+    @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' }
+    @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' }
+    @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+)
 $Script:DCSyncPrivilegedSIDs = @(
     'S-1-5-18',
     'S-1-5-32-544',
@@ -78462,24 +78480,10 @@ function Get-PrivilegedGroupMembers {
     )
     begin {
         Write-Log "[Get-PrivilegedGroupMembers] Starting privileged group enumeration"
-        $Script:PrivilegedGroupSIDs = @{
-            'S-1-5-32-544' = 'Administrators'
-            'S-1-5-32-548' = 'Account Operators'
-            'S-1-5-32-549' = 'Server Operators'
-            'S-1-5-32-550' = 'Print Operators'
-            'S-1-5-32-551' = 'Backup Operators'
-            'S-1-5-32-578' = 'Hyper-V Administrators'
-            'S-1-5-32-580' = 'Remote Management Users'
-        }
-        $Script:PrivilegedGroupRIDs = @{
-            '512' = 'Domain Admins'
-            '519' = 'Enterprise Admins'
-            '518' = 'Schema Admins'
-            '520' = 'Group Policy Creator Owners'
-            '526' = 'Key Admins'
-            '527' = 'Enterprise Key Admins'
-            '517' = 'Cert Publishers'
-        }
+        $Script:PrivilegedGroupSIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { $Script:PrivilegedGroupSIDs[$memberGroup.SID] = $memberGroup.Name }
+        $Script:PrivilegedGroupRIDs = @{}
+        foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { $Script:PrivilegedGroupRIDs[$memberGroup.RID] = $memberGroup.Name }
         $Script:DCPrimaryGroupRIDs = @{
             '516' = 'Domain Controllers'
             '521' = 'Read-only Domain Controllers'
@@ -78832,7 +78836,7 @@ function Get-PrivilegedGroupMembers {
                 Write-Log "[Get-PrivilegedGroupMembers] Primary group query failed: $($_.Exception.Message)" -Level Warning
                 $primaryGroupsRead = $false
             }
-            foreach ($RID in $Script:PrivilegedGroupRIDs.Keys) {
+            foreach ($RID in @($Script:PrivilegedMemberGroupRIDs | ForEach-Object { $_.RID })) {
                 try {
                     $GroupSID = "$DomainSID-$RID"
                     $GroupNameEN = $Script:PrivilegedGroupRIDs[$RID]
@@ -78883,7 +78887,7 @@ function Get-PrivilegedGroupMembers {
                     $unreadGroupNames += $GroupNameEN
                 }
             }
-            foreach ($SID in $Script:PrivilegedGroupSIDs.Keys) {
+            foreach ($SID in @($Script:PrivilegedMemberGroupSIDs | ForEach-Object { $_.SID })) {
                 try {
                     $GroupNameEN = $Script:PrivilegedGroupSIDs[$SID]
                     Write-Log "[Get-PrivilegedGroupMembers] Checking built-in group: $GroupNameEN (SID: $SID)"
@@ -84399,20 +84403,8 @@ function Get-PasswordResetRights {
                 Write-Log "[Get-PasswordResetRights] Analyzing all $($privilegedOUs.Keys.Count) OUs"
             }
             $privilegedGroups = @(
-                @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
-                @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
-                @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
-                @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
-                @{ SID = "$domainSID-526"; Name = 'Key Admins' },
-                @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
-                @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
-                @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
-                @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
-                @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
-                @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
-                @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
-                @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
-                @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { @{ SID = "$domainSID-$($memberGroup.RID)"; Name = $memberGroup.Name } }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { @{ SID = $memberGroup.SID; Name = $memberGroup.Name } }
             )
             foreach ($groupInfo in $privilegedGroups) {
                 $groupSID = $groupInfo.SID
@@ -110158,7 +110150,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-1211"
+$Script:adPEASVersion = "2.15.0+20261213-1246"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

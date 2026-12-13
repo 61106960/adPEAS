@@ -7,7 +7,8 @@
     who have password reset extended rights. Password reset rights allow an account to
     reset another user's password without knowing the current password.
 
-    Privileged groups analyzed (SID-based, language-independent):
+    Privileged groups analyzed (SID-based, language-independent) - the groups
+    Get-PrivilegedGroupMembers lists:
 
     Domain Groups:
     - Domain Admins (RID 512)
@@ -153,25 +154,12 @@ function Get-PasswordResetRights {
 
             # The privileged accounts and the OUs they sit in, in both modes. With -IncludeAllOUs
             # they decide which delegation reaches one - a finding - and which only reaches
-            # ordinary accounts - a hint (user decision). The groups by SID: domain-relative
-            # RIDs and well-known SIDs in one list.
+            # ordinary accounts - a hint (user decision). The groups are the ones
+            # Get-PrivilegedGroupMembers lists ($Script:PrivilegedMemberGroupRIDs/SIDs), in
+            # their order: the first group whose members sit in an OU names it.
             $privilegedGroups = @(
-                # Domain-relative groups (RID combined with domain SID)
-                @{ SID = "$domainSID-512"; Name = 'Domain Admins' },
-                @{ SID = "$domainSID-519"; Name = 'Enterprise Admins' },
-                @{ SID = "$domainSID-518"; Name = 'Schema Admins' },
-                @{ SID = "$domainSID-520"; Name = 'Group Policy Creator Owners' },
-                @{ SID = "$domainSID-526"; Name = 'Key Admins' },
-                @{ SID = "$domainSID-527"; Name = 'Enterprise Key Admins' },
-                @{ SID = "$domainSID-517"; Name = 'Cert Publishers' },
-                # Well-known built-in groups (fixed SIDs)
-                @{ SID = 'S-1-5-32-544'; Name = 'Administrators' },
-                @{ SID = 'S-1-5-32-548'; Name = 'Account Operators' },
-                @{ SID = 'S-1-5-32-549'; Name = 'Server Operators' },
-                @{ SID = 'S-1-5-32-550'; Name = 'Print Operators' },
-                @{ SID = 'S-1-5-32-551'; Name = 'Backup Operators' },
-                @{ SID = 'S-1-5-32-578'; Name = 'Hyper-V Administrators' },
-                @{ SID = 'S-1-5-32-580'; Name = 'Remote Management Users' }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupRIDs) { @{ SID = "$domainSID-$($memberGroup.RID)"; Name = $memberGroup.Name } }
+                foreach ($memberGroup in $Script:PrivilegedMemberGroupSIDs) { @{ SID = $memberGroup.SID; Name = $memberGroup.Name } }
             )
 
             # Process all privileged groups (using LDAP_MATCHING_RULE_IN_CHAIN for recursive lookup)
