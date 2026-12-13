@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 15:19:20
-    Version: 2.15.0+20261213-1519
+    Build: 2026-12-13 15:49:12
+    Version: 2.15.0+20261213-1549
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -137683,6 +137683,17 @@ function Get-LAPSConfiguration {
                 $coverageCaveat = "A Windows LAPS policy in this domain backs the password up outside Active Directory ($policyList). A computer in its scope keeps no msLAPS attribute here by design, so whether its local administrator password is managed cannot be read from Active Directory."
             }
 
+            # Whether every Registry.pol was read: a policy not read may configure LAPS too,
+            # and may back the password up outside Active Directory. The coverage figures
+            # stay what the directory shows, as for an Intune policy, which is never visible
+            # here (user decision); a line above them says what may be missing.
+            $sysvolCoverage = Get-SYSVOLCacheCoverage
+            $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
+                -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+                @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
+            $coveragePoliciesUnread = (-not $coverageCaveat) -and (-not $lapsPoliciesComplete)
+            $coveragePoliciesUnreadText = 'Not every policy in SYSVOL could be read - one not read may back the password up outside Active Directory'
+
             # ===== Domain Controllers are not part of the coverage question =====
             #
             # A domain controller has no local SAM, so the built-in Administrator account
@@ -137754,6 +137765,9 @@ function Get-LAPSConfiguration {
                     -DomainControllerLookupFailed:$domainControllerLookupFailed
                 $noSchemaClass = if ($allComputers.Count -eq 0) { 'Note' } elseif ($coverageCaveat) { 'Hint' } else { 'Finding' }
                 Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
+                if ($coveragePoliciesUnread -and $allComputers.Count -gt 0) {
+                    Show-Line $coveragePoliciesUnreadText -Class Note
+                }
                 Show-Line "Found LAPS deployment coverage:" -Class $noSchemaClass
                 Show-Object $noSchemaSummary -Class $noSchemaClass
 
@@ -137778,11 +137792,6 @@ function Get-LAPSConfiguration {
             # A header of its own whatever it finds: without one, its line would stand on the
             # schema card.
             Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
-            # Whether every Registry.pol was read: a policy not read may configure LAPS too.
-            $sysvolCoverage = Get-SYSVOLCacheCoverage
-            $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
-                -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
-                @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
             if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
                 if (-not $lapsPoliciesComplete) {
                     Show-Line "Not every policy in SYSVOL could be read - one not read may configure LAPS as well" -Class Note
@@ -137978,6 +137987,9 @@ function Get-LAPSConfiguration {
                 'Note'
             } else {
                 'Secure'
+            }
+            if ($coveragePoliciesUnread -and $withoutLAPS -gt 0) {
+                Show-Line $coveragePoliciesUnreadText -Class Note
             }
             Show-Line "Found LAPS deployment coverage:" -Class $coverageClass
             Show-Object $coverageSummary -Class $coverageClass
@@ -172092,7 +172104,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1519"
+$Script:adPEASVersion = "2.15.0+20261213-1549"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

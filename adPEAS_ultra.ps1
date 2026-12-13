@@ -84003,6 +84003,12 @@ function Get-LAPSConfiguration {
 	            $policyList = @($lapsEntraPolicies | ForEach-Object { "$($_.GPOName) -> $($_.Target)" }) -join '; '
 	            $coverageCaveat = "A Windows LAPS policy in this domain backs the password up outside Active Directory ($policyList). A computer in its scope keeps no msLAPS attribute here by design, so whether its local administrator password is managed cannot be read from Active Directory."
 	        }
+	        $sysvolCoverage = Get-SYSVOLCacheCoverage
+	        $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
+	            -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
+	            @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
+	        $coveragePoliciesUnread = (-not $coverageCaveat) -and (-not $lapsPoliciesComplete)
+	        $coveragePoliciesUnreadText = 'Not every policy in SYSVOL could be read - one not read may back the password up outside Active Directory'
 	        $domainControllerDNs = @{}
 	        $domainControllers = @()
 	        $domainControllerCount = 0
@@ -84047,6 +84053,9 @@ function Get-LAPSConfiguration {
 	                -DomainControllerLookupFailed:$domainControllerLookupFailed
 	            $noSchemaClass = if ($allComputers.Count -eq 0) { 'Note' } elseif ($coverageCaveat) { 'Hint' } else { 'Finding' }
 	            Show-SubHeader "Analyzing LAPS deployment coverage..." -ObjectType "LAPSCoverage"
+	            if ($coveragePoliciesUnread -and $allComputers.Count -gt 0) {
+	                Show-Line $coveragePoliciesUnreadText -Class Note
+	            }
 	            Show-Line "Found LAPS deployment coverage:" -Class $noSchemaClass
 	            Show-Object $noSchemaSummary -Class $noSchemaClass
 	            Show-LAPSUnprotectedByOU -Computer $allComputers -CoverageCaveat $coverageCaveat
@@ -84060,10 +84069,6 @@ function Get-LAPSConfiguration {
 	            Show-Line "Windows LAPS Native schema present" -Class "Note"
 	        }
 	        Show-SubHeader "Analyzing LAPS configuration deployed via GPO..." -ObjectType "LAPSGPOConfig"
-	        $sysvolCoverage = Get-SYSVOLCacheCoverage
-	        $lapsPoliciesComplete = ($lapsGPOSettings -is [hashtable]) -and ($lapsGPOSettings['Complete'] -ne $false) -and
-	            -not ($sysvolCoverage -and (-not $sysvolCoverage.Reachable -or $sysvolCoverage.SkippedCount -gt 0)) -and
-	            @(Get-SYSVOLFileGap -FileFilter 'Registry.pol').Count -eq 0
 	        if ($lapsGPOHasLegacy -or $lapsGPOHasNative) {
 	            if (-not $lapsPoliciesComplete) {
 	                Show-Line "Not every policy in SYSVOL could be read - one not read may configure LAPS as well" -Class Note
@@ -84190,6 +84195,9 @@ function Get-LAPSConfiguration {
 	            'Note'
 	        } else {
 	            'Secure'
+	        }
+	        if ($coveragePoliciesUnread -and $withoutLAPS -gt 0) {
+	            Show-Line $coveragePoliciesUnreadText -Class Note
 	        }
 	        Show-Line "Found LAPS deployment coverage:" -Class $coverageClass
 	        Show-Object $coverageSummary -Class $coverageClass
@@ -106891,7 +106899,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-1519"
+$Script:adPEASVersion = "2.15.0+20261213-1549"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
