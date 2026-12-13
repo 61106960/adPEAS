@@ -705,7 +705,6 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "SCOM service accounts"
             "SCOM-related security groups"
         )
-        SecureMessage = "The SCOM service accounts found in the directory hold no privileged group membership. What a Run As account is allowed to do on its targets is configured inside SCOM, not in Active Directory, so this says nothing about least privilege there - and credentials for those accounts are stored by SCOM itself."
     }
 
     'SCOMServerBasic' = @{
@@ -2237,7 +2236,6 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "An immediate task, and a task registered by the policy, runs again at every Group Policy refresh - unless the item is set to apply once"
             "Not tested: the permissions on the hosts themselves, and who may write the share a UNC path names"
         )
-        SecureMessage = "No vulnerable GPO scheduled tasks found. No task starts code from a UNC path or from a directory that ordinary users can write by Windows default."
     }
 
     'GPOScriptPath' = @{
@@ -2255,7 +2253,6 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "PowerShell scripts via psscripts.ini"
             "Who may write a script outside the policy's own folder - the NTFS permissions of the file and its folder, read over SMB from the domain's own name and enabled computers of the domain; not under -OPSEC, and not the share permissions"
         )
-        SecureMessage = "No scripts distributed via GPO. No Logon/Logoff/Startup/Shutdown scripts were found in Group Policy configurations."
     }
 
     'GPORegistrySetting' = @{
