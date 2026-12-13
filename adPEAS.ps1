@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 19:29:48
-    Version: 2.15.0+20261213-1929
+    Build: 2026-12-13 19:56:20
+    Version: 2.15.0+20261213-1956
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -144591,8 +144591,17 @@ function ConvertFrom-GPOTaskTriggerV2 {
     )
 
     $start = Split-GPOTaskBoundary -Value (Get-GPOTaskXmlText -Node $Trigger -Name 'StartBoundary')
-    $at = if ($start.Time) { " at $($start.Time)" } else { '' }
-    $starting = if ($start.Date) { ", starting $($start.Date)" } else { '' }
+    # The time goes with its date: with a zone the two are one instant, which the report
+    # shows in its time mode, and a time without a date could not be converted.
+    $at = ''
+    $starting = ''
+    if ($start.Date -and $start.Time) {
+        $starting = ", starting $($start.Text)"
+    } elseif ($start.Time) {
+        $at = " at $($start.Time)"
+    } elseif ($start.Date) {
+        $starting = ", starting $($start.Date)"
+    }
     $weekNames = @{ '1' = 'first'; '2' = 'second'; '3' = 'third'; '4' = 'fourth'; 'Last' = 'last' }
 
     $text = switch ($Trigger.LocalName) {
@@ -144705,10 +144714,14 @@ function ConvertFrom-GPOTaskTriggerV1 {
         $value
     }
     $type = ([string]$Trigger.GetAttribute('type')).ToUpper()
-    $at = ''
-    if ([string]$Trigger.GetAttribute('startHour') -ne '') { $at = ' at {0:D2}:{1:D2} UTC' -f (& $number 'startHour'), (& $number 'startMinutes') }
+    $time = ''
+    if ([string]$Trigger.GetAttribute('startHour') -ne '') { $time = '{0:D2}:{1:D2} UTC' -f (& $number 'startHour'), (& $number 'startMinutes') }
     $begin = ''
     if ((& $number 'beginYear') -gt 0) { $begin = '{0:D4}-{1:D2}-{2:D2}' -f (& $number 'beginYear'), (& $number 'beginMonth'), (& $number 'beginDay') }
+    # As in the v2 trigger: the time with its date is one instant the report can convert.
+    $at = ''
+    $startText = $begin
+    if ($begin -and $time) { $startText = "$begin $time" } elseif ($time) { $at = " at $time" }
     $every = & $number 'interval'
 
     $dayNames = @('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
@@ -144718,10 +144731,10 @@ function ConvertFrom-GPOTaskTriggerV1 {
     $weekdays = @(for ($i = 0; $i -lt 7; $i++) { if ($dayMask -band (1 -shl $i)) { $dayNames[$i] } })
     $months = @(for ($i = 0; $i -lt 12; $i++) { if ($monthMask -band (1 -shl $i)) { $monthNames[$i] } })
     $inMonths = Join-GPOTaskNames -Name $months -All 12 -Prefix ' in '
-    $starting = if ($begin) { ", starting $begin" } else { '' }
+    $starting = if ($startText) { ", starting $startText" } else { '' }
 
     $text = switch ($type) {
-        'ONCE'    { "Once$(if ($begin) { " on $begin" })$at" }
+        'ONCE'    { "Once$(if ($startText) { " at $startText" })$at" }
         'DAILY'   { $(if ($every -gt 1) { "Every $every days" } else { 'Daily' }) + $at + $starting }
         'WEEKLY'  { $(if ($every -gt 1) { "Every $every weeks" } else { 'Weekly' }) + (Join-GPOTaskNames -Name $weekdays -Prefix ' on ') + $at + $starting }
         'MONTHLY' {
@@ -172139,7 +172152,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1929"
+$Script:adPEASVersion = "2.15.0+20261213-1956"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
