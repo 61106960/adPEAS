@@ -225,6 +225,11 @@ function Get-WeakCertificateMapping {
         $trustAnchor = Get-CertificateTrustAnchor
         $noTrustAnchor = ($trustAnchor.Resolved -and -not $trustAnchor.HasAuthenticationAnchor)
         $mappingClass = if ($noTrustAnchor) { 'Hint' } else { 'Finding' }
+        # A weak explicit mapping is a hint (user decision), as ESC9 is: domain controllers
+        # in Full Enforcement - every one with the updates since September 2025 - refuse it
+        # for Kerberos, and the patch level is not visible over LDAP. A Schannel service
+        # that maps by subject and issuer still accepts it.
+        $weakMappingClass = 'Hint'
 
         if (@($weakFindings).Count -gt 0) {
             $privilegedCount = @($weakFindings | Where-Object { $_.IsPrivileged }).Count
@@ -234,11 +239,11 @@ function Get-WeakCertificateMapping {
                 "$(@($weakFindings).Count) principal(s) with a weak explicit certificate mapping"
             }
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
-            Show-Line "Found $($countText):" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
+            Show-Line "Found $($countText):" -Class $weakMappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 
             # Privileged targets first: those are the ones worth the reader's attention.
             foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
-                Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
+                Show-Object $finding.Object -Class $weakMappingClass -Damped:$noTrustAnchor
             }
         }
         elseif ($mappingsUnread) {

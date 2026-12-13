@@ -940,7 +940,7 @@ Get-ADCSVulnerabilities -IncludePrivileged
 **Purpose**: Finds explicit certificate mappings (`altSecurityIdentities`) that let a certificate authenticate as another principal - ESC14.
 
 **What it checks**:
-- Principals that carry a weak mapping - `X509:<I>Issuer<S>Subject`, `X509:<S>Subject` or `X509:<RFC822>mail@domain` (KB5014754). The strong forms name the serial number, the subject key identifier or the public key hash; the weak ones name what an attacker can put into a certificate of their own. The two issuer forms are told apart by their second tag: `<SR>` is strong, `<S>` weak
+- Principals that carry a weak mapping - `X509:<I>Issuer<S>Subject`, `X509:<S>Subject` or `X509:<RFC822>mail@domain` (KB5014754). The strong forms name the serial number, the subject key identifier or the public key hash; the weak ones name what an attacker can put into a certificate of their own. The two issuer forms are told apart by their second tag: `<SR>` is strong, `<S>` weak. A weak mapping is a hint: domain controllers with the updates since September 2025 refuse it for Kerberos, and the patch level is not visible over LDAP; a Schannel service that maps by subject and issuer still accepts it
 - Privileged principals whose `altSecurityIdentities` a non-privileged trustee may write - the mapping being added rather than found, which works whether or not a mapping is there today
 - Writers that are Exchange service groups (Exchange Trusted Subsystem, Exchange Servers, Organization Management and the rest of `OU=Microsoft Exchange Security Groups`) are reported apart, as hints: Exchange setup grants them blanket rights on user objects
 

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 17:20:46
-    Version: 2.15.0+20261213-1720
+    Build: 2026-12-13 17:48:31
+    Version: 2.15.0+20261213-1748
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -21570,9 +21570,11 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
 
     'ESC14_WEAK_EXPLICIT_MAPPING' = @{
         Title = "ESC14 - Weak Explicit Certificate Mapping"
-        Risk = "Finding"
-        BaseScore = 75
-        Description = "The altSecurityIdentities attribute of this principal carries a certificate mapping in one of the three formats Microsoft classifies as weak (KB5014754): issuer and subject name, subject name alone, or an e-mail address. Each of those names something an attacker can put into a certificate of their own, so the mapping no longer proves which certificate it was written for. A certificate the attacker enrols with a matching subject or e-mail authenticates as this principal wherever weak mappings are still accepted."
+        # Hint (user decision), as ESC9: a domain controller with current updates refuses a
+        # weak mapping for Kerberos; the patch level is not visible over LDAP.
+        Risk = "Hint"
+        BaseScore = 40
+        Description = "The altSecurityIdentities attribute of this principal carries a certificate mapping in one of the three formats Microsoft classifies as weak (KB5014754): issuer and subject name, subject name alone, or an e-mail address. Each of those names something an attacker can put into a certificate of their own, so the mapping no longer proves which certificate it was written for. A certificate the attacker enrols with a matching subject or e-mail authenticates as this principal wherever weak mappings are still accepted. Domain controllers with the Windows updates since September 2025 run in Full Enforcement and refuse it for Kerberos logon; it stays open on a domain controller without those updates and on a Schannel service that maps by subject and issuer. adPEAS cannot see the patch level over LDAP, so without either this is a latent misconfiguration rather than a confirmed path."
         Impact = @(
             "Anyone able to obtain a certificate with a matching subject or e-mail authenticates as this principal"
             "On a template where the enrollee supplies the subject, that is a single certificate request"
@@ -21615,8 +21617,8 @@ Set-ADUser -Identity 'targetuser' -Replace @{ altSecurityIdentities = $strong }
             @{ Title = "KB5014754 - Certificate-based authentication changes"; Url = "https://support.microsoft.com/en-us/topic/kb5014754-certificate-based-authentication-changes-on-windows-domain-controllers-ad2c23b0-15d8-4340-a468-4d4f3b188f16" }
         )
         Triggers = @(
-            @{ Attribute = 'weakCertificateMappings'; Severity = 'Finding' }
-            @{ Attribute = 'mappingIsPrivilegedTarget'; Pattern = '^True$'; Severity = 'Finding' }
+            @{ Attribute = 'weakCertificateMappings'; Severity = 'Hint' }
+            @{ Attribute = 'mappingIsPrivilegedTarget'; Pattern = '^True$'; Severity = 'Hint' }
             @{ Attribute = 'strongCertificateMappings'; Severity = 'Secure'; SeverityOnly = $true }
         )
     }
@@ -150925,6 +150927,11 @@ function Get-WeakCertificateMapping {
         $trustAnchor = Get-CertificateTrustAnchor
         $noTrustAnchor = ($trustAnchor.Resolved -and -not $trustAnchor.HasAuthenticationAnchor)
         $mappingClass = if ($noTrustAnchor) { 'Hint' } else { 'Finding' }
+        # A weak explicit mapping is a hint (user decision), as ESC9 is: domain controllers
+        # in Full Enforcement - every one with the updates since September 2025 - refuse it
+        # for Kerberos, and the patch level is not visible over LDAP. A Schannel service
+        # that maps by subject and issuer still accepts it.
+        $weakMappingClass = 'Hint'
 
         if (@($weakFindings).Count -gt 0) {
             $privilegedCount = @($weakFindings | Where-Object { $_.IsPrivileged }).Count
@@ -150934,11 +150941,11 @@ function Get-WeakCertificateMapping {
                 "$(@($weakFindings).Count) principal(s) with a weak explicit certificate mapping"
             }
             if ($noTrustAnchor) { Show-NoTrustAnchorNote }
-            Show-Line "Found $($countText):" -Class $mappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
+            Show-Line "Found $($countText):" -Class $weakMappingClass -FindingId 'ESC14_WEAK_EXPLICIT_MAPPING'
 
             # Privileged targets first: those are the ones worth the reader's attention.
             foreach ($finding in ($weakFindings | Sort-Object -Property @{Expression = { -not $_.IsPrivileged }})) {
-                Show-Object $finding.Object -Class $mappingClass -Damped:$noTrustAnchor
+                Show-Object $finding.Object -Class $weakMappingClass -Damped:$noTrustAnchor
             }
         }
         elseif ($mappingsUnread) {
@@ -172277,7 +172284,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1720"
+$Script:adPEASVersion = "2.15.0+20261213-1748"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
