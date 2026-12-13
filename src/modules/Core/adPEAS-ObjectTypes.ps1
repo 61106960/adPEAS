@@ -1137,9 +1137,9 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "Accounts with the 'Password Not Required' flag can bypass the domain password policy and may have an empty password. While the flag alone does not guarantee an empty password, it indicates a hygiene issue and potential attack vector. A computer account created ahead of its computer carries the flag until a computer joins with it, and created as a pre-Windows 2000 computer it has its name in lowercase as password."
         WhatWeCheck = @(
             "Enabled user accounts with PASSWD_NOTREQD flag (UAC bit 32)"
-            "Whether affected accounts are privileged or service accounts"
-            "Last password change date for risk assessment"
+            "Whether pwdLastSet is 0 - no password set, or reset to change at next logon - and whether the account is privileged, operator groups included"
             "Enabled computer accounts with the flag, and whether they have ever logged on"
+            "Trust accounts, which carry the flag from the moment the trust is created, are named and not assessed"
             "Not tested: whether a pre-created computer account's password is its name - that needs a logon attempt, not an LDAP query"
         )
         SecureMessage = "No enabled user or computer account has the 'Password Not Required' flag set. All accounts require passwords according to domain password policy."

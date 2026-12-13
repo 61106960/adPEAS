@@ -1181,12 +1181,13 @@ Get-AdminReversibleEncryption
 
 ### Get-PasswordNotRequired
 
-**Purpose**: Detects enabled user accounts with the PASSWD_NOTREQD flag set.
+**Purpose**: Detects enabled user and computer accounts with the PASSWD_NOTREQD flag set.
 
 **What it checks**:
 - Enabled user accounts with PASSWD_NOTREQD flag (UAC bit 32)
-- Whether affected accounts are privileged or service accounts
-- Last password change date for risk assessment
+- Whether `pwdLastSet` is 0 - no password set, or reset to change at next logon - and whether the account is privileged, operator groups included
+- Enabled computer accounts with the flag, and whether they have ever logged on: one that never did keeps the password it was created with
+- Trust accounts carry the flag from the moment the trust is created; they are named in a note and not assessed
 
 **Security Impact**: Accounts with the "Password Not Required" flag can bypass the domain password policy and may have an empty password. While the flag alone does not guarantee an empty password (a password may have been set later), it indicates a hygiene issue and potential attack vector.
 

@@ -172,7 +172,11 @@ function Get-PasswordNotRequired {
                 $shown += @($group.Rows).Count
             }
             if ($shown -eq 0) {
-                Show-Line "No enabled accounts with 'Password Not Required' flag found" -Class Secure
+                if (@($trustAccounts).Count -gt 0) {
+                    Show-Line "No enabled account besides the trust accounts carries the 'Password Not Required' flag" -Class Secure
+                } else {
+                    Show-Line "No enabled accounts with 'Password Not Required' flag found" -Class Secure
+                }
             }
 
         } catch {
