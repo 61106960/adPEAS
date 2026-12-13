@@ -224,9 +224,12 @@ function Get-GPOPermissions {
 
                     # The owner holds READ_CONTROL and WRITE_DAC implicitly - it can grant
                     # itself every right without an ACE in the DACL - so a GPO owned by an
-                    # ordinary account is under that account's control.
+                    # ordinary account is under that account's control. An OWNER RIGHTS ACE
+                    # that takes the DACL from the owner leaves it nothing.
                     $ownerFinding = $null
-                    if ($aclResult.OwnerSID -and -not (Test-IsDefaultOwner -SID $aclResult.OwnerSID)) {
+                    $ownerControls = $true
+                    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+                    if ($aclResult.OwnerSID -and $ownerControls -and -not (Test-IsDefaultOwner -SID $aclResult.OwnerSID)) {
                         $ownerFinding = [PSCustomObject]@{
                             Owner    = if ($aclResult.Owner) { $aclResult.Owner } else { ConvertFrom-SID -SID $aclResult.OwnerSID }
                             OwnerSID = $aclResult.OwnerSID

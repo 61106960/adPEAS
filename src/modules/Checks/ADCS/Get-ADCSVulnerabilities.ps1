@@ -531,6 +531,11 @@ function Get-ADCSVulnerabilities {
                         } catch {
                             Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name) could not be read: $_"
                         }
+                        # An OWNER RIGHTS ACE that takes the DACL from the owner leaves it nothing.
+                        if ($caOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                            Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                            $caOwnerSID = ''
+                        }
                         if ($caOwnerSID) {
                             $ownerName = ConvertFrom-SID -SID $caOwnerSID
                             $ownerScope = Test-IsExpectedInScope -Identity $caOwnerSID -Scope 'ADCSEnroll' -ReturnDetails
@@ -1241,6 +1246,10 @@ function Get-ADCSVulnerabilities {
                             } catch {
                                 Write-Log "[Get-ADCSVulnerabilities] ESC5: Owner of $($container.Name) could not be read: $_"
                             }
+                            if ($containerOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($secDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                                Write-Log "[Get-ADCSVulnerabilities] ESC5: Owner of $($container.Name): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                                $containerOwnerSID = ''
+                            }
 
                             if ($containerOwnerSID) {
                                 $ownerScope = Test-IsExpectedInScope -Identity $containerOwnerSID -Scope 'PKIContainer' -ReturnDetails
@@ -1731,6 +1740,10 @@ function Get-ADCSVulnerabilities {
                             $templateOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
                         } catch {
                             Write-Log "[Get-ADCSVulnerabilities] ESC4: Owner of template '$($template.Name)' could not be read: $_"
+                        }
+                        if ($templateOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                            Write-Log "[Get-ADCSVulnerabilities] ESC4: Owner of template '$($template.Name)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                            $templateOwnerSID = ''
                         }
 
                         if ($templateOwnerSID) {

@@ -331,6 +331,8 @@ function Get-RODCManagedByWriter {
     $nameBySID = @{}
 
     $ownerSID = [string]$ACL.OwnerSID
+    # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+    if ($ACL.PSObject.Properties['OwnerCanWriteDacl'] -and -not $ACL.OwnerCanWriteDacl) { $ownerSID = '' }
     if ($ownerSID -and $notReported -notcontains $ownerSID) {
         $rightsBySID[$ownerSID] = @('Owner')
         $nameBySID[$ownerSID] = $(if ($ACL.Owner) { [string]$ACL.Owner } else { $ownerSID })

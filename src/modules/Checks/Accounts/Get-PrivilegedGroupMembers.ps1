@@ -1482,6 +1482,11 @@ function Get-PrivilegedGroupMembers {
                     try { $holderOwnerSID = $SecurityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch {
                         Write-Log "[Get-PrivilegedGroupMembers] Could not read the AdminSDHolder owner: $_"
                     }
+                    # An OWNER RIGHTS ACE that takes the DACL from the owner leaves it nothing.
+                    if ($holderOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($SecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                        Write-Log "[Get-PrivilegedGroupMembers] AdminSDHolder owner: an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                        $holderOwnerSID = $null
+                    }
                     if ($holderOwnerSID) {
                         $ownerScope = Test-IsExpectedInScope -Identity $holderOwnerSID -Scope 'DomainRootACL' -ReturnDetails
                         if ($ownerScope.Severity -notin @('Expected', 'Attention')) {
@@ -1995,6 +2000,10 @@ function Show-UnprotectedGroupACL {
         # The owner may rewrite the DACL whatever it says - the same as WriteDacl.
         $ownerSID = $null
         try { $ownerSID = $descriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSID = $null }
+        if ($ownerSID -and -not (Test-OwnerCanWriteDacl -AccessRules $rules)) {
+            Write-Log "[Get-PrivilegedGroupMembers] Owner of group '$($group.Name)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            $ownerSID = $null
+        }
         if ($ownerSID) {
             if (-not $onThisGroup.Contains($ownerSID)) {
                 $onThisGroup[$ownerSID] = [PSCustomObject]@{ Rights = @() }
@@ -2407,6 +2416,10 @@ function Show-PrivilegedAccountACL {
         # The owner may rewrite the DACL whatever it says - the same as WriteDacl.
         $ownerSID = $null
         try { $ownerSID = $descriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSID = $null }
+        if ($ownerSID -and -not (Test-OwnerCanWriteDacl -AccessRules $rules)) {
+            Write-Log "[Get-PrivilegedGroupMembers] Owner of account '$accountName': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            $ownerSID = $null
+        }
         if ($ownerSID -and -not ($account.SID -and $ownerSID -eq [string]$account.SID)) {
             if (-not $onThisAccount.Contains($ownerSID)) {
                 $onThisAccount[$ownerSID] = [PSCustomObject]@{ Rights = @() }

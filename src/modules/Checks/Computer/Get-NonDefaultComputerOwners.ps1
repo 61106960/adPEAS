@@ -235,8 +235,14 @@ function Get-NonDefaultComputerOwners {
                     Write-Log "[Get-NonDefaultComputerOwners] No owner in the security descriptor of '$($computer.distinguishedName)' - not evaluated"
                 }
 
+                # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+                $computerOwnerControls = -not ($computer.PSObject.Properties['OwnerCanWriteDacl'] -and -not $computer.OwnerCanWriteDacl)
+                if ($computer.OwnerSID -and -not $computerOwnerControls) {
+                    Write-Log "[Get-NonDefaultComputerOwners] Owner of '$($computer.distinguishedName)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                }
+
                 # Check if owner is non-default (clientside, no LDAP)
-                if ($computer.OwnerSID -and -not (Test-IsDefaultOwner -SID $computer.OwnerSID)) {
+                if ($computer.OwnerSID -and $computerOwnerControls -and -not (Test-IsDefaultOwner -SID $computer.OwnerSID)) {
                     $dn = if ($computer.distinguishedName -is [array]) { $computer.distinguishedName[0] } else { $computer.distinguishedName }
                     # Nothing can be read back without a DN, and the phantom entries a
                     # global catalog returns do not carry one

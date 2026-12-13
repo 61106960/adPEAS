@@ -494,6 +494,14 @@ function Get-ObjectACL {
                 }
             }
 
+            # A descriptor parsed elsewhere may not carry the answer; unknown keeps the owner.
+            $ownerCanWriteDacl = $true
+            if ($parsedSD.PSObject.Properties['OwnerCanWriteDacl']) {
+                $ownerCanWriteDacl = [bool]$parsedSD.OwnerCanWriteDacl
+            } elseif ($parsedSD.Owner -and $parsedSD.Owner.PSObject.Properties['CanWriteDacl']) {
+                $ownerCanWriteDacl = [bool]$parsedSD.Owner.CanWriteDacl
+            }
+
             # Build result object
             $result = [PSCustomObject]@{
                 ObjectDN    = $targetDN
@@ -503,7 +511,7 @@ function Get-ObjectACL {
                 } else { "Unknown" }
                 Owner       = $parsedSD.Owner
                 OwnerSID    = $parsedSD.OwnerSID
-                OwnerCanWriteDacl = $parsedSD.OwnerCanWriteDacl
+                OwnerCanWriteDacl = $ownerCanWriteDacl
                 ACECount    = @($filteredACEs).Count
                 ACEs        = @($filteredACEs)
             }

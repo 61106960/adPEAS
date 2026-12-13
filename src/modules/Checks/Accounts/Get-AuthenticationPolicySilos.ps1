@@ -573,7 +573,10 @@ function Get-AuthNObjectWriter {
 
     $rightsBySID = [ordered]@{}
     $nameBySID = @{}
-    if ($aclResult.OwnerSID) {
+    # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+    $ownerControls = $true
+    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+    if ($aclResult.OwnerSID -and $ownerControls) {
         $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
         $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
     }

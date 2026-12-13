@@ -32,7 +32,8 @@ function Get-DomainObject {
     Default: All default properties from Invoke-LDAPSearch.
 
 .PARAMETER ShowOwner
-    Include Owner and OwnerSID properties on returned objects.
+    Include Owner, OwnerSID and OwnerCanWriteDacl properties on returned objects.
+    OwnerCanWriteDacl is false where an OWNER RIGHTS ACE takes the owner's implicit rights.
     Use Get-ObjectOwner -NonDefaultOnly to filter for non-default owners.
 
 .PARAMETER SearchBase
@@ -654,6 +655,11 @@ function Get-DomainObject {
                         # Add user-facing properties (Owner and OwnerSID only)
                         $Object | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $Object.nTSecurityDescriptor.Owner.Name -Force
                         $Object | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $Object.nTSecurityDescriptor.Owner.SID -Force
+                        $ownerCanWriteDacl = $true
+                        if ($Object.nTSecurityDescriptor.Owner.PSObject.Properties['CanWriteDacl']) {
+                            $ownerCanWriteDacl = [bool]$Object.nTSecurityDescriptor.Owner.CanWriteDacl
+                        }
+                        $Object | Add-Member -NotePropertyName 'OwnerCanWriteDacl' -NotePropertyValue $ownerCanWriteDacl -Force
 
                         Write-Log "[Get-DomainObject] Owner for '$($Object.distinguishedName)': $($Object.nTSecurityDescriptor.Owner.Name)"
                     } else {

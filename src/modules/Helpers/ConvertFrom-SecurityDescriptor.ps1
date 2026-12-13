@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Converts a Security Descriptor (DACL) into a single structured object with:
-    - Owner: Object with SID, Name, and DisplayText properties
+    - Owner: Object with SID, Name, DisplayText and CanWriteDacl properties
     - ACEs: Array of structured ACE objects with SID, Name, Type, Rights, RightsDisplay, ObjectType, DisplayText
 
 .PARAMETER SecurityDescriptorBytes
@@ -30,7 +30,8 @@
 
 .OUTPUTS
     PSCustomObject with:
-    - Owner: PSCustomObject with SID, Name, DisplayText
+    - Owner: PSCustomObject with SID, Name, DisplayText, CanWriteDacl (whether owning the
+      object lets the owner rewrite the DACL - Test-OwnerCanWriteDacl)
     - ACEs: Array of PSCustomObjects with SID, Name, Type, Rights, RightsDisplay, ObjectType, DisplayText
 
 .NOTES
@@ -74,6 +75,7 @@ function ConvertFrom-SecurityDescriptor {
         # display name comes from ConvertFrom-SID rather than from the host's own account
         # database, which would hand back a localized name on a non-English host.
         $AccessRules = $SD.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+        $OwnerObject | Add-Member -NotePropertyName 'CanWriteDacl' -NotePropertyValue (Test-OwnerCanWriteDacl -AccessRules @($AccessRules))
 
         foreach ($ACE in $AccessRules) {
             $PrincipalSID = $ACE.IdentityReference.Value

@@ -112,6 +112,12 @@ function Get-NonDefaultUserOwners {
                     continue
                 }
 
+                # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+                if ($user.PSObject.Properties['OwnerCanWriteDacl'] -and -not $user.OwnerCanWriteDacl) {
+                    Write-Log "[Get-NonDefaultUserOwners] Owner of '$($user.distinguishedName)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                    continue
+                }
+
                 # Check if owner is non-default (clientside, no LDAP)
                 if (-not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
                     $dn = if ($user.distinguishedName -is [array]) { $user.distinguishedName[0] } else { $user.distinguishedName }

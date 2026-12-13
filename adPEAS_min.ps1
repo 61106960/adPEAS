@@ -32175,6 +32175,11 @@ function Get-DomainObject {
                     if ($Object.nTSecurityDescriptor -and $Object.nTSecurityDescriptor.Owner) {
                         $Object | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $Object.nTSecurityDescriptor.Owner.Name -Force
                         $Object | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $Object.nTSecurityDescriptor.Owner.SID -Force
+                        $ownerCanWriteDacl = $true
+                        if ($Object.nTSecurityDescriptor.Owner.PSObject.Properties['CanWriteDacl']) {
+                            $ownerCanWriteDacl = [bool]$Object.nTSecurityDescriptor.Owner.CanWriteDacl
+                        }
+                        $Object | Add-Member -NotePropertyName 'OwnerCanWriteDacl' -NotePropertyValue $ownerCanWriteDacl -Force
                         Write-Log "[Get-DomainObject] Owner for '$($Object.distinguishedName)': $($Object.nTSecurityDescriptor.Owner.Name)"
                     } else {
                         Write-Log "[Get-DomainObject] No owner info in nTSecurityDescriptor for '$($Object.distinguishedName)'"
@@ -32446,6 +32451,12 @@ function Get-ObjectACL {
                     $hasExtRight
                 }
             }
+            $ownerCanWriteDacl = $true
+            if ($parsedSD.PSObject.Properties['OwnerCanWriteDacl']) {
+                $ownerCanWriteDacl = [bool]$parsedSD.OwnerCanWriteDacl
+            } elseif ($parsedSD.Owner -and $parsedSD.Owner.PSObject.Properties['CanWriteDacl']) {
+                $ownerCanWriteDacl = [bool]$parsedSD.Owner.CanWriteDacl
+            }
             $result = [PSCustomObject]@{
                 ObjectDN    = $targetDN
                 ObjectClass = if ($targetObject.objectClass) {
@@ -32454,7 +32465,7 @@ function Get-ObjectACL {
                 } else { "Unknown" }
                 Owner       = $parsedSD.Owner
                 OwnerSID    = $parsedSD.OwnerSID
-                OwnerCanWriteDacl = $parsedSD.OwnerCanWriteDacl
+                OwnerCanWriteDacl = $ownerCanWriteDacl
                 ACECount    = @($filteredACEs).Count
                 ACEs        = @($filteredACEs)
             }
@@ -43359,6 +43370,7 @@ function ConvertFrom-SecurityDescriptor {
         }
         $ACEList = @()
         $AccessRules = $SD.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+        $OwnerObject | Add-Member -NotePropertyName 'CanWriteDacl' -NotePropertyValue (Test-OwnerCanWriteDacl -AccessRules @($AccessRules))
         foreach ($ACE in $AccessRules) {
             $PrincipalSID = $ACE.IdentityReference.Value
             $PrincipalName = ConvertFrom-SID -SID $PrincipalSID
@@ -79456,6 +79468,10 @@ function Get-PrivilegedGroupMembers {
                     try { $holderOwnerSID = $SecurityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch {
                         Write-Log "[Get-PrivilegedGroupMembers] Could not read the AdminSDHolder owner: $_"
                     }
+                    if ($holderOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($SecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                        Write-Log "[Get-PrivilegedGroupMembers] AdminSDHolder owner: an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                        $holderOwnerSID = $null
+                    }
                     if ($holderOwnerSID) {
                         $ownerScope = Test-IsExpectedInScope -Identity $holderOwnerSID -Scope 'DomainRootACL' -ReturnDetails
                         if ($ownerScope.Severity -notin @('Expected', 'Attention')) {
@@ -79745,6 +79761,10 @@ function Show-UnprotectedGroupACL {
         }
         $ownerSID = $null
         try { $ownerSID = $descriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSID = $null }
+        if ($ownerSID -and -not (Test-OwnerCanWriteDacl -AccessRules $rules)) {
+            Write-Log "[Get-PrivilegedGroupMembers] Owner of group '$($group.Name)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            $ownerSID = $null
+        }
         if ($ownerSID) {
             if (-not $onThisGroup.Contains($ownerSID)) {
                 $onThisGroup[$ownerSID] = [PSCustomObject]@{ Rights = @() }
@@ -80008,6 +80028,10 @@ function Show-PrivilegedAccountACL {
         }
         $ownerSID = $null
         try { $ownerSID = $descriptor.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSID = $null }
+        if ($ownerSID -and -not (Test-OwnerCanWriteDacl -AccessRules $rules)) {
+            Write-Log "[Get-PrivilegedGroupMembers] Owner of account '$accountName': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            $ownerSID = $null
+        }
         if ($ownerSID -and -not ($account.SID -and $ownerSID -eq [string]$account.SID)) {
             if (-not $onThisAccount.Contains($ownerSID)) {
                 $onThisAccount[$ownerSID] = [PSCustomObject]@{ Rights = @() }
@@ -80784,7 +80808,9 @@ function Get-AuthNObjectWriter {
     }
     $rightsBySID = [ordered]@{}
     $nameBySID = @{}
-    if ($aclResult.OwnerSID) {
+    $ownerControls = $true
+    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+    if ($aclResult.OwnerSID -and $ownerControls) {
         $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
         $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
     }
@@ -81084,6 +81110,7 @@ function Get-RODCManagedByWriter {
     $rightsBySID = [ordered]@{}
     $nameBySID = @{}
     $ownerSID = [string]$ACL.OwnerSID
+    if ($ACL.PSObject.Properties['OwnerCanWriteDacl'] -and -not $ACL.OwnerCanWriteDacl) { $ownerSID = '' }
     if ($ownerSID -and $notReported -notcontains $ownerSID) {
         $rightsBySID[$ownerSID] = @('Owner')
         $nameBySID[$ownerSID] = $(if ($ACL.Owner) { [string]$ACL.Owner } else { $ownerSID })
@@ -82441,6 +82468,10 @@ function Get-NonDefaultUserOwners {
                 if (-not $user.OwnerSID) {
                     $unreadableOwners++
                     Write-Log "[Get-NonDefaultUserOwners] No owner in the security descriptor of '$($user.distinguishedName)' - not evaluated"
+                    continue
+                }
+                if ($user.PSObject.Properties['OwnerCanWriteDacl'] -and -not $user.OwnerCanWriteDacl) {
+                    Write-Log "[Get-NonDefaultUserOwners] Owner of '$($user.distinguishedName)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
                     continue
                 }
                 if (-not (Test-IsDefaultOwner -SID $user.OwnerSID)) {
@@ -87633,7 +87664,11 @@ function Get-NonDefaultComputerOwners {
                     $unreadableOwners++
                     Write-Log "[Get-NonDefaultComputerOwners] No owner in the security descriptor of '$($computer.distinguishedName)' - not evaluated"
                 }
-                if ($computer.OwnerSID -and -not (Test-IsDefaultOwner -SID $computer.OwnerSID)) {
+                $computerOwnerControls = -not ($computer.PSObject.Properties['OwnerCanWriteDacl'] -and -not $computer.OwnerCanWriteDacl)
+                if ($computer.OwnerSID -and -not $computerOwnerControls) {
+                    Write-Log "[Get-NonDefaultComputerOwners] Owner of '$($computer.distinguishedName)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                }
+                if ($computer.OwnerSID -and $computerOwnerControls -and -not (Test-IsDefaultOwner -SID $computer.OwnerSID)) {
                     $dn = if ($computer.distinguishedName -is [array]) { $computer.distinguishedName[0] } else { $computer.distinguishedName }
                     if ([string]::IsNullOrWhiteSpace($dn)) { continue }
                     $creatorSID = if ($computer.'mS-DS-CreatorSID') { "$($computer.'mS-DS-CreatorSID')" } else { $null }
@@ -88861,7 +88896,9 @@ function Get-GPOPermissions {
                         continue
                     }
                     $ownerFinding = $null
-                    if ($aclResult.OwnerSID -and -not (Test-IsDefaultOwner -SID $aclResult.OwnerSID)) {
+                    $ownerControls = $true
+                    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+                    if ($aclResult.OwnerSID -and $ownerControls -and -not (Test-IsDefaultOwner -SID $aclResult.OwnerSID)) {
                         $ownerFinding = [PSCustomObject]@{
                             Owner    = if ($aclResult.Owner) { $aclResult.Owner } else { ConvertFrom-SID -SID $aclResult.OwnerSID }
                             OwnerSID = $aclResult.OwnerSID
@@ -93313,6 +93350,10 @@ function Get-ADCSVulnerabilities {
                         } catch {
                             Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name) could not be read: $_"
                         }
+                        if ($caOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                            Write-Log "[Get-ADCSVulnerabilities] Owner of CA $($ca.Name): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                            $caOwnerSID = ''
+                        }
                         if ($caOwnerSID) {
                             $ownerName = ConvertFrom-SID -SID $caOwnerSID
                             $ownerScope = Test-IsExpectedInScope -Identity $caOwnerSID -Scope 'ADCSEnroll' -ReturnDetails
@@ -93818,6 +93859,10 @@ function Get-ADCSVulnerabilities {
                             } catch {
                                 Write-Log "[Get-ADCSVulnerabilities] ESC5: Owner of $($container.Name) could not be read: $_"
                             }
+                            if ($containerOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($secDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                                Write-Log "[Get-ADCSVulnerabilities] ESC5: Owner of $($container.Name): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                                $containerOwnerSID = ''
+                            }
                             if ($containerOwnerSID) {
                                 $ownerScope = Test-IsExpectedInScope -Identity $containerOwnerSID -Scope 'PKIContainer' -ReturnDetails
                                 $ownerExpected = ($ownerScope.Severity -eq 'Expected' -or $ownerScope.Severity -eq 'Attention')
@@ -94150,6 +94195,10 @@ function Get-ADCSVulnerabilities {
                             $templateOwnerSID = [string]$securityDescriptor.GetOwner([System.Security.Principal.SecurityIdentifier])
                         } catch {
                             Write-Log "[Get-ADCSVulnerabilities] ESC4: Owner of template '$($template.Name)' could not be read: $_"
+                        }
+                        if ($templateOwnerSID -and -not (Test-OwnerCanWriteDacl -AccessRules @($securityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])))) {
+                            Write-Log "[Get-ADCSVulnerabilities] ESC4: Owner of template '$($template.Name)': an OWNER RIGHTS ACE takes its implicit rights - not reported"
+                            $templateOwnerSID = ''
                         }
                         if ($templateOwnerSID) {
                             $ownerScope = Test-IsExpectedInScope -Identity $templateOwnerSID -Scope 'ADCSTemplateWrite' -ReturnDetails
@@ -99341,7 +99390,9 @@ function Show-DeletedObjectsReaders {
     }
     $rightsBySID = [ordered]@{}
     $nameBySID = @{}
-    if ($aclResult.OwnerSID) {
+    $ownerControls = $true
+    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+    if ($aclResult.OwnerSID -and $ownerControls) {
         $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
         $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
     }
@@ -110180,7 +110231,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-1324"
+$Script:adPEASVersion = "2.15.0+20261213-1415"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
