@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 19:56:20
-    Version: 2.15.0+20261213-1956
+    Build: 2026-12-13 20:21:18
+    Version: 2.15.0+20261213-2021
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -33007,11 +33007,11 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Summary = "Finds active computers whose machine account password is not rotated."
         WhyItMatters = "A domain member changes its machine account password itself, every 30 days by default. One that does not keeps a key that never ages out: whoever extracted it once can forge service tickets to the host, and for a Domain Controller the key replicates the whole directory."
         WhatWeCheck = @(
-            "Enabled computers that logged on within the last 30 days and whose machine account password is 90 days old or older"
+            "Enabled computers that logged on within the last 30 days (-ActiveDays) and whose machine account password is 90 days old or older (-PasswordAgeDays)"
             "Whether the computer is a Domain Controller, which is reported as a finding"
             "Not tested: the cause on the computer itself - a policy, a non-Windows join tool or a clone - which needs access to the host"
         )
-        SecureMessage = "Every computer that logged on in the last 30 days has changed its machine account password within 90 days."
+        SecureMessage = "Every computer that logged on in the last 30 days (-ActiveDays) has changed its machine account password within 90 days (-PasswordAgeDays)."
         PrimaryFindingId = 'COMPUTER_PASSWORD_NOT_ROTATED'
     }
 
@@ -33028,7 +33028,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether the account has logged on since (lastLogonTimestamp)"
             "Not tested: whether a password really is the default - that takes a logon attempt per account, which the scan does not make"
         )
-        SecureMessage = "No enabled computer account still carries the password it was created with."
+        SecureMessage = "No enabled computer account that no Windows client joined still carries the password it was created with. A joined computer that does not change its password is the subject of the machine account password age check."
         PrimaryFindingId = 'COMPUTER_PASSWORD_NEVER_SET'
     }
 
@@ -139783,7 +139783,7 @@ function Get-ComputerInitialPassword {
             $neverUsed = @($candidates | Where-Object { $_.passwordSinceCreation -eq 'Unchanged, never used' })
 
             if ($neverSet.Count + $inUse.Count + $neverUsed.Count -eq 0) {
-                Show-Line "No enabled computer account still carries the password it was created with" -Class Secure
+                Show-Line "No enabled computer account no Windows client joined still carries its creation password" -Class Secure
                 return
             }
 
@@ -172152,7 +172152,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1956"
+$Script:adPEASVersion = "2.15.0+20261213-2021"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

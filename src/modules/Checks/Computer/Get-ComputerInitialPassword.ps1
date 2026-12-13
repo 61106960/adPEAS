@@ -85,7 +85,7 @@ function Get-ComputerInitialPassword {
             $neverUsed = @($candidates | Where-Object { $_.passwordSinceCreation -eq 'Unchanged, never used' })
 
             if ($neverSet.Count + $inUse.Count + $neverUsed.Count -eq 0) {
-                Show-Line "No enabled computer account still carries the password it was created with" -Class Secure
+                Show-Line "No enabled computer account no Windows client joined still carries its creation password" -Class Secure
                 return
             }
 
