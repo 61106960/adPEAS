@@ -79,10 +79,12 @@ function Get-UnixPasswordFormat {
         if ($scheme -eq 'CLEARTEXT' -or $scheme -eq 'CLEAR') {
             return @{ Format = 'Cleartext - the password as it stands, nothing to crack'; Severity = 'Finding' }
         }
-        if ($scheme -eq 'SSHA' -or $scheme -eq 'SSHA256' -or $scheme -eq 'SSHA512') {
-            return @{ Format = "Salted SHA-1 ({$scheme}) - has to be cracked"; Severity = 'Hint' }
+        # The SHA-2 schemes are those of the OpenLDAP pw-sha2 module.
+        if ($scheme -in @('SSHA', 'SSHA256', 'SSHA384', 'SSHA512')) {
+            $digest = if ($scheme -eq 'SSHA') { 'SHA-1' } else { 'SHA-' + $scheme.Substring(4) }
+            return @{ Format = "Salted $digest ({$scheme}) - has to be cracked"; Severity = 'Hint' }
         }
-        if ($scheme -eq 'MD5' -or $scheme -eq 'SHA') {
+        if ($scheme -in @('MD5', 'SHA', 'SHA256', 'SHA384', 'SHA512')) {
             return @{ Format = "Unsalted digest ({$scheme}) - no salt, so rainbow tables apply"; Severity = 'Finding' }
         }
         if ($scheme -eq 'NT' -or $scheme -eq 'NTLM') {
