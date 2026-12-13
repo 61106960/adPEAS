@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 16:50:19
-    Version: 2.15.0+20261213-1650
+    Build: 2026-12-13 17:20:46
+    Version: 2.15.0+20261213-1720
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -8143,7 +8143,7 @@ $Script:PrimaryAttributes = @{
 
     # SCCM Management Point (from Get-SCCMInfrastructure Step 4)
     SCCMManagementPoint = @(
-        'ManagementPoint', 'SiteCode', 'SiteType', 'CommandLineSiteCode', 'RootSiteCode', 'Forest'
+        'ManagementPoint', 'SiteCode', 'CommandLineSiteCode', 'RootSiteCode', 'Forest'
     )
 
     # SCCM PXE/WDS Server (from Get-SCCMInfrastructure Step 7)
@@ -20440,14 +20440,14 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "SCCM Multi-Site Hierarchy Detected"
         Risk = "Hint"
         BaseScore = 30
-        Description = "A Central Administration Site (CAS) was identified, indicating a multi-site SCCM hierarchy. CAS servers control the entire SCCM hierarchy and are Tier 0 assets."
+        Description = "A site code is published to Active Directory without a management point. A Central Administration Site (CAS) hosts no management point - it supports no role that serves clients - so this is most likely one, and the SCCM hierarchy has more than one site. A site whose management point is not published to Active Directory looks the same. CAS servers control the entire SCCM hierarchy and are Tier 0 assets."
         Impact = @(
             "CAS controls all Primary and Secondary sites in the hierarchy"
             "Compromise of CAS enables code execution across ALL sites"
             "CAS is the single point of control for the entire SCCM infrastructure"
         )
         Attack = @(
-            "1. Identify CAS server via mSSMSManagementPoint site hierarchy analysis"
+            "1. Identify the CAS: a site code published as mSSMSSite with no mSSMSManagementPoint of the same site code"
             "2. Target CAS admin accounts or CAS server directly"
             "3. Deploy malicious applications to all sites from CAS"
             "4. Full control of managed endpoints across entire organization"
@@ -153390,7 +153390,7 @@ function Get-SCCMInfrastructure {
        who can write to it - a management point published there is trusted by every client
        that uses Active Directory site discovery
     2. mSSMSSite objects (SCCM site codes and hierarchy)
-    3. mSSMSManagementPoint objects (MP hostnames, site type determination)
+    3. mSSMSManagementPoint objects (MP hostnames; a site without one is a central administration site)
     4. Computers with SCCM-related SPNs (SMS*, SMSSQLBKUP*)
     5. PXE/WDS boot servers (connectionPoint, intellimirrorSCP)
     6. User accounts with SCCM-related SPNs
@@ -153581,8 +153581,6 @@ function Get-SCCMInfrastructure {
             # ===== Step 4: Management Points + Site Hierarchy =====
             Show-SubHeader "Enumerating SCCM Management Points and site hierarchy..." -ObjectType "SCCMManagementPoint"
 
-            $casDetected = $false
-
             # Filled by the loop below and read by the container ACL step further down,
             # which has to know which computer accounts are supposed to hold rights there.
             # Declared here rather than inside the loop: a domain with no management point
@@ -153610,7 +153608,6 @@ function Get-SCCMInfrastructure {
                         $cmdLineSiteCode = $null
                         $rootSiteCode = $null
                         $forest = $null
-                        $siteType = "Unknown"
 
                         if ($mp.mSSMSCapabilities) {
                             $xmlText = [string]$mp.mSSMSCapabilities
@@ -153639,24 +153636,15 @@ function Get-SCCMInfrastructure {
                             }
                         }
 
-                        # Determine site type (same logic as ConfigManBearPig)
-                        if ($cmdLineSiteCode -and $mpSiteCode) {
-                            if ($cmdLineSiteCode -eq $mpSiteCode) {
-                                $siteType = "Primary Site"
-                            } elseif ($rootSiteCode -eq $mpSiteCode) {
-                                $siteType = "Central Administration Site (CAS)"
-                                $casDetected = $true
-                            } else {
-                                $siteType = "Secondary Site"
-                            }
-                        }
+                        # No site type from these values: SMSSITECODE is the client install
+                        # command line, often AUTO, and says nothing about the site the
+                        # management point belongs to. Both codes are shown as they are.
 
                         # Build display object for Show-Object
                         $mpObj = [PSCustomObject]@{
                             Name = $mpName
                             ManagementPoint = $mpName
                             SiteCode = $mpSiteCode
-                            SiteType = $siteType
                         }
                         if ($cmdLineSiteCode -and $cmdLineSiteCode -ne $mpSiteCode) {
                             $mpObj | Add-Member -NotePropertyName 'CommandLineSiteCode' -NotePropertyValue $cmdLineSiteCode -Force
@@ -153671,12 +153659,19 @@ function Get-SCCMInfrastructure {
                         $mpObjects += $mpObj
                     }
 
+                    # A central administration site hosts no management point - it supports
+                    # no role that serves clients (MS Learn, "Design a hierarchy of sites") -
+                    # but publishes its site code like every site. A site code published
+                    # without a management point is therefore most likely one; a site whose
+                    # management point is not published looks the same, hence "likely".
                     # Fine print above the headline: it describes the hierarchy, not one
                     # management point. Hint, which is what SCCM_SITE_HIERARCHY itself says: a
                     # central administration site is a normal SCCM build - one more Tier-0
                     # system, not a misconfiguration.
-                    if ($casDetected) {
-                        Show-Line "Central Administration Site (CAS) detected - multi-site SCCM hierarchy" -Class Hint -FindingId "SCCM_SITE_HIERARCHY"
+                    $mpSiteCodes = @($mgmtPoints | ForEach-Object { [string]$_.mSSMSSiteCode } | Where-Object { $_ })
+                    $siteCodesWithoutMP = @(@($sccmSiteInfos.Keys) | Where-Object { $mpSiteCodes -notcontains [string]$_ } | Sort-Object)
+                    if ($siteCodesWithoutMP.Count -gt 0) {
+                        Show-Line "Site(s) published without a management point: $($siteCodesWithoutMP -join ', ') - likely a central administration site, so a multi-site hierarchy" -Class Hint -FindingId "SCCM_SITE_HIERARCHY"
                     }
                     Show-Line "Found $($mgmtPoints.Count) SCCM Management Point(s):" -Class Hint
                     foreach ($mpObj in $mpObjects) {
@@ -172282,7 +172277,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1650"
+$Script:adPEASVersion = "2.15.0+20261213-1720"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

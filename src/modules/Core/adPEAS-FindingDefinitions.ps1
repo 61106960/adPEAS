@@ -10930,14 +10930,14 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "SCCM Multi-Site Hierarchy Detected"
         Risk = "Hint"
         BaseScore = 30
-        Description = "A Central Administration Site (CAS) was identified, indicating a multi-site SCCM hierarchy. CAS servers control the entire SCCM hierarchy and are Tier 0 assets."
+        Description = "A site code is published to Active Directory without a management point. A Central Administration Site (CAS) hosts no management point - it supports no role that serves clients - so this is most likely one, and the SCCM hierarchy has more than one site. A site whose management point is not published to Active Directory looks the same. CAS servers control the entire SCCM hierarchy and are Tier 0 assets."
         Impact = @(
             "CAS controls all Primary and Secondary sites in the hierarchy"
             "Compromise of CAS enables code execution across ALL sites"
             "CAS is the single point of control for the entire SCCM infrastructure"
         )
         Attack = @(
-            "1. Identify CAS server via mSSMSManagementPoint site hierarchy analysis"
+            "1. Identify the CAS: a site code published as mSSMSSite with no mSSMSManagementPoint of the same site code"
             "2. Target CAS admin accounts or CAS server directly"
             "3. Deploy malicious applications to all sites from CAS"
             "4. Full control of managed endpoints across entire organization"

@@ -757,7 +757,7 @@ $Script:PrimaryAttributes = @{
 
     # SCCM Management Point (from Get-SCCMInfrastructure Step 4)
     SCCMManagementPoint = @(
-        'ManagementPoint', 'SiteCode', 'SiteType', 'CommandLineSiteCode', 'RootSiteCode', 'Forest'
+        'ManagementPoint', 'SiteCode', 'CommandLineSiteCode', 'RootSiteCode', 'Forest'
     )
 
     # SCCM PXE/WDS Server (from Get-SCCMInfrastructure Step 7)
