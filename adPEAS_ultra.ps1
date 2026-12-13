@@ -486,6 +486,25 @@ function Test-ADRightsMask {
 	$hasMask = ([long]$Has) -band 0xFFFFFFFFL
 	return ($mask -band $hasMask) -eq $hasMask
 }
+function Test-OwnerCanWriteDacl {
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param(
+	    [Parameter(Mandatory = $false)]
+	    [AllowNull()]
+	    [object[]]$AccessRules
+	)
+	$ownerRightsAces = @(@($AccessRules) | Where-Object {
+	    $_ -and ([string]$_.IdentityReference.Value -eq 'S-1-3-4') -and ([string]$_.PropagationFlags -notmatch 'InheritOnly')
+	})
+	if ($ownerRightsAces.Count -eq 0) { return $true }
+	foreach ($ace in $ownerRightsAces) {
+	    if (Test-ADRightsMask -Rights $ace.ActiveDirectoryRights -Has 0x40000L) {
+	        return ([string]$ace.AccessControlType -eq 'Allow')
+	    }
+	}
+	return $false
+}
 function ConvertTo-ExpandedADRightsName {
 	[CmdletBinding()]
 	[OutputType([string])]
@@ -31960,9 +31979,10 @@ function Get-ObjectACL {
 	                $ACEList += $ACEObj
 	            }
 	            $parsedSD = [PSCustomObject]@{
-	                Owner    = $OwnerName
-	                OwnerSID = $OwnerSID
-	                ACEs     = $ACEList
+	                Owner             = $OwnerName
+	                OwnerSID          = $OwnerSID
+	                OwnerCanWriteDacl = (Test-OwnerCanWriteDacl -AccessRules $DACL)
+	                ACEs              = $ACEList
 	            }
 	        }
 	        else {
@@ -32075,6 +32095,7 @@ function Get-ObjectACL {
 	            } else { "Unknown" }
 	            Owner       = $parsedSD.Owner
 	            OwnerSID    = $parsedSD.OwnerSID
+	            OwnerCanWriteDacl = $parsedSD.OwnerCanWriteDacl
 	            ACECount    = @($filteredACEs).Count
 	            ACEs        = @($filteredACEs)
 	        }
@@ -61140,7 +61161,7 @@ function Get-OUPermissions {
 	            }
 	        }
 	        $Findings = @()
-	        if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID) {
+	        if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID -and (Test-OwnerCanWriteDacl -AccessRules $sdParsed.AccessRules)) {
 	            if (-not (Test-IsDefaultOwner -SID $sdParsed.OwnerSID)) {
 	                $ownerName = ConvertFrom-SID -SID $sdParsed.OwnerSID
 	                if (-not $ownerName) { $ownerName = $sdParsed.OwnerSID }
@@ -80801,7 +80822,9 @@ function Get-TakeoverHolderControl {
 	    $objectCount++
 	    $rightsBySID = [ordered]@{}
 	    $nameBySID = @{}
-	    if ($aclResult.OwnerSID) {
+	    $ownerControls = $true
+	    if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+	    if ($aclResult.OwnerSID -and $ownerControls) {
 	        $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
 	        $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
 	    }
@@ -80884,7 +80907,11 @@ function Get-DangerousACLs {
 	        }
 	        $dcsyncAccounts = @{}
 	        $dangerousRightsAccounts = @()
-	        if ($aclResult.OwnerSID) {
+	        $domainOwnerControls = $true
+	        if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $domainOwnerControls = [bool]$aclResult.OwnerCanWriteDacl }
+	        if ($aclResult.OwnerSID -and -not $domainOwnerControls) {
+	        }
+	        if ($aclResult.OwnerSID -and $domainOwnerControls) {
 	            $dangerousRightsAccounts += [PSCustomObject]@{
 	                Name   = $(if ($aclResult.Owner) { $aclResult.Owner } else { $aclResult.OwnerSID })
 	                SID    = $aclResult.OwnerSID
@@ -81267,7 +81294,9 @@ function Get-CriticalObjectACLs {
 	            }
 	            $rightsBySID = [ordered]@{}
 	            $nameBySID = @{}
-	            if ($aclResult.OwnerSID) {
+	            $ownerControls = $true
+	            if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+	            if ($aclResult.OwnerSID -and $ownerControls) {
 	                $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
 	                $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
 	            }
@@ -106940,7 +106969,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-1246"
+$Script:adPEASVersion = "2.15.0+20261213-1324"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

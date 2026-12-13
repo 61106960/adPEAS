@@ -469,8 +469,9 @@ function Get-OUPermissions {
 
             # The owner is not an ACE, so it is checked here, once per OU. A non-default
             # owner is the BloodHound Owns path: it can write itself any ACE on the OU and
-            # have it inherited down to every object inside.
-            if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID) {
+            # have it inherited down to every object inside - unless an OWNER RIGHTS ACE
+            # takes the DACL from it.
+            if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID -and (Test-OwnerCanWriteDacl -AccessRules $sdParsed.AccessRules)) {
                 if (-not (Test-IsDefaultOwner -SID $sdParsed.OwnerSID)) {
                     $ownerName = ConvertFrom-SID -SID $sdParsed.OwnerSID
                     if (-not $ownerName) { $ownerName = $sdParsed.OwnerSID }

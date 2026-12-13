@@ -859,6 +859,51 @@ function Test-ADRightsMask {
 
 <#
 .SYNOPSIS
+    Whether owning an object lets its owner rewrite the DACL.
+
+.DESCRIPTION
+    The owner holds READ_CONTROL and WRITE_DAC implicitly, which is why an owner that is
+    no default owner can take the object over. An ACE the owner holds by its own SID is
+    not part of this answer: the checks read it as any other ACE.
+
+    An OWNER RIGHTS ACE (S-1-3-4) that applies to the object replaces those implicit
+    rights: the owner then holds what the OWNER RIGHTS ACEs grant (MS-DTYP 2.5.3.2). With
+    one that grants read access only, an owner outside the administrators is refused a
+    DACL write (measured on a Server 2019 DC).
+
+    The first OWNER RIGHTS ACE that names WRITE_DAC decides, as in the access check. An
+    inherit-only one does not apply to the object.
+
+.PARAMETER AccessRules
+    The DACL as ActiveDirectoryAccessRule objects in DACL order (ConvertTo-AccessRules).
+
+.OUTPUTS
+    Boolean.
+#>
+function Test-OwnerCanWriteDacl {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [object[]]$AccessRules
+    )
+
+    $ownerRightsAces = @(@($AccessRules) | Where-Object {
+        $_ -and ([string]$_.IdentityReference.Value -eq 'S-1-3-4') -and ([string]$_.PropagationFlags -notmatch 'InheritOnly')
+    })
+    if ($ownerRightsAces.Count -eq 0) { return $true }
+
+    foreach ($ace in $ownerRightsAces) {
+        if (Test-ADRightsMask -Rights $ace.ActiveDirectoryRights -Has 0x40000L) {
+            return ([string]$ace.AccessControlType -eq 'Allow')
+        }
+    }
+    return $false
+}
+
+<#
+.SYNOPSIS
     Renders an ACE's rights as their compact name, generic access bits included.
 
 .DESCRIPTION

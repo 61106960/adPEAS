@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 12:46:13
-    Version: 2.15.0+20261213-1246
+    Build: 2026-12-13 13:24:02
+    Version: 2.15.0+20261213-1324
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -1225,6 +1225,51 @@ function Test-ADRightsMask {
     $mask = ConvertTo-ExpandedADRightsValue -Rights $Rights
     $hasMask = ([long]$Has) -band 0xFFFFFFFFL
     return ($mask -band $hasMask) -eq $hasMask
+}
+
+<#
+.SYNOPSIS
+    Whether owning an object lets its owner rewrite the DACL.
+
+.DESCRIPTION
+    The owner holds READ_CONTROL and WRITE_DAC implicitly, which is why an owner that is
+    no default owner can take the object over. An ACE the owner holds by its own SID is
+    not part of this answer: the checks read it as any other ACE.
+
+    An OWNER RIGHTS ACE (S-1-3-4) that applies to the object replaces those implicit
+    rights: the owner then holds what the OWNER RIGHTS ACEs grant (MS-DTYP 2.5.3.2). With
+    one that grants read access only, an owner outside the administrators is refused a
+    DACL write (measured on a Server 2019 DC).
+
+    The first OWNER RIGHTS ACE that names WRITE_DAC decides, as in the access check. An
+    inherit-only one does not apply to the object.
+
+.PARAMETER AccessRules
+    The DACL as ActiveDirectoryAccessRule objects in DACL order (ConvertTo-AccessRules).
+
+.OUTPUTS
+    Boolean.
+#>
+function Test-OwnerCanWriteDacl {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [object[]]$AccessRules
+    )
+
+    $ownerRightsAces = @(@($AccessRules) | Where-Object {
+        $_ -and ([string]$_.IdentityReference.Value -eq 'S-1-3-4') -and ([string]$_.PropagationFlags -notmatch 'InheritOnly')
+    })
+    if ($ownerRightsAces.Count -eq 0) { return $true }
+
+    foreach ($ace in $ownerRightsAces) {
+        if (Test-ADRightsMask -Rights $ace.ActiveDirectoryRights -Has 0x40000L) {
+            return ([string]$ace.AccessControlType -eq 'Allow')
+        }
+    }
+    return $false
 }
 
 <#
@@ -45203,6 +45248,9 @@ function Get-ObjectACL {
     - ObjectClass: Object class (user, group, computer, etc.)
     - Owner: ACL owner (resolved name)
     - OwnerSID: ACL owner SID
+    - OwnerCanWriteDacl: whether owning the object lets the owner rewrite the DACL - false
+      where an OWNER RIGHTS ACE takes its implicit rights (Test-OwnerCanWriteDacl), read
+      from the whole DACL before any filter
     - ACEs: Array of filtered ACE objects
 
     Each ACE object contains:
@@ -45440,9 +45488,10 @@ function Get-ObjectACL {
                 }
 
                 $parsedSD = [PSCustomObject]@{
-                    Owner    = $OwnerName
-                    OwnerSID = $OwnerSID
-                    ACEs     = $ACEList
+                    Owner             = $OwnerName
+                    OwnerSID          = $OwnerSID
+                    OwnerCanWriteDacl = (Test-OwnerCanWriteDacl -AccessRules $DACL)
+                    ACEs              = $ACEList
                 }
             }
             else {
@@ -45579,6 +45628,7 @@ function Get-ObjectACL {
                 } else { "Unknown" }
                 Owner       = $parsedSD.Owner
                 OwnerSID    = $parsedSD.OwnerSID
+                OwnerCanWriteDacl = $parsedSD.OwnerCanWriteDacl
                 ACECount    = @($filteredACEs).Count
                 ACEs        = @($filteredACEs)
             }
@@ -98456,8 +98506,9 @@ function Get-OUPermissions {
 
             # The owner is not an ACE, so it is checked here, once per OU. A non-default
             # owner is the BloodHound Owns path: it can write itself any ACE on the OU and
-            # have it inherited down to every object inside.
-            if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID) {
+            # have it inherited down to every object inside - unless an OWNER RIGHTS ACE
+            # takes the DACL from it.
+            if ($CheckType -contains 'Ownership' -and $sdParsed.OwnerSID -and (Test-OwnerCanWriteDacl -AccessRules $sdParsed.AccessRules)) {
                 if (-not (Test-IsDefaultOwner -SID $sdParsed.OwnerSID)) {
                     $ownerName = ConvertFrom-SID -SID $sdParsed.OwnerSID
                     if (-not $ownerName) { $ownerName = $sdParsed.OwnerSID }
@@ -131846,7 +131897,11 @@ function Get-TakeoverHolderControl {
         # Rights per trustee, so a trustee with several ACEs is one row.
         $rightsBySID = [ordered]@{}
         $nameBySID = @{}
-        if ($aclResult.OwnerSID) {
+        # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+        # A result without the answer keeps the owner: unknown is not restricted.
+        $ownerControls = $true
+        if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+        if ($aclResult.OwnerSID -and $ownerControls) {
             $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
             $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
         }
@@ -132015,7 +132070,13 @@ function Get-DangerousACLs {
             # scope check, SID resolution and rendering as every ACE here, so no separate
             # default-owner test: Administrators, SYSTEM, Domain Admins and Enterprise Admins
             # come back Expected from scope 'DomainRootACL', any other owner Finding (measured).
-            if ($aclResult.OwnerSID) {
+            # An OWNER RIGHTS ACE that takes the DACL from the owner leaves it nothing to report.
+            $domainOwnerControls = $true
+            if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $domainOwnerControls = [bool]$aclResult.OwnerCanWriteDacl }
+            if ($aclResult.OwnerSID -and -not $domainOwnerControls) {
+                Write-Log "[Get-DangerousACLs] Domain object owner $($aclResult.OwnerSID): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            }
+            if ($aclResult.OwnerSID -and $domainOwnerControls) {
                 Write-Log "[Get-DangerousACLs] Domain object owner: $($aclResult.Owner) ($($aclResult.OwnerSID)) - the scope check below decides"
                 $dangerousRightsAccounts += [PSCustomObject]@{
                     Name   = $(if ($aclResult.Owner) { $aclResult.Owner } else { $aclResult.OwnerSID })
@@ -132640,7 +132701,11 @@ function Get-CriticalObjectACLs {
                 # Rights per trustee, so a trustee with several ACEs is one row.
                 $rightsBySID = [ordered]@{}
                 $nameBySID = @{}
-                if ($aclResult.OwnerSID) {
+                # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+                # A result without the answer keeps the owner: unknown is not restricted.
+                $ownerControls = $true
+                if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+                if ($aclResult.OwnerSID -and $ownerControls) {
                     $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
                     $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
                 }
@@ -172107,7 +172172,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1246"
+$Script:adPEASVersion = "2.15.0+20261213-1324"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

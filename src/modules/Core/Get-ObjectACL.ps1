@@ -123,6 +123,9 @@ function Get-ObjectACL {
     - ObjectClass: Object class (user, group, computer, etc.)
     - Owner: ACL owner (resolved name)
     - OwnerSID: ACL owner SID
+    - OwnerCanWriteDacl: whether owning the object lets the owner rewrite the DACL - false
+      where an OWNER RIGHTS ACE takes its implicit rights (Test-OwnerCanWriteDacl), read
+      from the whole DACL before any filter
     - ACEs: Array of filtered ACE objects
 
     Each ACE object contains:
@@ -360,9 +363,10 @@ function Get-ObjectACL {
                 }
 
                 $parsedSD = [PSCustomObject]@{
-                    Owner    = $OwnerName
-                    OwnerSID = $OwnerSID
-                    ACEs     = $ACEList
+                    Owner             = $OwnerName
+                    OwnerSID          = $OwnerSID
+                    OwnerCanWriteDacl = (Test-OwnerCanWriteDacl -AccessRules $DACL)
+                    ACEs              = $ACEList
                 }
             }
             else {
@@ -499,6 +503,7 @@ function Get-ObjectACL {
                 } else { "Unknown" }
                 Owner       = $parsedSD.Owner
                 OwnerSID    = $parsedSD.OwnerSID
+                OwnerCanWriteDacl = $parsedSD.OwnerCanWriteDacl
                 ACECount    = @($filteredACEs).Count
                 ACEs        = @($filteredACEs)
             }

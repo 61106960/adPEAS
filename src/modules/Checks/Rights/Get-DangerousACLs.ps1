@@ -275,7 +275,11 @@ function Get-TakeoverHolderControl {
         # Rights per trustee, so a trustee with several ACEs is one row.
         $rightsBySID = [ordered]@{}
         $nameBySID = @{}
-        if ($aclResult.OwnerSID) {
+        # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+        # A result without the answer keeps the owner: unknown is not restricted.
+        $ownerControls = $true
+        if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+        if ($aclResult.OwnerSID -and $ownerControls) {
             $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
             $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
         }
@@ -444,7 +448,13 @@ function Get-DangerousACLs {
             # scope check, SID resolution and rendering as every ACE here, so no separate
             # default-owner test: Administrators, SYSTEM, Domain Admins and Enterprise Admins
             # come back Expected from scope 'DomainRootACL', any other owner Finding (measured).
-            if ($aclResult.OwnerSID) {
+            # An OWNER RIGHTS ACE that takes the DACL from the owner leaves it nothing to report.
+            $domainOwnerControls = $true
+            if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $domainOwnerControls = [bool]$aclResult.OwnerCanWriteDacl }
+            if ($aclResult.OwnerSID -and -not $domainOwnerControls) {
+                Write-Log "[Get-DangerousACLs] Domain object owner $($aclResult.OwnerSID): an OWNER RIGHTS ACE takes its implicit rights - not reported"
+            }
+            if ($aclResult.OwnerSID -and $domainOwnerControls) {
                 Write-Log "[Get-DangerousACLs] Domain object owner: $($aclResult.Owner) ($($aclResult.OwnerSID)) - the scope check below decides"
                 $dangerousRightsAccounts += [PSCustomObject]@{
                     Name   = $(if ($aclResult.Owner) { $aclResult.Owner } else { $aclResult.OwnerSID })

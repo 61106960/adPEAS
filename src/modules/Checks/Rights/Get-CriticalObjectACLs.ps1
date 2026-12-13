@@ -136,7 +136,11 @@ function Get-CriticalObjectACLs {
                 # Rights per trustee, so a trustee with several ACEs is one row.
                 $rightsBySID = [ordered]@{}
                 $nameBySID = @{}
-                if ($aclResult.OwnerSID) {
+                # An owner an OWNER RIGHTS ACE takes the DACL from controls nothing by owning it.
+                # A result without the answer keeps the owner: unknown is not restricted.
+                $ownerControls = $true
+                if ($aclResult.PSObject.Properties['OwnerCanWriteDacl']) { $ownerControls = [bool]$aclResult.OwnerCanWriteDacl }
+                if ($aclResult.OwnerSID -and $ownerControls) {
                     $rightsBySID[[string]$aclResult.OwnerSID] = @('Owner')
                     $nameBySID[[string]$aclResult.OwnerSID] = $(if ($aclResult.Owner) { [string]$aclResult.Owner } else { [string]$aclResult.OwnerSID })
                 }
