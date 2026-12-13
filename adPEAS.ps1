@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 23:46:10
-    Version: 2.15.0+20261213-2346
+    Build: 2026-12-14 00:12:06
+    Version: 2.15.0+20261214-0012
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -130304,31 +130304,9 @@ function Get-NonDefaultUserOwners {
                     $fullUser | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $finding.Owner -Force
                     $fullUser | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $finding.OwnerSID -Force
 
-                    # Who created the account, and whether that is still who owns it: an
-                    # account created through a delegation is owned by its creator, the
-                    # ordinary case, while an owner that is NOT the creator was re-assigned
-                    # by somebody with the rights to do it. Without the creator the two look
-                    # identical. The attribute comes with the full object this loop already
-                    # loaded, so it costs no extra query.
-                    $creatorSID = [string]$fullUser.'mS-DS-CreatorSID'
-                    if ($creatorSID) {
-                        $creatorName = ConvertFrom-SID -SID $creatorSID
-                        if (-not $creatorName) { $creatorName = $creatorSID }
-                        $fullUser | Add-Member -NotePropertyName 'creator' -NotePropertyValue $creatorName -Force
-                        $fullUser | Add-Member -NotePropertyName 'creatorSID' -NotePropertyValue $creatorSID -Force
-
-                        if ($creatorSID -eq [string]$finding.OwnerSID) {
-                            $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - the account is owned by the principal that created it' -Force
-                        } else {
-                            $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'False - ownership was re-assigned after the account was created' -Force
-                            $fullUser | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this user object.' -Force
-                        }
-                    } else {
-                        # No mS-DS-CreatorSID: created by a member of the administrators, or
-                        # by a domain controller. Say so rather than implying the creator and
-                        # the owner match.
-                        $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
-                    }
+                    # No creator row: a user records none. mS-DS-CreatorSID is written only
+                    # for a computer created through ms-DS-MachineAccountQuota; a user created
+                    # through a delegated create right carries none (measured).
 
                     $nonDefaultOwnerUsers += $fullUser
                 } else {
@@ -139231,7 +139209,10 @@ function Get-NonDefaultComputerOwners {
     using their own account leaves that technician as owner - ordinary, and in a real domain
     it is most of the list. mS-DS-CreatorSID records who created the account, so ownership
     that was changed to somebody else AFTER creation can be told apart from the join. That
-    is the case worth looking at: it does not happen by itself.
+    is the case worth looking at: it does not happen by itself. The attribute is written only
+    for an account created through ms-DS-MachineAccountQuota; one created by an
+    administrator, by a domain controller or through a delegated create right records no
+    creator, and the row says so.
 
     Whether the account is disabled. Disabled accounts are included on purpose. Ownership
     survives the disable, and the owner can re-enable the account, set its password and take
@@ -139473,10 +139454,11 @@ function Get-NonDefaultComputerOwners {
                             $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this computer object.' -Force
                         }
                     } else {
-                        # No mS-DS-CreatorSID: created by a member of the administrators, or
-                        # by a domain controller. Say so rather than implying the creator and
-                        # the owner match.
-                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
+                        # No mS-DS-CreatorSID: created by an administrator, by a domain
+                        # controller or through a delegated create right (measured) - only the
+                        # machine account quota records a creator. Say so rather than
+                        # implying the creator and the owner match.
+                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator (only the machine account quota records one)' -Force
                     }
 
                     if ($false -eq $finding.IsEnabled) {
@@ -172182,7 +172164,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2346"
+$Script:adPEASVersion = "2.15.0+20261214-0012"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

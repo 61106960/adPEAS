@@ -137,7 +137,10 @@ function Get-NonDefaultComputerOwners {
     using their own account leaves that technician as owner - ordinary, and in a real domain
     it is most of the list. mS-DS-CreatorSID records who created the account, so ownership
     that was changed to somebody else AFTER creation can be told apart from the join. That
-    is the case worth looking at: it does not happen by itself.
+    is the case worth looking at: it does not happen by itself. The attribute is written only
+    for an account created through ms-DS-MachineAccountQuota; one created by an
+    administrator, by a domain controller or through a delegated create right records no
+    creator, and the row says so.
 
     Whether the account is disabled. Disabled accounts are included on purpose. Ownership
     survives the disable, and the owner can re-enable the account, set its password and take
@@ -379,10 +382,11 @@ function Get-NonDefaultComputerOwners {
                             $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this computer object.' -Force
                         }
                     } else {
-                        # No mS-DS-CreatorSID: created by a member of the administrators, or
-                        # by a domain controller. Say so rather than implying the creator and
-                        # the owner match.
-                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
+                        # No mS-DS-CreatorSID: created by an administrator, by a domain
+                        # controller or through a delegated create right (measured) - only the
+                        # machine account quota records a creator. Say so rather than
+                        # implying the creator and the owner match.
+                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator (only the machine account quota records one)' -Force
                     }
 
                     if ($false -eq $finding.IsEnabled) {

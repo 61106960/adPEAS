@@ -82464,21 +82464,6 @@ function Get-NonDefaultUserOwners {
                 if ($fullUser) {
                     $fullUser | Add-Member -NotePropertyName 'Owner' -NotePropertyValue $finding.Owner -Force
                     $fullUser | Add-Member -NotePropertyName 'OwnerSID' -NotePropertyValue $finding.OwnerSID -Force
-                    $creatorSID = [string]$fullUser.'mS-DS-CreatorSID'
-                    if ($creatorSID) {
-                        $creatorName = ConvertFrom-SID -SID $creatorSID
-                        if (-not $creatorName) { $creatorName = $creatorSID }
-                        $fullUser | Add-Member -NotePropertyName 'creator' -NotePropertyValue $creatorName -Force
-                        $fullUser | Add-Member -NotePropertyName 'creatorSID' -NotePropertyValue $creatorSID -Force
-                        if ($creatorSID -eq [string]$finding.OwnerSID) {
-                            $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - the account is owned by the principal that created it' -Force
-                        } else {
-                            $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'False - ownership was re-assigned after the account was created' -Force
-                            $fullUser | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this user object.' -Force
-                        }
-                    } else {
-                        $fullUser | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
-                    }
                     $nonDefaultOwnerUsers += $fullUser
                 } else {
                     Write-Log "[Get-NonDefaultUserOwners] Non-default owner found, but the account could not be read again: $($finding.DN)"
@@ -87739,7 +87724,7 @@ function Get-NonDefaultComputerOwners {
                             $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this computer object.' -Force
                         }
                     } else {
-                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator' -Force
+                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'Unknown - the object records no creator (only the machine account quota records one)' -Force
                     }
                     if ($false -eq $finding.IsEnabled) {
                         $fullComputer | Add-Member -NotePropertyName 'accountDisabled' -NotePropertyValue 'The account is disabled, but the owner can re-enable it and set its password' -Force
@@ -110129,7 +110114,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-2346"
+$Script:adPEASVersion = "2.15.0+20261214-0012"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
