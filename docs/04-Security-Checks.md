@@ -542,7 +542,7 @@ Counted on each, inherited ACEs included: the owner, GenericAll, GenericWrite, W
 
 The DCSync row of an `MSOL_` account carries the Entra Connect server and tenant parsed from its description.
 
-**Not covered**: explicit Deny ACEs are not evaluated; altSecurityIdentities and the property sets that contain it are not counted; a holder or a group member in another domain is named and not examined.
+**Not covered**: a Deny ACE takes an Allow away only when one Deny for the same trustee, earlier in the DACL, covers all of its rights - several Deny ACEs together, or a Deny for a group the holder belongs to, are not counted; altSecurityIdentities and the property sets that contain it are not counted; a holder or a group member in another domain is named and not examined.
 
 **Usage**:
 ```powershell

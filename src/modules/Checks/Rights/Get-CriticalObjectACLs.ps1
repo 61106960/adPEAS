@@ -127,7 +127,7 @@ function Get-CriticalObjectACLs {
 
             $findings = @()
             foreach ($target in $targets) {
-                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @PSBoundParameters
+                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @PSBoundParameters
                 if (-not $aclResult) {
                     $unread += $target.Label
                     continue

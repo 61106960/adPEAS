@@ -506,6 +506,54 @@ function Test-OwnerCanWriteDacl {
     }
     return $false
 }
+function Test-ACEFullyDenied {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] $ACE,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
+    )
+    $ruleOrder = $null
+    $allowPosition = -1
+    if ($null -ne $AccessRules) {
+        $ruleOrder = @($AccessRules)
+        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
+        }
+    }
+    $allowMask = ConvertTo-ExpandedADRightsValue -Rights $ACE.ActiveDirectoryRights
+    if (-not $allowMask) { return $false }
+    $ci = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit
+    $oi = [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $allowSelf = -not ((([string]$ACE.PropagationFlags)) -match 'InheritOnly')
+    $allowKids = ($ACE.InheritanceFlags -band $ci) -or ($ACE.InheritanceFlags -band $oi)
+    foreach ($deny in $DenyACEs) {
+        if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
+        if ($allowPosition -ge 0) {
+            $denyPosition = -1
+            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
+            }
+            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
+        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
+            continue
+        }
+        $denyObjectType = $deny.ObjectType
+        $denyCoversEveryRight = (-not $denyObjectType) -or ($denyObjectType -eq [GUID]::Empty)
+        if (-not $denyCoversEveryRight -and ($denyObjectType -ne $ACE.ObjectType)) { continue }
+        $denyClass = $deny.InheritedObjectType
+        $denyCoversEveryClass = (-not $denyClass) -or ($denyClass -eq [GUID]::Empty)
+        if (-not $denyCoversEveryClass -and ($denyClass -ne $ACE.InheritedObjectType)) { continue }
+        $denySelf = -not ((([string]$deny.PropagationFlags)) -match 'InheritOnly')
+        if ($allowSelf -and -not $denySelf) { continue }
+        $denyKids = ($deny.InheritanceFlags -band $ci) -or ($deny.InheritanceFlags -band $oi)
+        if ($allowKids -and -not $denyKids) { continue }
+        $denyMask = ConvertTo-ExpandedADRightsValue -Rights $deny.ActiveDirectoryRights
+        if (-not $denyMask) { continue }
+        if (($allowMask -band $denyMask) -eq $allowMask) { return $true }
+    }
+    return $false
+}
 function ConvertTo-ExpandedADRightsName {
     [CmdletBinding()]
     [OutputType([string])]
@@ -32152,6 +32200,8 @@ function Get-ObjectACL {
         [Parameter(Mandatory=$false)]
         [switch]$DenyOnly,
         [Parameter(Mandatory=$false)]
+        [switch]$ExcludeDenied,
+        [Parameter(Mandatory=$false)]
         $SecurityDescriptor,
         [Parameter(Mandatory=$false)]
         [switch]$IncludeObjectInfo,
@@ -32222,6 +32272,9 @@ function Get-ObjectACL {
             $securityDescriptor = $targetObject.nTSecurityDescriptor
             if ($securityDescriptor -is [PSCustomObject] -and $securityDescriptor.ACEs) {
                 $parsedSD = $securityDescriptor
+                if ($ExcludeDenied) {
+                    Write-Log "[Get-ObjectACL] Descriptor of $targetDN parsed elsewhere - no DACL order, Deny ACEs not netted"
+                }
             }
             elseif ($securityDescriptor -is [System.DirectoryServices.ActiveDirectorySecurity] -or
                     $securityDescriptor -is [byte[]] -or
@@ -32235,8 +32288,17 @@ function Get-ObjectACL {
                 $OwnerName = if (-not $NoResolveSIDs) { ConvertFrom-SID -SID $OwnerSID } else { $OwnerSID }
                 $DACL = $sdParsed.AccessRules
                 $ACEList = @()
+                $denyRules = @()
+                if ($ExcludeDenied) {
+                    $denyRules = @(@($DACL) | Where-Object { [string]$_.AccessControlType -eq 'Deny' })
+                }
                 foreach ($ACE in $DACL) {
                     $TrusteeSID = $ACE.IdentityReference.Value
+                    if ($denyRules.Count -gt 0 -and [string]$ACE.AccessControlType -eq 'Allow' -and
+                        (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyRules -AccessRules $DACL)) {
+                        Write-Log "[Get-ObjectACL] Allow ACE of $TrusteeSID ($($ACE.ActiveDirectoryRights)) on $targetDN left out: a Deny ACE cancels it completely"
+                        continue
+                    }
                     $TrusteeName = if (-not $NoResolveSIDs) { ConvertFrom-SID -SID $TrusteeSID } else { $TrusteeSID }
                     $ObjectTypeGuid = if ($ACE.ObjectType -and $ACE.ObjectType -ne [System.Guid]::Empty) {
                         $ACE.ObjectType.ToString()
@@ -62754,54 +62816,6 @@ function Get-ACEInheritanceSource {
         return [PSCustomObject]@{ DN = $null; Display = 'Unknown - no matching explicit ACE above' }
     }
 }
-function Test-ACEFullyDenied {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)] $ACE,
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
-        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
-    )
-    $ruleOrder = $null
-    $allowPosition = -1
-    if ($null -ne $AccessRules) {
-        $ruleOrder = @($AccessRules)
-        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
-            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
-        }
-    }
-    $allowMask = ConvertTo-ExpandedADRightsValue -Rights $ACE.ActiveDirectoryRights
-    if (-not $allowMask) { return $false }
-    $ci = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit
-    $oi = [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
-    $allowSelf = -not ((([string]$ACE.PropagationFlags)) -match 'InheritOnly')
-    $allowKids = ($ACE.InheritanceFlags -band $ci) -or ($ACE.InheritanceFlags -band $oi)
-    foreach ($deny in $DenyACEs) {
-        if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
-        if ($allowPosition -ge 0) {
-            $denyPosition = -1
-            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
-                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
-            }
-            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
-        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
-            continue
-        }
-        $denyObjectType = $deny.ObjectType
-        $denyCoversEveryRight = (-not $denyObjectType) -or ($denyObjectType -eq [GUID]::Empty)
-        if (-not $denyCoversEveryRight -and ($denyObjectType -ne $ACE.ObjectType)) { continue }
-        $denyClass = $deny.InheritedObjectType
-        $denyCoversEveryClass = (-not $denyClass) -or ($denyClass -eq [GUID]::Empty)
-        if (-not $denyCoversEveryClass -and ($denyClass -ne $ACE.InheritedObjectType)) { continue }
-        $denySelf = -not ((([string]$deny.PropagationFlags)) -match 'InheritOnly')
-        if ($allowSelf -and -not $denySelf) { continue }
-        $denyKids = ($deny.InheritanceFlags -band $ci) -or ($deny.InheritanceFlags -band $oi)
-        if ($allowKids -and -not $denyKids) { continue }
-        $denyMask = ConvertTo-ExpandedADRightsValue -Rights $deny.ActiveDirectoryRights
-        if (-not $denyMask) { continue }
-        if (($allowMask -band $denyMask) -eq $allowMask) { return $true }
-    }
-    return $false
-}
 function Get-OUPermissions {
     [CmdletBinding()]
     param(
@@ -80716,7 +80730,7 @@ function Get-AuthNObjectWriter {
     if ($Unread) { $Unread.Value = $false }
     $aclResult = $null
     try {
-        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly @ConnectionParams
+        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
     } catch {
         Write-Log "[Get-AuthenticationPolicySilos] The ACL of $DistinguishedName could not be read: $_"
     }
@@ -83301,7 +83315,7 @@ function Get-TakeoverHolderControl {
     foreach ($target in $targets.Values) {
         $aclResult = $null
         try {
-            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @ConnectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
         } catch {
             Write-Log "[Get-TakeoverHolderControl] ACL of $($target.DN) could not be read: $_"
         }
@@ -83395,7 +83409,7 @@ function Get-DangerousACLs {
             $domainDN = $Script:LDAPContext.DomainDN
             Show-SubHeader "Analyzing Domain root ACLs..." -ObjectType "DangerousACL"
             Write-Log "[Get-DangerousACLs] Domain DN: $domainDN"
-            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly -ExcludeDenied @connectionParams
             if (-not $aclResult) {
                 Show-Line "Failed to retrieve ACLs for domain root" -Class Note
                 return
@@ -83803,7 +83817,7 @@ function Get-CriticalObjectACLs {
             $noGuid = '00000000-0000-0000-0000-000000000000'
             $findings = @()
             foreach ($target in $targets) {
-                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @PSBoundParameters
+                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @PSBoundParameters
                 if (-not $aclResult) {
                     $unread += $target.Label
                     continue
@@ -84649,7 +84663,7 @@ function Get-AddComputerRights {
             Write-Log "[Get-AddComputerRights] Default computer container: $computersContainerDN"
             $createComputerAccounts = @()
             $computerClassGUID = 'bf967a86-0de6-11d0-a285-00aa003049e2'
-            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly -ExcludeDenied @connectionParams
             $containerUnread = -not $aclResult
             if ($aclResult -and $aclResult.ACEs) {
                 $seenSIDs = @{}
@@ -95546,7 +95560,7 @@ function Get-ExchangeInfrastructure {
                 $domainACEs = @()
                 $domainACLReadable = $false
                 try {
-                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @connectionParams
+                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly -ExcludeDenied @connectionParams
                     if ($domainACL) {
                         $domainACLReadable = $true
                         $domainACEs = @($domainACL.ACEs)
@@ -99249,7 +99263,7 @@ function Show-DeletedObjectsReaders {
         Show-Line "The ACL of the deleted objects container is readable by administrators only - other readers not checked" -Class Note
         return
     }
-    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly @ConnectionParams
+    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly -ExcludeDenied @ConnectionParams
     if (-not $aclResult) {
         Show-Line "The ACL of the deleted objects container could not be parsed - who may list deleted objects was not checked" -Class Note
         return
@@ -110097,7 +110111,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-1442"
+$Script:adPEASVersion = "2.15.0+20261213-1519"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

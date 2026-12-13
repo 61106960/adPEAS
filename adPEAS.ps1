@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 14:42:13
-    Version: 2.15.0+20261213-1442
+    Build: 2026-12-13 15:19:20
+    Version: 2.15.0+20261213-1519
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -1269,6 +1269,109 @@ function Test-OwnerCanWriteDacl {
             return ([string]$ace.AccessControlType -eq 'Allow')
         }
     }
+    return $false
+}
+
+<#
+.SYNOPSIS
+    Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
+.DESCRIPTION
+    Deny ACEs count, they are not skipped. Windows evaluates the DACL in order and the
+    first ACE that decides a right wins, so a Deny cancels only an Allow it precedes. In
+    the canonical order explicit ACEs come before inherited ones, and inherited ACEs come
+    in generations - the parent's before the grandparent's ("Order of ACEs in a DACL",
+    Microsoft). A Deny the domain root passes down therefore takes nothing from an Allow
+    an OU closer to the object passes down. A delegation a Deny does neutralise is not
+    access anybody has - and reporting it is the finding type that loses an argument with
+    the person who hardened the domain.
+
+    Deliberately conservative. True is returned only when ONE Deny ACE for the same
+    trustee SID covers every right bit the Allow grants, carries the same ObjectType or
+    an empty one, is limited to the same object class or to none, and reaches at least
+    as far as the Allow does. Several Deny ACEs are not unioned, and an Allow that is
+    only partly denied stays a finding: a false negative here hides real access, which
+    is worse than the false positive it would replace.
+
+    The reach test is the same ContainerInherit/ObjectInherit and InheritOnly pair the
+    caller uses for the Allow side - a Deny that does not apply where the Allow applies
+    denies nothing there.
+.PARAMETER ACE
+    The Allow ACE under test.
+.PARAMETER DenyACEs
+    The Deny ACEs of the same security descriptor.
+.PARAMETER AccessRules
+    All rules of the same descriptor in DACL order, as GetAccessRules returns them. With
+    them a Deny counts only where it comes before the Allow. Without them the only order
+    known is explicit before inherited, so an inherited Deny still cancels any inherited
+    Allow.
+#>
+function Test-ACEFullyDenied {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] $ACE,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
+    )
+
+    # Positions by reference: two ACEs with the same trustee, mask and flags are still two
+    # entries at two places in the DACL.
+    $ruleOrder = $null
+    $allowPosition = -1
+    if ($null -ne $AccessRules) {
+        $ruleOrder = @($AccessRules)
+        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
+        }
+    }
+
+    # Through ConvertTo-ExpandedADRightsValue, not the raw enum: a mask written with a
+    # generic bit ("(A;;GA;;;<sid>)") has no named value, and a raw comparison would
+    # miss that a Deny covers it.
+    $allowMask = ConvertTo-ExpandedADRightsValue -Rights $ACE.ActiveDirectoryRights
+    if (-not $allowMask) { return $false }
+
+    $ci = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit
+    $oi = [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+
+    $allowSelf = -not ((([string]$ACE.PropagationFlags)) -match 'InheritOnly')
+    $allowKids = ($ACE.InheritanceFlags -band $ci) -or ($ACE.InheritanceFlags -band $oi)
+
+    foreach ($deny in $DenyACEs) {
+        if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
+
+        if ($allowPosition -ge 0) {
+            $denyPosition = -1
+            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
+                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
+            }
+            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
+        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
+            # An inherited Deny is evaluated after every explicit ACE.
+            continue
+        }
+
+        # ObjectType limits a Deny to one attribute or one extended right. An empty
+        # GUID means all of them, which covers whatever the Allow names.
+        $denyObjectType = $deny.ObjectType
+        $denyCoversEveryRight = (-not $denyObjectType) -or ($denyObjectType -eq [GUID]::Empty)
+        if (-not $denyCoversEveryRight -and ($denyObjectType -ne $ACE.ObjectType)) { continue }
+
+        # InheritedObjectType limits it to one object class, same reasoning.
+        $denyClass = $deny.InheritedObjectType
+        $denyCoversEveryClass = (-not $denyClass) -or ($denyClass -eq [GUID]::Empty)
+        if (-not $denyCoversEveryClass -and ($denyClass -ne $ACE.InheritedObjectType)) { continue }
+
+        $denySelf = -not ((([string]$deny.PropagationFlags)) -match 'InheritOnly')
+        if ($allowSelf -and -not $denySelf) { continue }
+
+        $denyKids = ($deny.InheritanceFlags -band $ci) -or ($deny.InheritanceFlags -band $oi)
+        if ($allowKids -and -not $denyKids) { continue }
+
+        $denyMask = ConvertTo-ExpandedADRightsValue -Rights $deny.ActiveDirectoryRights
+        if (-not $denyMask) { continue }
+        if (($allowMask -band $denyMask) -eq $allowMask) { return $true }
+    }
+
     return $false
 }
 
@@ -45121,6 +45224,13 @@ function Get-ObjectACL {
 .PARAMETER DenyOnly
     Only return Deny ACEs (exclude Allow).
 
+.PARAMETER ExcludeDenied
+    Leave out an Allow ACE that a Deny ACE for the same trustee cancels completely, by the
+    rule of Test-ACEFullyDenied: one Deny earlier in the DACL that covers every right bit,
+    the object type and the reach of the Allow. An Allow that is only partly denied stays.
+    Needs the descriptor itself; one already parsed elsewhere carries no DACL order and
+    is returned unchanged.
+
 .PARAMETER IncludeObjectInfo
     Include object information (DN, objectClass) in output.
 
@@ -45238,6 +45348,9 @@ function Get-ObjectACL {
         [Parameter(Mandatory=$false)]
         [switch]$DenyOnly,
 
+        [Parameter(Mandatory=$false)]
+        [switch]$ExcludeDenied,
+
         # A descriptor the caller already holds, so the LDAP read below is skipped.
         #
         # This function reads exactly one object, so a caller that needs the ACLs of many -
@@ -45348,6 +45461,9 @@ function Get-ObjectACL {
             # Handle if already parsed by Get-DomainObject -ShowACE
             if ($securityDescriptor -is [PSCustomObject] -and $securityDescriptor.ACEs) {
                 $parsedSD = $securityDescriptor
+                if ($ExcludeDenied) {
+                    Write-Log "[Get-ObjectACL] Descriptor of $targetDN parsed elsewhere - no DACL order, Deny ACEs not netted"
+                }
             }
             elseif ($securityDescriptor -is [System.DirectoryServices.ActiveDirectorySecurity] -or
                     $securityDescriptor -is [byte[]] -or
@@ -45366,8 +45482,19 @@ function Get-ObjectACL {
                 # Parse ACEs with extended information
                 $ACEList = @()
 
+                $denyRules = @()
+                if ($ExcludeDenied) {
+                    $denyRules = @(@($DACL) | Where-Object { [string]$_.AccessControlType -eq 'Deny' })
+                }
+
                 foreach ($ACE in $DACL) {
                     $TrusteeSID = $ACE.IdentityReference.Value
+
+                    if ($denyRules.Count -gt 0 -and [string]$ACE.AccessControlType -eq 'Allow' -and
+                        (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyRules -AccessRules $DACL)) {
+                        Write-Log "[Get-ObjectACL] Allow ACE of $TrusteeSID ($($ACE.ActiveDirectoryRights)) on $targetDN left out: a Deny ACE cancels it completely"
+                        continue
+                    }
                     $TrusteeName = if (-not $NoResolveSIDs) { ConvertFrom-SID -SID $TrusteeSID } else { $TrusteeSID }
 
                     # Resolve ObjectType GUID (extended rights, property sets)
@@ -98187,109 +98314,6 @@ function Get-ACEInheritanceSource {
     Author: Alexander Sturz (@_61106960_)
 #>
 
-<#
-.SYNOPSIS
-    Answers whether a Deny ACE in the same DACL cancels an Allow ACE completely.
-.DESCRIPTION
-    Deny ACEs count, they are not skipped. Windows evaluates the DACL in order and the
-    first ACE that decides a right wins, so a Deny cancels only an Allow it precedes. In
-    the canonical order explicit ACEs come before inherited ones, and inherited ACEs come
-    in generations - the parent's before the grandparent's ("Order of ACEs in a DACL",
-    Microsoft). A Deny the domain root passes down therefore takes nothing from an Allow
-    an OU closer to the object passes down. A delegation a Deny does neutralise is not
-    access anybody has - and reporting it is the finding type that loses an argument with
-    the person who hardened the domain.
-
-    Deliberately conservative. True is returned only when ONE Deny ACE for the same
-    trustee SID covers every right bit the Allow grants, carries the same ObjectType or
-    an empty one, is limited to the same object class or to none, and reaches at least
-    as far as the Allow does. Several Deny ACEs are not unioned, and an Allow that is
-    only partly denied stays a finding: a false negative here hides real access, which
-    is worse than the false positive it would replace.
-
-    The reach test is the same ContainerInherit/ObjectInherit and InheritOnly pair the
-    caller uses for the Allow side - a Deny that does not apply where the Allow applies
-    denies nothing there.
-.PARAMETER ACE
-    The Allow ACE under test.
-.PARAMETER DenyACEs
-    The Deny ACEs of the same security descriptor.
-.PARAMETER AccessRules
-    All rules of the same descriptor in DACL order, as GetAccessRules returns them. With
-    them a Deny counts only where it comes before the Allow. Without them the only order
-    known is explicit before inherited, so an inherited Deny still cancels any inherited
-    Allow.
-#>
-function Test-ACEFullyDenied {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)] $ACE,
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] $DenyACEs,
-        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] $AccessRules
-    )
-
-    # Positions by reference: two ACEs with the same trustee, mask and flags are still two
-    # entries at two places in the DACL.
-    $ruleOrder = $null
-    $allowPosition = -1
-    if ($null -ne $AccessRules) {
-        $ruleOrder = @($AccessRules)
-        for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
-            if ([object]::ReferenceEquals($ruleOrder[$i], $ACE)) { $allowPosition = $i; break }
-        }
-    }
-
-    # Through ConvertTo-ExpandedADRightsValue, not the raw enum: a mask written with a
-    # generic bit ("(A;;GA;;;<sid>)") has no named value, and a raw comparison would
-    # miss that a Deny covers it.
-    $allowMask = ConvertTo-ExpandedADRightsValue -Rights $ACE.ActiveDirectoryRights
-    if (-not $allowMask) { return $false }
-
-    $ci = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit
-    $oi = [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
-
-    $allowSelf = -not ((([string]$ACE.PropagationFlags)) -match 'InheritOnly')
-    $allowKids = ($ACE.InheritanceFlags -band $ci) -or ($ACE.InheritanceFlags -band $oi)
-
-    foreach ($deny in $DenyACEs) {
-        if ($deny.IdentityReference.Value -ne $ACE.IdentityReference.Value) { continue }
-
-        if ($allowPosition -ge 0) {
-            $denyPosition = -1
-            for ($i = 0; $i -lt $ruleOrder.Count; $i++) {
-                if ([object]::ReferenceEquals($ruleOrder[$i], $deny)) { $denyPosition = $i; break }
-            }
-            if ($denyPosition -lt 0 -or $denyPosition -gt $allowPosition) { continue }
-        } elseif ($deny.IsInherited -and -not $ACE.IsInherited) {
-            # An inherited Deny is evaluated after every explicit ACE.
-            continue
-        }
-
-        # ObjectType limits a Deny to one attribute or one extended right. An empty
-        # GUID means all of them, which covers whatever the Allow names.
-        $denyObjectType = $deny.ObjectType
-        $denyCoversEveryRight = (-not $denyObjectType) -or ($denyObjectType -eq [GUID]::Empty)
-        if (-not $denyCoversEveryRight -and ($denyObjectType -ne $ACE.ObjectType)) { continue }
-
-        # InheritedObjectType limits it to one object class, same reasoning.
-        $denyClass = $deny.InheritedObjectType
-        $denyCoversEveryClass = (-not $denyClass) -or ($denyClass -eq [GUID]::Empty)
-        if (-not $denyCoversEveryClass -and ($denyClass -ne $ACE.InheritedObjectType)) { continue }
-
-        $denySelf = -not ((([string]$deny.PropagationFlags)) -match 'InheritOnly')
-        if ($allowSelf -and -not $denySelf) { continue }
-
-        $denyKids = ($deny.InheritanceFlags -band $ci) -or ($deny.InheritanceFlags -band $oi)
-        if ($allowKids -and -not $denyKids) { continue }
-
-        $denyMask = ConvertTo-ExpandedADRightsValue -Rights $deny.ActiveDirectoryRights
-        if (-not $denyMask) { continue }
-        if (($allowMask -band $denyMask) -eq $allowMask) { return $true }
-    }
-
-    return $false
-}
-
 function Get-OUPermissions {
     [CmdletBinding()]
     param(
@@ -127307,7 +127331,7 @@ function Get-AuthNObjectWriter {
     if ($Unread) { $Unread.Value = $false }
     $aclResult = $null
     try {
-        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly @ConnectionParams
+        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
     } catch {
         Write-Log "[Get-AuthenticationPolicySilos] The ACL of $DistinguishedName could not be read: $_"
     }
@@ -131755,7 +131779,7 @@ function Get-TakeoverHolderControl {
     foreach ($target in $targets.Values) {
         $aclResult = $null
         try {
-            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @ConnectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
         } catch {
             Write-Log "[Get-TakeoverHolderControl] ACL of $($target.DN) could not be read: $_"
         }
@@ -131922,7 +131946,7 @@ function Get-DangerousACLs {
 
             Write-Log "[Get-DangerousACLs] Domain DN: $domainDN"
 
-            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly -ExcludeDenied @connectionParams
 
             if (-not $aclResult) {
                 Show-Line "Failed to retrieve ACLs for domain root" -Class Note
@@ -132563,7 +132587,7 @@ function Get-CriticalObjectACLs {
 
             $findings = @()
             foreach ($target in $targets) {
-                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @PSBoundParameters
+                $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @PSBoundParameters
                 if (-not $aclResult) {
                     $unread += $target.Label
                     continue
@@ -134071,7 +134095,7 @@ function Get-AddComputerRights {
             # No -ExplicitOnly: a CreateChild grant inherited from the domain root creates
             # computer accounts exactly as an explicit one does.
             $computerClassGUID = 'bf967a86-0de6-11d0-a285-00aa003049e2'
-            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly -ExcludeDenied @connectionParams
             $containerUnread = -not $aclResult
 
             if ($aclResult -and $aclResult.ACEs) {
@@ -152457,7 +152481,7 @@ function Get-ExchangeInfrastructure {
                 $domainACEs = @()
                 $domainACLReadable = $false
                 try {
-                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @connectionParams
+                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly -ExcludeDenied @connectionParams
                     if ($domainACL) {
                         $domainACLReadable = $true
                         $domainACEs = @($domainACL.ACEs)
@@ -159134,7 +159158,7 @@ function Show-DeletedObjectsReaders {
         return
     }
 
-    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly @ConnectionParams
+    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly -ExcludeDenied @ConnectionParams
     if (-not $aclResult) {
         Show-Line "The ACL of the deleted objects container could not be parsed - who may list deleted objects was not checked" -Class Note
         return
@@ -172068,7 +172092,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1442"
+$Script:adPEASVersion = "2.15.0+20261213-1519"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

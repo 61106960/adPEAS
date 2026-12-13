@@ -1260,7 +1260,7 @@ function Get-ExchangeInfrastructure {
                 $domainACEs = @()
                 $domainACLReadable = $false
                 try {
-                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly @connectionParams
+                    $domainACL = Get-ObjectACL -DistinguishedName $domainDN -AllowOnly -ExcludeDenied @connectionParams
                     if ($domainACL) {
                         $domainACLReadable = $true
                         $domainACEs = @($domainACL.ACEs)

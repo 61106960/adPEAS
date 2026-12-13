@@ -134,7 +134,7 @@ function Get-AddComputerRights {
             # No -ExplicitOnly: a CreateChild grant inherited from the domain root creates
             # computer accounts exactly as an explicit one does.
             $computerClassGUID = 'bf967a86-0de6-11d0-a285-00aa003049e2'
-            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $computersContainerDN -Rights 'GenericAll','CreateChild' -AllowOnly -ExcludeDenied @connectionParams
             $containerUnread = -not $aclResult
 
             if ($aclResult -and $aclResult.ACEs) {

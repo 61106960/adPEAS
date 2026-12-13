@@ -557,7 +557,7 @@ function Get-AuthNObjectWriter {
     if ($Unread) { $Unread.Value = $false }
     $aclResult = $null
     try {
-        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly @ConnectionParams
+        $aclResult = Get-ObjectACL -DistinguishedName $DistinguishedName -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
     } catch {
         Write-Log "[Get-AuthenticationPolicySilos] The ACL of $DistinguishedName could not be read: $_"
     }

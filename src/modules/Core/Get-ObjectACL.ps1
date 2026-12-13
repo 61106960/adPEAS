@@ -73,6 +73,13 @@ function Get-ObjectACL {
 .PARAMETER DenyOnly
     Only return Deny ACEs (exclude Allow).
 
+.PARAMETER ExcludeDenied
+    Leave out an Allow ACE that a Deny ACE for the same trustee cancels completely, by the
+    rule of Test-ACEFullyDenied: one Deny earlier in the DACL that covers every right bit,
+    the object type and the reach of the Allow. An Allow that is only partly denied stays.
+    Needs the descriptor itself; one already parsed elsewhere carries no DACL order and
+    is returned unchanged.
+
 .PARAMETER IncludeObjectInfo
     Include object information (DN, objectClass) in output.
 
@@ -190,6 +197,9 @@ function Get-ObjectACL {
         [Parameter(Mandatory=$false)]
         [switch]$DenyOnly,
 
+        [Parameter(Mandatory=$false)]
+        [switch]$ExcludeDenied,
+
         # A descriptor the caller already holds, so the LDAP read below is skipped.
         #
         # This function reads exactly one object, so a caller that needs the ACLs of many -
@@ -300,6 +310,9 @@ function Get-ObjectACL {
             # Handle if already parsed by Get-DomainObject -ShowACE
             if ($securityDescriptor -is [PSCustomObject] -and $securityDescriptor.ACEs) {
                 $parsedSD = $securityDescriptor
+                if ($ExcludeDenied) {
+                    Write-Log "[Get-ObjectACL] Descriptor of $targetDN parsed elsewhere - no DACL order, Deny ACEs not netted"
+                }
             }
             elseif ($securityDescriptor -is [System.DirectoryServices.ActiveDirectorySecurity] -or
                     $securityDescriptor -is [byte[]] -or
@@ -318,8 +331,19 @@ function Get-ObjectACL {
                 # Parse ACEs with extended information
                 $ACEList = @()
 
+                $denyRules = @()
+                if ($ExcludeDenied) {
+                    $denyRules = @(@($DACL) | Where-Object { [string]$_.AccessControlType -eq 'Deny' })
+                }
+
                 foreach ($ACE in $DACL) {
                     $TrusteeSID = $ACE.IdentityReference.Value
+
+                    if ($denyRules.Count -gt 0 -and [string]$ACE.AccessControlType -eq 'Allow' -and
+                        (Test-ACEFullyDenied -ACE $ACE -DenyACEs $denyRules -AccessRules $DACL)) {
+                        Write-Log "[Get-ObjectACL] Allow ACE of $TrusteeSID ($($ACE.ActiveDirectoryRights)) on $targetDN left out: a Deny ACE cancels it completely"
+                        continue
+                    }
                     $TrusteeName = if (-not $NoResolveSIDs) { ConvertFrom-SID -SID $TrusteeSID } else { $TrusteeSID }
 
                     # Resolve ObjectType GUID (extended rights, property sets)

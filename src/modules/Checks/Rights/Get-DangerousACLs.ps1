@@ -262,7 +262,7 @@ function Get-TakeoverHolderControl {
     foreach ($target in $targets.Values) {
         $aclResult = $null
         try {
-            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly @ConnectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $target.DN -DangerousOnly -AllowOnly -ExcludeDenied @ConnectionParams
         } catch {
             Write-Log "[Get-TakeoverHolderControl] ACL of $($target.DN) could not be read: $_"
         }
@@ -429,7 +429,7 @@ function Get-DangerousACLs {
 
             Write-Log "[Get-DangerousACLs] Domain DN: $domainDN"
 
-            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly @connectionParams
+            $aclResult = Get-ObjectACL -DistinguishedName $domainDN -DangerousOnly -AllowOnly -ExcludeDenied @connectionParams
 
             if (-not $aclResult) {
                 Show-Line "Failed to retrieve ACLs for domain root" -Class Note

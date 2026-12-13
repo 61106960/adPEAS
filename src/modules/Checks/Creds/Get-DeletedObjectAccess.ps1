@@ -353,7 +353,7 @@ function Show-DeletedObjectsReaders {
         return
     }
 
-    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly @ConnectionParams
+    $aclResult = Get-ObjectACL -DistinguishedName $ContainerDN -SecurityDescriptor $SecurityDescriptor -AllowOnly -ExcludeDenied @ConnectionParams
     if (-not $aclResult) {
         Show-Line "The ACL of the deleted objects container could not be parsed - who may list deleted objects was not checked" -Class Note
         return
