@@ -438,24 +438,14 @@ function Show-SYSVOLCoverageNote {
 
     if ($null -ne $coverage -and $coverage.SkippedCount -gt 0) {
         Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result of this section is incomplete" -Class Finding
-        foreach ($path in ($coverage.SkippedPaths | Select-Object -First 10)) {
-            Show-Line "  not read: $path" -Class Hint
-        }
-        if ($coverage.SkippedCount -gt 10) {
-            Show-Line "  ... and $($coverage.SkippedCount - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($coverage.SkippedPaths | ForEach-Object { "  not read: $_" }) -Class Hint
         $incomplete = $true
     }
 
     $fileGaps = @(Get-SYSVOLFileGap -FileFilter $FileFilter)
     if ($fileGaps.Count -gt 0) {
         Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result of this section is incomplete" -Class Finding
-        foreach ($gap in ($fileGaps | Select-Object -First 10)) {
-            Show-Line "  not evaluated: $($gap.Path) - $($gap.Reason)" -Class Hint
-        }
-        if ($fileGaps.Count -gt 10) {
-            Show-Line "  ... and $($fileGaps.Count - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($fileGaps | ForEach-Object { "  not evaluated: $($_.Path) - $($_.Reason)" }) -Class Hint
         $incomplete = $true
     }
 
@@ -467,12 +457,7 @@ function Show-SYSVOLCoverageNote {
     }
     if ($unreadPolicies.Count -gt 0) {
         Show-Line "$($unreadPolicies.Count) GPO(s) are read by their clients from a folder adPEAS did not read in full - this section leaves that content out" -Class Hint
-        foreach ($unreadPolicy in ($unreadPolicies | Select-Object -First 10)) {
-            Show-Line "  not read: $($unreadPolicy.DisplayName) $($unreadPolicy.GUID) - $($unreadPolicy.Reason)" -Class Hint
-        }
-        if ($unreadPolicies.Count -gt 10) {
-            Show-Line "  ... and $($unreadPolicies.Count - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($unreadPolicies | ForEach-Object { "  not read: $($_.DisplayName) $($_.GUID) - $($_.Reason)" }) -Class Hint
         $incomplete = $true
     }
 

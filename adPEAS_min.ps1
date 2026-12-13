@@ -26337,6 +26337,8 @@ function Show-Output {
         [Parameter(Mandatory=$false)]
         [switch]$NoCollect,
         [Parameter(Mandatory=$false)]
+        [switch]$CollectOnly,
+        [Parameter(Mandatory=$false)]
         [switch]$Damped
     )
     if ($Object -and $Script:adPEAS_NoSecrets) {
@@ -26358,6 +26360,7 @@ function Show-Output {
             Add-Finding -Class $Class -Text $Value -FindingId $FindingId -ObjectType $ObjectType
         }
     }
+    if ($CollectOnly) { return }
     if ($Logo) {
         Write-adPEASLogo -Version $Value -FileOnly:$FileOnly
         return
@@ -26420,9 +26423,11 @@ function Show-Line {
         [Parameter(Mandatory=$false)]
         [switch]$NoCollect,
         [Parameter(Mandatory=$false)]
-        [switch]$FileOnly
+        [switch]$FileOnly,
+        [Parameter(Mandatory=$false)]
+        [switch]$CollectOnly
     )
-    Show-Output -Value $Text -Class $Class -Raw:$Raw -FindingId $FindingId -NoCollect:$NoCollect -FileOnly:$FileOnly
+    Show-Output -Value $Text -Class $Class -Raw:$Raw -FindingId $FindingId -NoCollect:$NoCollect -FileOnly:$FileOnly -CollectOnly:$CollectOnly
 }
 function Show-KeyValue {
     [CmdletBinding()]
@@ -48685,23 +48690,13 @@ function Show-SYSVOLCoverageNote {
     $incomplete = $false
     if ($null -ne $coverage -and $coverage.SkippedCount -gt 0) {
         Show-Line "$($coverage.SkippedCount) SYSVOL folder(s) could not be read - the result of this section is incomplete" -Class Finding
-        foreach ($path in ($coverage.SkippedPaths | Select-Object -First 10)) {
-            Show-Line "  not read: $path" -Class Hint
-        }
-        if ($coverage.SkippedCount -gt 10) {
-            Show-Line "  ... and $($coverage.SkippedCount - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($coverage.SkippedPaths | ForEach-Object { "  not read: $_" }) -Class Hint
         $incomplete = $true
     }
     $fileGaps = @(Get-SYSVOLFileGap -FileFilter $FileFilter)
     if ($fileGaps.Count -gt 0) {
         Show-Line "$($fileGaps.Count) SYSVOL file(s) could not be read or parsed - the result of this section is incomplete" -Class Finding
-        foreach ($gap in ($fileGaps | Select-Object -First 10)) {
-            Show-Line "  not evaluated: $($gap.Path) - $($gap.Reason)" -Class Hint
-        }
-        if ($fileGaps.Count -gt 10) {
-            Show-Line "  ... and $($fileGaps.Count - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($fileGaps | ForEach-Object { "  not evaluated: $($_.Path) - $($_.Reason)" }) -Class Hint
         $incomplete = $true
     }
     $unreadPolicies = @()
@@ -48710,12 +48705,7 @@ function Show-SYSVOLCoverageNote {
     }
     if ($unreadPolicies.Count -gt 0) {
         Show-Line "$($unreadPolicies.Count) GPO(s) are read by their clients from a folder adPEAS did not read in full - this section leaves that content out" -Class Hint
-        foreach ($unreadPolicy in ($unreadPolicies | Select-Object -First 10)) {
-            Show-Line "  not read: $($unreadPolicy.DisplayName) $($unreadPolicy.GUID) - $($unreadPolicy.Reason)" -Class Hint
-        }
-        if ($unreadPolicies.Count -gt 10) {
-            Show-Line "  ... and $($unreadPolicies.Count - 10) more" -Class Hint
-        }
+        Show-LineList -Item @($unreadPolicies | ForEach-Object { "  not read: $($_.DisplayName) $($_.GUID) - $($_.Reason)" }) -Class Hint
         $incomplete = $true
     }
     return $incomplete
@@ -49905,6 +49895,51 @@ function Format-adPEASError {
     }
     if ($where.Count -eq 0) { return $text }
     return "$text [at $($where -join ', ')]"
+}
+function Show-LineList {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [string[]]$Item,
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('Finding', 'Hint', 'Note', 'Secure', 'Standard')]
+        [string]$Class = 'Standard',
+        [Parameter(Mandatory = $false)]
+        [int]$First = 10
+    )
+    $items = @($Item)
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        Show-Line $items[$i] -Class $Class -CollectOnly:($i -ge $First)
+    }
+    if ($items.Count -gt $First) {
+        Show-Line "  ... and $($items.Count - $First) more" -Class $Class -NoCollect
+    }
+}
+function Show-InlineList {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Text,
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [string[]]$Item,
+        [Parameter(Mandatory = $false)]
+        [string]$Separator = ', ',
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('Finding', 'Hint', 'Note', 'Secure', 'Standard')]
+        [string]$Class = 'Standard',
+        [Parameter(Mandatory = $false)]
+        [int]$First = 10
+    )
+    $items = @($Item)
+    if ($items.Count -le $First) {
+        Show-Line "$Text$($items -join $Separator)" -Class $Class
+        return
+    }
+    $shown = @($items | Select-Object -First $First) -join $Separator
+    Show-Line "$Text$shown and $($items.Count - $First) more" -Class $Class -NoCollect
+    Show-Line "$Text$($items -join $Separator)" -Class $Class -CollectOnly
 }
 $Script:ASN1_BOOLEAN           = 0x01
 $Script:ASN1_INTEGER           = 0x02
@@ -63591,12 +63626,7 @@ function Show-OUPermissionsCoverageNote {
     $unread = @($UnreadOUs | Where-Object { $_ })
     if ($unread.Count -eq 0) { return $false }
     Show-Line "The security descriptor of $($unread.Count) of $TotalOUs object(s) could not be read - the result below is incomplete" -Class Finding
-    foreach ($unreadDN in ($unread | Select-Object -First 10)) {
-        Show-Line "  not read: $unreadDN" -Class Hint
-    }
-    if ($unread.Count -gt 10) {
-        Show-Line "  ... and $($unread.Count - 10) more" -Class Hint
-    }
+    Show-LineList -Item @($unread | ForEach-Object { "  not read: $_" }) -Class Hint
     return $true
 }
 function Get-GPOLinkage {
@@ -68405,9 +68435,7 @@ function Invoke-PortScan {
                 Show-Line "$givenNameless target(s) without a name - not scanned" -Class Note
             }
             if ($unresolved.Count -gt 0) {
-                $shown = @($unresolved | Select-Object -First 10)
-                $more = if ($unresolved.Count -gt $shown.Count) { " and $($unresolved.Count - $shown.Count) more" } else { '' }
-                Show-Line "$($unresolved.Count) name(s) without an address - not scanned: $($shown -join ', ')$more" -Class Note
+                Show-InlineList -Text "$($unresolved.Count) name(s) without an address - not scanned: " -Item @($unresolved) -Class Note
             }
             if ($addresses.Count -eq 0) {
                 Show-Line "No address to scan" -Class Note
@@ -82692,9 +82720,8 @@ function Show-LogonScriptCoverage {
     param([string[]]$Unchecked, [int]$LocalAccounts)
     if (@($Unchecked).Count -gt 0) {
         $distinctReasons = @($Unchecked | Select-Object -Unique)
-        $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
-        if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
-        Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
+        Show-InlineList -Text "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: " `
+            -Item $distinctReasons -Separator '; ' -Class Note
     }
     if ($LocalAccounts -gt 0) {
         Show-Line "$LocalAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note
@@ -89275,10 +89302,8 @@ function Get-GPOPermissions {
                 $sysvolCoverageIncomplete = $true
             }
             elseif (@($Script:_gpoSysvolUnread).Count -gt 0) {
-                $unreadNames = @(@($Script:_gpoSysvolUnread) | Select-Object -First 10)
-                $unreadMore = @($Script:_gpoSysvolUnread).Count - $unreadNames.Count
-                $unreadList = ($unreadNames -join ', ') + $(if ($unreadMore -gt 0) { " and $unreadMore more" } else { '' })
-                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: $unreadList" -Class Finding
+                Show-InlineList -Text "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: " `
+                    -Item @($Script:_gpoSysvolUnread) -Class Finding
                 $sysvolCoverageIncomplete = $true
             }
             if (@($vulnerableGPOs).Count -gt 0) {
@@ -110083,7 +110108,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261212-2058"
+$Script:adPEASVersion = "2.15.0+20261213-0007"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

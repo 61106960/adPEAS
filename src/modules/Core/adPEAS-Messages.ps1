@@ -896,6 +896,10 @@ function Sort-FindingsByCategory {
 .PARAMETER FileOnly
     With -Logo or a plain line: writes it to the text report only, not to the console.
 
+.PARAMETER CollectOnly
+    The HTML and JSON reports only, not the console or the text report: the rest of a list
+    the console cuts short (Show-LineList).
+
 .PARAMETER ObjectType
     The _adPEASObjectType for SubHeader checks. Used for tooltip lookup in HTML reports.
 
@@ -949,6 +953,9 @@ function Show-Output {
         [Parameter(Mandatory=$false)]
         [switch]$NoCollect,
 
+        [Parameter(Mandatory=$false)]
+        [switch]$CollectOnly,
+
         # With -Class Hint or Secure: no trigger colours a row of the object above that class.
         [Parameter(Mandatory=$false)]
         [switch]$Damped
@@ -989,6 +996,8 @@ function Show-Output {
         }
     }
     # =========================================================================
+
+    if ($CollectOnly) { return }
 
     if ($Logo) {
         Write-adPEASLogo -Version $Value -FileOnly:$FileOnly
@@ -1124,10 +1133,14 @@ function Show-Line {
 
         # The text report only, not the console - see Show-ScanLogo.
         [Parameter(Mandatory=$false)]
-        [switch]$FileOnly
+        [switch]$FileOnly,
+
+        # The HTML and JSON reports only, not the console or the text report - see Show-LineList.
+        [Parameter(Mandatory=$false)]
+        [switch]$CollectOnly
     )
 
-    Show-Output -Value $Text -Class $Class -Raw:$Raw -FindingId $FindingId -NoCollect:$NoCollect -FileOnly:$FileOnly
+    Show-Output -Value $Text -Class $Class -Raw:$Raw -FindingId $FindingId -NoCollect:$NoCollect -FileOnly:$FileOnly -CollectOnly:$CollectOnly
 }
 
 <#

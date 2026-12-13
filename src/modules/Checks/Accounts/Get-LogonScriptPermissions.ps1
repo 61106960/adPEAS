@@ -206,9 +206,8 @@ function Show-LogonScriptCoverage {
 
     if (@($Unchecked).Count -gt 0) {
         $distinctReasons = @($Unchecked | Select-Object -Unique)
-        $reasonText = (@($distinctReasons | Select-Object -First 10) -join '; ')
-        if ($distinctReasons.Count -gt 10) { $reasonText += "; and $($distinctReasons.Count - 10) more" }
-        Show-Line "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: $reasonText" -Class Note
+        Show-InlineList -Text "$($distinctReasons.Count) logon script(s) could not be checked - who may change them was not evaluated: " `
+            -Item $distinctReasons -Separator '; ' -Class Note
     }
     if ($LocalAccounts -gt 0) {
         Show-Line "$LocalAccounts account(s) run a logon script from a local path, which exists on each computer and is not read over the network" -Class Note

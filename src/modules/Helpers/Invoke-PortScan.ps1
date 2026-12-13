@@ -736,9 +736,7 @@ function Invoke-PortScan {
                 Show-Line "$givenNameless target(s) without a name - not scanned" -Class Note
             }
             if ($unresolved.Count -gt 0) {
-                $shown = @($unresolved | Select-Object -First 10)
-                $more = if ($unresolved.Count -gt $shown.Count) { " and $($unresolved.Count - $shown.Count) more" } else { '' }
-                Show-Line "$($unresolved.Count) name(s) without an address - not scanned: $($shown -join ', ')$more" -Class Note
+                Show-InlineList -Text "$($unresolved.Count) name(s) without an address - not scanned: " -Item @($unresolved) -Class Note
             }
 
             if ($addresses.Count -eq 0) {

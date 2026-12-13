@@ -957,10 +957,8 @@ function Get-GPOPermissions {
                 $sysvolCoverageIncomplete = $true
             }
             elseif (@($Script:_gpoSysvolUnread).Count -gt 0) {
-                $unreadNames = @(@($Script:_gpoSysvolUnread) | Select-Object -First 10)
-                $unreadMore = @($Script:_gpoSysvolUnread).Count - $unreadNames.Count
-                $unreadList = ($unreadNames -join ', ') + $(if ($unreadMore -gt 0) { " and $unreadMore more" } else { '' })
-                Show-Line "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: $unreadList" -Class Finding
+                Show-InlineList -Text "The NTFS permissions of $(@($Script:_gpoSysvolUnread).Count) of $(@($allGPOs).Count) policy folder(s) in SYSVOL could not be read - who may rewrite their content is unknown: " `
+                    -Item @($Script:_gpoSysvolUnread) -Class Finding
                 $sysvolCoverageIncomplete = $true
             }
 
