@@ -74,9 +74,9 @@ function Get-RODCPasswordReplication {
             Show-SubHeader "Checking the password replication policy and the administrators of read-only Domain Controllers..." -ObjectType "RODCPasswordReplication"
 
             # The Domain Controller definition lives in Get-DomainComputer; a read-only one is
-            # the one with PARTIAL_SECRETS_ACCOUNT.
-            $rodcs = @(Get-DomainComputer -DomainController @PSBoundParameters | Test-AccountActivity -IsEnabled |
-                Where-Object { @($_.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' })
+            # the one with PARTIAL_SECRETS_ACCOUNT (0x04000000), and a disabled one serves
+            # nobody.
+            $rodcs = @(Get-DomainComputer -DomainController -Enabled -LDAPFilter '(userAccountControl:1.2.840.113556.1.4.803:=67108864)' @PSBoundParameters)
             if ($rodcs.Count -eq 0) {
                 Show-Line "No read-only Domain Controller in this domain - there is no password replication policy to check" -Class Note
                 return

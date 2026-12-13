@@ -80961,8 +80961,7 @@ function Get-RODCPasswordReplication {
                 return
             }
             Show-SubHeader "Checking the password replication policy and the administrators of read-only Domain Controllers..." -ObjectType "RODCPasswordReplication"
-            $rodcs = @(Get-DomainComputer -DomainController @PSBoundParameters | Test-AccountActivity -IsEnabled |
-                Where-Object { @($_.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' })
+            $rodcs = @(Get-DomainComputer -DomainController -Enabled -LDAPFilter '(userAccountControl:1.2.840.113556.1.4.803:=67108864)' @PSBoundParameters)
             if ($rodcs.Count -eq 0) {
                 Show-Line "No read-only Domain Controller in this domain - there is no password replication policy to check" -Class Note
                 return
@@ -110131,7 +110130,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-2204"
+$Script:adPEASVersion = "2.15.0+20261213-2229"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

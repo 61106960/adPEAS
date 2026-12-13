@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 22:04:01
-    Version: 2.15.0+20261213-2204
+    Build: 2026-12-13 22:29:40
+    Version: 2.15.0+20261213-2229
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -127717,9 +127717,9 @@ function Get-RODCPasswordReplication {
             Show-SubHeader "Checking the password replication policy and the administrators of read-only Domain Controllers..." -ObjectType "RODCPasswordReplication"
 
             # The Domain Controller definition lives in Get-DomainComputer; a read-only one is
-            # the one with PARTIAL_SECRETS_ACCOUNT.
-            $rodcs = @(Get-DomainComputer -DomainController @PSBoundParameters | Test-AccountActivity -IsEnabled |
-                Where-Object { @($_.userAccountControl) -contains 'PARTIAL_SECRETS_ACCOUNT' })
+            # the one with PARTIAL_SECRETS_ACCOUNT (0x04000000), and a disabled one serves
+            # nobody.
+            $rodcs = @(Get-DomainComputer -DomainController -Enabled -LDAPFilter '(userAccountControl:1.2.840.113556.1.4.803:=67108864)' @PSBoundParameters)
             if ($rodcs.Count -eq 0) {
                 Show-Line "No read-only Domain Controller in this domain - there is no password replication policy to check" -Class Note
                 return
@@ -172180,7 +172180,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2204"
+$Script:adPEASVersion = "2.15.0+20261213-2229"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
