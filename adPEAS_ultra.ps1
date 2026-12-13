@@ -78955,8 +78955,7 @@ function Get-ManagedServiceAccountSecurity {
 	            if ($PSBoundParameters.ContainsKey($connectionKey)) { $connectionParams[$connectionKey] = $PSBoundParameters[$connectionKey] }
 	        }
 	        Show-SubHeader "Analyzing Managed Service Account security..." -ObjectType "gMSA"
-	        $gmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails @PSBoundParameters |
-	            Where-Object { $_.objectClass -icontains 'msDS-GroupManagedServiceAccount' })
+	        $gmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails -LDAPFilter '(objectClass=msDS-GroupManagedServiceAccount)' @PSBoundParameters)
 	        if ($gmsaAccounts.Count -gt 0) {
 	            $nonPrivilegedAccessFindings = @()
 	            $gmsaDescriptors = Get-ManagedAccountDescriptorMap -ConnectionParams $connectionParams
@@ -79174,11 +79173,7 @@ function Get-ManagedServiceAccountSecurity {
 	            Show-Line "No gMSA accounts found in domain" -Class Note
 	        }
 	        Show-SubHeader "Checking for standalone Managed Service Accounts..." -ObjectType "MSA"
-	        $standaloneMSAs = @(Get-DomainUser -GMSA @PSBoundParameters |
-	            Where-Object {
-	                $_.objectClass -icontains 'msDS-ManagedServiceAccount' -and
-	                $_.objectClass -inotcontains 'msDS-GroupManagedServiceAccount'
-	            })
+	        $standaloneMSAs = @(Get-DomainUser -GMSA -LDAPFilter '(&(objectClass=msDS-ManagedServiceAccount)(!(objectClass=msDS-GroupManagedServiceAccount)))' @PSBoundParameters)
 	        if ($standaloneMSAs.Count -gt 0) {
 	            Show-Line "Found $($standaloneMSAs.Count) standalone MSA(s) (legacy, tied to one host):" -Class Hint
 	            foreach ($msa in $standaloneMSAs) {
@@ -79290,8 +79285,7 @@ function Get-ManagedServiceAccountSecurity {
 	            if (@($linkedDMSAs).Count -eq 0) {
 	                Show-Line "No account names or is named by a delegated Managed Service Account" -Class Note
 	            }
-	            $dmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails @PSBoundParameters |
-	                Where-Object { $_.objectClass -icontains 'msDS-DelegatedManagedServiceAccount' })
+	            $dmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails -LDAPFilter '(objectClass=msDS-DelegatedManagedServiceAccount)' @PSBoundParameters)
 	            if ($dmsaAccounts.Count -gt 0) {
 	                Show-SubHeader "Checking who may use delegated Managed Service Accounts..." -ObjectType "dMSA"
 	                $dmsaDescriptors = Get-ManagedAccountDescriptorMap -ConnectionParams $connectionParams
@@ -106909,7 +106903,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-2229"
+$Script:adPEASVersion = "2.15.0+20261213-2255"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

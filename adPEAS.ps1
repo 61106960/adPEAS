@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 22:29:40
-    Version: 2.15.0+20261213-2229
+    Build: 2026-12-13 22:55:38
+    Version: 2.15.0+20261213-2255
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -128674,8 +128674,7 @@ function Get-ManagedServiceAccountSecurity {
             Write-Log "[Get-ManagedServiceAccountSecurity] Checking gMSA password access permissions"
 
             # Get all gMSAs with details (includes msds-groupmsamembership)
-            $gmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails @PSBoundParameters |
-                Where-Object { $_.objectClass -icontains 'msDS-GroupManagedServiceAccount' })
+            $gmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails -LDAPFilter '(objectClass=msDS-GroupManagedServiceAccount)' @PSBoundParameters)
 
             if ($gmsaAccounts.Count -gt 0) {
                 Write-Log "[Get-ManagedServiceAccountSecurity] Found $($gmsaAccounts.Count) gMSA account(s)"
@@ -129004,11 +129003,7 @@ function Get-ManagedServiceAccountSecurity {
             Show-SubHeader "Checking for standalone Managed Service Accounts..." -ObjectType "MSA"
 
             # Get all MSAs (not gMSAs) - these are legacy standalone MSAs
-            $standaloneMSAs = @(Get-DomainUser -GMSA @PSBoundParameters |
-                Where-Object {
-                    $_.objectClass -icontains 'msDS-ManagedServiceAccount' -and
-                    $_.objectClass -inotcontains 'msDS-GroupManagedServiceAccount'
-                })
+            $standaloneMSAs = @(Get-DomainUser -GMSA -LDAPFilter '(&(objectClass=msDS-ManagedServiceAccount)(!(objectClass=msDS-GroupManagedServiceAccount)))' @PSBoundParameters)
 
             if ($standaloneMSAs.Count -gt 0) {
                 # Hint, as STANDALONE_MSA_LEGACY says: a legacy account type is not a
@@ -129179,8 +129174,7 @@ function Get-ManagedServiceAccountSecurity {
                 # migration that ticket carries the replaced account's group memberships.
                 # The same descriptor as on a gMSA, judged the same way. Only where the scan
                 # can read the dMSAs, which by default takes an administrator.
-                $dmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails @PSBoundParameters |
-                    Where-Object { $_.objectClass -icontains 'msDS-DelegatedManagedServiceAccount' })
+                $dmsaAccounts = @(Get-DomainUser -GMSA -ShowGMSADetails -LDAPFilter '(objectClass=msDS-DelegatedManagedServiceAccount)' @PSBoundParameters)
 
                 if ($dmsaAccounts.Count -gt 0) {
                     Show-SubHeader "Checking who may use delegated Managed Service Accounts..." -ObjectType "dMSA"
@@ -172180,7 +172174,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2229"
+$Script:adPEASVersion = "2.15.0+20261213-2255"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
