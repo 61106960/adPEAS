@@ -43918,10 +43918,6 @@ function Test-IsExpectedACLIdentity {
 	            $result.Skip = $true
 	            $result.Reason = "Self-modification identity (normal on containers)"
 	        }
-	        elseif ($SID -in $Script:LegacyCompatibilitySIDs) {
-	            $result.Skip = $true
-	            $result.Reason = "Legacy compatibility identity (normal on containers)"
-	        }
 	        elseif ($SID -in $Script:ContainerOperatorSIDs) {
 	            $result.Skip = $true
 	            $result.Reason = "Operator group (expected to manage computer accounts)"
@@ -106952,7 +106948,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-1106"
+$Script:adPEASVersion = "2.15.0+20261213-1211"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -1224,17 +1224,16 @@ function Test-IsExpectedACLIdentity {
         }
 
         'Container' {
-            # On Containers (like CN=Computers), several identities are expected:
-            # - SELF, Creator Owner: self-modification
-            # - Pre-Win2000: legacy compatibility
-            # - Account/Print Operators: can manage computer accounts by design
+            # On containers like CN=Computers:
+            # - SELF, Creator Owner: grant nothing on the container itself
+            # - Account/Print Operators: create their object classes there by design
+            # Pre-Windows 2000 Compatible Access is not among them: by default it holds only
+            # read rights on CN=Computers and the domain root (measured), so a create right
+            # for it is a delegation like any other - and its members are often
+            # Authenticated Users or Everyone.
             if ($SID -in $Script:SelfModificationSIDs) {
                 $result.Skip = $true
                 $result.Reason = "Self-modification identity (normal on containers)"
-            }
-            elseif ($SID -in $Script:LegacyCompatibilitySIDs) {
-                $result.Skip = $true
-                $result.Reason = "Legacy compatibility identity (normal on containers)"
             }
             elseif ($SID -in $Script:ContainerOperatorSIDs) {
                 $result.Skip = $true

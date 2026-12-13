@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 11:06:34
-    Version: 2.15.0+20261213-1106
+    Build: 2026-12-13 12:11:20
+    Version: 2.15.0+20261213-1211
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -66494,17 +66494,16 @@ function Test-IsExpectedACLIdentity {
         }
 
         'Container' {
-            # On Containers (like CN=Computers), several identities are expected:
-            # - SELF, Creator Owner: self-modification
-            # - Pre-Win2000: legacy compatibility
-            # - Account/Print Operators: can manage computer accounts by design
+            # On containers like CN=Computers:
+            # - SELF, Creator Owner: grant nothing on the container itself
+            # - Account/Print Operators: create their object classes there by design
+            # Pre-Windows 2000 Compatible Access is not among them: by default it holds only
+            # read rights on CN=Computers and the domain root (measured), so a create right
+            # for it is a delegation like any other - and its members are often
+            # Authenticated Users or Everyone.
             if ($SID -in $Script:SelfModificationSIDs) {
                 $result.Skip = $true
                 $result.Reason = "Self-modification identity (normal on containers)"
-            }
-            elseif ($SID -in $Script:LegacyCompatibilitySIDs) {
-                $result.Skip = $true
-                $result.Reason = "Legacy compatibility identity (normal on containers)"
             }
             elseif ($SID -in $Script:ContainerOperatorSIDs) {
                 $result.Skip = $true
@@ -134165,8 +134164,8 @@ function Get-AddComputerRights {
                     if ($hasCreateChild) {
                         $seenSIDs[$trusteeSID] = $true
 
-                        # Container context: SELF, Creator Owner and Pre-Windows 2000
-                        # Compatible Access are normal here
+                        # Container context: SELF and Creator Owner grant nothing on the
+                        # container itself, the operator groups create there by design
                         $expectedCheck = Test-IsExpectedACLIdentity -SID $trusteeSID -Context 'Container'
                         if ($expectedCheck.Skip) {
                             Write-Log "[Get-AddComputerRights] Skipping expected identity: $($ace.Trustee) ($trusteeSID) - $($expectedCheck.Reason)"
@@ -172096,7 +172095,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1106"
+$Script:adPEASVersion = "2.15.0+20261213-1211"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

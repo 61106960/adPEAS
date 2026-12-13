@@ -175,8 +175,8 @@ function Get-AddComputerRights {
                     if ($hasCreateChild) {
                         $seenSIDs[$trusteeSID] = $true
 
-                        # Container context: SELF, Creator Owner and Pre-Windows 2000
-                        # Compatible Access are normal here
+                        # Container context: SELF and Creator Owner grant nothing on the
+                        # container itself, the operator groups create there by design
                         $expectedCheck = Test-IsExpectedACLIdentity -SID $trusteeSID -Context 'Container'
                         if ($expectedCheck.Skip) {
                             Write-Log "[Get-AddComputerRights] Skipping expected identity: $($ace.Trustee) ($trusteeSID) - $($expectedCheck.Reason)"
