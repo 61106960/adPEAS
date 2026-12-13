@@ -1907,8 +1907,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
             "Tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - denied a logon on member computers by their own name or a group they are a member of, counted per account"
-            "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
-            "A broad group denied, and tier-0 accounts denied on domain controllers - a lockout"
+            "Local account and member of Administrators group, Local account, the local Administrator account by its name, and BUILTIN\Administrators - on a member computer its own group, domain accounts in it included - denied on member computers"
+            "A broad group denied, and tier-0 accounts denied on domain controllers, through BUILTIN\Administrators as well - a lockout"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
         SecureMessage = "The policies that deny a logon keep tier-0 accounts or local administrator accounts off member computers, and none locks out a broad group."

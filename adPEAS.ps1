@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 00:07:43
-    Version: 2.15.0+20261213-0007
+    Build: 2026-12-13 09:47:09
+    Version: 2.15.0+20261213-0947
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32861,8 +32861,8 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Deny access to this computer from the network, Deny log on locally, Deny log on through Remote Desktop Services, Deny log on as a batch job and Deny log on as a service in GptTmpl.inf of every GPO"
             "Tier-0 accounts - members of Domain Admins, Enterprise Admins, Schema Admins or the domain's Administrators - denied a logon on member computers by their own name or a group they are a member of, counted per account"
-            "Local account and member of Administrators group, Local account, and the local Administrator account by its name, denied on member computers"
-            "A broad group denied, and tier-0 accounts denied on domain controllers - a lockout"
+            "Local account and member of Administrators group, Local account, the local Administrator account by its name, and BUILTIN\Administrators - on a member computer its own group, domain accounts in it included - denied on member computers"
+            "A broad group denied, and tier-0 accounts denied on domain controllers, through BUILTIN\Administrators as well - a lockout"
             "Not evaluated: which of several policies setting the same right wins on a machine, and a machine's local policy"
         )
         SecureMessage = "The policies that deny a logon keep tier-0 accounts or local administrator accounts off member computers, and none locks out a broad group."
@@ -135310,11 +135310,14 @@ function Get-GPOLogonRestrictions {
     - Local administrator accounts denied on member computers - Local account and member of
       Administrators group (S-1-5-114), Local account (S-1-5-113), or the local
       Administrator account written by its name, which is how Appendix H enters it: a local
-      administrator's credentials stop working from one machine to the next.
+      administrator's credentials stop working from one machine to the next. BUILTIN\
+      Administrators (S-1-5-32-544) counts as well: on a member computer it is that
+      machine's own group, every local administrator in it, domain accounts included.
     - A broad group denied - Everyone, Authenticated Users, Users, Domain Users, Domain
       Computers, NETWORK, INTERACTIVE - locks out every account in it, administrators
       included; and tier-0 accounts denied a logon on domain controllers are locked out of
-      the domain's own servers. Both are reported as a Hint.
+      the domain's own servers - there the BUILTIN groups are the domain's, and denying
+      Administrators locks out every tier-0 account in it. Both are reported as a Hint.
 
     Across the policies that apply: which tier-0 accounts no policy denies the local or
     Remote Desktop logon on member computers, and whether any denies local administrator
@@ -135817,9 +135820,10 @@ function Test-GPOLogonLockoutSID {
 
     A deny right holds for every account whose token carries a SID it names: the account's
     own, every group the account is a member of, nested, and its primary group with the
-    groups that one is a member of. BUILTIN groups are left out: on a member computer
-    S-1-5-32-544 is that machine's own Administrators group, and the domain's
-    Administrators, which makes the account Tier 0, is not in its token there.
+    groups that one is a member of. BUILTIN groups are left out of TokenSID: on a member
+    computer S-1-5-32-544 is that machine's own Administrators group, and the domain's
+    Administrators, which makes the account Tier 0, is not in its token there. On a domain
+    controller the BUILTIN groups are the domain's own, so DCTokenSID carries them.
 
 .PARAMETER Account
     The Accounts table of Get-Tier0Account: SID -> directory object.
@@ -135828,7 +135832,8 @@ function Test-GPOLogonLockoutSID {
     The domain SID, for the primary group.
 
 .OUTPUTS
-    PSCustomObject per account, by name: SID, Name, TokenSID (hashtable of SIDs).
+    PSCustomObject per account, by name: SID, Name, TokenSID (hashtable of SIDs, the token
+    on a member computer), DCTokenSID (the token on a domain controller).
 
 .NOTES
     Internal helper function
@@ -135858,14 +135863,17 @@ function Get-GPOTier0Subject {
         }
 
         $token = @{ ([string]$sid) = $true }
+        $dcToken = @{ ([string]$sid) = $true }
         foreach ($groupSID in $groupSIDs) {
             $groupText = [string]$groupSID
-            if ($groupText -and -not $groupText.StartsWith('S-1-5-32-')) { $token[$groupText] = $true }
+            if (-not $groupText) { continue }
+            $dcToken[$groupText] = $true
+            if (-not $groupText.StartsWith('S-1-5-32-')) { $token[$groupText] = $true }
         }
 
         $name = [string]$object.sAMAccountName
         if (-not $name) { $name = [string]$sid }
-        [PSCustomObject]@{ SID = [string]$sid; Name = $name; TokenSID = $token }
+        [PSCustomObject]@{ SID = [string]$sid; Name = $name; TokenSID = $token; DCTokenSID = $dcToken }
     }
 
     return @($subjects | Sort-Object Name)
@@ -135933,8 +135941,10 @@ function Format-GPOTier0LogonText {
     - "Locks out ... tier-0 account(s) on domain controllers ..." - the policy reaches a
       domain controller and denies tier-0 accounts a logon there
     - "Keeps ... tier-0 account(s) off member computers ..." - denied on member computers
-    - "Keeps local administrators off member computers ..." - S-1-5-114, S-1-5-113 or the
-      local Administrator account by name, denied on member computers
+    - "Keeps local administrators off member computers ..." - S-1-5-114, S-1-5-113, the
+      local Administrator account by name, or BUILTIN\Administrators, denied on member
+      computers; a logon denied through BUILTIN\Administrators says that domain accounts in
+      the group are kept off too
 
     A lockout is a Hint, the other two Secure; a policy that only denies anyone else -
     Guests, a service account - carries no verdict. A broad group keeps no tier-0 account
@@ -135963,6 +135973,7 @@ function Get-GPOLogonDenialVerdict {
     $tier0OnMembers = [ordered]@{}
     $tier0OnDCs = [ordered]@{}
     $localAdmin = @()
+    $wholeAdminGroup = @()
     $subjects = @($Tier0Subject | Where-Object { $_ })
 
     foreach ($right in $Denial.Keys) {
@@ -135973,19 +135984,25 @@ function Get-GPOLogonDenialVerdict {
                 $lockouts += "$($entry.Name) ($logon)"
             } elseif ($sid) {
                 foreach ($subject in $subjects) {
-                    if (-not $subject.TokenSID.ContainsKey($sid)) { continue }
-                    if ($Reach.ReachesMember) {
+                    if ($Reach.ReachesMember -and $subject.TokenSID.ContainsKey($sid)) {
                         if (-not $tier0OnMembers.Contains($logon)) { $tier0OnMembers[$logon] = @() }
                         $tier0OnMembers[$logon] += [string]$subject.SID
                     }
-                    if ($Reach.ReachesDC) {
+                    $dcToken = $subject.TokenSID
+                    if ($subject.PSObject.Properties['DCTokenSID'] -and $subject.DCTokenSID) { $dcToken = $subject.DCTokenSID }
+                    if ($Reach.ReachesDC -and $dcToken.ContainsKey($sid)) {
                         if (-not $tier0OnDCs.Contains($logon)) { $tier0OnDCs[$logon] = @() }
                         $tier0OnDCs[$logon] += [string]$subject.SID
                     }
                 }
             }
-            $isLocalAdmin = ($sid -eq 'S-1-5-114') -or ($sid -eq 'S-1-5-113') -or ($entry.Local -and [string]$entry.RawName -eq 'Administrator')
-            if ($isLocalAdmin -and $Reach.ReachesMember) { $localAdmin += $logon }
+            # BUILTIN\Administrators on a member computer is that machine's own group: every
+            # local administrator, and every domain account the group holds (user decision).
+            $isLocalAdmin = ($sid -eq 'S-1-5-114') -or ($sid -eq 'S-1-5-113') -or ($sid -eq 'S-1-5-32-544') -or ($entry.Local -and [string]$entry.RawName -eq 'Administrator')
+            if ($isLocalAdmin -and $Reach.ReachesMember) {
+                $localAdmin += $logon
+                if ($sid -eq 'S-1-5-32-544') { $wholeAdminGroup += $logon }
+            }
         }
     }
 
@@ -136003,7 +136020,12 @@ function Get-GPOLogonDenialVerdict {
     if ($lockouts.Count -gt 0) { $text += "Locks out every account of $(@($lockouts | Select-Object -Unique) -join ', ')" }
     if ($tier0OnDCs.Count -gt 0) { $text += Format-GPOTier0LogonText -Lead 'Locks out' -Where 'on domain controllers' -ByLogon $tier0OnDCs -Total $subjects.Count }
     if ($tier0OnMembers.Count -gt 0) { $text += Format-GPOTier0LogonText -Lead 'Keeps' -Where 'off member computers' -ByLogon $tier0OnMembers -Total $subjects.Count }
-    if ($localAdmin.Count -gt 0) { $text += "Keeps local administrators off member computers: $($localAdmin -join ', ')" }
+    if ($localAdmin.Count -gt 0) {
+        $localAdminText = @(foreach ($logon in $localAdmin) {
+            if ($wholeAdminGroup -contains $logon) { "$logon (domain accounts in Administrators included)" } else { $logon }
+        })
+        $text += "Keeps local administrators off member computers: $($localAdminText -join ', ')"
+    }
 
     $severity = 'Standard'
     if ($tier0OnMembers.Count -gt 0 -or $localAdmin.Count -gt 0) { $severity = 'Secure' }
@@ -171993,7 +172015,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-0007"
+$Script:adPEASVersion = "2.15.0+20261213-0947"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
