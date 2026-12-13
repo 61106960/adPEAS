@@ -1887,6 +1887,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Holders granted a right beyond the default - including operator groups, which an identity filter would hide"
             "Default holders the GPO removes, reported as a note rather than a finding"
             "The right baseline for the machines the policy reaches: domain controllers and member computers differ"
+            "A holder written without a domain - Administrator, Guest, DefaultAccount, WDAGUtilityAccount - is each member computer's own built-in account where the policy reaches member computers, not the domain's"
             "Rights granted to broad principals (Everyone, Authenticated Users, Domain Users), which outrank the right's own tier"
             "Whether the GPO currently applies at all"
         )
@@ -2230,6 +2231,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Scheduled tasks in GPO configurations, every Exec action of each"
             "Execution context (SYSTEM, a Tier 0 account, an operator account, any other account)"
+            "An account written without a domain - Administrator and the other built-in names - is the member computer's own account where the task runs on member computers, not the domain's"
             "Whether a path lies in a directory where every user may change or add files by Windows default"
             "UNC paths, whose share decides what the task runs - who may write the share is not read"
             "cmd.exe /c lines with an unquoted program path, which cmd.exe splits at the first space"

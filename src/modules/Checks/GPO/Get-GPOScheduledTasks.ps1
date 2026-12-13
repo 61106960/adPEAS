@@ -169,6 +169,8 @@ function Get-GPOScheduledTasks {
 
                 $totalFiles = @($scheduledTasksFiles).Count
                 $currentIndex = 0
+                $dcOU = $null
+                if ($Script:LDAPContext.DomainDN) { $dcOU = "OU=Domain Controllers,$($Script:LDAPContext.DomainDN)" }
                 foreach ($file in $scheduledTasksFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
@@ -178,7 +180,15 @@ function Get-GPOScheduledTasks {
 
                         try {
                             Write-Log "[Get-GPOScheduledTasks] Reading: $($file.FullName)"
-                            $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
+                            # Whether the computer half reaches member computers, which decides
+                            # what a RunAs name without a domain means (Test-IsMemberLocalTwinName).
+                            $machineReachesMember = $true
+                            if ($null -ne $gpoLinkage -and $gpoLinkage.ContainsKey($gpoGUID)) {
+                                $activeLinks = @($gpoLinkage[$gpoGUID] | Where-Object { $_ -and $_.LinkStatus -ne 'Disabled' })
+                                $machineReachesMember = [bool](Get-GPOMachineScope -GPOGUID $gpoGUID -ActiveLink $activeLinks -DomainControllersOU $dcOU).ReachesMember
+                            }
+                            $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] `
+                                -MachineReachesMember $machineReachesMember
 
                             if ($taskFindings) {
                                 # Three-valued: Get-GPOLinkage returns $null when the linkage
@@ -384,7 +394,12 @@ function Parse-ScheduledTasksXML {
         # Optional: a GPO whose gPCFileSysPath the directory does not record yields an
         # empty string here, and an empty row is skipped rather than printed blank.
         [Parameter(Mandatory=$false)]
-        [string]$GPOPath
+        [string]$GPOPath,
+
+        # Whether the policy's computer half reaches member computers. A user task runs
+        # where its user logs on, which is a member computer.
+        [Parameter(Mandatory=$false)]
+        [bool]$MachineReachesMember = $true
     )
 
     try {
@@ -548,6 +563,7 @@ function Parse-ScheduledTasksXML {
             # also colours the RunAs row (_RunAsSeverity).
             $isPrivilegedAccount = $false
             $runAsCategory = $null
+            $runAsLocalAccount = $false
             if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
                     $accountSID = $null
@@ -555,6 +571,13 @@ function Parse-ScheduledTasksXML {
                         $accountSID = $runAs
                     } else {
                         $accountSID = ConvertTo-SID -Identity $runAs
+                        $memberApplies = ($context -ne 'Machine') -or $MachineReachesMember
+                        if ($accountSID -and $memberApplies -and
+                            (Test-IsMemberLocalTwinName -Name $runAs -SID $accountSID -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+                            # The member computer's own account: no privilege in the domain.
+                            $runAsLocalAccount = $true
+                            $accountSID = $null
+                        }
                     }
 
                     if ($accountSID) {
@@ -629,6 +652,7 @@ function Parse-ScheduledTasksXML {
                 }
             }
 
+            if ($runAsLocalAccount) { $runAs = "$runAs (local account)" }
             $runAsLabel = if ($runAs -and $runAs -ne 'Unknown') { $runAs } else { 'an account the file does not name' }
             if ($isGroupPrincipal) { $runAsLabel = "each logged-on member of $runAs" }
 

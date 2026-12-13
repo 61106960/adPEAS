@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 09:47:09
-    Version: 2.15.0+20261213-0947
+    Build: 2026-12-13 11:06:34
+    Version: 2.15.0+20261213-1106
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32841,6 +32841,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Holders granted a right beyond the default - including operator groups, which an identity filter would hide"
             "Default holders the GPO removes, reported as a note rather than a finding"
             "The right baseline for the machines the policy reaches: domain controllers and member computers differ"
+            "A holder written without a domain - Administrator, Guest, DefaultAccount, WDAGUtilityAccount - is each member computer's own built-in account where the policy reaches member computers, not the domain's"
             "Rights granted to broad principals (Everyone, Authenticated Users, Domain Users), which outrank the right's own tier"
             "Whether the GPO currently applies at all"
         )
@@ -33184,6 +33185,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Scheduled tasks in GPO configurations, every Exec action of each"
             "Execution context (SYSTEM, a Tier 0 account, an operator account, any other account)"
+            "An account written without a domain - Administrator and the other built-in names - is the member computer's own account where the task runs on member computers, not the domain's"
             "Whether a path lies in a directory where every user may change or add files by Windows default"
             "UNC paths, whose share decides what the task runs - who may write the share is not read"
             "cmd.exe /c lines with an unquoted program path, which cmd.exe splits at the first space"
@@ -97027,6 +97029,49 @@ function Add-GPOConditionRow {
 
 <#
 .SYNOPSIS
+    Whether a name a policy writes without a domain means a member computer's own built-in
+    account rather than the domain's.
+
+.DESCRIPTION
+    The machine that applies the policy looks a name without a domain up in its own accounts
+    first, then in its domain. Every member computer has its own Administrator, Guest,
+    DefaultAccount and WDAGUtilityAccount, so a bare name the directory answers with the
+    domain's -500, -501, -503 or -504 is the member's local account there (user decision).
+    A domain controller has no accounts of its own and finds the domain's. Any other bare
+    name finds the domain account on a member too, unless the member has a local account
+    of that name - which the directory does not show.
+
+.PARAMETER Name
+    The name as the policy writes it.
+
+.PARAMETER SID
+    The SID the directory answers for the name.
+
+.PARAMETER DomainSID
+    The SID of the scanned domain.
+
+.OUTPUTS
+    Boolean.
+
+.NOTES
+    Author: Alexander Sturz (@_61106960_)
+#>
+function Test-IsMemberLocalTwinName {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$Name,
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$SID,
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$DomainSID
+    )
+
+    if (-not $Name -or -not $SID -or -not $DomainSID) { return $false }
+    if ($Name.IndexOf([char]92) -ge 0 -or $Name.IndexOf('@') -ge 0) { return $false }
+    return ($SID -match ('^' + [regex]::Escape($DomainSID) + '-(500|501|503|504)$'))
+}
+
+<#
+.SYNOPSIS
     Which kinds of machine a policy's computer settings reach: domain controllers, member
     computers, or both - the defaults a user right is measured against.
 
@@ -134919,6 +134964,7 @@ function Get-GPOUserRightsAssignment {
                         # against a baseline written in SIDs.
                         $holderSIDs = @()
                         $unresolved = @()
+                        $localAccounts = @()
                         foreach ($token in ($m.Groups[1].Value -split ',')) {
                             $raw = $token.Trim().TrimStart('*')
                             if ([string]::IsNullOrWhiteSpace($raw)) { continue }
@@ -134930,6 +134976,14 @@ function Get-GPOUserRightsAssignment {
 
                             $resolved = $null
                             try { $resolved = ConvertTo-SID -Identity $raw } catch { }
+                            # "Administrator" without a domain is each member computer's own
+                            # -500 there. A policy that also reaches the domain controllers is
+                            # read for its member computers.
+                            if ($resolved -and $machineReach.ReachesMember -and
+                                (Test-IsMemberLocalTwinName -Name $raw -SID $resolved -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+                                $localAccounts += $raw
+                                continue
+                            }
                             if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
                         }
 
@@ -134954,12 +135008,15 @@ function Get-GPOUserRightsAssignment {
                         # An unresolvable name cannot be compared, so it is reported rather
                         # than dropped - silently discarding a holder is the one outcome a
                         # rights check must not produce.
-                        $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0)
+                        $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0) -or ($localAccounts.Count -gt 0)
                         if (-not $hasDeviation -and -not $showDefaults) { continue }
 
                         $addedNames = @($added | ForEach-Object { ConvertFrom-SID -SID $_ })
                         if ($unresolved.Count -gt 0) {
                             $addedNames += @($unresolved | ForEach-Object { "$_ [unresolved]" })
+                        }
+                        if ($localAccounts.Count -gt 0) {
+                            $addedNames += @($localAccounts | ForEach-Object { "$_ (local account)" })
                         }
                         $removedNames = @($removed | ForEach-Object { ConvertFrom-SID -SID $_ })
 
@@ -134990,7 +135047,7 @@ function Get-GPOUserRightsAssignment {
                             $allExchange = (@($nonExchange).Count -eq 0)
                         }
 
-                        $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0) {
+                        $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0 -and $localAccounts.Count -eq 0) {
                             # Only default holders removed. Hardening more often than not,
                             # and never something to raise as an exposure.
                             'Note'
@@ -143425,6 +143482,8 @@ function Get-GPOScheduledTasks {
 
                 $totalFiles = @($scheduledTasksFiles).Count
                 $currentIndex = 0
+                $dcOU = $null
+                if ($Script:LDAPContext.DomainDN) { $dcOU = "OU=Domain Controllers,$($Script:LDAPContext.DomainDN)" }
                 foreach ($file in $scheduledTasksFiles) {
                     $currentIndex++
                     if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
@@ -143434,7 +143493,15 @@ function Get-GPOScheduledTasks {
 
                         try {
                             Write-Log "[Get-GPOScheduledTasks] Reading: $($file.FullName)"
-                            $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
+                            # Whether the computer half reaches member computers, which decides
+                            # what a RunAs name without a domain means (Test-IsMemberLocalTwinName).
+                            $machineReachesMember = $true
+                            if ($null -ne $gpoLinkage -and $gpoLinkage.ContainsKey($gpoGUID)) {
+                                $activeLinks = @($gpoLinkage[$gpoGUID] | Where-Object { $_ -and $_.LinkStatus -ne 'Disabled' })
+                                $machineReachesMember = [bool](Get-GPOMachineScope -GPOGUID $gpoGUID -ActiveLink $activeLinks -DomainControllersOU $dcOU).ReachesMember
+                            }
+                            $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] `
+                                -MachineReachesMember $machineReachesMember
 
                             if ($taskFindings) {
                                 # Three-valued: Get-GPOLinkage returns $null when the linkage
@@ -143640,7 +143707,12 @@ function Parse-ScheduledTasksXML {
         # Optional: a GPO whose gPCFileSysPath the directory does not record yields an
         # empty string here, and an empty row is skipped rather than printed blank.
         [Parameter(Mandatory=$false)]
-        [string]$GPOPath
+        [string]$GPOPath,
+
+        # Whether the policy's computer half reaches member computers. A user task runs
+        # where its user logs on, which is a member computer.
+        [Parameter(Mandatory=$false)]
+        [bool]$MachineReachesMember = $true
     )
 
     try {
@@ -143804,6 +143876,7 @@ function Parse-ScheduledTasksXML {
             # also colours the RunAs row (_RunAsSeverity).
             $isPrivilegedAccount = $false
             $runAsCategory = $null
+            $runAsLocalAccount = $false
             if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
                 try {
                     $accountSID = $null
@@ -143811,6 +143884,13 @@ function Parse-ScheduledTasksXML {
                         $accountSID = $runAs
                     } else {
                         $accountSID = ConvertTo-SID -Identity $runAs
+                        $memberApplies = ($context -ne 'Machine') -or $MachineReachesMember
+                        if ($accountSID -and $memberApplies -and
+                            (Test-IsMemberLocalTwinName -Name $runAs -SID $accountSID -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+                            # The member computer's own account: no privilege in the domain.
+                            $runAsLocalAccount = $true
+                            $accountSID = $null
+                        }
                     }
 
                     if ($accountSID) {
@@ -143885,6 +143965,7 @@ function Parse-ScheduledTasksXML {
                 }
             }
 
+            if ($runAsLocalAccount) { $runAs = "$runAs (local account)" }
             $runAsLabel = if ($runAs -and $runAs -ne 'Unknown') { $runAs } else { 'an account the file does not name' }
             if ($isGroupPrincipal) { $runAsLabel = "each logged-on member of $runAs" }
 
@@ -172015,7 +172096,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-0947"
+$Script:adPEASVersion = "2.15.0+20261213-1106"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

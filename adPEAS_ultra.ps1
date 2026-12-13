@@ -24923,6 +24923,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "Holders granted a right beyond the default - including operator groups, which an identity filter would hide"
 	        "Default holders the GPO removes, reported as a note rather than a finding"
 	        "The right baseline for the machines the policy reaches: domain controllers and member computers differ"
+	        "A holder written without a domain - Administrator, Guest, DefaultAccount, WDAGUtilityAccount - is each member computer's own built-in account where the policy reaches member computers, not the domain's"
 	        "Rights granted to broad principals (Everyone, Authenticated Users, Domain Users), which outrank the right's own tier"
 	        "Whether the GPO currently applies at all"
 	    )
@@ -25228,6 +25229,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	    WhatWeCheck = @(
 	        "Scheduled tasks in GPO configurations, every Exec action of each"
 	        "Execution context (SYSTEM, a Tier 0 account, an operator account, any other account)"
+	        "An account written without a domain - Administrator and the other built-in names - is the member computer's own account where the task runs on member computers, not the domain's"
 	        "Whether a path lies in a directory where every user may change or add files by Windows default"
 	        "UNC paths, whose share decides what the task runs - who may write the share is not read"
 	        "cmd.exe /c lines with an unquoted program path, which cmd.exe splits at the first space"
@@ -60543,6 +60545,18 @@ function Add-GPOConditionRow {
 	    $Object | Add-Member -NotePropertyName 'gpoComment' -NotePropertyValue $comment -Force
 	}
 }
+function Test-IsMemberLocalTwinName {
+	[CmdletBinding()]
+	[OutputType([bool])]
+	param(
+	    [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$Name,
+	    [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$SID,
+	    [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$DomainSID
+	)
+	if (-not $Name -or -not $SID -or -not $DomainSID) { return $false }
+	if ($Name.IndexOf([char]92) -ge 0 -or $Name.IndexOf('@') -ge 0) { return $false }
+	return ($SID -match ('^' + [regex]::Escape($DomainSID) + '-(500|501|503|504)$'))
+}
 function Get-GPOMachineScope {
 	[CmdletBinding()]
 	[OutputType([PSCustomObject])]
@@ -82515,6 +82529,7 @@ function Get-GPOUserRightsAssignment {
 	                    if (-not $m.Success) { continue }
 	                    $holderSIDs = @()
 	                    $unresolved = @()
+	                    $localAccounts = @()
 	                    foreach ($token in ($m.Groups[1].Value -split ',')) {
 	                        $raw = $token.Trim().TrimStart('*')
 	                        if ([string]::IsNullOrWhiteSpace($raw)) { continue }
@@ -82524,6 +82539,11 @@ function Get-GPOUserRightsAssignment {
 	                        }
 	                        $resolved = $null
 	                        try { $resolved = ConvertTo-SID -Identity $raw } catch { }
+	                        if ($resolved -and $machineReach.ReachesMember -and
+	                            (Test-IsMemberLocalTwinName -Name $raw -SID $resolved -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+	                            $localAccounts += $raw
+	                            continue
+	                        }
 	                        if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
 	                    }
 	                    $comparison = Compare-UserRightAssignment -Right $right -HolderSID $holderSIDs -Scope $scopes `
@@ -82539,11 +82559,14 @@ function Get-GPOUserRightsAssignment {
 	                        })
 	                    }
 	                    $removed = @($comparison.Removed)
-	                    $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0)
+	                    $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0) -or ($localAccounts.Count -gt 0)
 	                    if (-not $hasDeviation -and -not $showDefaults) { continue }
 	                    $addedNames = @($added | ForEach-Object { ConvertFrom-SID -SID $_ })
 	                    if ($unresolved.Count -gt 0) {
 	                        $addedNames += @($unresolved | ForEach-Object { "$_ [unresolved]" })
+	                    }
+	                    if ($localAccounts.Count -gt 0) {
+	                        $addedNames += @($localAccounts | ForEach-Object { "$_ (local account)" })
 	                    }
 	                    $removedNames = @($removed | ForEach-Object { ConvertFrom-SID -SID $_ })
 	                    $anyBroad = $false
@@ -82560,7 +82583,7 @@ function Get-GPOUserRightsAssignment {
 	                        })
 	                        $allExchange = (@($nonExchange).Count -eq 0)
 	                    }
-	                    $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0) {
+	                    $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0 -and $localAccounts.Count -eq 0) {
 	                        'Note'
 	                    } elseif ($anyBroad) {
 	                        'Finding'
@@ -87276,6 +87299,8 @@ function Get-GPOScheduledTasks {
 	            }
 	            $totalFiles = @($scheduledTasksFiles).Count
 	            $currentIndex = 0
+	            $dcOU = $null
+	            if ($Script:LDAPContext.DomainDN) { $dcOU = "OU=Domain Controllers,$($Script:LDAPContext.DomainDN)" }
 	            foreach ($file in $scheduledTasksFiles) {
 	                $currentIndex++
 	                if ($totalFiles -gt $Script:ProgressThreshold) { Show-Progress -Activity "Scanning GPO scheduled tasks" -Current $currentIndex -Total $totalFiles -ObjectName $file.Name }
@@ -87283,7 +87308,13 @@ function Get-GPOScheduledTasks {
 	                if ($gpoGUID) {
 	                    $gpoName = if ($gpoNameMap.ContainsKey($gpoGUID)) { $gpoNameMap[$gpoGUID] } else { $gpoGUID }
 	                    try {
-	                        $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()]
+	                        $machineReachesMember = $true
+	                        if ($null -ne $gpoLinkage -and $gpoLinkage.ContainsKey($gpoGUID)) {
+	                            $activeLinks = @($gpoLinkage[$gpoGUID] | Where-Object { $_ -and $_.LinkStatus -ne 'Disabled' })
+	                            $machineReachesMember = [bool](Get-GPOMachineScope -GPOGUID $gpoGUID -ActiveLink $activeLinks -DomainControllersOU $dcOU).ReachesMember
+	                        }
+	                        $taskFindings = Parse-ScheduledTasksXML -FilePath $file.FullName -GPOName $gpoName -GPOGUID $gpoGUID -GPOPath $gpoPathMap[([string]$gpoGUID).ToUpper()] `
+	                            -MachineReachesMember $machineReachesMember
 	                        if ($taskFindings) {
 	                            $linkedOUs = $null
 	                            if ($null -ne $gpoLinkage) {
@@ -87408,7 +87439,9 @@ function Parse-ScheduledTasksXML {
 	    [Parameter(Mandatory=$true)]
 	    [string]$GPOGUID,
 	    [Parameter(Mandatory=$false)]
-	    [string]$GPOPath
+	    [string]$GPOPath,
+	    [Parameter(Mandatory=$false)]
+	    [bool]$MachineReachesMember = $true
 	)
 	try {
 	    $xmlContent = Read-GPOContentXml -Path $FilePath
@@ -87511,6 +87544,7 @@ function Parse-ScheduledTasksXML {
 	        }
 	        $isPrivilegedAccount = $false
 	        $runAsCategory = $null
+	        $runAsLocalAccount = $false
 	        if (-not $isSystemAccount -and -not $isGroupPrincipal -and $runAs -ne "Unknown" -and -not [string]::IsNullOrEmpty($runAs)) {
 	            try {
 	                $accountSID = $null
@@ -87518,6 +87552,12 @@ function Parse-ScheduledTasksXML {
 	                    $accountSID = $runAs
 	                } else {
 	                    $accountSID = ConvertTo-SID -Identity $runAs
+	                    $memberApplies = ($context -ne 'Machine') -or $MachineReachesMember
+	                    if ($accountSID -and $memberApplies -and
+	                        (Test-IsMemberLocalTwinName -Name $runAs -SID $accountSID -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+	                        $runAsLocalAccount = $true
+	                        $accountSID = $null
+	                    }
 	                }
 	                if ($accountSID) {
 	                    $runAsCategory = [string](Test-IsPrivileged -Identity $accountSID).Category
@@ -87569,6 +87609,7 @@ function Parse-ScheduledTasksXML {
 	                $riskyPathText = "from $($riskyPath.Path), where every user may add files by Windows default - a DLL planted beside the program, or the file itself while it is missing, runs code"
 	            }
 	        }
+	        if ($runAsLocalAccount) { $runAs = "$runAs (local account)" }
 	        $runAsLabel = if ($runAs -and $runAs -ne 'Unknown') { $runAs } else { 'an account the file does not name' }
 	        if ($isGroupPrincipal) { $runAsLabel = "each logged-on member of $runAs" }
 	        $cmdTruncation = $null
@@ -106911,7 +106952,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-0947"
+$Script:adPEASVersion = "2.15.0+20261213-1106"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

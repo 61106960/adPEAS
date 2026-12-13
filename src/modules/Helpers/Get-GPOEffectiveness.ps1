@@ -2620,6 +2620,49 @@ function Add-GPOConditionRow {
 
 <#
 .SYNOPSIS
+    Whether a name a policy writes without a domain means a member computer's own built-in
+    account rather than the domain's.
+
+.DESCRIPTION
+    The machine that applies the policy looks a name without a domain up in its own accounts
+    first, then in its domain. Every member computer has its own Administrator, Guest,
+    DefaultAccount and WDAGUtilityAccount, so a bare name the directory answers with the
+    domain's -500, -501, -503 or -504 is the member's local account there (user decision).
+    A domain controller has no accounts of its own and finds the domain's. Any other bare
+    name finds the domain account on a member too, unless the member has a local account
+    of that name - which the directory does not show.
+
+.PARAMETER Name
+    The name as the policy writes it.
+
+.PARAMETER SID
+    The SID the directory answers for the name.
+
+.PARAMETER DomainSID
+    The SID of the scanned domain.
+
+.OUTPUTS
+    Boolean.
+
+.NOTES
+    Author: Alexander Sturz (@_61106960_)
+#>
+function Test-IsMemberLocalTwinName {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$Name,
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$SID,
+        [Parameter(Mandatory=$false)] [AllowEmptyString()] [string]$DomainSID
+    )
+
+    if (-not $Name -or -not $SID -or -not $DomainSID) { return $false }
+    if ($Name.IndexOf([char]92) -ge 0 -or $Name.IndexOf('@') -ge 0) { return $false }
+    return ($SID -match ('^' + [regex]::Escape($DomainSID) + '-(500|501|503|504)$'))
+}
+
+<#
+.SYNOPSIS
     Which kinds of machine a policy's computer settings reach: domain controllers, member
     computers, or both - the defaults a user right is measured against.
 

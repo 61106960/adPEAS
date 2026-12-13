@@ -263,6 +263,7 @@ function Get-GPOUserRightsAssignment {
                         # against a baseline written in SIDs.
                         $holderSIDs = @()
                         $unresolved = @()
+                        $localAccounts = @()
                         foreach ($token in ($m.Groups[1].Value -split ',')) {
                             $raw = $token.Trim().TrimStart('*')
                             if ([string]::IsNullOrWhiteSpace($raw)) { continue }
@@ -274,6 +275,14 @@ function Get-GPOUserRightsAssignment {
 
                             $resolved = $null
                             try { $resolved = ConvertTo-SID -Identity $raw } catch { }
+                            # "Administrator" without a domain is each member computer's own
+                            # -500 there. A policy that also reaches the domain controllers is
+                            # read for its member computers.
+                            if ($resolved -and $machineReach.ReachesMember -and
+                                (Test-IsMemberLocalTwinName -Name $raw -SID $resolved -DomainSID ([string]$Script:LDAPContext.DomainSID))) {
+                                $localAccounts += $raw
+                                continue
+                            }
                             if ($resolved) { $holderSIDs += $resolved } else { $unresolved += $raw }
                         }
 
@@ -298,12 +307,15 @@ function Get-GPOUserRightsAssignment {
                         # An unresolvable name cannot be compared, so it is reported rather
                         # than dropped - silently discarding a holder is the one outcome a
                         # rights check must not produce.
-                        $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0)
+                        $hasDeviation = ($added.Count -gt 0) -or ($removed.Count -gt 0) -or ($unresolved.Count -gt 0) -or ($localAccounts.Count -gt 0)
                         if (-not $hasDeviation -and -not $showDefaults) { continue }
 
                         $addedNames = @($added | ForEach-Object { ConvertFrom-SID -SID $_ })
                         if ($unresolved.Count -gt 0) {
                             $addedNames += @($unresolved | ForEach-Object { "$_ [unresolved]" })
+                        }
+                        if ($localAccounts.Count -gt 0) {
+                            $addedNames += @($localAccounts | ForEach-Object { "$_ (local account)" })
                         }
                         $removedNames = @($removed | ForEach-Object { ConvertFrom-SID -SID $_ })
 
@@ -334,7 +346,7 @@ function Get-GPOUserRightsAssignment {
                             $allExchange = (@($nonExchange).Count -eq 0)
                         }
 
-                        $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0) {
+                        $severity = if ($added.Count -eq 0 -and $unresolved.Count -eq 0 -and $localAccounts.Count -eq 0) {
                             # Only default holders removed. Hardening more often than not,
                             # and never something to raise as an exposure.
                             'Note'
