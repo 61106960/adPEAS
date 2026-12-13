@@ -76478,6 +76478,7 @@ function Get-PrivilegedGroupMembers {
 	                    IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
 	                    GCObject          = $null
 	                    MembershipPath    = $MembershipPath
+	                    IsPrimaryGroup    = $true
 	                }
 	                $PrimaryGroupOf[$primaryDN] = $GroupName
 	            }
@@ -76697,12 +76698,16 @@ function Get-PrivilegedGroupMembers {
 	                param($Members, $NestedGroups, $TopLevelGroup, $ParentPath = $null)
 	                $AllMembers = @()
 	                foreach ($Member in $Members) {
+	                    $via = $ParentPath
+	                    if ($null -ne $ParentPath -and $Member.PSObject.Properties['IsPrimaryGroup'] -and $Member.IsPrimaryGroup) {
+	                        $via = "$ParentPath as primary group"
+	                    }
 	                    $AllMembers += [PSCustomObject]@{
 	                        MemberDN = $Member.DistinguishedName
 	                        MemberInfo = $Member
 	                        TopLevelGroup = $TopLevelGroup
 	                        IsDirect = ($null -eq $ParentPath)
-	                        NestedVia = $ParentPath
+	                        NestedVia = $via
 	                    }
 	                }
 	                foreach ($NestedGroup in $NestedGroups) {
@@ -106903,7 +106908,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-2320"
+$Script:adPEASVersion = "2.15.0+20261213-2346"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

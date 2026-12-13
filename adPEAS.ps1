@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 23:20:12
-    Version: 2.15.0+20261213-2320
+    Build: 2026-12-13 23:46:10
+    Version: 2.15.0+20261213-2346
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -124376,6 +124376,7 @@ function Get-PrivilegedGroupMembers {
                         IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
                         GCObject          = $null
                         MembershipPath    = $MembershipPath
+                        IsPrimaryGroup    = $true
                     }
 
                     $PrimaryGroupOf[$primaryDN] = $GroupName
@@ -124723,14 +124724,19 @@ function Get-PrivilegedGroupMembers {
 
                     $AllMembers = @()
 
-                    # Add direct members
+                    # Add direct members. One that holds a nested group as its primary group
+                    # is in no member attribute along the path, and the path says so.
                     foreach ($Member in $Members) {
+                        $via = $ParentPath
+                        if ($null -ne $ParentPath -and $Member.PSObject.Properties['IsPrimaryGroup'] -and $Member.IsPrimaryGroup) {
+                            $via = "$ParentPath as primary group"
+                        }
                         $AllMembers += [PSCustomObject]@{
                             MemberDN = $Member.DistinguishedName
                             MemberInfo = $Member
                             TopLevelGroup = $TopLevelGroup
                             IsDirect = ($null -eq $ParentPath)
-                            NestedVia = $ParentPath
+                            NestedVia = $via
                         }
                     }
 
@@ -172176,7 +172182,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2320"
+$Script:adPEASVersion = "2.15.0+20261213-2346"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

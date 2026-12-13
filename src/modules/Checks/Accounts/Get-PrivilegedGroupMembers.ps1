@@ -574,6 +574,7 @@ function Get-PrivilegedGroupMembers {
                         IsCrossDomain     = ($domainDN -and $primaryDN -and -not $primaryDN.EndsWith(",$domainDN"))
                         GCObject          = $null
                         MembershipPath    = $MembershipPath
+                        IsPrimaryGroup    = $true
                     }
 
                     $PrimaryGroupOf[$primaryDN] = $GroupName
@@ -921,14 +922,19 @@ function Get-PrivilegedGroupMembers {
 
                     $AllMembers = @()
 
-                    # Add direct members
+                    # Add direct members. One that holds a nested group as its primary group
+                    # is in no member attribute along the path, and the path says so.
                     foreach ($Member in $Members) {
+                        $via = $ParentPath
+                        if ($null -ne $ParentPath -and $Member.PSObject.Properties['IsPrimaryGroup'] -and $Member.IsPrimaryGroup) {
+                            $via = "$ParentPath as primary group"
+                        }
                         $AllMembers += [PSCustomObject]@{
                             MemberDN = $Member.DistinguishedName
                             MemberInfo = $Member
                             TopLevelGroup = $TopLevelGroup
                             IsDirect = ($null -eq $ParentPath)
-                            NestedVia = $ParentPath
+                            NestedVia = $via
                         }
                     }
 
