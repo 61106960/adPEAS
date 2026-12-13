@@ -771,7 +771,7 @@ Get-UnconstrainedDelegation
 **What it checks**:
 - `msDS-AllowedToDelegateTo` attribute
 - Protocol transition capability (S4U2Self)
-- Delegation whose target SPN points at a Domain Controller
+- Delegation whose target SPN points at a Domain Controller: an SPN a DC registered - `ldap/<DSA GUID>._msdcs.<forest>` and the replication SPN included - or one whose host is a name of a DC, an alias from a `HOST/` SPN included, whatever the service class
 
 **Security Impact**: While more restricted than unconstrained, constrained delegation to a Domain Controller enables privilege escalation to Domain Admin. The service class in the SPN is not a limit: all SPNs registered to one host account share a single key, so a ticket issued for one service can be rewritten to another.
 

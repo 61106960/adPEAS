@@ -1011,7 +1011,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Accounts with msDS-AllowedToDelegateTo configured"
             "Whether protocol transition (S4U2Self) is enabled"
-            "Whether any target SPN points at a Domain Controller, matched on the host and not the service class"
+            "Whether any target SPN points at a Domain Controller: an SPN a DC registered, or one whose host is a name of a DC - matched on the host and not the service class"
             "Accounts carrying protocol transition without any target list"
         )
         SecureMessage = "No accounts with dangerous constrained delegation found. No account delegates to a Domain Controller, and none carries protocol transition without a target list."

@@ -163,11 +163,28 @@ function Get-ConstrainedDelegation {
             # check, and only the names are read - these objects are never displayed, so
             # -Properties here is the internal-use case, not the display path.
             $dcNames = @{}
+            $dcSPNs = @{}
             try {
-                foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name' @PSBoundParameters)) {
+                foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name', 'servicePrincipalName' @PSBoundParameters)) {
                     foreach ($candidate in @($dc.dNSHostName, $dc.name, ($dc.sAMAccountName -replace '\$$', ''))) {
                         if (-not [string]::IsNullOrWhiteSpace($candidate)) {
                             $dcNames[$candidate.Trim()] = $true
+                        }
+                    }
+                    # The KDC finds a target SPN on the account that registered it, and a
+                    # DC registers SPNs whose host is none of its names -
+                    # ldap/<DSA GUID>._msdcs.<forest>, the replication SPN
+                    # E3514235-4B06-11D1-AB04-00C04FC2DCD2/<DSA GUID>/<domain> - so those count
+                    # as they stand. HOST/<name> stands for every service class sPNMappings
+                    # maps to it (cifs, http, ...), so its name counts like the DC's own,
+                    # an alias from msDS-AdditionalDnsHostName included.
+                    foreach ($registered in @($dc.servicePrincipalName)) {
+                        $registeredSPN = ([string]$registered).Trim()
+                        if (-not $registeredSPN) { continue }
+                        $dcSPNs[$registeredSPN] = $true
+                        if ($registeredSPN -like 'HOST/*') {
+                            $registeredHost = Get-DelegationTargetHost -SPN $registeredSPN
+                            if ($registeredHost) { $dcNames[$registeredHost] = $true }
                         }
                     }
                 }
@@ -184,7 +201,7 @@ function Get-ConstrainedDelegation {
                     $targetsOnDC = @(
                         foreach ($spn in @($account.'msDS-AllowedToDelegateTo')) {
                             $targetHost = Get-DelegationTargetHost -SPN $spn
-                            if ($targetHost -and $dcNames.ContainsKey($targetHost)) { $spn }
+                            if (($targetHost -and $dcNames.ContainsKey($targetHost)) -or $dcSPNs.ContainsKey(([string]$spn).Trim())) { $spn }
                         }
                     )
                     if ($targetsOnDC.Count -gt 0) {

@@ -24117,7 +24117,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Accounts with msDS-AllowedToDelegateTo configured"
             "Whether protocol transition (S4U2Self) is enabled"
-            "Whether any target SPN points at a Domain Controller, matched on the host and not the service class"
+            "Whether any target SPN points at a Domain Controller: an SPN a DC registered, or one whose host is a name of a DC - matched on the host and not the service class"
             "Accounts carrying protocol transition without any target list"
         )
         SecureMessage = "No accounts with dangerous constrained delegation found. No account delegates to a Domain Controller, and none carries protocol transition without a target list."
@@ -82930,11 +82930,21 @@ function Get-ConstrainedDelegation {
                 return
             }
             $dcNames = @{}
+            $dcSPNs = @{}
             try {
-                foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name' @PSBoundParameters)) {
+                foreach ($dc in @(Get-DomainComputer -DomainController -Properties 'dNSHostName', 'sAMAccountName', 'name', 'servicePrincipalName' @PSBoundParameters)) {
                     foreach ($candidate in @($dc.dNSHostName, $dc.name, ($dc.sAMAccountName -replace '\$$', ''))) {
                         if (-not [string]::IsNullOrWhiteSpace($candidate)) {
                             $dcNames[$candidate.Trim()] = $true
+                        }
+                    }
+                    foreach ($registered in @($dc.servicePrincipalName)) {
+                        $registeredSPN = ([string]$registered).Trim()
+                        if (-not $registeredSPN) { continue }
+                        $dcSPNs[$registeredSPN] = $true
+                        if ($registeredSPN -like 'HOST/*') {
+                            $registeredHost = Get-DelegationTargetHost -SPN $registeredSPN
+                            if ($registeredHost) { $dcNames[$registeredHost] = $true }
                         }
                     }
                 }
@@ -82948,7 +82958,7 @@ function Get-ConstrainedDelegation {
                     $targetsOnDC = @(
                         foreach ($spn in @($account.'msDS-AllowedToDelegateTo')) {
                             $targetHost = Get-DelegationTargetHost -SPN $spn
-                            if ($targetHost -and $dcNames.ContainsKey($targetHost)) { $spn }
+                            if (($targetHost -and $dcNames.ContainsKey($targetHost)) -or $dcSPNs.ContainsKey(([string]$spn).Trim())) { $spn }
                         }
                     )
                     if ($targetsOnDC.Count -gt 0) {
@@ -110121,7 +110131,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-2138"
+$Script:adPEASVersion = "2.15.0+20261213-2204"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
