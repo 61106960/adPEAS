@@ -143,7 +143,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "FGPPs allow different password requirements for different user groups. Misconfigured FGPPs may allow weaker passwords for certain accounts, including privileged ones."
         WhatWeCheck = @(
             "Existing Password Settings Objects (PSOs)"
-            "Which users or groups each PSO applies to"
+            "Which users or groups each PSO applies to: the users and the global security groups it names, nested global groups included. A universal, domain local or distribution group, a computer or an OU is accepted as a target and changes no account's resultant policy (notAppliedTo); a PSO named only on such objects applies to nobody and is not assessed"
             "Password requirements defined in each PSO"
             "The precedence of each PSO - shown, not resolved into the PSO that wins for each account"
             "Without Domain Admin rights: by default only Domain Admins may read a PSO, so it is found by name and by assignment - by name in the listing of the Password Settings Container, which returns every PSO without its attributes; by assignment through msDS-PSOApplied on the users and groups it applies to, and msDS-ResultantPSO of the scanning account (inEffectForThisAccount: the PSO that wins for it). That gives the names and the direct targets, not the settings or the precedence"

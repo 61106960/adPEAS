@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 16:17:34
-    Version: 2.15.0+20261213-1617
+    Build: 2026-12-13 16:50:19
+    Version: 2.15.0+20261213-1650
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7660,9 +7660,10 @@ $Script:PrimaryAttributes = @{
         'reversibleEncryption',
         'lockoutThreshold', 'lockoutDuration', 'lockoutObservationWindow',
         # appliesToPrivileged exists only where a target of the policy is privileged,
+        # notAppliedTo only where it names an object it does not apply to,
         # inEffectForThisAccount only on the policy that wins for the scanning account,
         # and this type is strict - a row the list does not name is dropped in silence.
-        'appliesTo', 'appliesToPrivileged', 'inEffectForThisAccount'
+        'appliesTo', 'appliesToPrivileged', 'notAppliedTo', 'inEffectForThisAccount'
     )
 
     # Certificate Authority objects
@@ -31202,7 +31203,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "FGPPs allow different password requirements for different user groups. Misconfigured FGPPs may allow weaker passwords for certain accounts, including privileged ones."
         WhatWeCheck = @(
             "Existing Password Settings Objects (PSOs)"
-            "Which users or groups each PSO applies to"
+            "Which users or groups each PSO applies to: the users and the global security groups it names, nested global groups included. A universal, domain local or distribution group, a computer or an OU is accepted as a target and changes no account's resultant policy (notAppliedTo); a PSO named only on such objects applies to nobody and is not assessed"
             "Password requirements defined in each PSO"
             "The precedence of each PSO - shown, not resolved into the PSO that wins for each account"
             "Without Domain Admin rights: by default only Domain Admins may read a PSO, so it is found by name and by assignment - by name in the listing of the Password Settings Container, which returns every PSO without its attributes; by assignment through msDS-PSOApplied on the users and groups it applies to, and msDS-ResultantPSO of the scanning account (inEffectForThisAccount: the PSO that wins for it). That gives the names and the direct targets, not the settings or the precedence"
@@ -120894,6 +120895,104 @@ function Get-PasswordPolicyCardClass {
 
 <#
 .SYNOPSIS
+    What a msDS-PSOAppliesTo target is, where a policy does not apply to it.
+
+.DESCRIPTION
+    msDS-PSOAppliesTo takes any DN, but a policy applies only to the users it names and to
+    the members of the global security groups it names, nested global groups included. A
+    universal or domain local group, a distribution group, a computer, an OU or a
+    container is accepted and changes no msDS-ResultantPSO - of its members, or of a
+    computer named directly (measured).
+
+.PARAMETER Object
+    The target with objectClass and groupType, as Get-DomainObject returns it, or $null.
+
+.OUTPUTS
+    $null where the policy applies or the target was not read, else what the target is,
+    for example 'universal security group'.
+#>
+function Get-PSOTargetIgnoredKind {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowNull()]
+        $Object
+    )
+
+    if ($null -eq $Object) { return $null }
+    $classes = @(@($Object.objectClass) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+
+    # computer derives from user, and inetOrgPerson from user too.
+    if ($classes -contains 'computer') { return 'computer' }
+    if ($classes -contains 'user') { return $null }
+
+    if ($classes -contains 'group') {
+        # Converted to "Global Security Group" and its siblings, or raw where the
+        # conversion did not run.
+        $groupType = [string]@($Object.groupType)[0]
+        $rawGroupType = 0L
+        if ([Int64]::TryParse($groupType, [ref]$rawGroupType)) {
+            if (($rawGroupType -band 0x2L) -and ($rawGroupType -band 0x80000000L)) { return $null }
+            $scope = if ($rawGroupType -band 0x2L) { 'global' } elseif ($rawGroupType -band 0x4L) { 'domain local' } elseif ($rawGroupType -band 0x8L) { 'universal' } else { 'unknown scope' }
+            $kind = if ($rawGroupType -band 0x80000000L) { 'security' } else { 'distribution' }
+            return "$scope $kind group"
+        }
+        if ([string]::IsNullOrWhiteSpace($groupType) -or $groupType -eq 'Global Security Group') { return $null }
+        return $groupType.ToLowerInvariant()
+    }
+
+    if ($classes -contains 'organizationalUnit') { return 'OU' }
+    return ($classes | Select-Object -Last 1)
+}
+
+<#
+.SYNOPSIS
+    Reads objectClass and groupType of the msDS-PSOAppliesTo targets, keyed by DN.
+
+.DESCRIPTION
+    One search per 50 targets, matching on distinguishedName. A target that does not come
+    back - not readable to this account, or outside the domain - is missing from the map,
+    and Get-PSOTargetIgnoredKind makes no claim about it.
+
+.PARAMETER TargetDN
+    The DNs from msDS-PSOAppliesTo of every policy.
+
+.PARAMETER ConnectionParams
+    Domain, Server and Credential for Get-DomainObject, where the check was given them.
+
+.OUTPUTS
+    Hashtable: DN -> the object as Get-DomainObject returns it.
+#>
+function Get-PSOTargetObjectMap {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
+        [string[]]$TargetDN,
+
+        [Parameter(Mandatory=$false)]
+        [hashtable]$ConnectionParams = @{}
+    )
+
+    # A PowerShell hashtable compares string keys without case, as the directory compares DNs.
+    $targetObjects = @{}
+    $uniqueDNs = @($TargetDN | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+    for ($batchStart = 0; $batchStart -lt $uniqueDNs.Count; $batchStart += 50) {
+        $batchEnd = [Math]::Min($batchStart + 49, $uniqueDNs.Count - 1)
+        $clauses = foreach ($dn in $uniqueDNs[$batchStart..$batchEnd]) { "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $dn))" }
+        # Read for the verdict on the policy only and never shown as objects of their own,
+        # so the property list is allowed here.
+        foreach ($targetObject in @(Get-DomainObject -LDAPFilter "(|$(@($clauses) -join ''))" -Properties 'distinguishedName', 'objectClass', 'groupType' @ConnectionParams)) {
+            if ($targetObject -and $targetObject.distinguishedName) { $targetObjects[[string]$targetObject.distinguishedName] = $targetObject }
+        }
+    }
+    return $targetObjects
+}
+
+<#
+.SYNOPSIS
     The Fine-Grained Password Policies an account outside Domain Admins can find: by name
     in the Password Settings Container, and through the users and groups they are
     assigned to.
@@ -120909,12 +121008,13 @@ function Get-PasswordPolicyCardClass {
     readable either.
 
     The assignment is stored at the other end too: msDS-PSOApplied, the back link of
-    msDS-PSOAppliesTo, holds the DN of the policy on every user and global group the
-    policy names. It belongs to no property set, so it needs Read all properties on that
-    object - which Pre-Windows 2000 Compatible Access holds on every user and group, and
-    Authenticated Users is a member of it by default. The scanning account's own
-    msDS-ResultantPSO, the policy that wins for it, is readable to the account itself; it
-    is constructed, so it has to be asked for by name.
+    msDS-PSOAppliesTo, holds the DN of the policy on every object the policy names - also
+    on a universal group or a computer it does not apply to (measured), which
+    Get-PSOTargetIgnoredKind tells apart. It belongs to no property set, so it needs Read
+    all properties on that object - which Pre-Windows 2000 Compatible Access holds on
+    every user and group, and Authenticated Users is a member of it by default. The
+    scanning account's own msDS-ResultantPSO, the policy that wins for it, is readable to
+    the account itself; it is constructed, so it has to be asked for by name.
 
     All three carry a DN and nothing more: the name of a policy and whom it is assigned
     to, never its settings or its precedence. An assignment on an object this account may
@@ -120932,8 +121032,9 @@ function Get-PasswordPolicyCardClass {
 
 .OUTPUTS
     One PSCustomObject per policy, sorted by name: DistinguishedName, Name, Targets (the
-    DNs of the users and groups it was found on), InEffectForThisAccount and Listed
-    (whether the listing of the container returned it).
+    DNs of the users and global security groups it was found on), NotAppliedTargets (the
+    other objects it was found on, each with DistinguishedName and Kind),
+    InEffectForThisAccount and Listed (whether the listing of the container returned it).
 #>
 function Get-PSOAssignment {
     [CmdletBinding()]
@@ -120963,6 +121064,7 @@ function Get-PSOAssignment {
                 DistinguishedName      = $PolicyDN
                 Name                   = $policyName
                 Targets                = @()
+                NotAppliedTargets      = @()
                 InEffectForThisAccount = $false
                 Listed                 = $false
             }
@@ -120982,14 +121084,19 @@ function Get-PSOAssignment {
 
     # The users and groups are read for this lookup only and never shown as objects of
     # their own, so the property list is allowed here.
-    $assignedObjects = @(Get-DomainObject -LDAPFilter '(msDS-PSOApplied=*)' -Properties 'distinguishedName', 'msDS-PSOApplied' @ConnectionParams)
+    $assignedObjects = @(Get-DomainObject -LDAPFilter '(msDS-PSOApplied=*)' -Properties 'distinguishedName', 'msDS-PSOApplied', 'objectClass', 'groupType' @ConnectionParams)
     foreach ($assignedObject in $assignedObjects) {
+        $ignoredKind = Get-PSOTargetIgnoredKind -Object $assignedObject
         # A $null answer arrives here as one $null element, and a $null value list as one
         # $null value; neither names a policy.
         foreach ($policyDN in @($assignedObject.'msDS-PSOApplied')) {
             if ([string]::IsNullOrWhiteSpace([string]$policyDN)) { continue }
             $entry = Add-PSOEntry -PolicyDN "$policyDN"
-            $entry.Targets = @($entry.Targets) + @("$($assignedObject.distinguishedName)")
+            if ($ignoredKind) {
+                $entry.NotAppliedTargets = @($entry.NotAppliedTargets) + @([PSCustomObject]@{ DistinguishedName = "$($assignedObject.distinguishedName)"; Kind = $ignoredKind })
+            } else {
+                $entry.Targets = @($entry.Targets) + @("$($assignedObject.distinguishedName)")
+            }
         }
     }
 
@@ -121390,6 +121497,22 @@ function Get-DomainPasswordPolicy {
                             return $null
                         }
 
+                        # What each target is: a policy applies only to the users and the
+                        # global security groups it names.
+                        $psoTargetObjects = @{}
+                        $psoTargetDNs = @(foreach ($listedPSO in $psos) { foreach ($targetValue in @($listedPSO.'msDS-PSOAppliesTo')) { if ($targetValue) { [string]$targetValue } } })
+                        if ($psoTargetDNs.Count -gt 0) {
+                            $psoTargetConnection = @{}
+                            if ($PSBoundParameters.ContainsKey('Domain')) { $psoTargetConnection['Domain'] = $Domain }
+                            if ($PSBoundParameters.ContainsKey('Server')) { $psoTargetConnection['Server'] = $Server }
+                            if ($PSBoundParameters.ContainsKey('Credential')) { $psoTargetConnection['Credential'] = $Credential }
+                            try {
+                                $psoTargetObjects = Get-PSOTargetObjectMap -TargetDN $psoTargetDNs -ConnectionParams $psoTargetConnection
+                            } catch {
+                                Write-Log "[Get-DomainPasswordPolicy] The PSO targets could not be read: $_"
+                            }
+                        }
+
                         $unknownValue = 'Unknown - the value could not be read'
                         $psoReadings = @()
                         $psoObjects = @()
@@ -121408,6 +121531,21 @@ function Get-DomainPasswordPolicy {
                             $lockoutDurationPSO   = Read-PSOInterval $pso.'msDS-LockoutDuration'
                             $lockoutWindowPSO     = Read-PSOInterval $pso.'msDS-LockoutObservationWindow'
                             $appliesTo = @(@(if ($pso.'msDS-PSOAppliesTo') { $pso.'msDS-PSOAppliesTo' } else { @() }) | Where-Object { $_ })
+
+                            # Named, but of a type the policy does not apply to. A target that
+                            # was not read counts as one it applies to.
+                            $appliedTargets = @()
+                            $notAppliedNames = @()
+                            foreach ($targetDN in $appliesTo) {
+                                $ignoredKind = Get-PSOTargetIgnoredKind -Object $psoTargetObjects["$targetDN"]
+                                if ($ignoredKind) {
+                                    $parsedIgnored = Split-LDAPDN -DistinguishedName "$targetDN"
+                                    $ignoredName = if ($parsedIgnored -and $parsedIgnored.RDNValue) { $parsedIgnored.RDNValue } else { "$targetDN" }
+                                    $notAppliedNames += "$ignoredName ($ignoredKind)"
+                                } else {
+                                    $appliedTargets += $targetDN
+                                }
+                            }
 
                             # Not one mandatory value arrived: the policy was not read at all,
                             # and then an empty msDS-PSOAppliesTo says nothing either.
@@ -121435,6 +121573,8 @@ function Get-DomainPasswordPolicy {
                                 'Unread'
                             } elseif (@($appliesTo).Count -eq 0) {
                                 'Unassigned'
+                            } elseif (@($appliedTargets).Count -eq 0) {
+                                'NotApplied'
                             } elseif ($psoWeak) {
                                 'Weak'
                             } elseif (-not $psoVerdictsRead) {
@@ -121449,7 +121589,7 @@ function Get-DomainPasswordPolicy {
                             # reason to look at PSOs at all, and a count cannot be acted on.
                             $appliesToNames = @()
                             $appliesToPrivileged = @()
-                            foreach ($targetDN in $appliesTo) {
+                            foreach ($targetDN in $appliedTargets) {
                                 $parsedTarget = Split-LDAPDN -DistinguishedName "$targetDN"
                                 $targetName = if ($parsedTarget -and $parsedTarget.RDNValue) { $parsedTarget.RDNValue } else { "$targetDN" }
                                 $appliesToNames += $targetName
@@ -121487,9 +121627,14 @@ function Get-DomainPasswordPolicy {
                                     (@($appliesToNames) -join ', ')
                                 } elseif (-not $psoRead) {
                                     'Unknown - the policy could not be read'
+                                } elseif (@($notAppliedNames).Count -gt 0) {
+                                    'Nobody - assigned only to objects a policy does not apply to'
                                 } else {
                                     'Nobody - this policy is assigned to no user and no group'
                                 }
+                            }
+                            if (@($notAppliedNames).Count -gt 0) {
+                                $psoObj | Add-Member -NotePropertyName 'notAppliedTo' -NotePropertyValue (@($notAppliedNames) -join ', ') -Force
                             }
 
                             # The PRIVILEGED prefix is what the WEAK_FGPP trigger answers, so it
@@ -121503,7 +121648,7 @@ function Get-DomainPasswordPolicy {
 
                             # Named and not assessed, so its rows carry no verdict either:
                             # Get-TriggerMatch leaves an object with this context uncoloured.
-                            if ($psoState -eq 'Unassigned') {
+                            if ($psoState -in @('Unassigned', 'NotApplied')) {
                                 $psoObj | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue 'NotAssessed' -Force
                             }
 
@@ -121526,6 +121671,7 @@ function Get-DomainPasswordPolicy {
                         $reviewPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Clean' -and $_.Class -ne 'Secure' } | ForEach-Object { $_.Name })
                         $unreadPSONames     = @($psoReadings | Where-Object { $_.State -eq 'Unread' } | ForEach-Object { $_.Name })
                         $unassignedPSONames = @($psoReadings | Where-Object { $_.State -eq 'Unassigned' } | ForEach-Object { $_.Name })
+                        $notAppliedPSONames = @($psoReadings | Where-Object { $_.State -eq 'NotApplied' } | ForEach-Object { $_.Name })
 
                         # What was not assessed is the fine print, and the verdict is the line
                         # that heads the policies.
@@ -121534,6 +121680,9 @@ function Get-DomainPasswordPolicy {
                         }
                         if ($unassignedPSONames.Count -gt 0) {
                             Show-Line "Assigned to no user and no group, and therefore not assessed: $($unassignedPSONames -join ', ')" -Class Note
+                        }
+                        if ($notAppliedPSONames.Count -gt 0) {
+                            Show-Line "Assigned only to objects a policy does not apply to, and therefore not assessed: $($notAppliedPSONames -join ', ')" -Class Note
                         }
 
                         $psoCountText = "Found $($psoObjects.Count) Fine-Grained Password Polic$(if($psoObjects.Count -eq 1){'y'}else{'ies'})"
@@ -121608,10 +121757,20 @@ function Get-DomainPasswordPolicy {
                             #
                             # No target: assigned to nobody, or only to users and groups this
                             # account may not read - the two look the same from here.
+                            $notAppliedAssigned = @(@($assignedPSO.NotAppliedTargets) | Where-Object { $_ } | ForEach-Object {
+                                $parsedIgnored = Split-LDAPDN -DistinguishedName "$($_.DistinguishedName)"
+                                $ignoredName = if ($parsedIgnored -and $parsedIgnored.RDNValue) { $parsedIgnored.RDNValue } else { "$($_.DistinguishedName)" }
+                                "$ignoredName ($($_.Kind))"
+                            })
                             $assignedObj = [PSCustomObject]@{
                                 psoName   = $assignedPSO.Name
                                 settings  = 'Unknown (readable by Domain Admins only)'
-                                appliesTo = if ($targetNames.Count -gt 0) { $targetNames -join ', ' } else { 'Unknown - assigned to no user or group this account can read' }
+                                appliesTo = if ($targetNames.Count -gt 0) { $targetNames -join ', ' }
+                                            elseif ($notAppliedAssigned.Count -gt 0) { 'Nobody - assigned only to objects a policy does not apply to' }
+                                            else { 'Unknown - assigned to no user or group this account can read' }
+                            }
+                            if ($notAppliedAssigned.Count -gt 0) {
+                                $assignedObj | Add-Member -NotePropertyName 'notAppliedTo' -NotePropertyValue ($notAppliedAssigned -join ', ') -Force
                             }
                             if ($privilegedTargetNames.Count -gt 0) {
                                 $assignedObj | Add-Member -NotePropertyName 'appliesToPrivileged' -NotePropertyValue ($privilegedTargetNames -join ', ') -Force
@@ -172123,7 +172282,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1617"
+$Script:adPEASVersion = "2.15.0+20261213-1650"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

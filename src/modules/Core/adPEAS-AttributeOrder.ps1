@@ -274,9 +274,10 @@ $Script:PrimaryAttributes = @{
         'reversibleEncryption',
         'lockoutThreshold', 'lockoutDuration', 'lockoutObservationWindow',
         # appliesToPrivileged exists only where a target of the policy is privileged,
+        # notAppliedTo only where it names an object it does not apply to,
         # inEffectForThisAccount only on the policy that wins for the scanning account,
         # and this type is strict - a row the list does not name is dropped in silence.
-        'appliesTo', 'appliesToPrivileged', 'inEffectForThisAccount'
+        'appliesTo', 'appliesToPrivileged', 'notAppliedTo', 'inEffectForThisAccount'
     )
 
     # Certificate Authority objects

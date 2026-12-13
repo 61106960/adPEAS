@@ -169,7 +169,7 @@ Get-DomainInformation
 - Reversible encryption setting
 - Password history (`pwdHistoryLength`): 0 lets a user set the password a reset replaced at once - a hint; Microsoft's default remembers 24
 - A policy's card takes the colour of its worst row: a minimum age of 0 or a lockout that ends within 10 minutes makes a policy a hint, and a fine-grained policy with such a row is listed as one "with a setting to review" rather than as properly configured
-- Fine-Grained Password Policies: the same settings - length, complexity, reversible encryption, lockout threshold, duration and window, minimum and maximum age, password history - plus precedence and whom each policy applies to
+- Fine-Grained Password Policies: the same settings - length, complexity, reversible encryption, lockout threshold, duration and window, minimum and maximum age, password history - plus precedence and whom each policy applies to. A policy applies to the users and the global security groups it names; a universal, domain local or distribution group, a computer or an OU it names is accepted by the directory and has no effect (`notAppliedTo`), and a policy named only on such objects is not assessed
 - Without Domain Admin rights the policies themselves cannot be read by default; they are found by name and by assignment instead - the listing of the Password Settings Container, which returns every policy without its attributes, `msDS-PSOApplied` on the users and groups a policy applies to, and `msDS-ResultantPSO` of the scanning account - with name and direct targets, but no settings
 
 **Security Impact**: Weak password policies allow attackers to crack passwords more easily or use brute-force attacks without lockout.
