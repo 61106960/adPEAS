@@ -1048,7 +1048,7 @@ Get-SIDHistoryInjection -IncludeNonPrivileged
 **Purpose**: Analyzes security of (Group) Managed Service Accounts.
 
 **What it checks**:
-- gMSA password readers (who can read the managed password) and the owner of that descriptor, who may grant itself the password
+- gMSA password readers (who can read the managed password)
 - Whether the scan account can read the managed password - if it can, the NT hash is shown
 - A rotation interval above 90 days (`msDS-ManagedPasswordInterval`) and an `accountExpires` date
 - Standalone managed service accounts

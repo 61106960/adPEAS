@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 14:15:11
-    Version: 2.15.0+20261213-1415
+    Build: 2026-12-13 14:42:13
+    Version: 2.15.0+20261213-1442
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -23711,52 +23711,6 @@ $acl.Access | Where-Object {
         )
     }
 
-    'GMSA_MEMBERSHIP_OWNER' = @{
-        Title = "gMSA Password Access Descriptor Owned by a Non-Privileged Principal"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "msDS-GroupMSAMembership is a security descriptor, and who may retrieve this gMSA's password is the DACL inside it. The owner of a security descriptor may rewrite that DACL whether or not the DACL grants it anything - so this principal can add itself as a password reader and then read msDS-ManagedPassword. It does not appear among the readers today, which is why an analysis that looks only at the ACEs reports the account as properly restricted."
-        Impact = @(
-            "The owner can grant itself password retrieval and remove the entry afterwards"
-            "It holds that right without appearing in any list of password readers"
-            "The gMSA's Kerberos keys follow from the password blob, so this is full control of the service identity"
-            "Where the gMSA is privileged, this is a path into that privilege"
-        )
-        Attack = @(
-            "1. Attacker controls the owner of msDS-GroupMSAMembership"
-            "2. Rewrites the descriptor to grant itself ReadProperty"
-            "3. Reads msDS-ManagedPassword and derives the account's Kerberos keys"
-            "4. Authenticates as the gMSA, then restores the descriptor"
-        )
-        Remediation = @(
-            "Set the owner of msDS-GroupMSAMembership back to Domain Admins or SYSTEM"
-            "Review who holds WriteOwner on the gMSA object itself - that right leads back here"
-            "Treat whoever created the account as a holder of its password until the owner is corrected"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "Show the owner of the password access descriptor of every gMSA"
-                Command = "Get-ADServiceAccount -Filter * -Properties msDS-GroupMSAMembership | ForEach-Object { `$sd = New-Object System.DirectoryServices.ActiveDirectorySecurity; `$sd.SetSecurityDescriptorBinaryForm(`$_.'msDS-GroupMSAMembership'); [PSCustomObject]@{ Name = `$_.Name; Owner = `$sd.GetOwner([System.Security.Principal.NTAccount]) } }"
-            }
-            @{
-                Description = "Rewrite the descriptor with the intended readers, which also resets its owner"
-                Command = "Set-ADServiceAccount -Identity 'GMSA_NAME' -PrincipalsAllowedToRetrieveManagedPassword 'GMSA_HOSTS'"
-            }
-        )
-        References = @(
-            @{ Title = "msDS-GroupMSAMembership"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-groupmsamembership" }
-            @{ Title = "Group Managed Service Accounts Overview"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts-overview" }
-            @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
-        )
-        Tools = @("PowerShell", "GMSAPasswordReader", "PowerView")
-        Triggers = @(
-            # The annotation Get-ManagedServiceAccountSecurity writes on a gMSA whose
-            # descriptor owner is neither a default owner nor a privileged principal. No
-            # pattern: the attribute is only ever written when that is the case.
-            @{ Attribute = 'gmsaMembershipOwner'; Severity = 'Finding' }
-        )
-    }
-
     'AUTHN_SILO_NOT_EFFECTIVE' = @{
         Title = "Authentication Policy Silo Restricts Nobody"
         Risk = "Hint"
@@ -24111,41 +24065,6 @@ $acl.Access | Where-Object {
         )
         Tools = @("Rubeus", "SharpSuccessor")
         MITRE = "T1078.002"
-    }
-
-    'DMSA_MEMBERSHIP_OWNER' = @{
-        Title = "dMSA Usage Descriptor Owned by a Non-Privileged Principal"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "msDS-GroupMSAMembership is a security descriptor, and who may use this delegated Managed Service Account (dMSA) is the DACL inside it. The owner of a security descriptor may rewrite that DACL whether or not the DACL grants it anything - so this principal can name itself and then request the dMSA's ticket, which after a migration carries the replaced account's group memberships. It does not appear among the principals the descriptor names today."
-        Impact = @(
-            "The owner can allow itself to use the dMSA and remove the entry afterwards"
-            "It holds that right without appearing in the list of principals allowed to use it"
-            "After a migration this is a path to the replaced account's privileges"
-        )
-        Attack = @(
-            "1. Control the owner of msDS-GroupMSAMembership"
-            "2. Rewrite the descriptor to name itself"
-            "3. Request a ticket for the dMSA, then restore the descriptor"
-        )
-        Remediation = @(
-            "Set the owner of msDS-GroupMSAMembership back to Domain Admins or SYSTEM - rewriting the list with Set-ADServiceAccount does that"
-            "Review who holds WriteOwner on the dMSA object itself"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "Rewrite the descriptor with the intended principals, which also resets its owner"
-                Command = "Set-ADServiceAccount -Identity 'DMSA_NAME' -PrincipalsAllowedToRetrieveManagedPassword 'SERVICE_HOSTS'"
-            }
-        )
-        References = @(
-            @{ Title = "Delegated Managed Service Accounts overview - Microsoft Learn"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/delegated-managed-service-accounts/delegated-managed-service-accounts-overview" }
-            @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
-        )
-        Tools = @("PowerShell", "Rubeus")
-        Triggers = @(
-            @{ Attribute = 'dmsaMembershipOwner'; Severity = 'Finding' }
-        )
     }
 
     'GMSA_MEMBERSHIP_INFO' = @{
@@ -32228,7 +32147,6 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether password access follows least privilege"
             "Non-privileged principals with password access"
             "Readers that no longer exist: a SID of this domain no object carries and no account holds in its sIDHistory - a stale entry, reported apart, not as password access"
-            "The owner of that descriptor, who may rewrite the DACL inside it"
             "msDS-ManagedPasswordInterval (how long a stolen password stays valid)"
             "accountExpires (when the account stops authenticating)"
         )
@@ -32313,7 +32231,6 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "msDS-GroupMSAMembership (who may use the dMSA)"
             "Principals other than privileged accounts, operators and service hosts"
             "Principals that no longer exist - reported apart, as stale entries"
-            "The owner of that descriptor, who may rewrite the DACL inside it"
             "Read only where the scan can read the dMSAs - by default only administrators, Account Operators and their creator can"
         )
         SecureMessage = "Every dMSA can be used only by privileged accounts and the hosts that run its service."
@@ -128522,9 +128439,6 @@ function Get-ManagedServiceAccountSecurity {
     1. gMSA Password Access Analysis:
        - Identifies who can retrieve gMSA passwords via msDS-GroupMSAMembership
        - Flags non-privileged principals with password access (security risk)
-       - Reports the OWNER of that descriptor when it is not a privileged principal:
-         an owner may rewrite the DACL inside it, so it can grant itself the password
-         without appearing among the readers
        - Reports a rotation interval above 90 days (msDS-ManagedPasswordInterval, the
          upper bound on how long one stolen password stays valid) and an accountExpires
          date (the account stops authenticating when it passes)
@@ -128624,7 +128538,6 @@ function Get-ManagedServiceAccountSecurity {
                 # The descriptors as raw bytes - Get-ManagedAccountDescriptorMap says why
                 # the parsed form Get-DomainUser hands over cannot be used.
                 $gmsaDescriptors = Get-ManagedAccountDescriptorMap -ConnectionParams $connectionParams
-                $gmsaDescriptorOwners = @{}
 
                 # ----- Phase 1: who is granted password access, per gMSA -----
                 $gmsaReaderSIDs = @{}
@@ -128661,9 +128574,6 @@ function Get-ManagedServiceAccountSecurity {
                         $descriptor = Get-ManagedAccountDescriptorReader -Descriptor $sdBytes -Name $gmsaName
                         foreach ($aceSID in @($descriptor.SIDs)) { $allReaderSIDs[$aceSID] = $true }
 
-                        # The owner of this descriptor may rewrite its DACL, so it can grant
-                        # itself the password without ever appearing among the readers.
-                        if ($descriptor.Owner) { $gmsaDescriptorOwners[$gmsaName] = $descriptor.Owner }
 
                         $analyzedGMSAs++
                         $gmsaReaderSIDs[$gmsaName] = @($descriptor.SIDs)
@@ -128722,38 +128632,9 @@ function Get-ManagedServiceAccountSecurity {
                     }
                 }
 
-                # ----- Who may rewrite the descriptor, as opposed to who may read -----
-                #
-                # The owner of a security descriptor may rewrite its DACL whether or not
-                # that DACL grants it anything, so the owner of msDS-GroupMSAMembership
-                # can grant itself the password and does not appear among the readers.
-                # The analysis above parsed the descriptor and looked only at its ACEs.
-                #
-                # Computed before the access findings are printed, so an account that is
-                # reported there carries the owner row when it is rendered. Owners that
-                # could rewrite the descriptor anyway are not reported: Administrators,
-                # SYSTEM, Domain Admins and Enterprise Admins (Test-IsDefaultOwner), and
-                # any privileged principal reaches the password by other means.
-                $descriptorOwnerFindings = @()
-                $reportedGMSANames = @($nonPrivilegedAccessFindings | ForEach-Object { $_.gMSA })
-                foreach ($ownedGMSA in @($gmsaDescriptorOwners.Keys)) {
-                    $ownerSID = $gmsaDescriptorOwners[$ownedGMSA]
-                    if (Test-IsDefaultOwner -SID $ownerSID) { continue }
-                    if ((Test-IsPrivileged -Identity $ownerSID -IncludeOperators).IsPrivileged) { continue }
-
-                    $ownedObject = @($gmsaAccounts | Where-Object { $_.sAMAccountName -eq $ownedGMSA })[0]
-                    if (-not $ownedObject) { continue }
-
-                    $ownerName = ConvertFrom-SID -SID $ownerSID
-                    if (-not $ownerName) { $ownerName = $ownerSID }
-                    $ownedObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'gMSA' -Force
-                    $ownedObject | Add-Member -NotePropertyName 'gmsaMembershipOwner' -NotePropertyValue "$ownerName ($ownerSID) - may rewrite who retrieves the password" -Force
-                    $descriptorOwnerFindings += [PSCustomObject]@{ gMSA = $ownedGMSA; Owner = $ownerName; Object = $ownedObject }
-                }
-
                 # ----- Output -----
                 # Every gMSA is an object of this card, so what its own attributes say - the
-                # password interval, accountExpires, the descriptor owner - is a row of it,
+                # password interval and accountExpires - is a row of it,
                 # coloured by its trigger, and not a list of names on a line.
                 $shownGMSANames = @()
                 if (@($nonPrivilegedAccessFindings).Count -gt 0) {
@@ -128799,17 +128680,6 @@ function Get-ManagedServiceAccountSecurity {
                         $gmsaObj | Add-Member -NotePropertyName '_gmsaReaderLabels' -NotePropertyValue $readerLabelsByGMSA[$orphaned.gMSA] -Force
                         Show-Object $gmsaObj -Class Hint
                         $shownGMSANames += [string]$orphaned.gMSA
-                    }
-                }
-
-                # The owner of the descriptor may rewrite who retrieves the password. The row
-                # is on the gMSA; the ones not shown above follow the line.
-                if (@($descriptorOwnerFindings).Count -gt 0) {
-                    Show-Line "Found $(@($descriptorOwnerFindings).Count) gMSA(s) whose msDS-GroupMSAMembership is owned by a principal that is not privileged:" -Class Finding -FindingId 'GMSA_MEMBERSHIP_OWNER'
-                    foreach ($ownerFinding in $descriptorOwnerFindings) {
-                        if ($shownGMSANames -contains [string]$ownerFinding.gMSA) { continue }
-                        Show-Object $ownerFinding.Object -Class Finding
-                        $shownGMSANames += [string]$ownerFinding.gMSA
                     }
                 }
 
@@ -129171,7 +129041,6 @@ function Get-ManagedServiceAccountSecurity {
                     $dmsaDescriptors = Get-ManagedAccountDescriptorMap -ConnectionParams $connectionParams
                     $dmsaUserSIDs = @{}
                     $allDMSAUserSIDs = @{}
-                    $dmsaOwners = @{}
                     $unusedDMSAs = @()
                     $unparsedDMSAs = @()
 
@@ -129195,7 +129064,6 @@ function Get-ManagedServiceAccountSecurity {
                             $descriptor = Get-ManagedAccountDescriptorReader -Descriptor $sdBytes -Name $dmsaName
                             $dmsaUserSIDs[$dmsaName] = @($descriptor.SIDs)
                             foreach ($userSID in @($descriptor.SIDs)) { $allDMSAUserSIDs[$userSID] = $true }
-                            if ($descriptor.Owner) { $dmsaOwners[$dmsaName] = $descriptor.Owner }
                         } catch {
                             $unparsedDMSAs += $dmsaName
                             Write-Log "[Get-ManagedServiceAccountSecurity] Failed to parse msDS-GroupMSAMembership for $dmsaName : $_"
@@ -129237,22 +129105,6 @@ function Get-ManagedServiceAccountSecurity {
                         }
                     }
 
-                    # The owner of the descriptor may rewrite it and name itself. A row of the
-                    # dMSA, as on a gMSA, set before any dMSA is shown.
-                    $ownedDMSAs = @()
-                    foreach ($ownedName in @($dmsaOwners.Keys | Sort-Object)) {
-                        $ownerSID = $dmsaOwners[$ownedName]
-                        if (Test-IsDefaultOwner -SID $ownerSID) { continue }
-                        if ((Test-IsPrivileged -Identity $ownerSID -IncludeOperators).IsPrivileged) { continue }
-                        $ownerName = ConvertFrom-SID -SID $ownerSID
-                        if (-not $ownerName) { $ownerName = $ownerSID }
-                        $ownedObject = @($dmsaAccounts | Where-Object { [string]$_.sAMAccountName -eq $ownedName })[0]
-                        if ($ownedObject) {
-                            $ownedObject | Add-Member -NotePropertyName 'dmsaMembershipOwner' -NotePropertyValue "$ownerName ($ownerSID) - may rewrite who may use the dMSA" -Force
-                            $ownedDMSAs += $ownedObject
-                        }
-                    }
-
                     $shownDMSANames = @()
                     if (@($usableByOthers).Count -gt 0) {
                         $broadCount = @($usableByOthers | Where-Object { $_.HasBroad }).Count
@@ -129287,17 +129139,6 @@ function Get-ManagedServiceAccountSecurity {
                         }
                     }
 
-                    # The owners' dMSAs, not shown above, follow the line.
-                    if (@($ownedDMSAs).Count -gt 0) {
-                        Show-Line "Found $(@($ownedDMSAs).Count) dMSA(s) whose msDS-GroupMSAMembership is owned by a principal that is not privileged:" -Class Finding -FindingId 'DMSA_MEMBERSHIP_OWNER'
-                        foreach ($ownedObject in $ownedDMSAs) {
-                            if ($shownDMSANames -contains [string]$ownedObject.sAMAccountName) { continue }
-                            $ownedObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'dMSA' -Force
-                            Show-Object $ownedObject -Class Finding
-                            $shownDMSANames += [string]$ownedObject.sAMAccountName
-                        }
-                    }
-
                     # Not analyzed: shown, as notes, under a line that does not call them clean.
                     foreach ($unread in @(
                         @{ Names = $unusedDMSAs; Text = "$(@($unusedDMSAs).Count) dMSA(s) name no principal that may use them, or msDS-GroupMSAMembership was not readable:" }
@@ -129311,7 +129152,7 @@ function Get-ManagedServiceAccountSecurity {
                         }
                     }
 
-                    if (@($usableByOthers).Count -eq 0 -and @($ownedDMSAs).Count -eq 0 -and @($orphanedUserDMSAs).Count -eq 0 -and $dmsaUserSIDs.Count -gt 0) {
+                    if (@($usableByOthers).Count -eq 0 -and @($orphanedUserDMSAs).Count -eq 0 -and $dmsaUserSIDs.Count -gt 0) {
                         $unanalyzedDMSAs = $dmsaAccounts.Count - $dmsaUserSIDs.Count
                         if ($unanalyzedDMSAs -gt 0) {
                             Show-Line "dMSA use is restricted to privileged accounts and service hosts ($unanalyzedDMSAs of $($dmsaAccounts.Count) not analyzed)" -Class Note
@@ -129477,14 +129318,11 @@ function Get-ManagedAccountDescriptorMap {
     ReadProperty - Windows writes "(A;;RP;;;<sid>)" for
     -PrincipalsAllowedToRetrieveManagedPassword. Test-ADRightsMask expands the generic bits,
     so an ACE granting it through GA or GR counts as well, while an ACE carrying ReadControl
-    alone - which the old code counted as a reader - entitles its holder to nothing.
+    alone entitles its holder to nothing.
 
     GetAccessRules with SecurityIdentifier rather than .Access: .Access asks for the rules as
     NTAccount, which makes the scanning host resolve every SID and silently drops the ones it
     cannot - against a domain this host is not joined to that is every domain principal.
-
-    The owner of the descriptor may rewrite its DACL whether or not the DACL grants it
-    anything, so it is returned beside the readers.
 
 .PARAMETER Descriptor
     The raw descriptor.
@@ -129493,8 +129331,10 @@ function Get-ManagedAccountDescriptorMap {
     The account, for the log.
 
 .OUTPUTS
-    PSCustomObject with SIDs (the principals granted ReadProperty, each once) and Owner (a
-    SID string, or $null). Throws when the bytes are not a security descriptor.
+    PSCustomObject with SIDs (the principals granted ReadProperty, each once). The owner of
+    the descriptor is not among them unless an ACE names it: owning the descriptor neither
+    retrieves the password nor lets the owner rewrite the attribute, which the account's
+    own DACL governs (measured). Throws when the bytes are not a security descriptor.
 #>
 function Get-ManagedAccountDescriptorReader {
     [CmdletBinding()]
@@ -129518,17 +129358,8 @@ function Get-ManagedAccountDescriptorReader {
         if ($aceSID -and ($grantedSIDs -notcontains $aceSID)) { $grantedSIDs += $aceSID }
     }
 
-    $owner = $null
-    try {
-        $sdOwner = $sd.GetOwner([System.Security.Principal.SecurityIdentifier])
-        if ($sdOwner) { $owner = [string]$sdOwner.Value }
-    } catch {
-        Write-Log "[Get-ManagedServiceAccountSecurity] Could not read the descriptor owner of $Name : $_"
-    }
-
     [PSCustomObject]@{
-        SIDs  = $grantedSIDs
-        Owner = $owner
+        SIDs = $grantedSIDs
     }
 }
 
@@ -172237,7 +172068,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1415"
+$Script:adPEASVersion = "2.15.0+20261213-1442"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

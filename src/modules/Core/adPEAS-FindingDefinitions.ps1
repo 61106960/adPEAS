@@ -14305,52 +14305,6 @@ $acl.Access | Where-Object {
         )
     }
 
-    'GMSA_MEMBERSHIP_OWNER' = @{
-        Title = "gMSA Password Access Descriptor Owned by a Non-Privileged Principal"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "msDS-GroupMSAMembership is a security descriptor, and who may retrieve this gMSA's password is the DACL inside it. The owner of a security descriptor may rewrite that DACL whether or not the DACL grants it anything - so this principal can add itself as a password reader and then read msDS-ManagedPassword. It does not appear among the readers today, which is why an analysis that looks only at the ACEs reports the account as properly restricted."
-        Impact = @(
-            "The owner can grant itself password retrieval and remove the entry afterwards"
-            "It holds that right without appearing in any list of password readers"
-            "The gMSA's Kerberos keys follow from the password blob, so this is full control of the service identity"
-            "Where the gMSA is privileged, this is a path into that privilege"
-        )
-        Attack = @(
-            "1. Attacker controls the owner of msDS-GroupMSAMembership"
-            "2. Rewrites the descriptor to grant itself ReadProperty"
-            "3. Reads msDS-ManagedPassword and derives the account's Kerberos keys"
-            "4. Authenticates as the gMSA, then restores the descriptor"
-        )
-        Remediation = @(
-            "Set the owner of msDS-GroupMSAMembership back to Domain Admins or SYSTEM"
-            "Review who holds WriteOwner on the gMSA object itself - that right leads back here"
-            "Treat whoever created the account as a holder of its password until the owner is corrected"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "Show the owner of the password access descriptor of every gMSA"
-                Command = "Get-ADServiceAccount -Filter * -Properties msDS-GroupMSAMembership | ForEach-Object { `$sd = New-Object System.DirectoryServices.ActiveDirectorySecurity; `$sd.SetSecurityDescriptorBinaryForm(`$_.'msDS-GroupMSAMembership'); [PSCustomObject]@{ Name = `$_.Name; Owner = `$sd.GetOwner([System.Security.Principal.NTAccount]) } }"
-            }
-            @{
-                Description = "Rewrite the descriptor with the intended readers, which also resets its owner"
-                Command = "Set-ADServiceAccount -Identity 'GMSA_NAME' -PrincipalsAllowedToRetrieveManagedPassword 'GMSA_HOSTS'"
-            }
-        )
-        References = @(
-            @{ Title = "msDS-GroupMSAMembership"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-groupmsamembership" }
-            @{ Title = "Group Managed Service Accounts Overview"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts-overview" }
-            @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
-        )
-        Tools = @("PowerShell", "GMSAPasswordReader", "PowerView")
-        Triggers = @(
-            # The annotation Get-ManagedServiceAccountSecurity writes on a gMSA whose
-            # descriptor owner is neither a default owner nor a privileged principal. No
-            # pattern: the attribute is only ever written when that is the case.
-            @{ Attribute = 'gmsaMembershipOwner'; Severity = 'Finding' }
-        )
-    }
-
     'AUTHN_SILO_NOT_EFFECTIVE' = @{
         Title = "Authentication Policy Silo Restricts Nobody"
         Risk = "Hint"
@@ -14705,41 +14659,6 @@ $acl.Access | Where-Object {
         )
         Tools = @("Rubeus", "SharpSuccessor")
         MITRE = "T1078.002"
-    }
-
-    'DMSA_MEMBERSHIP_OWNER' = @{
-        Title = "dMSA Usage Descriptor Owned by a Non-Privileged Principal"
-        Risk = "Finding"
-        BaseScore = 60
-        Description = "msDS-GroupMSAMembership is a security descriptor, and who may use this delegated Managed Service Account (dMSA) is the DACL inside it. The owner of a security descriptor may rewrite that DACL whether or not the DACL grants it anything - so this principal can name itself and then request the dMSA's ticket, which after a migration carries the replaced account's group memberships. It does not appear among the principals the descriptor names today."
-        Impact = @(
-            "The owner can allow itself to use the dMSA and remove the entry afterwards"
-            "It holds that right without appearing in the list of principals allowed to use it"
-            "After a migration this is a path to the replaced account's privileges"
-        )
-        Attack = @(
-            "1. Control the owner of msDS-GroupMSAMembership"
-            "2. Rewrite the descriptor to name itself"
-            "3. Request a ticket for the dMSA, then restore the descriptor"
-        )
-        Remediation = @(
-            "Set the owner of msDS-GroupMSAMembership back to Domain Admins or SYSTEM - rewriting the list with Set-ADServiceAccount does that"
-            "Review who holds WriteOwner on the dMSA object itself"
-        )
-        RemediationCommands = @(
-            @{
-                Description = "Rewrite the descriptor with the intended principals, which also resets its owner"
-                Command = "Set-ADServiceAccount -Identity 'DMSA_NAME' -PrincipalsAllowedToRetrieveManagedPassword 'SERVICE_HOSTS'"
-            }
-        )
-        References = @(
-            @{ Title = "Delegated Managed Service Accounts overview - Microsoft Learn"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/delegated-managed-service-accounts/delegated-managed-service-accounts-overview" }
-            @{ Title = "Owner Rights on an Object - MS-ADTS"; Url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/d2435927-0999-4c62-8c6d-13ba31a52e1a" }
-        )
-        Tools = @("PowerShell", "Rubeus")
-        Triggers = @(
-            @{ Attribute = 'dmsaMembershipOwner'; Severity = 'Finding' }
-        )
     }
 
     'GMSA_MEMBERSHIP_INFO' = @{
