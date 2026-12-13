@@ -60548,35 +60548,45 @@ function Get-PrivilegedAccountFilter {
             if ($rid -in @('-500', '-502')) { continue }
             $clauses += ('(primaryGroupID=' + $rid.TrimStart('-') + ')')
         }
+        $groupSIDs = @()
         $domainSID = $Script:LDAPContext['DomainSID']
         if ($domainSID) {
             foreach ($rid in $ridSuffixes) {
                 if ($rid -in @('-500', '-502')) { continue }
-                try {
-                    $group = @(Get-DomainGroup -Identity "$domainSID$rid" -Properties 'distinguishedName' @connectionParams)[0]
-                } catch {
-                    Write-Log "[Get-PrivilegedAccountFilter] Could not resolve group $domainSID$rid : $($_.Exception.Message)"
-                    continue
-                }
-                if (-not $group -or -not $group.distinguishedName) {
-                    Write-Log "[Get-PrivilegedAccountFilter] No group for RID $rid in this domain"
-                    continue
-                }
-                $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
-                $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
-                try {
-                    foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
-                        if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
-                            $nestedClause = "(primaryGroupID=$($Matches[2]))"
-                            if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
-                        }
-                    }
-                } catch {
-                    Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $domainSID$rid : $($_.Exception.Message)"
-                }
+                $groupSIDs += "$domainSID$rid"
             }
         } else {
-            Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - falling back to adminCount alone"
+            Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - the domain groups are left to adminCount and the primary groups"
+        }
+        $builtinSIDs = @($Script:PrivilegedSIDs)
+        if ($IncludeOperators) { $builtinSIDs += @($Script:OperatorSIDs) }
+        foreach ($builtinSID in $builtinSIDs) {
+            if ($builtinSID -like 'S-1-5-32-*') { $groupSIDs += $builtinSID }
+        }
+        foreach ($groupSID in $groupSIDs) {
+            try {
+                $group = @(Get-DomainGroup -Identity $groupSID -Properties 'distinguishedName' @connectionParams)[0]
+            } catch {
+                Write-Log "[Get-PrivilegedAccountFilter] Could not resolve group $groupSID : $($_.Exception.Message)"
+                continue
+            }
+            if (-not $group -or -not $group.distinguishedName) {
+                Write-Log "[Get-PrivilegedAccountFilter] No group $groupSID in this domain"
+                continue
+            }
+            $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
+            $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+            if (-not $domainSID) { continue }
+            try {
+                foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
+                    if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
+                        $nestedClause = "(primaryGroupID=$($Matches[2]))"
+                        if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
+                    }
+                }
+            } catch {
+                Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $groupSID : $($_.Exception.Message)"
+            }
         }
         $filter = '(|' + ($clauses -join '') + ')'
         Write-Log "[Get-PrivilegedAccountFilter] $($clauses.Count) clause(s) for $cacheKey"
@@ -110119,7 +110129,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-1549"
+$Script:adPEASVersion = "2.15.0+20261213-1617"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

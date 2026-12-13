@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 15:49:12
-    Version: 2.15.0+20261213-1549
+    Build: 2026-12-13 16:17:34
+    Version: 2.15.0+20261213-1617
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -93525,7 +93525,8 @@ function Test-NoSecretsCommandLine {
     default, so an account added to Domain Admins this morning is not marked yet.
 
     The clause returned here is the union of the two: membership in one of the privileged
-    groups, resolved through LDAP_MATCHING_RULE_IN_CHAIN so nested members count, OR
+    groups - the domain's own and BUILTIN\Administrators - resolved through
+    LDAP_MATCHING_RULE_IN_CHAIN so nested members count, OR
     adminCount=1 - which stays in, because it catches an account whose group this build
     does not know about. It is a candidate filter, not a verdict: the caller still confirms
     each hit with Test-IsPrivileged, which is what removes the accounts adminCount only
@@ -93544,9 +93545,10 @@ function Test-NoSecretsCommandLine {
     PSCredential object for authentication (optional, uses current user if not specified)
 
 .PARAMETER IncludeOperators
-    Also select members of the operator groups - Account Operators, Server Operators and
-    their kin. They cannot administer the domain outright but can reset passwords or log on
-    to domain controllers, which is close enough for most checks.
+    Also select members of the operator groups - Account Operators, Server Operators,
+    Print Operators, Backup Operators, Cert Publishers and Group Policy Creator Owners. They
+    cannot administer the domain outright but can reset passwords or log on to domain
+    controllers, which is close enough for most checks.
 
 .OUTPUTS
     String - an LDAP filter clause, ready to hand to -LDAPFilter.
@@ -93613,6 +93615,12 @@ function Get-PrivilegedAccountFilter {
             $clauses += ('(primaryGroupID=' + $rid.TrimStart('-') + ')')
         }
 
+        # The groups whose membership is asked for: the domain-relative ones by RID, and
+        # the BUILTIN groups - Administrators, with -IncludeOperators the four operator
+        # groups - which carry no RID of this domain. AdminSDHolder marks their members
+        # with adminCount, but not before its next run, not in an operator group
+        # dsHeuristics exempts, and not again after someone cleared the attribute.
+        $groupSIDs = @()
         $domainSID = $Script:LDAPContext['DomainSID']
         if ($domainSID) {
             foreach ($rid in $ridSuffixes) {
@@ -93620,43 +93628,54 @@ function Get-PrivilegedAccountFilter {
                 # Administrator account and -502 is krbtgt: nobody is a member of either,
                 # and asking would cost a query for a guaranteed empty answer.
                 if ($rid -in @('-500', '-502')) { continue }
-
-                try {
-                    $group = @(Get-DomainGroup -Identity "$domainSID$rid" -Properties 'distinguishedName' @connectionParams)[0]
-                } catch {
-                    Write-Log "[Get-PrivilegedAccountFilter] Could not resolve group $domainSID$rid : $($_.Exception.Message)"
-                    continue
-                }
-
-                if (-not $group -or -not $group.distinguishedName) {
-                    # Normal rather than exceptional: Schema Admins and Enterprise Admins
-                    # exist only in the forest root, so a child domain resolves neither.
-                    Write-Log "[Get-PrivilegedAccountFilter] No group for RID $rid in this domain"
-                    continue
-                }
-
-                # The DN goes through the escaper: a group renamed to something containing
-                # a parenthesis or an escaped comma would otherwise produce a filter the
-                # server rejects, and the whole clause with it.
-                $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
-                $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
-
-                # And the accounts whose primary group is a group nested in it: the
-                # in-chain rule does not see primaryGroupID, and the RID clauses above name
-                # the privileged groups only. One query for its nested groups of this domain.
-                try {
-                    foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
-                        if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
-                            $nestedClause = "(primaryGroupID=$($Matches[2]))"
-                            if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
-                        }
-                    }
-                } catch {
-                    Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $domainSID$rid : $($_.Exception.Message)"
-                }
+                $groupSIDs += "$domainSID$rid"
             }
         } else {
-            Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - falling back to adminCount alone"
+            Write-Log "[Get-PrivilegedAccountFilter] No domain SID in session - the domain groups are left to adminCount and the primary groups"
+        }
+        $builtinSIDs = @($Script:PrivilegedSIDs)
+        if ($IncludeOperators) { $builtinSIDs += @($Script:OperatorSIDs) }
+        foreach ($builtinSID in $builtinSIDs) {
+            if ($builtinSID -like 'S-1-5-32-*') { $groupSIDs += $builtinSID }
+        }
+
+        foreach ($groupSID in $groupSIDs) {
+            try {
+                $group = @(Get-DomainGroup -Identity $groupSID -Properties 'distinguishedName' @connectionParams)[0]
+            } catch {
+                Write-Log "[Get-PrivilegedAccountFilter] Could not resolve group $groupSID : $($_.Exception.Message)"
+                continue
+            }
+
+            if (-not $group -or -not $group.distinguishedName) {
+                # Normal rather than exceptional: Schema Admins and Enterprise Admins
+                # exist only in the forest root, so a child domain resolves neither.
+                Write-Log "[Get-PrivilegedAccountFilter] No group $groupSID in this domain"
+                continue
+            }
+
+            # The DN goes through the escaper: a group renamed to something containing
+            # a parenthesis or an escaped comma would otherwise produce a filter the
+            # server rejects, and the whole clause with it.
+            $escapedDN = Escape-LDAPFilterDN -DistinguishedName $group.distinguishedName
+            $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+
+            # And the accounts whose primary group is a group nested in it: the
+            # in-chain rule does not see primaryGroupID, and the RID clauses above name
+            # the privileged groups only. One query for its nested groups of this domain;
+            # without the domain SID, a nested group's RID cannot be told from one of
+            # another domain.
+            if (-not $domainSID) { continue }
+            try {
+                foreach ($nestedGroup in @(Get-DomainObject -LDAPFilter "(&(objectClass=group)(memberOf:1.2.840.113556.1.4.1941:=$escapedDN))" -Properties 'objectSid' @connectionParams)) {
+                    if ([string]$nestedGroup.objectSid -match '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -and $Matches[1] -eq [string]$domainSID) {
+                        $nestedClause = "(primaryGroupID=$($Matches[2]))"
+                        if ($clauses -notcontains $nestedClause) { $clauses += $nestedClause }
+                    }
+                }
+            } catch {
+                Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $groupSID : $($_.Exception.Message)"
+            }
         }
 
         $filter = '(|' + ($clauses -join '') + ')'
@@ -172104,7 +172123,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1549"
+$Script:adPEASVersion = "2.15.0+20261213-1617"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
