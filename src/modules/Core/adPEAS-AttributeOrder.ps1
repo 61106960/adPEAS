@@ -87,8 +87,10 @@ $Script:PrimaryAttributes = @{
     # Computer objects
     Computer = @(
         # 1. IDENTITY BLOCK
+        # accountKind: "Managed service account", set by the delegation and AS-REP checks on
+        # an MSA, which is rendered as a computer.
         'displayName',
-        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid',
+        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid', 'accountKind',
 
         # 2. OPERATING SYSTEM
         'operatingSystem',

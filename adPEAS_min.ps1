@@ -3843,7 +3843,7 @@ $Script:PrimaryAttributes = @{
     )
     Computer = @(
         'displayName',
-        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid',
+        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid', 'accountKind',
         'operatingSystem',
         'memberOf', 'memberOfNested', 'privilegedGroups',
         'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword', 'msLAPS-Account',
@@ -110124,7 +110124,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261213-2255"
+$Script:adPEASVersion = "2.15.0+20261213-2320"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

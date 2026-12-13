@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 22:55:38
-    Version: 2.15.0+20261213-2255
+    Build: 2026-12-13 23:20:12
+    Version: 2.15.0+20261213-2320
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -7416,8 +7416,10 @@ $Script:PrimaryAttributes = @{
     # Computer objects
     Computer = @(
         # 1. IDENTITY BLOCK
+        # accountKind: "Managed service account", set by the delegation and AS-REP checks on
+        # an MSA, which is rendered as a computer.
         'displayName',
-        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid',
+        'sAMAccountName', 'dNSHostName', 'distinguishedName', 'objectSid', 'accountKind',
 
         # 2. OPERATING SYSTEM
         'operatingSystem',
@@ -172174,7 +172176,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2255"
+$Script:adPEASVersion = "2.15.0+20261213-2320"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
