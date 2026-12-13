@@ -1283,7 +1283,7 @@ function Get-OrderedAttributes {
         $severity = Get-AttributeSeverity -Name $prop.Name -Value $prop.Value -IsComputer $IsComputer -SourceObject $Object
 
         # Special handling for Owner: Determine severity based on default owner status
-        # Non-default owners are a security risk (owner has implicit full control)
+        # Non-default owners are a security risk (the owner may rewrite the DACL)
         if ($prop.Name -ieq 'Owner') {
             $ownerSID = $Object.OwnerSID
             if ($ownerSID) {

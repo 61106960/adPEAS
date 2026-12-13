@@ -11324,7 +11324,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "Computer with Non-Default Owner"
         Risk = "Hint"
         BaseScore = 40
-        Description = "This computer object has a non-default owner. The owner of an AD object has implicit full control, including the ability to modify permissions. Non-default owners may indicate privilege escalation paths."
+        Description = "This computer object has a non-default owner. The owner of an AD object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default owners may indicate privilege escalation paths."
         Impact = @(
             "Object owner has implicit WriteDACL permission"
             "Owner can grant themselves any permission on the object"
@@ -11404,7 +11404,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "User with Non-Default Owner"
         Risk = "Hint"
         BaseScore = 40
-        Description = "This user object has a non-default owner. The owner of an AD object has implicit full control, including the ability to reset passwords and modify attributes. Non-default owners may indicate privilege escalation paths."
+        Description = "This user object has a non-default owner. The owner of an AD object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself the right to reset the password or modify attributes. Non-default owners may indicate privilege escalation paths."
         Impact = @(
             "Object owner has implicit WriteDACL permission"
             "Owner can grant themselves any permission on the object"
@@ -15204,7 +15204,7 @@ $acl.Access | Where-Object {
         Title = "Non-Default Object Owner"
         Risk = "Hint"
         BaseScore = 15
-        Description = "This object has a non-default owner. Non-default owners have implicit full control over the object."
+        Description = "This object has a non-default owner. The owner may rewrite the object's permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control over the object."
         Triggers = @(
             @{ Attribute = 'Owner'; Custom = 'is_not_default_owner'; Severity = 'Hint'; SeverityOnly = $true }
         )

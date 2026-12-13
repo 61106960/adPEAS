@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 18:13:53
-    Version: 2.15.0+20261213-1813
+    Build: 2026-12-13 18:39:07
+    Version: 2.15.0+20261213-1839
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -8612,7 +8612,7 @@ function Get-OrderedAttributes {
         $severity = Get-AttributeSeverity -Name $prop.Name -Value $prop.Value -IsComputer $IsComputer -SourceObject $Object
 
         # Special handling for Owner: Determine severity based on default owner status
-        # Non-default owners are a security risk (owner has implicit full control)
+        # Non-default owners are a security risk (the owner may rewrite the DACL)
         if ($prop.Name -ieq 'Owner') {
             $ownerSID = $Object.OwnerSID
             if ($ownerSID) {
@@ -20777,7 +20777,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "Computer with Non-Default Owner"
         Risk = "Hint"
         BaseScore = 40
-        Description = "This computer object has a non-default owner. The owner of an AD object has implicit full control, including the ability to modify permissions. Non-default owners may indicate privilege escalation paths."
+        Description = "This computer object has a non-default owner. The owner of an AD object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default owners may indicate privilege escalation paths."
         Impact = @(
             "Object owner has implicit WriteDACL permission"
             "Owner can grant themselves any permission on the object"
@@ -20857,7 +20857,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "User with Non-Default Owner"
         Risk = "Hint"
         BaseScore = 40
-        Description = "This user object has a non-default owner. The owner of an AD object has implicit full control, including the ability to reset passwords and modify attributes. Non-default owners may indicate privilege escalation paths."
+        Description = "This user object has a non-default owner. The owner of an AD object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself the right to reset the password or modify attributes. Non-default owners may indicate privilege escalation paths."
         Impact = @(
             "Object owner has implicit WriteDACL permission"
             "Owner can grant themselves any permission on the object"
@@ -24657,7 +24657,7 @@ $acl.Access | Where-Object {
         Title = "Non-Default Object Owner"
         Risk = "Hint"
         BaseScore = 15
-        Description = "This object has a non-default owner. Non-default owners have implicit full control over the object."
+        Description = "This object has a non-default owner. The owner may rewrite the object's permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control over the object."
         Triggers = @(
             @{ Attribute = 'Owner'; Custom = 'is_not_default_owner'; Severity = 'Hint'; SeverityOnly = $true }
         )
@@ -32310,7 +32310,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Accounts"
         SectionTitle = "Non-Default User Owners"
         Summary = "Identifies user objects with unexpected ownership."
-        WhyItMatters = "Object owners have implicit full control over the object. Non-default user owners may indicate privilege escalation paths - the owner can reset passwords or modify attributes."
+        WhyItMatters = "The owner of an object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default user owners may indicate privilege escalation paths - the owner can then reset the password or modify attributes."
         WhatWeCheck = @(
             "Users where owner is not Domain Admins"
             "Users created via delegation (owner = delegated admin)"
@@ -33058,7 +33058,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Computers"
         SectionTitle = "Non-Default Computer Owners"
         Summary = "Identifies computer objects with unexpected ownership."
-        WhyItMatters = "Object owners have implicit full control. Non-default computer owners may indicate privilege escalation paths or allow RBCD attacks."
+        WhyItMatters = "The owner of an object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default computer owners may indicate privilege escalation paths or allow RBCD attacks."
         WhatWeCheck = @(
             "Computers where owner is not Domain Admins, Enterprise Admins, BUILTIN\Administrators or SYSTEM"
             "Whether the owner is also the principal that created the account (mS-DS-CreatorSID) - a join leaves the joiner as owner, a later re-assignment does not happen by itself"
@@ -172140,7 +172140,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1813"
+$Script:adPEASVersion = "2.15.0+20261213-1839"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

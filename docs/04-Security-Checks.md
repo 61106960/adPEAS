@@ -1205,7 +1205,7 @@ Get-PasswordNotRequired
 - User account owner attribute (nTSecurityDescriptor)
 - Users owned by accounts other than Domain Admins
 
-**Security Impact**: Object owners have implicit WriteDACL permission, allowing them to modify the object's security descriptor. If a low-privileged user owns a user account, they can grant themselves full control over that account, potentially leading to account takeover.
+**Security Impact**: The owner of an object holds READ_CONTROL and WRITE_DAC on it implicitly, so it may rewrite the object's security descriptor - unless an OWNER RIGHTS (S-1-3-4) ACE on the object takes their place; such an owner is left out. If a low-privileged user owns a user account, they can grant themselves full control over that account, potentially leading to account takeover.
 
 | Owner Type | Severity |
 |------------|----------|

@@ -1305,7 +1305,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Accounts"
         SectionTitle = "Non-Default User Owners"
         Summary = "Identifies user objects with unexpected ownership."
-        WhyItMatters = "Object owners have implicit full control over the object. Non-default user owners may indicate privilege escalation paths - the owner can reset passwords or modify attributes."
+        WhyItMatters = "The owner of an object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default user owners may indicate privilege escalation paths - the owner can then reset the password or modify attributes."
         WhatWeCheck = @(
             "Users where owner is not Domain Admins"
             "Users created via delegation (owner = delegated admin)"
@@ -2053,7 +2053,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         Category = "Computers"
         SectionTitle = "Non-Default Computer Owners"
         Summary = "Identifies computer objects with unexpected ownership."
-        WhyItMatters = "Object owners have implicit full control. Non-default computer owners may indicate privilege escalation paths or allow RBCD attacks."
+        WhyItMatters = "The owner of an object may rewrite its permissions - unless an OWNER RIGHTS ACE on the object restricts it - and so grant itself full control. Non-default computer owners may indicate privilege escalation paths or allow RBCD attacks."
         WhatWeCheck = @(
             "Computers where owner is not Domain Admins, Enterprise Admins, BUILTIN\Administrators or SYSTEM"
             "Whether the owner is also the principal that created the account (mS-DS-CreatorSID) - a join leaves the joiner as owner, a later re-assignment does not happen by itself"
