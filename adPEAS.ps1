@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 17:48:31
-    Version: 2.15.0+20261213-1748
+    Build: 2026-12-13 18:13:53
+    Version: 2.15.0+20261213-1813
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -3355,63 +3355,6 @@ $Script:SecurityScopes = @{
         )
         AttentionBroadGroups = @()
     }
-}
-
-<#
-.SYNOPSIS
-    Gets all privileged group SIDs for a specific domain.
-.DESCRIPTION
-    Combines static privileged SIDs with domain-relative SIDs constructed
-    from the provided domain SID. Used for group membership checks.
-.PARAMETER DomainSID
-    The domain SID (e.g., "S-1-5-21-xxx-xxx-xxx").
-.PARAMETER IncludeOperators
-    Include operator groups in the result.
-.PARAMETER StrictDCSync
-    Use stricter DCSync-specific subset.
-.OUTPUTS
-    String[] - Array of complete SID strings.
-#>
-function Get-PrivilegedGroupSIDs {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$DomainSID,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$IncludeOperators,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$StrictDCSync
-    )
-
-    $result = @()
-
-    if ($StrictDCSync) {
-        # DCSync-specific: only BUILTIN\Administrators from static
-        $result += 'S-1-5-32-544'
-
-        # Add domain-relative DCSync privileged groups
-        foreach ($suffix in $Script:DCSyncPrivilegedRIDSuffixes) {
-            $result += "$DomainSID$suffix"
-        }
-    }
-    else {
-        # Standard: BUILTIN\Administrators
-        $result += 'S-1-5-32-544'
-
-        # Add domain-relative privileged groups
-        foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
-            $result += "$DomainSID$suffix"
-        }
-
-        # Add operator groups if requested
-        if ($IncludeOperators) {
-            $result += $Script:OperatorSIDs
-        }
-    }
-
-    return $result
 }
 
 <#
@@ -150033,14 +149976,7 @@ function Get-ADCSVulnerabilities {
 
                 # ===== ESC1: Client Authentication + Enrollee-Supplied Subject =====
                 if ($template.EnrolleeSuppliesSubject -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
-                    $templateVulns += [PSCustomObject]@{
-                        ESC = "ESC1"
-                        Title = "Client Authentication + Enrollee-Supplied Subject"
-                        Severity = "Critical"
-                        Description = "Template allows enrollee to specify arbitrary subject (SAN) and supports client authentication. Attacker can impersonate any user/computer."
-                        Remediation = "Remove 'Enrollee supplies subject' flag OR remove client authentication EKUs."
-                        Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc1"
-                    }
+                    $templateVulns += [PSCustomObject]@{ ESC = 'ESC1' }
                 }
 
                 # ===== ESC2: Any Purpose EKU or SubCA (CT_FLAG_IS_CA) =====
@@ -150061,35 +149997,13 @@ function Get-ADCSVulnerabilities {
                     }
 
                     if ($isDangerous) {
-                        $templateVulns += [PSCustomObject]@{
-                            ESC = "ESC2"
-                            Title = $(if ($template.IsCA) { "SubCA Template (CT_FLAG_IS_CA)" } else { "Any Purpose EKU" })
-                            Severity = "High"
-                            Description = $(if ($template.IsCA) {
-                                "Template issues CA certificates (CT_FLAG_IS_CA): the holder can sign certificates for any principal in the forest."
-                            } else {
-                                "Template can be used for any purpose including client authentication. Can be abused for privilege escalation."
-                            })
-                            Remediation = $(if ($template.IsCA) {
-                                "Unpublish the template from every CA - clearing CT_FLAG_IS_CA is not a supported change on a V1 default template."
-                            } else {
-                                "Specify explicit EKUs instead of 'Any Purpose' (OID 2.5.29.37.0)."
-                            })
-                            Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc2"
-                        }
+                        $templateVulns += [PSCustomObject]@{ ESC = 'ESC2' }
                     }
                 }
 
                 # ===== ESC3: Certificate Request Agent EKU =====
                 if ($template.EnrollmentAgent -and -not $allEnrollmentPrivileged) {
-                    $templateVulns += [PSCustomObject]@{
-                        ESC = "ESC3"
-                        Title = "Certificate Request Agent EKU"
-                        Severity = "High"
-                        Description = "Template has 'Certificate Request Agent' EKU (1.3.6.1.4.1.311.20.2.1). Attacker can request certificates on behalf of other users."
-                        Remediation = "Remove 'Certificate Request Agent' EKU unless required for legitimate enrollment agents."
-                        Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3"
-                    }
+                    $templateVulns += [PSCustomObject]@{ ESC = 'ESC3' }
                 }
 
                 # ===== ESC3 (condition 2): Enrollment Agent Target Template =====
@@ -150106,29 +150020,7 @@ function Get-ADCSVulnerabilities {
                 $agentChainReachable = @($agentTemplateNames).Count -gt 0
                 $schemaV1Target = ($template.SchemaVersion -eq 1) -and $agentChainReachable
                 if (($template.EnrollmentAgentSignatureRequired -or $schemaV1Target) -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
-                    $chainNote = if ($agentChainReachable) {
-                        "Enrollment agent certificates - Certificate Request Agent, Any Purpose or no EKU - are open to non-privileged enrollment on $($agentTemplateNames -join ', '), so the complete ESC3 chain is reachable without any pre-existing agent certificate."
-                    } else {
-                        "No template issuing enrollment agent certificates is enrollable by non-privileged principals, so abuse requires an existing, stolen or CA-issued enrollment agent certificate."
-                    }
-                    $targetReason = if ($template.EnrollmentAgentSignatureRequired) {
-                        "Template requires $($template.RASignatureCount) enrollment agent co-signature(s) (msPKI-RA-Application-Policies contains 1.3.6.1.4.1.311.20.2.1)"
-                    } else {
-                        "Template is schema version 1, which implements no issuance requirement, so the CA accepts any enrollment agent's request,"
-                    }
-
-                    $templateVulns += [PSCustomObject]@{
-                        ESC = "ESC3-TARGET"
-                        Title = "Enrollment Agent Target Template (ESC3 on-behalf-of)"
-                        Severity = if ($agentChainReachable) { "High" } else { "Medium" }
-                        Description = "$targetReason and supports client authentication. An enrollment agent can request a certificate for any principal from this template. $chainNote"
-                        Remediation = $(if ($template.EnrollmentAgentSignatureRequired) {
-                            "Enable enrollment agent restrictions on the CA (certutil -setreg policy\EnableEnrollmentAgentRestrictions 1) and limit which templates and target principals each agent may use, OR require manager approval on this template."
-                        } else {
-                            "Remove non-privileged enrollment from the templates issuing enrollment agent certificates, OR enable enrollment agent restrictions on the CA, OR supersede this template with a schema version 2+ duplicate, which accepts an agent's request only where it requires the agent's co-signature."
-                        })
-                        Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc3"
-                    }
+                    $templateVulns += [PSCustomObject]@{ ESC = 'ESC3-TARGET' }
                 }
 
                 # ===== ESC4: Dangerous Template Permissions =====
@@ -150306,15 +150198,7 @@ function Get-ADCSVulnerabilities {
                             # Unique: the owner of a template usually holds an ACE on it as
                             # well, and the same name twice in one line reads as a defect.
                             $identities = ($unexpectedACEs | ForEach-Object { $_.Identity } | Select-Object -Unique) -join ', '
-                            $templateVulns += [PSCustomObject]@{
-                                ESC = "ESC4"
-                                Title = "Dangerous Template Permissions"
-                                Severity = "Critical"
-                                Description = "Non-privileged accounts have modify permissions on this template: $identities. Attackers can modify template settings to enable ESC1-3 vulnerabilities."
-                                Remediation = "Remove write permissions for non-privileged accounts. Only Domain Admins and Enterprise Admins should modify templates."
-                                Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc4"
-                                DangerousACEs = $dangerousACEs
-                            }
+                            $templateVulns += [PSCustomObject]@{ ESC = 'ESC4'; DangerousACEs = $dangerousACEs }
 
                             Write-Log "[Get-ADCSVulnerabilities] ESC4: Template '$($template.Name)' has dangerous permissions for: $identities"
                         }
@@ -150327,14 +150211,7 @@ function Get-ADCSVulnerabilities {
 
                 # ===== ESC9: No Security Extension + Client Auth =====
                 if ($template.NoSecurityExtension -and $template.ClientAuthentication -and -not $allEnrollmentPrivileged) {
-                    $templateVulns += [PSCustomObject]@{
-                        ESC = "ESC9"
-                        Title = "No Security Extension + Client Authentication"
-                        Severity = "Medium"
-                        Description = "Template has NO_SECURITY_EXTENSION flag and supports client authentication, so the certificates it issues carry no SID extension and map by UPN alone. Domain controllers with the updates since September 2025 always require the SID mapping for Kerberos; the path stays open on one without them, and over Schannel where CertificateMappingMethods includes UPN mapping (0x4)."
-                        Remediation = "Remove NO_SECURITY_EXTENSION flag OR remove client authentication EKUs, keep the domain controllers on current updates, and remove UPN mapping (0x4) from CertificateMappingMethods."
-                        Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc9"
-                    }
+                    $templateVulns += [PSCustomObject]@{ ESC = 'ESC9' }
                 }
 
                 # ===== ESC13: Issuance Policy Linked to Group =====
@@ -150427,14 +150304,7 @@ function Get-ADCSVulnerabilities {
                     }
 
                     if (@($linkedPolicies).Count -gt 0) {
-                        $templateVulns += [PSCustomObject]@{
-                            ESC = "ESC13"
-                            Title = "Issuance Policy Linked to Group"
-                            Severity = "High"
-                            Description = "Template carries issuance policy OID(s) linked to AD groups via msDS-OIDToGroupLink. A PKINIT logon with its certificate puts the linked group's SID in the ticket."
-                            Remediation = "Remove msDS-OIDToGroupLink from the issuance policy OID, OR remove the policy from the template's msPKI-Certificate-Policy, OR restrict enrollment to privileged users."
-                            Reference = "https://specterops.io/blog/2024/02/14/adcs-esc13-abuse-technique/"
-                        }
+                        $templateVulns += [PSCustomObject]@{ ESC = 'ESC13' }
 
                         $template | Add-Member -NotePropertyName 'IssuancePolicyGroupLinks' -NotePropertyValue $linkedPolicies -Force
 
@@ -150471,28 +150341,14 @@ function Get-ADCSVulnerabilities {
 
                     if ($writerRows.Count -gt 0) {
                         $template | Add-Member -NotePropertyName 'IssuancePolicyWriters' -NotePropertyValue $writerRows -Force
-                        $templateVulns += [PSCustomObject]@{
-                            ESC = "ESC13"
-                            Title = "Issuance Policy Writable by Non-Privileged Principals"
-                            Severity = "High"
-                            Description = "An unprivileged principal may write an issuance policy this template carries, and so link it to a group via msDS-OIDToGroupLink. A PKINIT logon with a certificate of this template then puts that group's SID in the ticket."
-                            Remediation = "Remove the write access from the issuance policy object, OR remove the policy from the template's msPKI-Certificate-Policy, OR restrict enrollment to privileged users."
-                            Reference = "https://specterops.io/blog/2024/02/14/adcs-esc13-abuse-technique/"
-                        }
+                        $templateVulns += [PSCustomObject]@{ ESC = 'ESC13' }
                         Write-Log "[Get-ADCSVulnerabilities] ESC13: Template '$($template.Name)' carries an issuance policy unprivileged principals may write"
                     }
                 }
 
                 # ===== ESC15: Schema v1 + Enrollee-Supplied Subject =====
                 if ($template.EnrolleeSuppliesSubject -and $template.SchemaVersion -eq 1 -and -not $allEnrollmentPrivileged) {
-                    $templateVulns += [PSCustomObject]@{
-                        ESC = "ESC15"
-                        Title = "Schema v1 + Enrollee-Supplied Subject"
-                        Severity = "Medium"
-                        Description = "Template lets the enrollee specify the subject and uses schema version 1; a CA that is not on current updates also takes Application Policies out of the request."
-                        Remediation = "Upgrade template to schema version 2+ OR remove 'Enrollee supplies subject' flag."
-                        Reference = "https://github.com/ly4k/Certipy/wiki/06-%E2%80%90-Privilege-Escalation#esc15"
-                    }
+                    $templateVulns += [PSCustomObject]@{ ESC = 'ESC15' }
                 }
 
                 # Whether an enrollment agent certificate is obtainable in this domain, for the
@@ -172284,7 +172140,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-1748"
+$Script:adPEASVersion = "2.15.0+20261213-1813"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

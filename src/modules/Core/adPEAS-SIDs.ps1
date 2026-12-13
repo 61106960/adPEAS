@@ -1052,63 +1052,6 @@ $Script:SecurityScopes = @{
 
 <#
 .SYNOPSIS
-    Gets all privileged group SIDs for a specific domain.
-.DESCRIPTION
-    Combines static privileged SIDs with domain-relative SIDs constructed
-    from the provided domain SID. Used for group membership checks.
-.PARAMETER DomainSID
-    The domain SID (e.g., "S-1-5-21-xxx-xxx-xxx").
-.PARAMETER IncludeOperators
-    Include operator groups in the result.
-.PARAMETER StrictDCSync
-    Use stricter DCSync-specific subset.
-.OUTPUTS
-    String[] - Array of complete SID strings.
-#>
-function Get-PrivilegedGroupSIDs {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$DomainSID,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$IncludeOperators,
-
-        [Parameter(Mandatory=$false)]
-        [switch]$StrictDCSync
-    )
-
-    $result = @()
-
-    if ($StrictDCSync) {
-        # DCSync-specific: only BUILTIN\Administrators from static
-        $result += 'S-1-5-32-544'
-
-        # Add domain-relative DCSync privileged groups
-        foreach ($suffix in $Script:DCSyncPrivilegedRIDSuffixes) {
-            $result += "$DomainSID$suffix"
-        }
-    }
-    else {
-        # Standard: BUILTIN\Administrators
-        $result += 'S-1-5-32-544'
-
-        # Add domain-relative privileged groups
-        foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
-            $result += "$DomainSID$suffix"
-        }
-
-        # Add operator groups if requested
-        if ($IncludeOperators) {
-            $result += $Script:OperatorSIDs
-        }
-    }
-
-    return $result
-}
-
-<#
-.SYNOPSIS
     Gets all Tier-0 group SIDs for a specific domain.
 .DESCRIPTION
     Returns the SIDs of true Tier-0 groups (Domain Admins, Enterprise Admins, Schema Admins, Administrators).
