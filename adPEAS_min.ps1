@@ -4327,6 +4327,7 @@ $Script:ExcludeAttributes = @(
     '_memberVerdicts', '_groupBaseSeverity',
     'MemberCount', 'ProtectedCount',
     'PublicationUnknown', 'EnrollmentRightsRead', 'EnrollmentPrincipalSIDs',
+    'issuancePolicyGroupPrivileged',
     'ActivityDetails',
     '_adPEASObjectType', '_adPEASContext', '_Severity', '_Risk', '_isExchangeGroup',
     '_gmsaReaderVerdicts', '_gmsaReaderLabels',
@@ -6639,7 +6640,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Tools = @("Certipy", "PetitPotam", "ntlmrelayx", "Impacket")
         MITRE = "T1187"
         Triggers = @(
-            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC8'; Severity = 'Finding' }
             @{ Attribute = 'WebEnrollmentEndpoints'; Pattern = '(?i)NTLM'; ExcludePattern = '\[EPA:\s*(Enabled|Accept|Service binding)\]'; Severity = 'Finding' }
         )
     }
@@ -110114,7 +110114,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261214-0012"
+$Script:adPEASVersion = "2.15.0+20261214-0037"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

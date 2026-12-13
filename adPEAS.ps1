@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 00:12:06
-    Version: 2.15.0+20261214-0012
+    Build: 2026-12-14 00:37:56
+    Version: 2.15.0+20261214-0037
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -8308,6 +8308,9 @@ $Script:ExcludeAttributes = @(
     # EnrollmentPrincipals transformer. What it decides is on the card already: the
     # publication note above the templates, the colour of each enrollment principal.
     'PublicationUnknown', 'EnrollmentRightsRead', 'EnrollmentPrincipalSIDs',
+    # Whether the group an ESC13 issuance policy links is privileged ($null: not judged).
+    # The esc13_group_not_privileged trigger reads it; the reader sees it as the colour.
+    'issuancePolicyGroupPrivileged',
     # Test-AccountActivity's working object (IsActive, DaysSinceActivity,
     # DaysSincePasswordChange, ...), which seven checks read. What it says is on the card
     # already, as activityStatus, pwdLastSet and lastLogonTimestamp; as a row of its own it
@@ -11461,7 +11464,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Tools = @("Certipy", "PetitPotam", "ntlmrelayx", "Impacket")
         MITRE = "T1187"
         Triggers = @(
-            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC8'; Severity = 'Finding' }
             # NTLM has to be on offer. ESC8 is an NTLM relay: the attacker coerces a machine
             # account into authenticating to this endpoint and relays it into a certificate
             # request. Without this condition the trigger would fire on every endpoint whose
@@ -172164,7 +172166,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0012"
+$Script:adPEASVersion = "2.15.0+20261214-0037"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

@@ -2006,7 +2006,6 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Tools = @("Certipy", "PetitPotam", "ntlmrelayx", "Impacket")
         MITRE = "T1187"
         Triggers = @(
-            @{ Attribute = 'Vulnerabilities'; Pattern = 'ESC8'; Severity = 'Finding' }
             # NTLM has to be on offer. ESC8 is an NTLM relay: the attacker coerces a machine
             # account into authenticating to this endpoint and relays it into a certificate
             # request. Without this condition the trigger would fire on every endpoint whose

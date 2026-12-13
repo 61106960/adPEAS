@@ -979,6 +979,9 @@ $Script:ExcludeAttributes = @(
     # EnrollmentPrincipals transformer. What it decides is on the card already: the
     # publication note above the templates, the colour of each enrollment principal.
     'PublicationUnknown', 'EnrollmentRightsRead', 'EnrollmentPrincipalSIDs',
+    # Whether the group an ESC13 issuance policy links is privileged ($null: not judged).
+    # The esc13_group_not_privileged trigger reads it; the reader sees it as the colour.
+    'issuancePolicyGroupPrivileged',
     # Test-AccountActivity's working object (IsActive, DaysSinceActivity,
     # DaysSincePasswordChange, ...), which seven checks read. What it says is on the card
     # already, as activityStatus, pwdLastSet and lastLogonTimestamp; as a row of its own it
