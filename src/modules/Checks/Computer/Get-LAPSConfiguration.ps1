@@ -640,8 +640,10 @@ function Show-LAPSUnprotectedByOU {
     foreach ($machine in $Computer) {
         $currentIndex++
         if ($total -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking LAPS configuration" -Current $currentIndex -Total $total -ObjectName $machine.name }
-        if ("$($machine.distinguishedName)" -match '^CN=[^,]+,(.+)$') {
-            $ouDN = $Matches[1]
+        # Split-LDAPDN, not a regex on ',': a computer named "WS,06" has the RDN CN=WS\,06.
+        $parsedMachine = Split-LDAPDN -DistinguishedName "$($machine.distinguishedName)"
+        if ($parsedMachine -and $parsedMachine.Parent) {
+            $ouDN = $parsedMachine.Parent
             if (-not $byOU.ContainsKey($ouDN)) { $byOU[$ouDN] = @() }
             $byOU[$ouDN] += ($machine.sAMAccountName -replace '\$$', '')
         }

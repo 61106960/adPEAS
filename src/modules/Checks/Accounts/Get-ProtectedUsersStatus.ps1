@@ -317,9 +317,10 @@ function Get-ProtectedUsersStatus {
                         $resolvedName = ConvertFrom-SID -SID $memberObj.objectSid
                         $memberNameList += $resolvedName
                     } else {
-                        # Fallback: extract CN from DN
-                        if ($memberDN -match '^CN=([^,]+)') {
-                            $memberNameList += $Matches[1]
+                        # Not read: the name from the DN, where "Doe\, Jane" is one RDN.
+                        $parsedMember = Split-LDAPDN -DistinguishedName "$memberDN"
+                        if ($parsedMember) {
+                            $memberNameList += $parsedMember.RDNValue
                         } else {
                             $memberNameList += $memberDN
                         }

@@ -107,8 +107,10 @@ function Get-LAPSPermissions {
             $activeByOU = @{}
             foreach ($computer in $allComputers) {
                 $dn = $computer.distinguishedName
-                if ($dn -match '^CN=[^,]+,(.+)$') {
-                    $ouDN = $Matches[1]
+                # Split-LDAPDN, not a regex: a computer name may hold an escaped comma.
+                $parsedComputer = Split-LDAPDN -DistinguishedName "$dn"
+                if ($parsedComputer -and $parsedComputer.Parent) {
+                    $ouDN = $parsedComputer.Parent
                     if (-not $computersByOU.ContainsKey($ouDN)) {
                         $computersByOU[$ouDN] = 0
                         $activeByOU[$ouDN] = 0

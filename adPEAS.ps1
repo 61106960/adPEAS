@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-13 20:21:18
-    Version: 2.15.0+20261213-2021
+    Build: 2026-12-13 20:47:36
+    Version: 2.15.0+20261213-2047
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -126684,9 +126684,10 @@ function Get-ProtectedUsersStatus {
                         $resolvedName = ConvertFrom-SID -SID $memberObj.objectSid
                         $memberNameList += $resolvedName
                     } else {
-                        # Fallback: extract CN from DN
-                        if ($memberDN -match '^CN=([^,]+)') {
-                            $memberNameList += $Matches[1]
+                        # Not read: the name from the DN, where "Doe\, Jane" is one RDN.
+                        $parsedMember = Split-LDAPDN -DistinguishedName "$memberDN"
+                        if ($parsedMember) {
+                            $memberNameList += $parsedMember.RDNValue
                         } else {
                             $memberNameList += $memberDN
                         }
@@ -136435,8 +136436,10 @@ function Get-LAPSPermissions {
             $activeByOU = @{}
             foreach ($computer in $allComputers) {
                 $dn = $computer.distinguishedName
-                if ($dn -match '^CN=[^,]+,(.+)$') {
-                    $ouDN = $Matches[1]
+                # Split-LDAPDN, not a regex: a computer name may hold an escaped comma.
+                $parsedComputer = Split-LDAPDN -DistinguishedName "$dn"
+                if ($parsedComputer -and $parsedComputer.Parent) {
+                    $ouDN = $parsedComputer.Parent
                     if (-not $computersByOU.ContainsKey($ouDN)) {
                         $computersByOU[$ouDN] = 0
                         $activeByOU[$ouDN] = 0
@@ -137617,8 +137620,10 @@ function Show-LAPSUnprotectedByOU {
     foreach ($machine in $Computer) {
         $currentIndex++
         if ($total -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking LAPS configuration" -Current $currentIndex -Total $total -ObjectName $machine.name }
-        if ("$($machine.distinguishedName)" -match '^CN=[^,]+,(.+)$') {
-            $ouDN = $Matches[1]
+        # Split-LDAPDN, not a regex on ',': a computer named "WS,06" has the RDN CN=WS\,06.
+        $parsedMachine = Split-LDAPDN -DistinguishedName "$($machine.distinguishedName)"
+        if ($parsedMachine -and $parsedMachine.Parent) {
+            $ouDN = $parsedMachine.Parent
             if (-not $byOU.ContainsKey($ouDN)) { $byOU[$ouDN] = @() }
             $byOU[$ouDN] += ($machine.sAMAccountName -replace '\$$', '')
         }
@@ -157487,7 +157492,9 @@ function Get-BitLockerRecoveryKeyAccess {
                     # The msFVE CN value never contains commas, so stripping the first RDN is safe.
                     $recoveryDN = [string]$recoveryObject.distinguishedName
                     $parentDN = $recoveryDN -replace '^CN=[^,]+,', ''
-                    $computerName = if ($parentDN -match '^CN=([^,]+),') { $Matches[1] } else { $parentDN }
+                    # The computer's own CN may hold an escaped comma, so it is parsed.
+                    $parsedParent = Split-LDAPDN -DistinguishedName $parentDN
+                    $computerName = if ($parsedParent -and $parsedParent.RDNType -eq 'CN') { $parsedParent.RDNValue } else { $parentDN }
                     $recoveryObject | Add-Member -NotePropertyName 'ComputerName' -NotePropertyValue $computerName -Force
                     # Replace the noisy recovery-object DN with the parent computer DN for display
                     $recoveryObject | Add-Member -NotePropertyName 'distinguishedName' -NotePropertyValue $parentDN -Force
@@ -172152,7 +172159,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261213-2021"
+$Script:adPEASVersion = "2.15.0+20261213-2047"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

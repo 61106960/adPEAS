@@ -77892,8 +77892,9 @@ function Get-ProtectedUsersStatus {
 	                    $resolvedName = ConvertFrom-SID -SID $memberObj.objectSid
 	                    $memberNameList += $resolvedName
 	                } else {
-	                    if ($memberDN -match '^CN=([^,]+)') {
-	                        $memberNameList += $Matches[1]
+	                    $parsedMember = Split-LDAPDN -DistinguishedName "$memberDN"
+	                    if ($parsedMember) {
+	                        $memberNameList += $parsedMember.RDNValue
 	                    } else {
 	                        $memberNameList += $memberDN
 	                    }
@@ -83316,8 +83317,9 @@ function Get-LAPSPermissions {
 	        $activeByOU = @{}
 	        foreach ($computer in $allComputers) {
 	            $dn = $computer.distinguishedName
-	            if ($dn -match '^CN=[^,]+,(.+)$') {
-	                $ouDN = $Matches[1]
+	            $parsedComputer = Split-LDAPDN -DistinguishedName "$dn"
+	            if ($parsedComputer -and $parsedComputer.Parent) {
+	                $ouDN = $parsedComputer.Parent
 	                if (-not $computersByOU.ContainsKey($ouDN)) {
 	                    $computersByOU[$ouDN] = 0
 	                    $activeByOU[$ouDN] = 0
@@ -83992,8 +83994,9 @@ function Show-LAPSUnprotectedByOU {
 	foreach ($machine in $Computer) {
 	    $currentIndex++
 	    if ($total -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking LAPS configuration" -Current $currentIndex -Total $total -ObjectName $machine.name }
-	    if ("$($machine.distinguishedName)" -match '^CN=[^,]+,(.+)$') {
-	        $ouDN = $Matches[1]
+	    $parsedMachine = Split-LDAPDN -DistinguishedName "$($machine.distinguishedName)"
+	    if ($parsedMachine -and $parsedMachine.Parent) {
+	        $ouDN = $parsedMachine.Parent
 	        if (-not $byOU.ContainsKey($ouDN)) { $byOU[$ouDN] = @() }
 	        $byOU[$ouDN] += ($machine.sAMAccountName -replace '\$$', '')
 	    }
@@ -95236,7 +95239,8 @@ function Get-BitLockerRecoveryKeyAccess {
 	                if ($totalObjects -gt $Script:ProgressThreshold) { Show-Progress -Activity "Checking BitLocker recovery key access" -Current $currentIndex -Total $totalObjects -ObjectName $recoveryObject.distinguishedName }
 	                $recoveryDN = [string]$recoveryObject.distinguishedName
 	                $parentDN = $recoveryDN -replace '^CN=[^,]+,', ''
-	                $computerName = if ($parentDN -match '^CN=([^,]+),') { $Matches[1] } else { $parentDN }
+	                $parsedParent = Split-LDAPDN -DistinguishedName $parentDN
+	                $computerName = if ($parsedParent -and $parsedParent.RDNType -eq 'CN') { $parsedParent.RDNValue } else { $parentDN }
 	                $recoveryObject | Add-Member -NotePropertyName 'ComputerName' -NotePropertyValue $computerName -Force
 	                $recoveryObject | Add-Member -NotePropertyName 'distinguishedName' -NotePropertyValue $parentDN -Force
 	                foreach ($guidAttr in @('msFVE-RecoveryGuid', 'msFVE-VolumeGuid')) {
@@ -106892,7 +106896,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261213-2021"
+$Script:adPEASVersion = "2.15.0+20261213-2047"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -205,7 +205,9 @@ function Get-BitLockerRecoveryKeyAccess {
                     # The msFVE CN value never contains commas, so stripping the first RDN is safe.
                     $recoveryDN = [string]$recoveryObject.distinguishedName
                     $parentDN = $recoveryDN -replace '^CN=[^,]+,', ''
-                    $computerName = if ($parentDN -match '^CN=([^,]+),') { $Matches[1] } else { $parentDN }
+                    # The computer's own CN may hold an escaped comma, so it is parsed.
+                    $parsedParent = Split-LDAPDN -DistinguishedName $parentDN
+                    $computerName = if ($parsedParent -and $parsedParent.RDNType -eq 'CN') { $parsedParent.RDNValue } else { $parentDN }
                     $recoveryObject | Add-Member -NotePropertyName 'ComputerName' -NotePropertyValue $computerName -Force
                     # Replace the noisy recovery-object DN with the parent computer DN for display
                     $recoveryObject | Add-Member -NotePropertyName 'distinguishedName' -NotePropertyValue $parentDN -Force
