@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 03:08:51
-    Version: 2.15.0+20261214-0308
+    Build: 2026-12-14 04:04:12
+    Version: 2.15.0+20261214-0404
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -64178,8 +64178,8 @@ function Get-GCConnection {
     # domain come back unresolved - which the checks then say on the row.
     $Script:GCConnectionFailed = $true
     Write-Log "[Get-GCConnection] All GC connection attempts failed - cross-domain resolution unavailable"
-    Show-Line ("Global Catalog (port 3268) is not reachable on $($targets -join ', ') - identities from " +
-               'another domain cannot be resolved and are reported as unresolved') -Class Note
+    Show-Line ("Global Catalog (port 3268) not reachable on $($targets -join ', ') - identities from " +
+               'another domain stay unresolved') -Class Note
     return $null
 }
 
@@ -130106,8 +130106,8 @@ function Get-SIDHistoryInjection {
             # every account and whether or not -IncludeNonPrivileged was given: a leftover
             # to remove, which the per-account rows above show only for privileged SIDs.
             if (@($orphanedAccounts).Count -gt 0) {
-                Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) this domain " +
-                           "neither trusts nor shares a forest with - leftovers of a migration to remove: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
+                Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) " +
+                           "neither trusted nor in this forest - migration leftovers: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
             }
 
             # Non-privileged findings (migration artifacts) - only if requested. A type of
@@ -148775,7 +148775,7 @@ function Get-ADCSVulnerabilities {
                         # Above the headline: no single entry says it.
                         if ($ntAuthIssuers.Count -gt 1) {
                             Show-Line ("$($ntAuthIssuers.Count) different CAs are trusted to issue a certificate that logs " +
-                                       "on as any account - each one is a trust anchor for the whole forest") -Class Hint
+                                       "on as any account - each a trust anchor for the forest") -Class Hint
                         }
                         $ntAuthClass = 'Note'
                         if (($foreignCount + $expiredCount + $weakCount) -gt 0) { $ntAuthClass = 'Hint' }
@@ -172152,7 +172152,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0308"
+$Script:adPEASVersion = "2.15.0+20261214-0404"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

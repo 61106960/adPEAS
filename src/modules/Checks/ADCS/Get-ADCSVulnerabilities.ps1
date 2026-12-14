@@ -278,7 +278,7 @@ function Get-ADCSVulnerabilities {
                         # Above the headline: no single entry says it.
                         if ($ntAuthIssuers.Count -gt 1) {
                             Show-Line ("$($ntAuthIssuers.Count) different CAs are trusted to issue a certificate that logs " +
-                                       "on as any account - each one is a trust anchor for the whole forest") -Class Hint
+                                       "on as any account - each a trust anchor for the forest") -Class Hint
                         }
                         $ntAuthClass = 'Note'
                         if (($foreignCount + $expiredCount + $weakCount) -gt 0) { $ntAuthClass = 'Hint' }

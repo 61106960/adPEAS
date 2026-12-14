@@ -42715,8 +42715,8 @@ function Get-GCConnection {
 	    }
 	}
 	$Script:GCConnectionFailed = $true
-	Show-Line ("Global Catalog (port 3268) is not reachable on $($targets -join ', ') - identities from " +
-	           'another domain cannot be resolved and are reported as unresolved') -Class Note
+	Show-Line ("Global Catalog (port 3268) not reachable on $($targets -join ', ') - identities from " +
+	           'another domain stay unresolved') -Class Note
 	return $null
 }
 function Get-ForestRootExchangeGroup {
@@ -79827,8 +79827,8 @@ function Get-SIDHistoryInjection {
 	            }
 	        }
 	        if (@($orphanedAccounts).Count -gt 0) {
-	            Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) this domain " +
-	                       "neither trusts nor shares a forest with - leftovers of a migration to remove: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
+	            Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) " +
+	                       "neither trusted nor in this forest - migration leftovers: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
 	        }
 	        if ($IncludeNonPrivileged -and @($nonPrivilegedFindings).Count -gt 0) {
 	            Show-SubHeader "Migration artifacts (non-privileged sIDHistory)..." -ObjectType "SIDHistoryMigration"
@@ -90252,7 +90252,7 @@ function Get-ADCSVulnerabilities {
 	                    }
 	                    if ($ntAuthIssuers.Count -gt 1) {
 	                        Show-Line ("$($ntAuthIssuers.Count) different CAs are trusted to issue a certificate that logs " +
-	                                   "on as any account - each one is a trust anchor for the whole forest") -Class Hint
+	                                   "on as any account - each a trust anchor for the forest") -Class Hint
 	                    }
 	                    $ntAuthClass = 'Note'
 	                    if (($foreignCount + $expiredCount + $weakCount) -gt 0) { $ntAuthClass = 'Hint' }
@@ -106877,7 +106877,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0308"
+$Script:adPEASVersion = "2.15.0+20261214-0404"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

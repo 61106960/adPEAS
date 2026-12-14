@@ -385,8 +385,8 @@ function Get-SIDHistoryInjection {
             # every account and whether or not -IncludeNonPrivileged was given: a leftover
             # to remove, which the per-account rows above show only for privileged SIDs.
             if (@($orphanedAccounts).Count -gt 0) {
-                Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) this domain " +
-                           "neither trusts nor shares a forest with - leftovers of a migration to remove: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
+                Show-Line ("$(@($orphanedAccounts).Count) account(s) carry sIDHistory from $(@($orphanedDomainSIDs).Count) domain(s) " +
+                           "neither trusted nor in this forest - migration leftovers: $(@($orphanedDomainSIDs) -join ', ')") -Class Hint -FindingId 'SID_HISTORY_ORPHANED'
             }
 
             # Non-privileged findings (migration artifacts) - only if requested. A type of

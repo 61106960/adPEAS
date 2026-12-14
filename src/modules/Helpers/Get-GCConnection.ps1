@@ -143,8 +143,8 @@ function Get-GCConnection {
     # domain come back unresolved - which the checks then say on the row.
     $Script:GCConnectionFailed = $true
     Write-Log "[Get-GCConnection] All GC connection attempts failed - cross-domain resolution unavailable"
-    Show-Line ("Global Catalog (port 3268) is not reachable on $($targets -join ', ') - identities from " +
-               'another domain cannot be resolved and are reported as unresolved') -Class Note
+    Show-Line ("Global Catalog (port 3268) not reachable on $($targets -join ', ') - identities from " +
+               'another domain stay unresolved') -Class Note
     return $null
 }
 
