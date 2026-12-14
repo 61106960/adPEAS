@@ -91458,6 +91458,7 @@ function Get-WeakCertificateMapping {
 	        $principal = $candidate.Object
 	        $weakMappings   = @()
 	        $strongMappings = @()
+	        $otherMappings  = @()
 	        foreach ($mapping in @($principal.altSecurityIdentities)) {
 	            if ([string]::IsNullOrWhiteSpace($mapping)) { continue }
 	            $strength = Get-CertificateMappingStrength -Mapping ([string]$mapping)
@@ -91466,6 +91467,7 @@ function Get-WeakCertificateMapping {
 	            } elseif ($strength -eq 'Strong') {
 	                $strongMappings += [string]$mapping
 	            } else {
+	                $otherMappings += [string]$mapping
 	            }
 	        }
 	        if (@($weakMappings).Count -eq 0) { continue }
@@ -91487,6 +91489,9 @@ function Get-WeakCertificateMapping {
 	        $displayObject | Add-Member -NotePropertyName 'weakCertificateMappings' -NotePropertyValue @($weakMappings) -Force
 	        if (@($strongMappings).Count -gt 0) {
 	            $displayObject | Add-Member -NotePropertyName 'strongCertificateMappings' -NotePropertyValue @($strongMappings) -Force
+	        }
+	        if (@($otherMappings).Count -eq 0 -and $displayObject.PSObject.Properties['altSecurityIdentities']) {
+	            $displayObject.PSObject.Properties.Remove('altSecurityIdentities')
 	        }
 	        $displayObject | Add-Member -NotePropertyName 'mappingIsPrivilegedTarget' -NotePropertyValue $isPrivileged -Force
 	        $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'WeakCertificateMapping' -Force
@@ -106893,7 +106898,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0037"
+$Script:adPEASVersion = "2.15.0+20261214-0103"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

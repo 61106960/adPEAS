@@ -155,6 +155,7 @@ function Get-WeakCertificateMapping {
 
             $weakMappings   = @()
             $strongMappings = @()
+            $otherMappings  = @()
 
             foreach ($mapping in @($principal.altSecurityIdentities)) {
                 if ([string]::IsNullOrWhiteSpace($mapping)) { continue }
@@ -169,6 +170,7 @@ function Get-WeakCertificateMapping {
                     # Kerberos and NTLM identities also live in this attribute. Reported as
                     # neither, rather than guessed at.
                     Write-Log "[Get-WeakCertificateMapping] Ignoring non-X509 mapping on '$($principal.sAMAccountName)': $mapping"
+                    $otherMappings += [string]$mapping
                 }
             }
 
@@ -206,6 +208,12 @@ function Get-WeakCertificateMapping {
             $displayObject | Add-Member -NotePropertyName 'weakCertificateMappings' -NotePropertyValue @($weakMappings) -Force
             if (@($strongMappings).Count -gt 0) {
                 $displayObject | Add-Member -NotePropertyName 'strongCertificateMappings' -NotePropertyValue @($strongMappings) -Force
+            }
+            # The two rows above hold every X509 mapping of the attribute, split by strength.
+            # altSecurityIdentities stays only where it also holds an entry that is neither,
+            # so each mapping is shown once and none is lost.
+            if (@($otherMappings).Count -eq 0 -and $displayObject.PSObject.Properties['altSecurityIdentities']) {
+                $displayObject.PSObject.Properties.Remove('altSecurityIdentities')
             }
             $displayObject | Add-Member -NotePropertyName 'mappingIsPrivilegedTarget' -NotePropertyValue $isPrivileged -Force
             $displayObject | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'WeakCertificateMapping' -Force
