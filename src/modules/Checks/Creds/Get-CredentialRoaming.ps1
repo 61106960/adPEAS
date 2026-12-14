@@ -278,7 +278,7 @@ function Get-CredentialRoaming {
         }
         catch {
             Write-Log "[Get-CredentialRoaming] Error: $_" -Level Error
-            Show-Line "Error during check: $(Format-adPEASError $_)" -Class Finding
+            Show-Line "Error during check - the roamed credentials could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

@@ -622,7 +622,7 @@ function Get-GPOUserRightsAssignment {
 
         } catch {
             Write-Log "[Get-GPOUserRightsAssignment] Error: $_" -Level Error
-            Show-Line "Error during check: $(Format-adPEASError $_)" -Class "Finding"
+            Show-Line "Error during check - the user rights the GPOs assign could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
         } finally {
             $Script:gpoUserRightsFindings = $null
             $Script:gpoUserRightsUnjudged = $null

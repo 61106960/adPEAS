@@ -414,7 +414,7 @@ function Get-ExchangeRBACAssignments {
         }
         catch {
             Write-Log "[Get-ExchangeRBACAssignments] Error: $_" -Level Error
-            Show-Line "Error during Exchange role assignment check: $(Format-adPEASError $_)" -Class Finding
+            Show-Line "Error during check - the Exchange role assignments could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 

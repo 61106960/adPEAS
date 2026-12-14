@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 01:52:54
-    Version: 2.15.0+20261214-0152
+    Build: 2026-12-14 02:18:22
+    Version: 2.15.0+20261214-0218
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -135420,7 +135420,7 @@ function Get-GPOUserRightsAssignment {
 
         } catch {
             Write-Log "[Get-GPOUserRightsAssignment] Error: $_" -Level Error
-            Show-Line "Error during check: $(Format-adPEASError $_)" -Class "Finding"
+            Show-Line "Error during check - the user rights the GPOs assign could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
         } finally {
             $Script:gpoUserRightsFindings = $null
             $Script:gpoUserRightsUnjudged = $null
@@ -153234,7 +153234,7 @@ function Get-ExchangeRBACAssignments {
         }
         catch {
             Write-Log "[Get-ExchangeRBACAssignments] Error: $_" -Level Error
-            Show-Line "Error during Exchange role assignment check: $(Format-adPEASError $_)" -Class Finding
+            Show-Line "Error during check - the Exchange role assignments could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 
@@ -158194,7 +158194,7 @@ function Get-CredentialRoaming {
         }
         catch {
             Write-Log "[Get-CredentialRoaming] Error: $_" -Level Error
-            Show-Line "Error during check: $(Format-adPEASError $_)" -Class Finding
+            Show-Line "Error during check - the roamed credentials could not be evaluated: $(Format-adPEASError $_)" -Class Finding
         }
     }
 
@@ -172150,7 +172150,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0152"
+$Script:adPEASVersion = "2.15.0+20261214-0218"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

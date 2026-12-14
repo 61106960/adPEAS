@@ -82747,7 +82747,7 @@ function Get-GPOUserRightsAssignment {
 	            }
 	        }
 	    } catch {
-	        Show-Line "Error during check: $(Format-adPEASError $_)" -Class "Finding"
+	        Show-Line "Error during check - the user rights the GPOs assign could not be evaluated: $(Format-adPEASError $_)" -Class "Finding"
 	    } finally {
 	        $Script:gpoUserRightsFindings = $null
 	        $Script:gpoUserRightsUnjudged = $null
@@ -92960,7 +92960,7 @@ function Get-ExchangeRBACAssignments {
 	        }
 	    }
 	    catch {
-	        Show-Line "Error during Exchange role assignment check: $(Format-adPEASError $_)" -Class Finding
+	        Show-Line "Error during check - the Exchange role assignments could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -95578,7 +95578,7 @@ function Get-CredentialRoaming {
 	            -ConnectionParams $CredParams
 	    }
 	    catch {
-	        Show-Line "Error during check: $(Format-adPEASError $_)" -Class Finding
+	        Show-Line "Error during check - the roamed credentials could not be evaluated: $(Format-adPEASError $_)" -Class Finding
 	    }
 	}
 }
@@ -106876,7 +106876,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0152"
+$Script:adPEASVersion = "2.15.0+20261214-0218"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
