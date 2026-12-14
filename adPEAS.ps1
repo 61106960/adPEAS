@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 01:28:07
-    Version: 2.15.0+20261214-0128
+    Build: 2026-12-14 01:52:54
+    Version: 2.15.0+20261214-0152
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -151386,13 +151386,6 @@ function Get-ExchangeInfrastructure {
             return "Unknown Exchange Version"
         }
 
-        function Get-ExchangeVersionClass {
-            param([string]$BuildNumber)
-
-            if (-not $BuildNumber) { return "Standard" }
-
-            return Get-ExchangeSeverity -BuildNumber $BuildNumber
-        }
 
         # Collapses repeated lines into one with a count, in first-seen order. Two identical
         # rows look like a renderer fault; "(x2)" says what is there - for an ACE list, two
@@ -151769,25 +151762,16 @@ function Get-ExchangeInfrastructure {
                     }
 
                     $exchangeVersion = $null
-                    $isEOL = $false
                     if ($versionString) {
                         $exchangeVersion = Convert-ExchangeBuildToVersion -BuildNumber $versionString
-                        $versionClass = Get-ExchangeVersionClass -BuildNumber $versionString
-                        $isEOL = ($versionClass -eq "Finding")
                     }
 
                     $serverObj = [PSCustomObject]@{
                         ComputerName = if ($rawServer.cn) { $rawServer.cn } else { "Unknown" }
-                        # Carried so the row can show where the version came from.
-                        SerialNumber = $versionString
                         DNSHostName = if ($rawServer.dNSHostName) { $rawServer.dNSHostName } else { "Unknown" }
-                        OperatingSystem = if ($rawServer.operatingSystem) { $rawServer.operatingSystem } else { "Unknown" }
                         Roles = $roles
-                        RolesValue = $rolesValue
                         ExchangeVersion = $exchangeVersion
                         VersionString = $versionString
-                        IsEOL = $isEOL
-                        SPNs = @($rawServer.servicePrincipalName | Where-Object { $_ -match 'exchange|SMTP|HTTP' })
                         RawObject = $rawServer  # Store original object for Show-Object display
                     }
 
@@ -151991,22 +151975,12 @@ function Get-ExchangeInfrastructure {
                         }
 
                         $serverOutput += [PSCustomObject]@{ Object = $serverObject; Class = 'Hint'; Server = $exServer }
-                    } else {
-                        $serverOutput += [PSCustomObject]@{ Object = $null; Class = 'Hint'; Server = $exServer }
                     }
                 }
 
                 Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class (Get-ObjectListClass -Entry $serverOutput)
                 foreach ($shownServer in $serverOutput) {
-                    if ($shownServer.Object) {
-                        Show-Object $shownServer.Object -Class $shownServer.Class
-                    } else {
-                        # Fallback: show basic info if RawObject not available
-                        Show-KeyValue "ComputerName" -Value $shownServer.Server.ComputerName
-                        if ($shownServer.Server.DNSHostName -and $shownServer.Server.DNSHostName -ne "Unknown") {
-                            Show-KeyValue "DNSHostName" -Value $shownServer.Server.DNSHostName
-                        }
-                    }
+                    Show-Object $shownServer.Object -Class $shownServer.Class
                 }
             } elseif ($serverQueryFailed) {
                 Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
@@ -172176,7 +172150,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0128"
+$Script:adPEASVersion = "2.15.0+20261214-0152"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

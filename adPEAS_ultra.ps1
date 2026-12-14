@@ -91777,11 +91777,6 @@ function Get-ExchangeInfrastructure {
 	        }
 	        return "Unknown Exchange Version"
 	    }
-	    function Get-ExchangeVersionClass {
-	        param([string]$BuildNumber)
-	        if (-not $BuildNumber) { return "Standard" }
-	        return Get-ExchangeSeverity -BuildNumber $BuildNumber
-	    }
 	    function Merge-DuplicateLine {
 	        param([string[]]$Line)
 	        if (-not $Line) { return @() }
@@ -92042,23 +92037,15 @@ function Get-ExchangeInfrastructure {
 	                    $versionString = [string]$configVersionByName[$serverShortName.ToLower()]
 	                }
 	                $exchangeVersion = $null
-	                $isEOL = $false
 	                if ($versionString) {
 	                    $exchangeVersion = Convert-ExchangeBuildToVersion -BuildNumber $versionString
-	                    $versionClass = Get-ExchangeVersionClass -BuildNumber $versionString
-	                    $isEOL = ($versionClass -eq "Finding")
 	                }
 	                $serverObj = [PSCustomObject]@{
 	                    ComputerName = if ($rawServer.cn) { $rawServer.cn } else { "Unknown" }
-	                    SerialNumber = $versionString
 	                    DNSHostName = if ($rawServer.dNSHostName) { $rawServer.dNSHostName } else { "Unknown" }
-	                    OperatingSystem = if ($rawServer.operatingSystem) { $rawServer.operatingSystem } else { "Unknown" }
 	                    Roles = $roles
-	                    RolesValue = $rolesValue
 	                    ExchangeVersion = $exchangeVersion
 	                    VersionString = $versionString
-	                    IsEOL = $isEOL
-	                    SPNs = @($rawServer.servicePrincipalName | Where-Object { $_ -match 'exchange|SMTP|HTTP' })
 	                    RawObject = $rawServer
 	                }
 	                $exchangeServers += $serverObj
@@ -92187,20 +92174,11 @@ function Get-ExchangeInfrastructure {
 	                        $serverObject | Add-Member -NotePropertyName '_adPEASContext' -NotePropertyValue $displayVersion -Force
 	                    }
 	                    $serverOutput += [PSCustomObject]@{ Object = $serverObject; Class = 'Hint'; Server = $exServer }
-	                } else {
-	                    $serverOutput += [PSCustomObject]@{ Object = $null; Class = 'Hint'; Server = $exServer }
 	                }
 	            }
 	            Show-Line "Exchange Organization: $organizationName - Found $(@($exchangeServers).Count) Exchange Server(s)" -Class (Get-ObjectListClass -Entry $serverOutput)
 	            foreach ($shownServer in $serverOutput) {
-	                if ($shownServer.Object) {
-	                    Show-Object $shownServer.Object -Class $shownServer.Class
-	                } else {
-	                    Show-KeyValue "ComputerName" -Value $shownServer.Server.ComputerName
-	                    if ($shownServer.Server.DNSHostName -and $shownServer.Server.DNSHostName -ne "Unknown") {
-	                        Show-KeyValue "DNSHostName" -Value $shownServer.Server.DNSHostName
-	                    }
-	                }
+	                Show-Object $shownServer.Object -Class $shownServer.Class
 	            }
 	        } elseif ($serverQueryFailed) {
 	            Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
@@ -106898,7 +106876,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0128"
+$Script:adPEASVersion = "2.15.0+20261214-0152"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
