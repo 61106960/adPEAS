@@ -96197,9 +96197,11 @@ function Get-SCCMInfrastructure {
                     $sccmDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
                     $sccmDescriptor.SetSecurityDescriptorBinaryForm($containerRaw.nTSecurityDescriptor)
                     $sccmACEs = $sccmDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+                    $sccmDenyACEs = @($sccmACEs | Where-Object { $_.AccessControlType -eq 'Deny' })
                     $containerFindings = @{}
                     foreach ($ace in $sccmACEs) {
                         if ($ace.AccessControlType -ne 'Allow') { continue }
+                        if ($sccmDenyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $sccmDenyACEs -AccessRules $sccmACEs)) { continue }
                         if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
                         $aceRights = ConvertTo-ExpandedADRightsName -Rights $ace.ActiveDirectoryRights
                         $sccmScope = $ace.ObjectType
@@ -110097,7 +110099,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261214-0218"
+$Script:adPEASVersion = "2.15.0+20261214-0243"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

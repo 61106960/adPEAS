@@ -379,9 +379,13 @@ function Get-SCCMInfrastructure {
                     $sccmDescriptor.SetSecurityDescriptorBinaryForm($containerRaw.nTSecurityDescriptor)
                     $sccmACEs = $sccmDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
+                    # A Deny earlier in the DACL that covers every right of an Allow cancels
+                    # it - the rule Get-ObjectACL -ExcludeDenied applies.
+                    $sccmDenyACEs = @($sccmACEs | Where-Object { $_.AccessControlType -eq 'Deny' })
                     $containerFindings = @{}
                     foreach ($ace in $sccmACEs) {
                         if ($ace.AccessControlType -ne 'Allow') { continue }
+                        if ($sccmDenyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $sccmDenyACEs -AccessRules $sccmACEs)) { continue }
 
                         # An inherit-only ACE grants nothing on the container itself.
                         if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 02:18:22
-    Version: 2.15.0+20261214-0218
+    Build: 2026-12-14 02:43:51
+    Version: 2.15.0+20261214-0243
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -153628,9 +153628,13 @@ function Get-SCCMInfrastructure {
                     $sccmDescriptor.SetSecurityDescriptorBinaryForm($containerRaw.nTSecurityDescriptor)
                     $sccmACEs = $sccmDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
 
+                    # A Deny earlier in the DACL that covers every right of an Allow cancels
+                    # it - the rule Get-ObjectACL -ExcludeDenied applies.
+                    $sccmDenyACEs = @($sccmACEs | Where-Object { $_.AccessControlType -eq 'Deny' })
                     $containerFindings = @{}
                     foreach ($ace in $sccmACEs) {
                         if ($ace.AccessControlType -ne 'Allow') { continue }
+                        if ($sccmDenyACEs.Count -gt 0 -and (Test-ACEFullyDenied -ACE $ace -DenyACEs $sccmDenyACEs -AccessRules $sccmACEs)) { continue }
 
                         # An inherit-only ACE grants nothing on the container itself.
                         if (-not (Test-ACEAppliesToSelf -ACE $ace)) { continue }
@@ -172150,7 +172154,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0218"
+$Script:adPEASVersion = "2.15.0+20261214-0243"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
