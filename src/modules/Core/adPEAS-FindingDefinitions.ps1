@@ -1198,8 +1198,7 @@ $currentFlag = $template.'msPKI-Certificate-Name-Flag'
 # CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT_ALT_NAME (0x00010000).
 #
 # Both are ESC1: whoever may supply the SAN writes another account's UPN into it.
-# This command used to clear 0x1 alone, so a template flagged for the SAN variant was
-# reported as remediated and stayed exactly as exploitable as before.
+# Clearing 0x1 alone leaves the SAN variant exactly as exploitable as before.
 $newFlag = $currentFlag -band (-bnot 0x00010001)
 
 # Update template
@@ -3475,12 +3474,11 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Tools = @("PowerView", "BloodHound", "Mimikatz")
         MITRE = "T1003.006"
         Triggers = @(
-            # Measured before this definition existed: the partial text contains
-            # "DS-Replication-Get-Changes", so it matched DANGEROUS_ACL_DCSYNC at score 100
-            # and the row opened the full DCSync write-up - credential theft the holder
-            # cannot perform, with a remediation for rights it does not have. BaseScore
-            # cannot settle it, because a partial card would have to outrank the pair; the
-            # pair's trigger carries an ExcludePattern for this wording instead.
+            # The partial text contains "DS-Replication-Get-Changes", which the
+            # DANGEROUS_ACL_DCSYNC trigger (score 100) would match and open the full DCSync
+            # write-up - credential theft the holder cannot perform. BaseScore cannot settle
+            # it, because a partial card would have to outrank the pair; the pair's trigger
+            # carries an ExcludePattern for this wording instead.
             @{ Attribute = 'dangerousRights'; Pattern = 'replicates the directory except secrets'; Severity = 'Finding' }
         )
     }
@@ -3983,9 +3981,9 @@ Uninstall-WindowsFeature -Name ADCS-Web-Enrollment
         Triggers = @(
             # Scored above OU_PERM_SELF_MEMBERSHIP (50) because this one grants that right
             # and two more, and below the cards for a blanket WriteProperty (60) and for
-            # GenericAll, each of which is a superset of it in turn. Measured: no other
-            # pattern on this attribute matches the text, so before this definition the
-            # row would have been a finding with no write-up behind it.
+            # GenericAll, each of which is a superset of it in turn. No other pattern on
+            # this attribute matches the text (measured): without this trigger the row would
+            # be a finding with no write-up behind it.
             @{ Attribute = 'dangerousRights'; Pattern = 'Self \(All Validated Writes\)'; Severity = 'Finding' }
         )
     }

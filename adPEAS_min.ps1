@@ -5895,8 +5895,7 @@ $currentFlag = $template.'msPKI-Certificate-Name-Flag'
 # CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT_ALT_NAME (0x00010000).
 #
 # Both are ESC1: whoever may supply the SAN writes another account's UPN into it.
-# This command used to clear 0x1 alone, so a template flagged for the SAN variant was
-# reported as remediated and stayed exactly as exploitable as before.
+# Clearing 0x1 alone leaves the SAN variant exactly as exploitable as before.
 $newFlag = $currentFlag -band (-bnot 0x00010001)
 
 # Update template
@@ -110099,7 +110098,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261214-0243"
+$Script:adPEASVersion = "2.15.0+20261214-0308"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
