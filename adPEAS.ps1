@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 05:12:37
-    Version: 2.15.0+20261214-0512
+    Build: 2026-12-14 05:37:39
+    Version: 2.15.0+20261214-0537
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -31168,7 +31168,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhyItMatters = "Trust relationships extend the security boundary. Misconfigured trusts can allow attackers in one domain to compromise another. SID filtering and selective authentication are critical controls."
         WhatWeCheck = @(
             "All inbound, outbound, and bidirectional trusts"
-            "Trust type (forest, external, shortcut)"
+            "Trust kind: a forest trust (isForestTrust), a trust inside the forest (isWithinForest - parent-child, tree-root and shortcut trusts are not told apart), an external trust (neither), or a Kerberos realm (trustType)"
             "SID filtering, per trust (sidFiltering): whether SID history from the partner is filtered here. 'Not applied - within the forest' means it is honoured - a forest is one security boundary, and whoever controls one of its domains can reach the others. On a trust this domain does not extend, the exposure is the partner's"
             "Selective authentication settings"
             "Trust transitivity"
@@ -33272,6 +33272,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         WhatWeCheck = @(
             "Administrative Templates (Registry.pol, PReg binary)"
             "Group Policy Preferences (Registry.xml)"
+            "Security Options (GptTmpl.inf, [Registry Values])"
             "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
             "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Netlogon secure channel allow-list)"
             "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures, update server certificate pinning not enforced)"
@@ -119629,7 +119630,7 @@ function Search-Value {
     - Domain Controllers (detailed information)
     - Kerberos Policy
     - krbtgt Account Security Check
-    - Guest Account Status (enabled/disabled, password age, group memberships)
+    - Guest Account Status (enabled/disabled, group memberships, privileged or not)
     - Active Directory Sites and Subnets
 
 .PARAMETER Domain
@@ -172160,7 +172161,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0512"
+$Script:adPEASVersion = "2.15.0+20261214-0537"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

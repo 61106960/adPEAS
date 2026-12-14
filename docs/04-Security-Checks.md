@@ -187,7 +187,7 @@ Get-DomainPasswordPolicy
 
 **What it checks**:
 - Trust direction (Inbound, Outbound, Bidirectional)
-- Trust type (Forest, External, Shortcut)
+- Trust kind: a forest trust (`isForestTrust`), a trust inside the forest (`isWithinForest` - parent-child, tree-root and shortcut trusts are not told apart), an external trust (neither), or a Kerberos realm (`trustType`)
 - SID filtering status
 - Selective authentication configuration
 - The Kerberos encryption types allowed across the trust, from `msDS-SupportedEncryptionTypes` on the trust object - a trust without the attribute supports RC4 and no AES (KB4492348), and the 2026 change that made AES the default for accounts does not cover trusts. A trust without AES is a hint.
@@ -1298,6 +1298,12 @@ Checks that report a **setting found inside** a policy add one more row:
   targets.
 
 So the full path to the evidence behind such a finding is `<GPOPath>\<SourceFile>`.
+
+**Item-level targeting** (Group Policy Preferences): a Preferences item can narrow the
+computers or users it reaches with filters of its own - a security group, an OU, a WMI query
+and more. `Get-GPOScheduledTasks` shows them on the task. `Get-GPOLocalGroupMembership`
+(`Groups.xml`), `Get-GPORegistrySettings` and `Get-GPOPointAndPrint` (`Registry.xml`) do not
+read them: an item is reported as if it reached everything in the policy's scope.
 
 Checks that report the **GPO object itself** - `Get-GPOPermissions`, the SMB and LDAP
 signing checks, `Get-AddComputerRights` - have no `SourceFile`, because the policy is the

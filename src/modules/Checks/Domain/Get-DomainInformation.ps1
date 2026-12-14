@@ -10,7 +10,7 @@
     - Domain Controllers (detailed information)
     - Kerberos Policy
     - krbtgt Account Security Check
-    - Guest Account Status (enabled/disabled, password age, group memberships)
+    - Guest Account Status (enabled/disabled, group memberships, privileged or not)
     - Active Directory Sites and Subnets
 
 .PARAMETER Domain
