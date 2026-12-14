@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 05:37:39
-    Version: 2.15.0+20261214-0537
+    Build: 2026-12-14 06:03:38
+    Version: 2.15.0+20261214-0603
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -41967,6 +41967,26 @@ function Clear-SessionState {
     $Script:_gpoSysvolMissing = $null
     $Script:_gpoSysvolOrphans = $null
     $Script:_gpoSysvolBroadWriters = $null
+
+    # Carried out of an Invoke-SMBAccess block, whose own assignments are lost, and reset by
+    # the check right after it - but not when the block throws.
+    $Script:sysvolAccessible = $null
+    $Script:smbGpoFindings = $null
+    $Script:gpoFindings = $null
+    $Script:nullSessionFindings = $null
+    $Script:vulnerableGPOs = $null
+    $Script:gpoLogonRestrictions = $null
+    $Script:gpoLogonRestrictionsScanned = $null
+    $Script:gpoUserRightsFindings = $null
+    $Script:gpoUserRightsUnjudged = $null
+    $Script:_gpoRegMatches = $null
+    $Script:_gpoRegUnjudged = $null
+    $Script:_gpoRegCertificates = $null
+    $Script:_gpoScheduledTasks = $null
+    $Script:_gpoScriptFindings = $null
+    $Script:_pnpConfigs = $null
+    $Script:KerberosPolicySections = $null
+    $Script:KerberosPolicySysvolRead = $null
 
     $Script:LAPSSchemaInfo = $null
     $Script:CredentialAccountCache = $null
@@ -172161,7 +172181,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0537"
+$Script:adPEASVersion = "2.15.0+20261214-0603"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

@@ -395,6 +395,26 @@ function Clear-SessionState {
     $Script:_gpoSysvolOrphans = $null
     $Script:_gpoSysvolBroadWriters = $null
 
+    # Carried out of an Invoke-SMBAccess block, whose own assignments are lost, and reset by
+    # the check right after it - but not when the block throws.
+    $Script:sysvolAccessible = $null
+    $Script:smbGpoFindings = $null
+    $Script:gpoFindings = $null
+    $Script:nullSessionFindings = $null
+    $Script:vulnerableGPOs = $null
+    $Script:gpoLogonRestrictions = $null
+    $Script:gpoLogonRestrictionsScanned = $null
+    $Script:gpoUserRightsFindings = $null
+    $Script:gpoUserRightsUnjudged = $null
+    $Script:_gpoRegMatches = $null
+    $Script:_gpoRegUnjudged = $null
+    $Script:_gpoRegCertificates = $null
+    $Script:_gpoScheduledTasks = $null
+    $Script:_gpoScriptFindings = $null
+    $Script:_pnpConfigs = $null
+    $Script:KerberosPolicySections = $null
+    $Script:KerberosPolicySysvolRead = $null
+
     $Script:LAPSSchemaInfo = $null
     $Script:CredentialAccountCache = $null
     $Script:PrivilegedAccountFilterCache = $null

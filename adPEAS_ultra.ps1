@@ -29816,6 +29816,23 @@ function Clear-SessionState {
 	$Script:_gpoSysvolMissing = $null
 	$Script:_gpoSysvolOrphans = $null
 	$Script:_gpoSysvolBroadWriters = $null
+	$Script:sysvolAccessible = $null
+	$Script:smbGpoFindings = $null
+	$Script:gpoFindings = $null
+	$Script:nullSessionFindings = $null
+	$Script:vulnerableGPOs = $null
+	$Script:gpoLogonRestrictions = $null
+	$Script:gpoLogonRestrictionsScanned = $null
+	$Script:gpoUserRightsFindings = $null
+	$Script:gpoUserRightsUnjudged = $null
+	$Script:_gpoRegMatches = $null
+	$Script:_gpoRegUnjudged = $null
+	$Script:_gpoRegCertificates = $null
+	$Script:_gpoScheduledTasks = $null
+	$Script:_gpoScriptFindings = $null
+	$Script:_pnpConfigs = $null
+	$Script:KerberosPolicySections = $null
+	$Script:KerberosPolicySysvolRead = $null
 	$Script:LAPSSchemaInfo = $null
 	$Script:CredentialAccountCache = $null
 	$Script:PrivilegedAccountFilterCache = $null
@@ -106883,7 +106900,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0537"
+$Script:adPEASVersion = "2.15.0+20261214-0603"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
