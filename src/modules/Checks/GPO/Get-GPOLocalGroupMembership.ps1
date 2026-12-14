@@ -735,7 +735,9 @@ function Parse-RestrictedGroups {
                             $finding | Add-Member -NotePropertyName 'groupEmptied' -NotePropertyValue (
                                 "This policy empties $groupName on every machine in scope - the member list is blank, so every existing member is removed at each refresh"
                             ) -Force
-                            $finding.Risk = "The policy sets $groupName to an empty list, which removes every member on every machine in scope at the next refresh - including the local administrator account and any domain group that was there."
+                            # The built-in Administrator is a member of Administrators only.
+                            $removedToo = if ($groupSID -eq 'S-1-5-32-544') { 'the local Administrator account and any domain group' } else { 'any domain group' }
+                            $finding.Risk = "The policy sets $groupName to an empty list, which removes every member on every machine in scope at the next refresh - including $removedToo that was there."
                         }
 
                         $findings += $finding
@@ -998,7 +1000,7 @@ function Parse-GPPGroups {
                 Type = "Group Policy Preferences"
                 TargetGroup = $canonicalGroupName
                 TargetGroupSID = $groupSID
-                Mode = "$itemAction (Create/Replace/Update/Delete)"
+                Mode = $(switch ($itemAction) { 'C' { 'Create' } 'R' { 'Replace' } 'U' { 'Update' } default { $itemAction } })
                 MembersAdded = $members
                 MemberSIDs = $memberSIDs
                 RiskyMembers = $riskyMembers

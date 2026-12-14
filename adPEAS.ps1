@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 04:47:23
-    Version: 2.15.0+20261214-0447
+    Build: 2026-12-14 05:12:37
+    Version: 2.15.0+20261214-0512
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -143133,7 +143133,9 @@ function Parse-RestrictedGroups {
                             $finding | Add-Member -NotePropertyName 'groupEmptied' -NotePropertyValue (
                                 "This policy empties $groupName on every machine in scope - the member list is blank, so every existing member is removed at each refresh"
                             ) -Force
-                            $finding.Risk = "The policy sets $groupName to an empty list, which removes every member on every machine in scope at the next refresh - including the local administrator account and any domain group that was there."
+                            # The built-in Administrator is a member of Administrators only.
+                            $removedToo = if ($groupSID -eq 'S-1-5-32-544') { 'the local Administrator account and any domain group' } else { 'any domain group' }
+                            $finding.Risk = "The policy sets $groupName to an empty list, which removes every member on every machine in scope at the next refresh - including $removedToo that was there."
                         }
 
                         $findings += $finding
@@ -143396,7 +143398,7 @@ function Parse-GPPGroups {
                 Type = "Group Policy Preferences"
                 TargetGroup = $canonicalGroupName
                 TargetGroupSID = $groupSID
-                Mode = "$itemAction (Create/Replace/Update/Delete)"
+                Mode = $(switch ($itemAction) { 'C' { 'Create' } 'R' { 'Replace' } 'U' { 'Update' } default { $itemAction } })
                 MembersAdded = $members
                 MemberSIDs = $memberSIDs
                 RiskyMembers = $riskyMembers
@@ -172158,7 +172160,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0447"
+$Script:adPEASVersion = "2.15.0+20261214-0512"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
