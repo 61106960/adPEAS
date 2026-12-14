@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 01:03:05
-    Version: 2.15.0+20261214-0103
+    Build: 2026-12-14 01:28:07
+    Version: 2.15.0+20261214-0128
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -152011,7 +152011,9 @@ function Get-ExchangeInfrastructure {
             } elseif ($serverQueryFailed) {
                 Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
             } else {
-                Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
+                # Found by role attribute or Exchange Servers membership, enabled or not - so
+                # no "active" here; and in this domain only, where the query ran.
+                Show-Line "Exchange Organization: $organizationName - No Exchange server found in this domain" -Class Note
             }
 
             $otherConfigServers = @($configServerObjects | Where-Object { -not $mergedConfigNames.ContainsKey(([string]$_.Name).Split('.')[0].ToLower()) })
@@ -172174,7 +172176,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0103"
+$Script:adPEASVersion = "2.15.0+20261214-0128"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

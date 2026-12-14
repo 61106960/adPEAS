@@ -95195,7 +95195,7 @@ function Get-ExchangeInfrastructure {
             } elseif ($serverQueryFailed) {
                 Show-Line "Exchange Organization: $organizationName - the Exchange servers could not be read - not checked" -Class Note
             } else {
-                Show-Line "Exchange Organization: $organizationName - No active Exchange Servers found" -Class Note
+                Show-Line "Exchange Organization: $organizationName - No Exchange server found in this domain" -Class Note
             }
             $otherConfigServers = @($configServerObjects | Where-Object { -not $mergedConfigNames.ContainsKey(([string]$_.Name).Split('.')[0].ToLower()) })
             if ($otherConfigServers.Count -gt 0) {
@@ -110119,7 +110119,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261214-0103"
+$Script:adPEASVersion = "2.15.0+20261214-0128"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
