@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-14 04:04:12
-    Version: 2.15.0+20261214-0404
+    Build: 2026-12-14 04:47:23
+    Version: 2.15.0+20261214-0447
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -120105,9 +120105,13 @@ function Get-DomainInformation {
                 $domainInfoSeverity = "Hint"
             }
 
-            # Output domain info object
-            Show-Line "Found domain information:" -Class $domainInfoSeverity
+            # The headline is raised to a row a trigger colours above the class decided
+            # here (a forest level below the domain's) - not to a Secure row, which sits on
+            # every ordinary domain.
             $domainInfoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainBasicInfo' -Force
+            $domainInfoHeadline = Get-ObjectListClass -Entry @(@{ Object = $domainInfoObj; Class = $domainInfoSeverity }) -Default $domainInfoSeverity
+            if (@('Finding', 'Hint') -notcontains $domainInfoHeadline) { $domainInfoHeadline = $domainInfoSeverity }
+            Show-Line "Found domain information:" -Class $domainInfoHeadline
             Show-Object $domainInfoObj -Class $domainInfoSeverity
 
             # ===================================================================
@@ -120265,9 +120269,11 @@ function Get-DomainInformation {
                 $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
             }
 
-            # Output Kerberos policy object
-            Show-Line "Found Kerberos policy:" -Class $kerberosSeverity
+            # Raised the same way to a row a trigger colours (ticketLifetime).
             $kerberosObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'KerberosPolicy' -Force
+            $kerberosHeadline = Get-ObjectListClass -Entry @(@{ Object = $kerberosObj; Class = $kerberosSeverity }) -Default $kerberosSeverity
+            if (@('Finding', 'Hint') -notcontains $kerberosHeadline) { $kerberosHeadline = $kerberosSeverity }
+            Show-Line "Found Kerberos policy:" -Class $kerberosHeadline
             Show-Object $kerberosObj -Class $kerberosSeverity
 
             # ===================================================================
@@ -172152,7 +172158,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261214-0404"
+$Script:adPEASVersion = "2.15.0+20261214-0447"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

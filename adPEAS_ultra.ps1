@@ -74041,8 +74041,10 @@ function Get-DomainInformation {
 	        if ($domainInfoSeverity -eq "Note" -and [int]$DomainFunc -lt 7) {
 	            $domainInfoSeverity = "Hint"
 	        }
-	        Show-Line "Found domain information:" -Class $domainInfoSeverity
 	        $domainInfoObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DomainBasicInfo' -Force
+	        $domainInfoHeadline = Get-ObjectListClass -Entry @(@{ Object = $domainInfoObj; Class = $domainInfoSeverity }) -Default $domainInfoSeverity
+	        if (@('Finding', 'Hint') -notcontains $domainInfoHeadline) { $domainInfoHeadline = $domainInfoSeverity }
+	        Show-Line "Found domain information:" -Class $domainInfoHeadline
 	        Show-Object $domainInfoObj -Class $domainInfoSeverity
 	        Show-SubHeader "Analyzing Kerberos policy..." -ObjectType "KerberosPolicy"
 	        $kerberosConnection = @{}
@@ -74151,8 +74153,10 @@ function Get-DomainInformation {
 	            }
 	            $kerberosObj | Add-Member -NotePropertyName 'krbtgtPasswordAge' -NotePropertyValue $unknownAge -Force
 	        }
-	        Show-Line "Found Kerberos policy:" -Class $kerberosSeverity
 	        $kerberosObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'KerberosPolicy' -Force
+	        $kerberosHeadline = Get-ObjectListClass -Entry @(@{ Object = $kerberosObj; Class = $kerberosSeverity }) -Default $kerberosSeverity
+	        if (@('Finding', 'Hint') -notcontains $kerberosHeadline) { $kerberosHeadline = $kerberosSeverity }
+	        Show-Line "Found Kerberos policy:" -Class $kerberosHeadline
 	        Show-Object $kerberosObj -Class $kerberosSeverity
 	        Show-SubHeader "Checking Guest Account Status..." -ObjectType "GuestAccount"
 	        if ($GuestInfo) {
@@ -106877,7 +106881,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0404"
+$Script:adPEASVersion = "2.15.0+20261214-0447"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
