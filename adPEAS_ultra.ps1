@@ -29752,6 +29752,7 @@ function Clear-SessionState {
 	$Script:PrivilegedCheckCache = @{}
 	$Script:GroupMembershipCache = @{}
 	$Script:ForestDomainSIDSet = $null
+	$Script:ForestRootPrivilegedMembers = $null
 	$Script:CurrentUserTokenGroups = $null
 	$Script:ForeignDomainCache = @{}
 	$Script:ComputerHostnameCache = $null
@@ -42811,6 +42812,69 @@ function Get-ForestDomainSID {
 	    return $null
 	}
 }
+function Get-ForestRootPrivilegedMember {
+	[CmdletBinding()]
+	[OutputType([hashtable])]
+	param()
+	if ($null -ne $Script:ForestRootPrivilegedMembers) {
+	    return $Script:ForestRootPrivilegedMembers
+	}
+	$rootOnlyRIDs = @('-519', '-518', '-527', '-498')
+	$members = @{}
+	try {
+	    $rootNC = $null
+	    if ($Script:LDAPContext -is [hashtable] -and $Script:LDAPContext.ContainsKey('RootDomainNamingContext')) {
+	        $rootNC = [string]$Script:LDAPContext['RootDomainNamingContext']
+	    }
+	    $rootSID = $null
+	    if ($rootNC) {
+	        $forestDomains = Get-ForestDomainSID
+	        if ($forestDomains -is [hashtable]) {
+	            $rootDNS = $rootNC -replace '^DC=', '' -replace ',DC=', '.'
+	            foreach ($forestDomainSID in $forestDomains.Keys) {
+	                if ([string]$forestDomains[$forestDomainSID] -eq $rootDNS) {
+	                    $rootSID = [string]$forestDomainSID
+	                    break
+	                }
+	            }
+	        }
+	    }
+	    $gcConn = $null
+	    if ($rootSID) { $gcConn = Get-GCConnection }
+	    if ($gcConn) {
+	        foreach ($rid in $rootOnlyRIDs) {
+	            $groupSID = "$rootSID$rid"
+	            $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
+	            if (-not $groupSIDHex) { continue }
+	            $group = @(Invoke-LDAPSearch -Filter "(objectSid=$groupSIDHex)" -Properties @('distinguishedName') `
+	                -SizeLimit 1 -LdapConnection $gcConn -Raw)[0]
+	            if (-not $group -or -not $group.distinguishedName) { continue }
+	            $escapedDN = Escape-LDAPFilterDN -DistinguishedName ([string]$group.distinguishedName)
+	            $inChain = @(Invoke-LDAPSearch -Filter "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)" `
+	                -Properties @('objectSid', 'distinguishedName', 'objectClass') -LdapConnection $gcConn -Raw)
+	            foreach ($member in $inChain) {
+	                if ($null -eq $member.objectSid) { continue }
+	                $sidValue = $member.objectSid
+	                if ($sidValue -is [array] -and $sidValue.Count -gt 0 -and $sidValue[0] -is [byte[]]) { $sidValue = $sidValue[0] }
+	                $sidText = if ($sidValue -is [byte[]]) {
+	                    (New-Object System.Security.Principal.SecurityIdentifier($sidValue, 0)).Value
+	                } else {
+	                    [string]$sidValue
+	                }
+	                if (-not $sidText -or $members.ContainsKey($sidText)) { continue }
+	                $members[$sidText] = [PSCustomObject]@{
+	                    GroupSID          = $groupSID
+	                    DistinguishedName = [string]$member.distinguishedName
+	                    IsGroup           = (@($member.objectClass) -contains 'group')
+	                }
+	            }
+	        }
+	    }
+	} catch {
+	}
+	$Script:ForestRootPrivilegedMembers = $members
+	return $members
+}
 function Resolve-SIDViaGC {
 	[CmdletBinding()]
 	param(
@@ -43579,6 +43643,39 @@ function Get-RecursiveGroupMembership {
 	$Script:GroupMembershipCache[$IdentitySID] = $groupSIDs
 	return $groupSIDs
 }
+function Find-ForestRootGroupMembership {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory=$true)]
+	    [string]$SID,
+	    [Parameter(Mandatory=$false)]
+	    [string[]]$Membership
+	)
+	if ($SID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $null }
+	$identityDomainSID = $Matches[1]
+	if (-not $Script:LDAPContext) { return $null }
+	$ownDomainDN  = [string]$Script:LDAPContext.DomainDN
+	$rootDomainDN = [string]$Script:LDAPContext.RootDomainNamingContext
+	$ownDomainSID = [string]$Script:LDAPContext.DomainSID
+	if (-not $ownDomainDN -or -not $rootDomainDN) { return $null }
+	if ($ownDomainDN -eq $rootDomainDN -and $identityDomainSID -eq $ownDomainSID) { return $null }
+	if (-not (Test-IsForestDomainSID -SID $SID)) { return $null }
+	$rootMembers = $null
+	try {
+	    $rootMembers = Get-ForestRootPrivilegedMember
+	} catch {
+	    return $null
+	}
+	if ($null -eq $rootMembers -or $rootMembers.Count -eq 0) { return $null }
+	foreach ($candidate in (@($SID) + @($Membership))) {
+	    if (-not $candidate) { continue }
+	    if ($rootMembers.ContainsKey([string]$candidate)) {
+	        return [string]$rootMembers[[string]$candidate].GroupSID
+	    }
+	}
+	return $null
+}
 function Test-IsPrivileged {
 	[CmdletBinding()]
 	param(
@@ -43794,11 +43891,11 @@ function Test-IsPrivileged {
 	            $primaryGroupNesting = Get-RecursiveGroupMembership -IdentitySID $primaryGroupSID
 	            if ($primaryGroupNesting) { $tierMemberships += @($primaryGroupNesting) }
 	        }
+	        $domainSID = $null
+	        if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) {
+	            $domainSID = $Script:LDAPContext.DomainSID
+	        }
 	        if ($tierMemberships.Count -gt 0) {
-	            $domainSID = $null
-	            if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) {
-	                $domainSID = $Script:LDAPContext.DomainSID
-	            }
 	            $privilegedGroupSIDs = @('S-1-5-32-544')
 	            if ($domainSID) {
 	                foreach ($suffix in $Script:PrivilegedRIDSuffixes) {
@@ -43820,6 +43917,22 @@ function Test-IsPrivileged {
 	                    return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
 	                }
 	            }
+	        }
+	        $rootGroupSID = Find-ForestRootGroupMembership -SID $sid -Membership $tierMemberships
+	        if ($rootGroupSID) {
+	            $groupName = ConvertFrom-SID -SID $rootGroupSID
+	            if (-not $groupName) { $groupName = $rootGroupSID }
+	            $result = [PSCustomObject]@{
+	                IsPrivileged = $false
+	                Category = 'Privileged'
+	                Reason = "Member of privileged group"
+	                MatchedSID = $rootGroupSID
+	                MatchedGroup = $groupName
+	                Identity = $Identity
+	            }
+	            return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
+	        }
+	        if ($tierMemberships.Count -gt 0) {
 	            foreach ($opSID in $Script:OperatorSIDs) {
 	                if ($opSID -in $tierMemberships) {
 	                    $groupName = ConvertFrom-SID -SID $opSID
@@ -58797,6 +58910,30 @@ function Get-PrivilegedAccountFilter {
 	                }
 	            }
 	        } catch {
+	        }
+	    }
+	    $rootDomainDN = [string]$Script:LDAPContext['RootDomainNamingContext']
+	    $ownDomainDN  = [string]$Script:LDAPContext['DomainDN']
+	    if ($domainSID -and $rootDomainDN -and $ownDomainDN -and $rootDomainDN -ne $ownDomainDN) {
+	        $rootMembers = $null
+	        try {
+	            $rootMembers = Get-ForestRootPrivilegedMember
+	        } catch {
+	        }
+	        if ($rootMembers) {
+	            foreach ($memberSID in @($rootMembers.Keys)) {
+	                if ($memberSID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -or $Matches[1] -ne [string]$domainSID) { continue }
+	                $memberRID = $Matches[2]
+	                $memberSIDHex = ConvertTo-LDAPSIDHex -SID $memberSID
+	                if ($memberSIDHex) { $clauses += "(objectSid=$memberSIDHex)" }
+	                $rootMember = $rootMembers[$memberSID]
+	                if ($rootMember.IsGroup -and $rootMember.DistinguishedName) {
+	                    $escapedDN = Escape-LDAPFilterDN -DistinguishedName $rootMember.DistinguishedName
+	                    $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+	                    $primaryClause = "(primaryGroupID=$memberRID)"
+	                    if ($clauses -notcontains $primaryClause) { $clauses += $primaryClause }
+	                }
+	            }
 	        }
 	    }
 	    $filter = '(|' + ($clauses -join '') + ')'
@@ -106900,7 +107037,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261214-0603"
+$Script:adPEASVersion = "2.15.0+20261216-1647"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

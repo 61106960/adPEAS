@@ -664,6 +664,74 @@ function Get-RecursiveGroupMembership {
     return $groupSIDs
 }
 
+<#
+.SYNOPSIS
+    The forest root group an identity reaches when the connected domain cannot say.
+
+.DESCRIPTION
+    Get-RecursiveGroupMembership asks the connected domain. Unless that is the forest root,
+    it does not hold Enterprise Admins, Schema Admins, Enterprise Key Admins or Enterprise
+    Read-only Domain Controllers, and an account of a child domain in one of them came back
+    as an ordinary account. Matched here against the Global Catalog's member list
+    (Get-ForestRootPrivilegedMember): the identity's own SID, or one of the groups the
+    connected domain found for it - the Global Catalog names a global group of a child
+    domain as a member but cannot list who is in it.
+
+    Asked only where the connected domain cannot answer: in a domain that is not the forest
+    root, or for an identity of another domain of this forest. A single-domain forest never
+    gets that far and costs no Global Catalog query. A principal of another forest is left
+    out: a foreign security principal can join domain-local groups only.
+
+.PARAMETER SID
+    The identity's SID.
+
+.PARAMETER Membership
+    The group SIDs the connected domain found for the identity, its primary group included.
+
+.OUTPUTS
+    String - the SID of the forest root group, or $null.
+#>
+function Find-ForestRootGroupMembership {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$SID,
+
+        [Parameter(Mandatory=$false)]
+        [string[]]$Membership
+    )
+
+    if ($SID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $null }
+    $identityDomainSID = $Matches[1]
+
+    if (-not $Script:LDAPContext) { return $null }
+    $ownDomainDN  = [string]$Script:LDAPContext.DomainDN
+    $rootDomainDN = [string]$Script:LDAPContext.RootDomainNamingContext
+    $ownDomainSID = [string]$Script:LDAPContext.DomainSID
+    if (-not $ownDomainDN -or -not $rootDomainDN) { return $null }
+
+    if ($ownDomainDN -eq $rootDomainDN -and $identityDomainSID -eq $ownDomainSID) { return $null }
+    if (-not (Test-IsForestDomainSID -SID $SID)) { return $null }
+
+    $rootMembers = $null
+    try {
+        $rootMembers = Get-ForestRootPrivilegedMember
+    } catch {
+        Write-Log "[Find-ForestRootGroupMembership] Forest root groups not readable: $($_.Exception.Message)"
+        return $null
+    }
+    if ($null -eq $rootMembers -or $rootMembers.Count -eq 0) { return $null }
+
+    foreach ($candidate in (@($SID) + @($Membership))) {
+        if (-not $candidate) { continue }
+        if ($rootMembers.ContainsKey([string]$candidate)) {
+            return [string]$rootMembers[[string]$candidate].GroupSID
+        }
+    }
+    return $null
+}
+
 function Test-IsPrivileged {
     [CmdletBinding()]
     param(
@@ -971,10 +1039,9 @@ function Test-IsPrivileged {
 
             # The primary group, which that query cannot see: primaryGroupID puts the
             # group's RID in the token with no member link in either direction, so
-            # LDAP_MATCHING_RULE_IN_CHAIN does not follow it. An account whose primary group
-            # is Domain Admins came back Standard - or BroadGroup, through the explicit
-            # Domain Users membership the change leaves behind - and every check that
-            # confirms its candidates here dropped exactly the account
+            # LDAP_MATCHING_RULE_IN_CHAIN does not follow it. Without it an account whose
+            # primary group is Domain Admins would read as Standard, and every check that
+            # confirms its candidates here would drop exactly the account
             # Get-PrivilegedAccountFilter selects by primaryGroupID. The group's own nesting
             # counts as well. Both feed the privileged and operator tiers only: the default
             # primary group is Domain Users, and counting it as a membership would file
@@ -991,23 +1058,19 @@ function Test-IsPrivileged {
                 if ($primaryGroupNesting) { $tierMemberships += @($primaryGroupNesting) }
             }
 
+            $domainSID = $null
+            if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) {
+                $domainSID = $Script:LDAPContext.DomainSID
+            }
+
             if ($tierMemberships.Count -gt 0) {
                 Write-Log "[Test-IsPrivileged] Found $($tierMemberships.Count) group membership(s) for $sid"
 
-                $domainSID = $null
-                if ($Script:LDAPContext -and $Script:LDAPContext.DomainSID) {
-                    $domainSID = $Script:LDAPContext.DomainSID
-                }
-
-                # Tier order matters here, and it is the reverse of what it used to be.
-                # An identity can be a member of many groups at once, and the first match
-                # wins. Checking Operator first meant a Domain Admin who was also in
-                # Backup Operators came back as Category 'Operator' with IsPrivileged
-                # $false: the checks that use this gate to suppress already-privileged
-                # principals then reported that Domain Admin as an unprivileged account
-                # holding dangerous rights, which sends the reader after an escalation
-                # path that does not exist. The highest privilege an identity holds is
-                # the one that describes it, so Privileged is evaluated first.
+                # Tier order: an identity can be a member of many groups at once, and the
+                # first match wins. The highest privilege it holds is the one that describes
+                # it, so Privileged is evaluated first. A Domain Admin who is also in Backup
+                # Operators and came back as 'Operator' would be reported by the checks that
+                # use this gate as an unprivileged account holding dangerous rights.
 
                 # 5a. Check Privileged group membership (local array comparison)
                 $privilegedGroupSIDs = @('S-1-5-32-544')  # BUILTIN\Administrators
@@ -1034,7 +1097,28 @@ function Test-IsPrivileged {
                         return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
                     }
                 }
+            }
 
+            # 5a2. The forest root's own groups, which the connected domain holds only when it
+            # is the root. Still the privileged tier, so before the operators.
+            $rootGroupSID = Find-ForestRootGroupMembership -SID $sid -Membership $tierMemberships
+            if ($rootGroupSID) {
+                $groupName = ConvertFrom-SID -SID $rootGroupSID
+                if (-not $groupName) { $groupName = $rootGroupSID }
+
+                $result = [PSCustomObject]@{
+                    IsPrivileged = $false
+                    Category = 'Privileged'
+                    Reason = "Member of privileged group"
+                    MatchedSID = $rootGroupSID
+                    MatchedGroup = $groupName
+                    Identity = $Identity
+                }
+                Write-Log "[Test-IsPrivileged] Privileged via forest root group: $groupName"
+                return (Complete-PrivilegedCheck -Result $result -CacheKey $cacheKey -NoCache:$NoCache -IncludeOperators:$IncludeOperators)
+            }
+
+            if ($tierMemberships.Count -gt 0) {
                 # 5b. Check Operator group membership (local array comparison)
                 # First check static Operator SIDs
                 foreach ($opSID in $Script:OperatorSIDs) {

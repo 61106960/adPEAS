@@ -18,8 +18,9 @@
     default, so an account added to Domain Admins this morning is not marked yet.
 
     The clause returned here is the union of the two: membership in one of the privileged
-    groups - the domain's own and BUILTIN\Administrators - resolved through
-    LDAP_MATCHING_RULE_IN_CHAIN so nested members count, OR
+    groups - the domain's own and BUILTIN\Administrators, in a domain that is not the forest
+    root also the root's Enterprise Admins and its kin, read through the Global Catalog -
+    resolved through LDAP_MATCHING_RULE_IN_CHAIN so nested members count, OR
     adminCount=1 - which stays in, because it catches an account whose group this build
     does not know about. It is a candidate filter, not a verdict: the caller still confirms
     each hit with Test-IsPrivileged, which is what removes the accounts adminCount only
@@ -168,6 +169,39 @@ function Get-PrivilegedAccountFilter {
                 }
             } catch {
                 Write-Log "[Get-PrivilegedAccountFilter] Could not read the groups nested in $groupSID : $($_.Exception.Message)"
+            }
+        }
+
+        # The forest root's own groups, from a domain that is not the root. Enterprise Admins
+        # and the like are not in this domain, so no clause above can name them; the Global
+        # Catalog lists their members forest-wide (Get-ForestRootPrivilegedMember). This
+        # domain's principals among them are selected by SID, and a group among them also
+        # by its members and as a primary group - the Global Catalog cannot expand a global
+        # group of this domain, the in-chain clause here can.
+        $rootDomainDN = [string]$Script:LDAPContext['RootDomainNamingContext']
+        $ownDomainDN  = [string]$Script:LDAPContext['DomainDN']
+        if ($domainSID -and $rootDomainDN -and $ownDomainDN -and $rootDomainDN -ne $ownDomainDN) {
+            $rootMembers = $null
+            try {
+                $rootMembers = Get-ForestRootPrivilegedMember
+            } catch {
+                Write-Log "[Get-PrivilegedAccountFilter] Forest root groups not readable: $($_.Exception.Message)"
+            }
+            if ($rootMembers) {
+                foreach ($memberSID in @($rootMembers.Keys)) {
+                    if ($memberSID -notmatch '^(S-1-5-21-\d+-\d+-\d+)-(\d+)$' -or $Matches[1] -ne [string]$domainSID) { continue }
+                    $memberRID = $Matches[2]
+                    $memberSIDHex = ConvertTo-LDAPSIDHex -SID $memberSID
+                    if ($memberSIDHex) { $clauses += "(objectSid=$memberSIDHex)" }
+
+                    $rootMember = $rootMembers[$memberSID]
+                    if ($rootMember.IsGroup -and $rootMember.DistinguishedName) {
+                        $escapedDN = Escape-LDAPFilterDN -DistinguishedName $rootMember.DistinguishedName
+                        $clauses += "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)"
+                        $primaryClause = "(primaryGroupID=$memberRID)"
+                        if ($clauses -notcontains $primaryClause) { $clauses += $primaryClause }
+                    }
+                }
             }
         }
 

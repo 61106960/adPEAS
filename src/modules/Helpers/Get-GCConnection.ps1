@@ -295,6 +295,115 @@ function Get-ForestDomainSID {
     }
 }
 
+function Get-ForestRootPrivilegedMember {
+    <#
+    .SYNOPSIS
+        Every principal in the forest that is a member, directly or nested, of a privileged
+        group only the forest root domain holds - through the Global Catalog.
+
+    .DESCRIPTION
+        Enterprise Admins, Schema Admins, Enterprise Key Admins and Enterprise Read-only
+        Domain Controllers exist in the forest root domain only. A child domain's directory
+        does not hold them, so an account of the child domain that sits in one of them looks
+        like an ordinary account to every query against that domain.
+
+        The four groups are universal, and the Global Catalog holds the member attribute of
+        every universal group in the forest; LDAP_MATCHING_RULE_IN_CHAIN on memberOf
+        therefore lists their members across domains. It cannot expand a global group of
+        another domain - the Global Catalog keeps no members for global and domain-local
+        groups - so such a group comes back itself, without its members. The caller closes
+        that gap with the memberships the identity's own domain answers.
+
+        Read once per session: the forest's domains (to find the root domain's SID), then
+        per group its DN and its members. Not measured in a forest with a child domain.
+
+    .OUTPUTS
+        Hashtable member SID -> PSCustomObject with GroupSID (the root group it reaches),
+        DistinguishedName and IsGroup. Empty when the forest root or the Global Catalog
+        could not be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    if ($null -ne $Script:ForestRootPrivilegedMembers) {
+        return $Script:ForestRootPrivilegedMembers
+    }
+
+    # Enterprise Admins first: a principal in several groups is named after the first.
+    $rootOnlyRIDs = @('-519', '-518', '-527', '-498')
+    $members = @{}
+
+    try {
+        $rootNC = $null
+        if ($Script:LDAPContext -is [hashtable] -and $Script:LDAPContext.ContainsKey('RootDomainNamingContext')) {
+            $rootNC = [string]$Script:LDAPContext['RootDomainNamingContext']
+        }
+
+        $rootSID = $null
+        if ($rootNC) {
+            $forestDomains = Get-ForestDomainSID
+            if ($forestDomains -is [hashtable]) {
+                # Get-ForestDomainSID names each domain by the DNS form of its partition DN.
+                $rootDNS = $rootNC -replace '^DC=', '' -replace ',DC=', '.'
+                foreach ($forestDomainSID in $forestDomains.Keys) {
+                    if ([string]$forestDomains[$forestDomainSID] -eq $rootDNS) {
+                        $rootSID = [string]$forestDomainSID
+                        break
+                    }
+                }
+            }
+        }
+
+        $gcConn = $null
+        if ($rootSID) { $gcConn = Get-GCConnection }
+
+        if ($gcConn) {
+            foreach ($rid in $rootOnlyRIDs) {
+                $groupSID = "$rootSID$rid"
+                $groupSIDHex = ConvertTo-LDAPSIDHex -SID $groupSID
+                if (-not $groupSIDHex) { continue }
+
+                # -Raw, like the lookups above: the explicit attribute list then works on the
+                # GC port, and objectSid comes back as the bytes it is.
+                $group = @(Invoke-LDAPSearch -Filter "(objectSid=$groupSIDHex)" -Properties @('distinguishedName') `
+                    -SizeLimit 1 -LdapConnection $gcConn -Raw)[0]
+                if (-not $group -or -not $group.distinguishedName) { continue }
+
+                $escapedDN = Escape-LDAPFilterDN -DistinguishedName ([string]$group.distinguishedName)
+                $inChain = @(Invoke-LDAPSearch -Filter "(memberOf:1.2.840.113556.1.4.1941:=$escapedDN)" `
+                    -Properties @('objectSid', 'distinguishedName', 'objectClass') -LdapConnection $gcConn -Raw)
+
+                foreach ($member in $inChain) {
+                    if ($null -eq $member.objectSid) { continue }
+                    $sidValue = $member.objectSid
+                    if ($sidValue -is [array] -and $sidValue.Count -gt 0 -and $sidValue[0] -is [byte[]]) { $sidValue = $sidValue[0] }
+                    $sidText = if ($sidValue -is [byte[]]) {
+                        (New-Object System.Security.Principal.SecurityIdentifier($sidValue, 0)).Value
+                    } else {
+                        [string]$sidValue
+                    }
+                    if (-not $sidText -or $members.ContainsKey($sidText)) { continue }
+
+                    $members[$sidText] = [PSCustomObject]@{
+                        GroupSID          = $groupSID
+                        DistinguishedName = [string]$member.distinguishedName
+                        IsGroup           = (@($member.objectClass) -contains 'group')
+                    }
+                }
+            }
+        }
+    } catch {
+        Write-Log "[Get-ForestRootPrivilegedMember] Global Catalog lookup failed: $($_.Exception.Message)"
+    }
+
+    # Cached empty as well: the answer is advisory, and asking again would repeat every query
+    # for each identity of the scan.
+    $Script:ForestRootPrivilegedMembers = $members
+    Write-Log "[Get-ForestRootPrivilegedMember] $($members.Count) member(s) of the forest root's groups"
+    return $members
+}
+
 function Resolve-SIDViaGC {
     <#
     .SYNOPSIS

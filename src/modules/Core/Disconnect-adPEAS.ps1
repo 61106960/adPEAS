@@ -261,6 +261,9 @@ function Clear-SessionState {
     $Script:GroupMembershipCache = @{}
     # The forest's domain SIDs (Test-IsForestDomainSID): the next session may be another forest
     $Script:ForestDomainSIDSet = $null
+    # Members of the forest root's groups (Get-ForestRootPrivilegedMember). $null, not @{}:
+    # an empty table is a cached answer.
+    $Script:ForestRootPrivilegedMembers = $null
 
     # Token groups cache (Get-CurrentUserTokenGroups)
     $Script:CurrentUserTokenGroups = $null
