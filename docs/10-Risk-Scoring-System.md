@@ -63,9 +63,13 @@ Base scores represent the intrinsic risk of each vulnerability type. The actual 
 
 **How the base score is resolved (not by title keyword):** each finding definition in
 `adPEAS-FindingDefinitions.ps1` carries its own `BaseScore`. For a card, the score is the
-**highest** `BaseScore` among the finding IDs the card actually carries - its ObjectType's
-`primaryFindingId`, every `data-finding-id` row inside it, and its vulnerability tags
-(so a template tagged `ESC1, ESC15` scores as the higher of the two). A red (finding) card
+**highest** `BaseScore` among the finding IDs the card actually carries - every
+`data-finding-id` row inside it, its vulnerability tags (so a template tagged `ESC1, ESC15`
+scores as the higher of the two), and its ObjectType's `primaryFindingId`. The
+`primaryFindingId` counts only where the card carries none of the finding IDs its ObjectType
+declares as its own (`ownFindingIds`): a card for a GPO granting `SeSystemtimePrivilege`
+scores as that right, not as `SeDebugPrivilege`, the primary of the user-rights type. The
+same rule picks the finding a card is filed under in Top Priority Actions. A red (finding) card
 never scores below 35: the base is `max(35, best BaseScore)`, so a definition below 35 does
 not lower a red card. A card whose matched finding is `DANGEROUS_ACL_DCSYNC` is set straight
 to 100. A Hint card always scores 15 with no modifiers; Note and Secure score 0.

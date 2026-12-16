@@ -2055,6 +2055,20 @@
             return bonus;
         }
 
+        // The finding IDs a card carries that its ObjectType declares as its own
+        // (ownFindingIds; an entry ending in '*' stands for every ID that begins with the rest).
+        // A type with several findings lists them: the right, ACE or delegation the card
+        // reports. An incidental attribute trigger - a password that never expires on a
+        // delegating account - is not among them.
+        function getOwnFindingIds(meta) {
+            if (!meta || !meta.objectType || !Array.isArray(meta.findingIds)) return [];
+            if (typeof checkDescriptions === 'undefined' || !checkDescriptions) return [];
+            const own = checkDescriptions[meta.objectType]?.ownFindingIds;
+            if (!Array.isArray(own) || own.length === 0) return [];
+            return meta.findingIds.filter(fid => typeof fid === 'string' && own.some(entry =>
+                entry.endsWith('*') ? fid.startsWith(entry.slice(0, -1)) : fid === entry));
+        }
+
         // Resolve the BASE score of a card from the finding IDs it actually carries.
         //
         // Not a substring match of the card TITLE against the finding IDs, which can never
@@ -2064,12 +2078,17 @@
         // be unreachable - DCSync (100) and ESC1 (90) would score like any other finding.
         //
         // Deliberately NOT the same selection as findBestFindingDefinition(): that one
-        // returns the card's TOPIC for the tooltip and lets an ObjectType's
-        // primaryFindingId win outright, so an incidental attribute trigger cannot
+        // returns the card's TOPIC for the tooltip - its own finding IDs, else the
+        // ObjectType's primaryFindingId - so an incidental attribute trigger cannot
         // relabel the card. The SCORE answers a different question - how urgent is this
         // card - and the answer is its worst finding. So this takes the maximum over all
         // sources instead of the first authoritative one. Badge and tooltip can therefore
         // name different findings on the same card; that is intended.
+        //
+        // The primaryFindingId counts only on a card that carries none of its type's own
+        // finding IDs (getOwnFindingIds). A type with several findings names one of them
+        // as primary; counted on every card, it would score a GPO granting
+        // SeSystemtimePrivilege as SeDebugPrivilege and every domain root ACL as DCSync.
         function resolveCardBaseScore(meta) {
             let bestKey = null;
             let bestScore = 0;
@@ -2083,8 +2102,9 @@
                 }
             };
 
-            // ObjectType-level primary finding
-            if (meta.objectType && typeof checkDescriptions !== 'undefined' && checkDescriptions) {
+            // ObjectType-level primary finding, for a card without its own finding IDs
+            if (meta.objectType && typeof checkDescriptions !== 'undefined' && checkDescriptions &&
+                getOwnFindingIds(meta).length === 0) {
                 consider(checkDescriptions[meta.objectType]?.primaryFindingId);
             }
 
@@ -2570,14 +2590,28 @@
         }
 
         // Find the best matching findingDefinition for a given finding card metadata
-        // Priority: 0) ObjectType primaryFindingId, 1) findingIds from metadata, 2) vulnerability tags, 3) title keyword matching
+        // Priority: 0) the card's own finding IDs, 1) ObjectType primaryFindingId, 2) findingIds
+        // from metadata, 3) vulnerability tags, 4) title keyword matching
         function findBestFindingDefinition(meta) {
             if (!findingDefinitions || !meta) return null;
             let bestKey = null;
             let bestScore = 0;
 
-            // 0. ObjectType-level primary finding (highest authority — prevents incidental attribute
-            //    triggers from overriding the card's actual topic)
+            // 0. The finding IDs the card's ObjectType declares as its own: the highest of them
+            //    is the topic - the user right, ACE or delegation the card reports, not the
+            //    one finding the type names as primary.
+            for (const fid of getOwnFindingIds(meta)) {
+                if (!findingDefinitions[fid]) continue;
+                const score = findingBaseScores[fid] || 0;
+                if (score > bestScore || !bestKey) {
+                    bestScore = score;
+                    bestKey = fid;
+                }
+            }
+            if (bestKey) return findingDefinitions[bestKey];
+
+            // 1. ObjectType-level primary finding (ahead of the triggers - prevents incidental
+            //    attribute triggers from overriding the card's actual topic)
             if (meta.objectType && checkDescriptions) {
                 const checkInfo = checkDescriptions[meta.objectType];
                 if (checkInfo?.primaryFindingId && findingDefinitions[checkInfo.primaryFindingId]) {
@@ -2585,7 +2619,7 @@
                 }
             }
 
-            // 1. Direct FindingId lookup (most reliable — from attribute trigger matching)
+            // 2. Direct FindingId lookup (most reliable — from attribute trigger matching)
             if (meta.findingIds && meta.findingIds.length > 0) {
                 for (const fid of meta.findingIds) {
                     if (findingDefinitions[fid]) {
@@ -2598,7 +2632,7 @@
                 }
             }
 
-            // 2. Vulnerability tags (e.g., "ESC1" → "ESC1_TEMPLATE")
+            // 3. Vulnerability tags (e.g., "ESC1" → "ESC1_TEMPLATE")
             if (!bestKey && meta.vulnerabilities && meta.vulnerabilities.length > 0) {
                 for (const vulnTag of meta.vulnerabilities) {
                     const vulnLower = vulnTag.toLowerCase();
@@ -2617,7 +2651,7 @@
                 }
             }
 
-            // 3. Fallback: title keyword matching
+            // 4. Fallback: title keyword matching
             if (!bestKey) {
                 const titleLower = (meta.title || '').toLowerCase();
                 for (const [key, score] of Object.entries(findingBaseScores)) {

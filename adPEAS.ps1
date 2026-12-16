@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-16 16:47:01
-    Version: 2.15.0+20261216-1647
+    Build: 2026-12-16 17:25:36
+    Version: 2.15.0+20261216-1725
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -32023,6 +32023,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         )
         SecureMessage = "No accounts with dangerous constrained delegation found. No account delegates to a Domain Controller, and none carries protocol transition without a target list."
         PrimaryFindingId = 'CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION'
+        OwnFindingIds = @('CONSTRAINED_DELEGATION', 'CONSTRAINED_DELEGATION_*')
     }
 
     'RBCDelegation' = @{
@@ -32775,6 +32776,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         FilteringNote = "High-privileged accounts (Domain Admins, Enterprise Admins, SYSTEM) are filtered from output as they are expected to have these rights."
         SecureMessage = "No dangerous ACLs detected on the domain root. Only expected privileged accounts have sensitive permissions like DCSync or write access."
         PrimaryFindingId = 'DANGEROUS_ACL_DCSYNC'
+        OwnFindingIds = @('DANGEROUS_ACL_*')
     }
 
     'DomainTakeoverControl' = @{
@@ -32813,6 +32815,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         FilteringNote = "High-privileged accounts (Domain Admins, Enterprise Admins, SYSTEM) are filtered from output as they are expected to have these rights."
         SecureMessage = "No dangerous OU permissions detected. OU ACLs follow expected patterns with only privileged accounts having write access."
         PrimaryFindingId = 'OU_PERM_WRITEPROPERTY_ALL'
+        OwnFindingIds = @('OU_PERM_*')
     }
 
     'WeakCertificateMapping' = @{
@@ -32896,10 +32899,11 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether the GPO currently applies at all"
         )
         SecureMessage = "Every user right this check judges matches the Windows default where a GPO assigns it. No policy grants one of them beyond the set Windows ships."
-        # SeDebugPrivilege anchors the card as the most widely known right of the set. Each
-        # reported right carries its own FindingId (GPO_USERRIGHT_*), which the client-side
-        # fallback picks up where this override does not apply.
+        # Each reported right carries its own FindingId (GPO_USERRIGHT_*), and the highest of
+        # them ranks and names the card. SeDebugPrivilege, the most widely known right of the
+        # set, only for a card that carries none.
         PrimaryFindingId = 'GPO_USERRIGHT_SEDEBUG'
+        OwnFindingIds = @('GPO_USERRIGHT_*')
     }
 
     'GPOLogonRestriction' = @{
@@ -33755,6 +33759,13 @@ function Export-CheckDescriptionsJson {
         # Include PrimaryFindingId if present (overrides automatic findingId detection in Top Priority Actions)
         if ($desc.PrimaryFindingId) {
             $jsonObject[$key].primaryFindingId = $desc.PrimaryFindingId
+        }
+
+        # The finding IDs a card of this type reports as its own; where a card carries one,
+        # it ranks and names the card in place of PrimaryFindingId. Always an array, also
+        # for a single ID written as a string - the report script tests it with Array.isArray.
+        if ($desc.OwnFindingIds) {
+            $jsonObject[$key].ownFindingIds = @($desc.OwnFindingIds)
         }
     }
 
@@ -166143,6 +166154,20 @@ function Get-HTMLTemplate {
             return bonus;
         }
 
+        // The finding IDs a card carries that its ObjectType declares as its own
+        // (ownFindingIds; an entry ending in '*' stands for every ID that begins with the rest).
+        // A type with several findings lists them: the right, ACE or delegation the card
+        // reports. An incidental attribute trigger - a password that never expires on a
+        // delegating account - is not among them.
+        function getOwnFindingIds(meta) {
+            if (!meta || !meta.objectType || !Array.isArray(meta.findingIds)) return [];
+            if (typeof checkDescriptions === 'undefined' || !checkDescriptions) return [];
+            const own = checkDescriptions[meta.objectType]?.ownFindingIds;
+            if (!Array.isArray(own) || own.length === 0) return [];
+            return meta.findingIds.filter(fid => typeof fid === 'string' && own.some(entry =>
+                entry.endsWith('*') ? fid.startsWith(entry.slice(0, -1)) : fid === entry));
+        }
+
         // Resolve the BASE score of a card from the finding IDs it actually carries.
         //
         // Not a substring match of the card TITLE against the finding IDs, which can never
@@ -166152,12 +166177,17 @@ function Get-HTMLTemplate {
         // be unreachable - DCSync (100) and ESC1 (90) would score like any other finding.
         //
         // Deliberately NOT the same selection as findBestFindingDefinition(): that one
-        // returns the card's TOPIC for the tooltip and lets an ObjectType's
-        // primaryFindingId win outright, so an incidental attribute trigger cannot
+        // returns the card's TOPIC for the tooltip - its own finding IDs, else the
+        // ObjectType's primaryFindingId - so an incidental attribute trigger cannot
         // relabel the card. The SCORE answers a different question - how urgent is this
         // card - and the answer is its worst finding. So this takes the maximum over all
         // sources instead of the first authoritative one. Badge and tooltip can therefore
         // name different findings on the same card; that is intended.
+        //
+        // The primaryFindingId counts only on a card that carries none of its type's own
+        // finding IDs (getOwnFindingIds). A type with several findings names one of them
+        // as primary; counted on every card, it would score a GPO granting
+        // SeSystemtimePrivilege as SeDebugPrivilege and every domain root ACL as DCSync.
         function resolveCardBaseScore(meta) {
             let bestKey = null;
             let bestScore = 0;
@@ -166171,8 +166201,9 @@ function Get-HTMLTemplate {
                 }
             };
 
-            // ObjectType-level primary finding
-            if (meta.objectType && typeof checkDescriptions !== 'undefined' && checkDescriptions) {
+            // ObjectType-level primary finding, for a card without its own finding IDs
+            if (meta.objectType && typeof checkDescriptions !== 'undefined' && checkDescriptions &&
+                getOwnFindingIds(meta).length === 0) {
                 consider(checkDescriptions[meta.objectType]?.primaryFindingId);
             }
 
@@ -166658,14 +166689,28 @@ function Get-HTMLTemplate {
         }
 
         // Find the best matching findingDefinition for a given finding card metadata
-        // Priority: 0) ObjectType primaryFindingId, 1) findingIds from metadata, 2) vulnerability tags, 3) title keyword matching
+        // Priority: 0) the card's own finding IDs, 1) ObjectType primaryFindingId, 2) findingIds
+        // from metadata, 3) vulnerability tags, 4) title keyword matching
         function findBestFindingDefinition(meta) {
             if (!findingDefinitions || !meta) return null;
             let bestKey = null;
             let bestScore = 0;
 
-            // 0. ObjectType-level primary finding (highest authority — prevents incidental attribute
-            //    triggers from overriding the card's actual topic)
+            // 0. The finding IDs the card's ObjectType declares as its own: the highest of them
+            //    is the topic - the user right, ACE or delegation the card reports, not the
+            //    one finding the type names as primary.
+            for (const fid of getOwnFindingIds(meta)) {
+                if (!findingDefinitions[fid]) continue;
+                const score = findingBaseScores[fid] || 0;
+                if (score > bestScore || !bestKey) {
+                    bestScore = score;
+                    bestKey = fid;
+                }
+            }
+            if (bestKey) return findingDefinitions[bestKey];
+
+            // 1. ObjectType-level primary finding (ahead of the triggers - prevents incidental
+            //    attribute triggers from overriding the card's actual topic)
             if (meta.objectType && checkDescriptions) {
                 const checkInfo = checkDescriptions[meta.objectType];
                 if (checkInfo?.primaryFindingId && findingDefinitions[checkInfo.primaryFindingId]) {
@@ -166673,7 +166718,7 @@ function Get-HTMLTemplate {
                 }
             }
 
-            // 1. Direct FindingId lookup (most reliable — from attribute trigger matching)
+            // 2. Direct FindingId lookup (most reliable — from attribute trigger matching)
             if (meta.findingIds && meta.findingIds.length > 0) {
                 for (const fid of meta.findingIds) {
                     if (findingDefinitions[fid]) {
@@ -166686,7 +166731,7 @@ function Get-HTMLTemplate {
                 }
             }
 
-            // 2. Vulnerability tags (e.g., "ESC1" → "ESC1_TEMPLATE")
+            // 3. Vulnerability tags (e.g., "ESC1" → "ESC1_TEMPLATE")
             if (!bestKey && meta.vulnerabilities && meta.vulnerabilities.length > 0) {
                 for (const vulnTag of meta.vulnerabilities) {
                     const vulnLower = vulnTag.toLowerCase();
@@ -166705,7 +166750,7 @@ function Get-HTMLTemplate {
                 }
             }
 
-            // 3. Fallback: title keyword matching
+            // 4. Fallback: title keyword matching
             if (!bestKey) {
                 const titleLower = (meta.title || '').toLowerCase();
                 for (const [key, score] of Object.entries(findingBaseScores)) {
@@ -172411,7 +172456,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261216-1647"
+$Script:adPEASVersion = "2.15.0+20261216-1725"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

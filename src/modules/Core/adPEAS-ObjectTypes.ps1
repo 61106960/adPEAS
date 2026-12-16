@@ -1016,6 +1016,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         )
         SecureMessage = "No accounts with dangerous constrained delegation found. No account delegates to a Domain Controller, and none carries protocol transition without a target list."
         PrimaryFindingId = 'CONSTRAINED_DELEGATION_PROTOCOL_TRANSITION'
+        OwnFindingIds = @('CONSTRAINED_DELEGATION', 'CONSTRAINED_DELEGATION_*')
     }
 
     'RBCDelegation' = @{
@@ -1768,6 +1769,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         FilteringNote = "High-privileged accounts (Domain Admins, Enterprise Admins, SYSTEM) are filtered from output as they are expected to have these rights."
         SecureMessage = "No dangerous ACLs detected on the domain root. Only expected privileged accounts have sensitive permissions like DCSync or write access."
         PrimaryFindingId = 'DANGEROUS_ACL_DCSYNC'
+        OwnFindingIds = @('DANGEROUS_ACL_*')
     }
 
     'DomainTakeoverControl' = @{
@@ -1806,6 +1808,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
         FilteringNote = "High-privileged accounts (Domain Admins, Enterprise Admins, SYSTEM) are filtered from output as they are expected to have these rights."
         SecureMessage = "No dangerous OU permissions detected. OU ACLs follow expected patterns with only privileged accounts having write access."
         PrimaryFindingId = 'OU_PERM_WRITEPROPERTY_ALL'
+        OwnFindingIds = @('OU_PERM_*')
     }
 
     'WeakCertificateMapping' = @{
@@ -1889,10 +1892,11 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Whether the GPO currently applies at all"
         )
         SecureMessage = "Every user right this check judges matches the Windows default where a GPO assigns it. No policy grants one of them beyond the set Windows ships."
-        # SeDebugPrivilege anchors the card as the most widely known right of the set. Each
-        # reported right carries its own FindingId (GPO_USERRIGHT_*), which the client-side
-        # fallback picks up where this override does not apply.
+        # Each reported right carries its own FindingId (GPO_USERRIGHT_*), and the highest of
+        # them ranks and names the card. SeDebugPrivilege, the most widely known right of the
+        # set, only for a card that carries none.
         PrimaryFindingId = 'GPO_USERRIGHT_SEDEBUG'
+        OwnFindingIds = @('GPO_USERRIGHT_*')
     }
 
     'GPOLogonRestriction' = @{
@@ -2748,6 +2752,13 @@ function Export-CheckDescriptionsJson {
         # Include PrimaryFindingId if present (overrides automatic findingId detection in Top Priority Actions)
         if ($desc.PrimaryFindingId) {
             $jsonObject[$key].primaryFindingId = $desc.PrimaryFindingId
+        }
+
+        # The finding IDs a card of this type reports as its own; where a card carries one,
+        # it ranks and names the card in place of PrimaryFindingId. Always an array, also
+        # for a single ID written as a string - the report script tests it with Array.isArray.
+        if ($desc.OwnFindingIds) {
+            $jsonObject[$key].ownFindingIds = @($desc.OwnFindingIds)
         }
     }
 
