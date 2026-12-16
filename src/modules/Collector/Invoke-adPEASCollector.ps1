@@ -772,8 +772,11 @@ function Build-DNIdentityCache {
             ObjectType       = $objType
         }
 
-        # Parent DN -> Children mapping (for OU/Container/Domain child objects)
-        $parentDN = $dn -replace '^[^,]+,', ''
+        # Parent DN -> Children mapping (for OU/Container/Domain child objects).
+        # The RDN ends at the first unescaped comma: CN=Doe\, John,OU=Sales,... belongs to
+        # OU=Sales. A regex, not Split-LDAPDN - this runs once per object in the domain, and
+        # the function call costs about 40 times as much (measured).
+        $parentDN = $dn -replace '^(?:[^,\\]|\\.)*,', ''
         if (-not $Script:ParentDNToChildren.ContainsKey($parentDN)) {
             $Script:ParentDNToChildren[$parentDN] = [System.Collections.Generic.List[hashtable]]::new()
         }
@@ -845,7 +848,8 @@ function Convert-CAFlagToString {
 function Get-BHContainedByConfig {
     param([string]$DistinguishedName)
     if (-not $DistinguishedName) { return $null }
-    if ($DistinguishedName -notmatch '^[^,]+,(.+)$') { return $null }
+    # The RDN ends at the first unescaped comma (CN=Doe\, John)
+    if ($DistinguishedName -notmatch '^(?:[^,\\]|\\.)+,(.+)$') { return $null }
     $parentDN = $Matches[1]
     # Use a script-level cache to avoid repeated LDAP lookups
     if (-not $Script:ConfigContainerGuidCache) { $Script:ConfigContainerGuidCache = @{} }

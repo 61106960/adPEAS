@@ -109,7 +109,10 @@ function Convert-DNsToMemberInfo {
 
     $DistinguishedNames | ForEach-Object {
         $dn = $_
-        $cn = if ($dn -match '^CN=([^,]+)') { $Matches[1] } else { $dn }
+        # Split-LDAPDN, not '^CN=([^,]+)': a CN such as "Doe, John" is stored as Doe\, John,
+        # and the comma inside it is not the end of the RDN.
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$dn)
+        $cn = if ($rdn -and $rdn.RDNType -eq 'CN') { $rdn.RDNValue } else { $dn }
         [PSCustomObject]@{
             DisplayName = $cn
             DN = $dn

@@ -565,8 +565,9 @@ function Get-FindingDisplayName {
             if ($op.cn) { return $op.cn }
             if ($op.displayName) { return $op.displayName }
             if ($op.distinguishedName) {
-                # Extract CN from DN for readability
-                if ($op.distinguishedName -match '^CN=([^,]+)') { return $Matches[1] }
+                # The CN for readability, up to the first unescaped comma: CN=Doe\, John is "Doe, John"
+                $rdn = Split-LDAPDN -DistinguishedName ([string]$op.distinguishedName)
+                if ($rdn -and $rdn.RDNType -eq 'CN') { return $rdn.RDNValue }
                 return $op.distinguishedName
             }
             if ($op.PrincipalName) { return "$($op.PrincipalName) -> $($op.TargetObject)" }

@@ -37,12 +37,13 @@ function Get-ACEInheritanceSource {
         $domainDN = $Script:LDAPContext.DomainDN
 
         # Parents up to the domain root, nearest first: OU=Computers,OU=Corp,DC=contoso,DC=com
-        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
+        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com. Each RDN ends at the first
+        # unescaped comma: the parent of CN=Doe\, John,OU=Corp,... is OU=Corp.
 
         $currentDN = $DistinguishedName
         $parents = @()
 
-        while ($currentDN -match '^[^,]+,(.+)$') {
+        while ($currentDN -match '^(?:[^,\\]|\\.)+,(.+)$') {
             $parentDN = $Matches[1]
             $parents += $parentDN
             $currentDN = $parentDN
@@ -128,8 +129,9 @@ function Get-ACEInheritanceSource {
                     }
                     # First RDN, then the full DN: "OU=Corp (OU=Corp,DC=...)"
                     $display = $parentDN
-                    if ($parentDN -match '^([^=]+)=([^,]+)') {
-                        $display = "$($Matches[1])=$($Matches[2]) ($parentDN)"
+                    $sourceRdn = Split-LDAPDN -DistinguishedName $parentDN
+                    if ($sourceRdn) {
+                        $display = "$($sourceRdn.RDNType)=$($sourceRdn.RDNValue) ($parentDN)"
                     }
                     return [PSCustomObject]@{ DN = $parentDN; Display = $display }
                 }

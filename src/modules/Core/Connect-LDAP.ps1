@@ -1003,20 +1003,10 @@ function Connect-LDAP {
                             $WhoAmIResult = [System.Text.Encoding]::UTF8.GetString($WhoAmIResponse.ResponseValue)
                             Write-Log "[Connect-LDAP] LDAP Who Am I? response: $WhoAmIResult"
 
-                            if ($WhoAmIResult -match '^u:(.+)$') {
-                                # Format: u:DOMAIN\username
-                                $AuthenticatedUser = $Matches[1]
-                            } elseif ($WhoAmIResult -match '^dn:(.+)$') {
-                                # Format: dn:CN=User,OU=Users,DC=domain,DC=com
-                                $AuthenticatedUserDN = $Matches[1]
-                                # Extract CN from DN for display
-                                if ($AuthenticatedUserDN -match '^CN=([^,]+)') {
-                                    $AuthenticatedUser = $Matches[1]
-                                } else {
-                                    $AuthenticatedUser = $AuthenticatedUserDN
-                                }
-                            } else {
-                                $AuthenticatedUser = $WhoAmIResult
+                            $whoAmI = ConvertFrom-LDAPWhoAmIResult -Result $WhoAmIResult
+                            $AuthenticatedUser = $whoAmI.User
+                            if ($whoAmI.DistinguishedName) {
+                                $AuthenticatedUserDN = $whoAmI.DistinguishedName
                             }
 
                             Write-Log "[Connect-LDAP] Authenticated user from LDAP: $AuthenticatedUser"
@@ -1045,14 +1035,11 @@ function Connect-LDAP {
                     }
 
                     # The account behind the name. "Who Am I?" answers "u:DOMAIN\name" on
-                    # Active Directory, and nothing below it ever looked that up - so a
-                    # session opened with Windows authentication, and every Kerberos login
-                    # that binds the same way, knew its account by name only. DN, SID,
-                    # sAMAccountName and UPN stayed empty: Get-LAPSCredentialAccess could not
-                    # tell whether the scanning account is privileged and called an
-                    # administrator's expected LAPS read a finding, and the session summary
-                    # showed no SID. Only names of this domain are looked up here - a name
-                    # of another domain would match a different account of the same name.
+                    # Active Directory, a name only. DN, SID, sAMAccountName and UPN are read
+                    # here: Get-LAPSCredentialAccess needs them to tell whether the scanning
+                    # account is privileged, and the session summary shows the SID. Only
+                    # names of this domain are looked up - a name of another domain would
+                    # match a different account of the same name.
                     try {
                         $BoundAccount = $null
                         if ($AuthenticatedUserDN) {
@@ -1479,6 +1466,49 @@ function Get-BoundAccountName {
     if ($namePart.StartsWith('[')) { return $null }
     if (-not [string]::Equals($domainPart, $DomainNetBIOS, [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
     return $namePart
+}
+
+<#
+.SYNOPSIS
+    Reads the answer of the LDAP "Who Am I?" extended operation (RFC 4532).
+.DESCRIPTION
+    "u:DOMAIN\name" is a name. "dn:<DN>" is the account's DN; its CN is the name shown,
+    read up to the first unescaped comma, so CN=Doe\, John is "Doe, John". A DN that does
+    not start with a CN is shown whole. Any other answer is returned as the name unchanged.
+.PARAMETER Result
+    The response value of the extended operation, decoded as UTF-8.
+.OUTPUTS
+    PSCustomObject with User (the name to show) and DistinguishedName ($null unless the
+    answer was a DN).
+#>
+function ConvertFrom-LDAPWhoAmIResult {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Result
+    )
+
+    $user = $Result
+    $dn = $null
+
+    if ($Result -match '^u:(.+)$') {
+        $user = $Matches[1]
+    } elseif ($Result -match '^dn:(.+)$') {
+        $dn = $Matches[1]
+        $rdn = Split-LDAPDN -DistinguishedName $dn
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $user = $rdn.RDNValue
+        } else {
+            $user = $dn
+        }
+    }
+
+    return [PSCustomObject]@{
+        User              = $user
+        DistinguishedName = $dn
+    }
 }
 
 <#

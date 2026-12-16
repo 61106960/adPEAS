@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-16 17:25:36
-    Version: 2.15.0+20261216-1725
+    Build: 2026-12-16 21:54:17
+    Version: 2.15.0+20261216-2154
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -28756,7 +28756,10 @@ function Convert-DNsToMemberInfo {
 
     $DistinguishedNames | ForEach-Object {
         $dn = $_
-        $cn = if ($dn -match '^CN=([^,]+)') { $Matches[1] } else { $dn }
+        # Split-LDAPDN, not '^CN=([^,]+)': a CN such as "Doe, John" is stored as Doe\, John,
+        # and the comma inside it is not the end of the RDN.
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$dn)
+        $cn = if ($rdn -and $rdn.RDNType -eq 'CN') { $rdn.RDNValue } else { $dn }
         [PSCustomObject]@{
             DisplayName = $cn
             DN = $dn
@@ -33460,10 +33463,11 @@ function Get-ObjectTypeTitle {
     if (-not $objName) { $objName = $Object.ouName }
     if (-not $objName) { $objName = $Object.displayName }
     if (-not $objName) { $objName = $Object.Name }
-    if (-not $objName) {
-        # Try to extract from DN
-        if ($Object.distinguishedName -match '^CN=([^,]+)') {
-            $objName = $Matches[1]
+    if (-not $objName -and $Object.distinguishedName) {
+        # The CN, read up to the first unescaped comma: CN=Doe\, John is "Doe, John"
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$Object.distinguishedName)
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $objName = $rdn.RDNValue
         }
     }
     if (-not $objName) { $objName = "Unknown" }
@@ -33494,9 +33498,8 @@ function Get-ObjectTypeTitle {
     # Replace placeholders. Literal .Replace(), not -replace: the replacement text is
     # untrusted (an AD object name/context), and -replace treats it as a regex
     # replacement pattern, where a literal '$' in the name silently corrupts the title
-    # ('$1' is read as a backreference, '$$' collapses to one '$') - the same defect
-    # class already fixed below for the generic {propertyName} fallback loop, just not
-    # yet here for the named placeholders.
+    # ('$1' is read as a backreference, '$$' collapses to one '$'). The generic
+    # {propertyName} loop below does the same.
     $title = $title.Replace('{Name}', $objName)
     $title = $title.Replace('{Context}', $contextStr)
 
@@ -38688,20 +38691,10 @@ function Connect-LDAP {
                             $WhoAmIResult = [System.Text.Encoding]::UTF8.GetString($WhoAmIResponse.ResponseValue)
                             Write-Log "[Connect-LDAP] LDAP Who Am I? response: $WhoAmIResult"
 
-                            if ($WhoAmIResult -match '^u:(.+)$') {
-                                # Format: u:DOMAIN\username
-                                $AuthenticatedUser = $Matches[1]
-                            } elseif ($WhoAmIResult -match '^dn:(.+)$') {
-                                # Format: dn:CN=User,OU=Users,DC=domain,DC=com
-                                $AuthenticatedUserDN = $Matches[1]
-                                # Extract CN from DN for display
-                                if ($AuthenticatedUserDN -match '^CN=([^,]+)') {
-                                    $AuthenticatedUser = $Matches[1]
-                                } else {
-                                    $AuthenticatedUser = $AuthenticatedUserDN
-                                }
-                            } else {
-                                $AuthenticatedUser = $WhoAmIResult
+                            $whoAmI = ConvertFrom-LDAPWhoAmIResult -Result $WhoAmIResult
+                            $AuthenticatedUser = $whoAmI.User
+                            if ($whoAmI.DistinguishedName) {
+                                $AuthenticatedUserDN = $whoAmI.DistinguishedName
                             }
 
                             Write-Log "[Connect-LDAP] Authenticated user from LDAP: $AuthenticatedUser"
@@ -38730,14 +38723,11 @@ function Connect-LDAP {
                     }
 
                     # The account behind the name. "Who Am I?" answers "u:DOMAIN\name" on
-                    # Active Directory, and nothing below it ever looked that up - so a
-                    # session opened with Windows authentication, and every Kerberos login
-                    # that binds the same way, knew its account by name only. DN, SID,
-                    # sAMAccountName and UPN stayed empty: Get-LAPSCredentialAccess could not
-                    # tell whether the scanning account is privileged and called an
-                    # administrator's expected LAPS read a finding, and the session summary
-                    # showed no SID. Only names of this domain are looked up here - a name
-                    # of another domain would match a different account of the same name.
+                    # Active Directory, a name only. DN, SID, sAMAccountName and UPN are read
+                    # here: Get-LAPSCredentialAccess needs them to tell whether the scanning
+                    # account is privileged, and the session summary shows the SID. Only
+                    # names of this domain are looked up - a name of another domain would
+                    # match a different account of the same name.
                     try {
                         $BoundAccount = $null
                         if ($AuthenticatedUserDN) {
@@ -39164,6 +39154,49 @@ function Get-BoundAccountName {
     if ($namePart.StartsWith('[')) { return $null }
     if (-not [string]::Equals($domainPart, $DomainNetBIOS, [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
     return $namePart
+}
+
+<#
+.SYNOPSIS
+    Reads the answer of the LDAP "Who Am I?" extended operation (RFC 4532).
+.DESCRIPTION
+    "u:DOMAIN\name" is a name. "dn:<DN>" is the account's DN; its CN is the name shown,
+    read up to the first unescaped comma, so CN=Doe\, John is "Doe, John". A DN that does
+    not start with a CN is shown whole. Any other answer is returned as the name unchanged.
+.PARAMETER Result
+    The response value of the extended operation, decoded as UTF-8.
+.OUTPUTS
+    PSCustomObject with User (the name to show) and DistinguishedName ($null unless the
+    answer was a DN).
+#>
+function ConvertFrom-LDAPWhoAmIResult {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Result
+    )
+
+    $user = $Result
+    $dn = $null
+
+    if ($Result -match '^u:(.+)$') {
+        $user = $Matches[1]
+    } elseif ($Result -match '^dn:(.+)$') {
+        $dn = $Matches[1]
+        $rdn = Split-LDAPDN -DistinguishedName $dn
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $user = $rdn.RDNValue
+        } else {
+            $user = $dn
+        }
+    }
+
+    return [PSCustomObject]@{
+        User              = $user
+        DistinguishedName = $dn
+    }
 }
 
 <#
@@ -98362,12 +98395,13 @@ function Get-ACEInheritanceSource {
         $domainDN = $Script:LDAPContext.DomainDN
 
         # Parents up to the domain root, nearest first: OU=Computers,OU=Corp,DC=contoso,DC=com
-        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com
+        # -> OU=Corp,DC=contoso,DC=com -> DC=contoso,DC=com. Each RDN ends at the first
+        # unescaped comma: the parent of CN=Doe\, John,OU=Corp,... is OU=Corp.
 
         $currentDN = $DistinguishedName
         $parents = @()
 
-        while ($currentDN -match '^[^,]+,(.+)$') {
+        while ($currentDN -match '^(?:[^,\\]|\\.)+,(.+)$') {
             $parentDN = $Matches[1]
             $parents += $parentDN
             $currentDN = $parentDN
@@ -98453,8 +98487,9 @@ function Get-ACEInheritanceSource {
                     }
                     # First RDN, then the full DN: "OU=Corp (OU=Corp,DC=...)"
                     $display = $parentDN
-                    if ($parentDN -match '^([^=]+)=([^,]+)') {
-                        $display = "$($Matches[1])=$($Matches[2]) ($parentDN)"
+                    $sourceRdn = Split-LDAPDN -DistinguishedName $parentDN
+                    if ($sourceRdn) {
+                        $display = "$($sourceRdn.RDNType)=$($sourceRdn.RDNValue) ($parentDN)"
                     }
                     return [PSCustomObject]@{ DN = $parentDN; Display = $display }
                 }
@@ -160129,8 +160164,11 @@ function Build-ScoringContext {
         if ($obj.memberOf) {
             $groups = @($obj.memberOf)
             foreach ($groupDN in $groups) {
-                if ($groupDN -is [string] -and $groupDN -match '^CN=([^,]+)') {
-                    $groupName = $matches[1]
+                if ($groupDN -isnot [string]) { continue }
+                # The CN up to the first unescaped comma: CN=Sales\, EMEA is "Sales, EMEA"
+                $groupRdn = Split-LDAPDN -DistinguishedName $groupDN
+                if ($groupRdn -and $groupRdn.RDNType -eq 'CN') {
+                    $groupName = $groupRdn.RDNValue
                     if ($groupName -notin $acctInfo.memberOf) {
                         $acctInfo.memberOf += $groupName
                     }
@@ -168591,8 +168629,9 @@ function Get-FindingDisplayName {
             if ($op.cn) { return $op.cn }
             if ($op.displayName) { return $op.displayName }
             if ($op.distinguishedName) {
-                # Extract CN from DN for readability
-                if ($op.distinguishedName -match '^CN=([^,]+)') { return $Matches[1] }
+                # The CN for readability, up to the first unescaped comma: CN=Doe\, John is "Doe, John"
+                $rdn = Split-LDAPDN -DistinguishedName ([string]$op.distinguishedName)
+                if ($rdn -and $rdn.RDNType -eq 'CN') { return $rdn.RDNValue }
                 return $op.distinguishedName
             }
             if ($op.PrincipalName) { return "$($op.PrincipalName) -> $($op.TargetObject)" }
@@ -170014,8 +170053,11 @@ function Build-DNIdentityCache {
             ObjectType       = $objType
         }
 
-        # Parent DN -> Children mapping (for OU/Container/Domain child objects)
-        $parentDN = $dn -replace '^[^,]+,', ''
+        # Parent DN -> Children mapping (for OU/Container/Domain child objects).
+        # The RDN ends at the first unescaped comma: CN=Doe\, John,OU=Sales,... belongs to
+        # OU=Sales. A regex, not Split-LDAPDN - this runs once per object in the domain, and
+        # the function call costs about 40 times as much (measured).
+        $parentDN = $dn -replace '^(?:[^,\\]|\\.)*,', ''
         if (-not $Script:ParentDNToChildren.ContainsKey($parentDN)) {
             $Script:ParentDNToChildren[$parentDN] = [System.Collections.Generic.List[hashtable]]::new()
         }
@@ -170087,7 +170129,8 @@ function Convert-CAFlagToString {
 function Get-BHContainedByConfig {
     param([string]$DistinguishedName)
     if (-not $DistinguishedName) { return $null }
-    if ($DistinguishedName -notmatch '^[^,]+,(.+)$') { return $null }
+    # The RDN ends at the first unescaped comma (CN=Doe\, John)
+    if ($DistinguishedName -notmatch '^(?:[^,\\]|\\.)+,(.+)$') { return $null }
     $parentDN = $Matches[1]
     # Use a script-level cache to avoid repeated LDAP lookups
     if (-not $Script:ConfigContainerGuidCache) { $Script:ConfigContainerGuidCache = @{} }
@@ -172456,7 +172499,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261216-1725"
+$Script:adPEASVersion = "2.15.0+20261216-2154"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

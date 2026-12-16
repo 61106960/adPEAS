@@ -530,8 +530,11 @@ function Build-ScoringContext {
         if ($obj.memberOf) {
             $groups = @($obj.memberOf)
             foreach ($groupDN in $groups) {
-                if ($groupDN -is [string] -and $groupDN -match '^CN=([^,]+)') {
-                    $groupName = $matches[1]
+                if ($groupDN -isnot [string]) { continue }
+                # The CN up to the first unescaped comma: CN=Sales\, EMEA is "Sales, EMEA"
+                $groupRdn = Split-LDAPDN -DistinguishedName $groupDN
+                if ($groupRdn -and $groupRdn.RDNType -eq 'CN') {
+                    $groupName = $groupRdn.RDNValue
                     if ($groupName -notin $acctInfo.memberOf) {
                         $acctInfo.memberOf += $groupName
                     }

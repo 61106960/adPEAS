@@ -21780,7 +21780,8 @@ function Convert-DNsToMemberInfo {
     )
     $DistinguishedNames | ForEach-Object {
         $dn = $_
-        $cn = if ($dn -match '^CN=([^,]+)') { $Matches[1] } else { $dn }
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$dn)
+        $cn = if ($rdn -and $rdn.RDNType -eq 'CN') { $rdn.RDNValue } else { $dn }
         [PSCustomObject]@{
             DisplayName = $cn
             DN = $dn
@@ -25410,9 +25411,10 @@ function Get-ObjectTypeTitle {
     if (-not $objName) { $objName = $Object.ouName }
     if (-not $objName) { $objName = $Object.displayName }
     if (-not $objName) { $objName = $Object.Name }
-    if (-not $objName) {
-        if ($Object.distinguishedName -match '^CN=([^,]+)') {
-            $objName = $Matches[1]
+    if (-not $objName -and $Object.distinguishedName) {
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$Object.distinguishedName)
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $objName = $rdn.RDNValue
         }
     }
     if (-not $objName) { $objName = "Unknown" }
@@ -28136,17 +28138,10 @@ function Connect-LDAP {
                         if ($WhoAmIResponse -and $WhoAmIResponse.ResponseValue) {
                             $WhoAmIResult = [System.Text.Encoding]::UTF8.GetString($WhoAmIResponse.ResponseValue)
                             Write-Log "[Connect-LDAP] LDAP Who Am I? response: $WhoAmIResult"
-                            if ($WhoAmIResult -match '^u:(.+)$') {
-                                $AuthenticatedUser = $Matches[1]
-                            } elseif ($WhoAmIResult -match '^dn:(.+)$') {
-                                $AuthenticatedUserDN = $Matches[1]
-                                if ($AuthenticatedUserDN -match '^CN=([^,]+)') {
-                                    $AuthenticatedUser = $Matches[1]
-                                } else {
-                                    $AuthenticatedUser = $AuthenticatedUserDN
-                                }
-                            } else {
-                                $AuthenticatedUser = $WhoAmIResult
+                            $whoAmI = ConvertFrom-LDAPWhoAmIResult -Result $WhoAmIResult
+                            $AuthenticatedUser = $whoAmI.User
+                            if ($whoAmI.DistinguishedName) {
+                                $AuthenticatedUserDN = $whoAmI.DistinguishedName
                             }
                             Write-Log "[Connect-LDAP] Authenticated user from LDAP: $AuthenticatedUser"
                         }
@@ -28437,6 +28432,32 @@ function Get-BoundAccountName {
     if ($namePart.StartsWith('[')) { return $null }
     if (-not [string]::Equals($domainPart, $DomainNetBIOS, [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
     return $namePart
+}
+function ConvertFrom-LDAPWhoAmIResult {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Result
+    )
+    $user = $Result
+    $dn = $null
+    if ($Result -match '^u:(.+)$') {
+        $user = $Matches[1]
+    } elseif ($Result -match '^dn:(.+)$') {
+        $dn = $Matches[1]
+        $rdn = Split-LDAPDN -DistinguishedName $dn
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $user = $rdn.RDNValue
+        } else {
+            $user = $dn
+        }
+    }
+    return [PSCustomObject]@{
+        User              = $user
+        DistinguishedName = $dn
+    }
 }
 function Test-SessionIdentityMismatch {
     [CmdletBinding()]
@@ -62889,7 +62910,7 @@ function Get-ACEInheritanceSource {
         $domainDN = $Script:LDAPContext.DomainDN
         $currentDN = $DistinguishedName
         $parents = @()
-        while ($currentDN -match '^[^,]+,(.+)$') {
+        while ($currentDN -match '^(?:[^,\\]|\\.)+,(.+)$') {
             $parentDN = $Matches[1]
             $parents += $parentDN
             $currentDN = $parentDN
@@ -62946,8 +62967,9 @@ function Get-ACEInheritanceSource {
                         return [PSCustomObject]@{ DN = $parentDN; Display = "Domain Root ($domainDN)" }
                     }
                     $display = $parentDN
-                    if ($parentDN -match '^([^=]+)=([^,]+)') {
-                        $display = "$($Matches[1])=$($Matches[2]) ($parentDN)"
+                    $sourceRdn = Split-LDAPDN -DistinguishedName $parentDN
+                    if ($sourceRdn) {
+                        $display = "$($sourceRdn.RDNType)=$($sourceRdn.RDNValue) ($parentDN)"
                     }
                     return [PSCustomObject]@{ DN = $parentDN; Display = $display }
                 }
@@ -99782,8 +99804,10 @@ function Build-ScoringContext {
         if ($obj.memberOf) {
             $groups = @($obj.memberOf)
             foreach ($groupDN in $groups) {
-                if ($groupDN -is [string] -and $groupDN -match '^CN=([^,]+)') {
-                    $groupName = $matches[1]
+                if ($groupDN -isnot [string]) { continue }
+                $groupRdn = Split-LDAPDN -DistinguishedName $groupDN
+                if ($groupRdn -and $groupRdn.RDNType -eq 'CN') {
+                    $groupName = $groupRdn.RDNValue
                     if ($groupName -notin $acctInfo.memberOf) {
                         $acctInfo.memberOf += $groupName
                     }
@@ -107520,7 +107544,8 @@ function Get-FindingDisplayName {
             if ($op.cn) { return $op.cn }
             if ($op.displayName) { return $op.displayName }
             if ($op.distinguishedName) {
-                if ($op.distinguishedName -match '^CN=([^,]+)') { return $Matches[1] }
+                $rdn = Split-LDAPDN -DistinguishedName ([string]$op.distinguishedName)
+                if ($rdn -and $rdn.RDNType -eq 'CN') { return $rdn.RDNValue }
                 return $op.distinguishedName
             }
             if ($op.PrincipalName) { return "$($op.PrincipalName) -> $($op.TargetObject)" }
@@ -108574,7 +108599,7 @@ function Build-DNIdentityCache {
             ObjectIdentifier = $objId
             ObjectType       = $objType
         }
-        $parentDN = $dn -replace '^[^,]+,', ''
+        $parentDN = $dn -replace '^(?:[^,\\]|\\.)*,', ''
         if (-not $Script:ParentDNToChildren.ContainsKey($parentDN)) {
             $Script:ParentDNToChildren[$parentDN] = [System.Collections.Generic.List[hashtable]]::new()
         }
@@ -108624,7 +108649,7 @@ function Convert-CAFlagToString {
 function Get-BHContainedByConfig {
     param([string]$DistinguishedName)
     if (-not $DistinguishedName) { return $null }
-    if ($DistinguishedName -notmatch '^[^,]+,(.+)$') { return $null }
+    if ($DistinguishedName -notmatch '^(?:[^,\\]|\\.)+,(.+)$') { return $null }
     $parentDN = $Matches[1]
     if (-not $Script:ConfigContainerGuidCache) { $Script:ConfigContainerGuidCache = @{} }
     if ($Script:ConfigContainerGuidCache.ContainsKey($parentDN)) {
@@ -110304,7 +110329,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261216-1725"
+$Script:adPEASVersion = "2.15.0+20261216-2154"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -2453,10 +2453,11 @@ function Get-ObjectTypeTitle {
     if (-not $objName) { $objName = $Object.ouName }
     if (-not $objName) { $objName = $Object.displayName }
     if (-not $objName) { $objName = $Object.Name }
-    if (-not $objName) {
-        # Try to extract from DN
-        if ($Object.distinguishedName -match '^CN=([^,]+)') {
-            $objName = $Matches[1]
+    if (-not $objName -and $Object.distinguishedName) {
+        # The CN, read up to the first unescaped comma: CN=Doe\, John is "Doe, John"
+        $rdn = Split-LDAPDN -DistinguishedName ([string]$Object.distinguishedName)
+        if ($rdn -and $rdn.RDNType -eq 'CN') {
+            $objName = $rdn.RDNValue
         }
     }
     if (-not $objName) { $objName = "Unknown" }
@@ -2487,9 +2488,8 @@ function Get-ObjectTypeTitle {
     # Replace placeholders. Literal .Replace(), not -replace: the replacement text is
     # untrusted (an AD object name/context), and -replace treats it as a regex
     # replacement pattern, where a literal '$' in the name silently corrupts the title
-    # ('$1' is read as a backreference, '$$' collapses to one '$') - the same defect
-    # class already fixed below for the generic {propertyName} fallback loop, just not
-    # yet here for the named placeholders.
+    # ('$1' is read as a backreference, '$$' collapses to one '$'). The generic
+    # {propertyName} loop below does the same.
     $title = $title.Replace('{Name}', $objName)
     $title = $title.Replace('{Context}', $contextStr)
 
