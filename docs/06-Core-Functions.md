@@ -21,6 +21,7 @@ Core functions provide LDAP-based data retrieval and manipulation for Active Dir
 | [Get-DomainWriteAccess](#get-domainwriteaccess) | What an account may write in the directory, and through which group |
 | [Get-CertificateTemplate](#get-certificatetemplate) | Query certificate templates |
 | [Get-CertificateAuthority](#get-certificateauthority) | Query certificate authorities |
+| [Get-RootDSE](#get-rootdse) | Read the rootDSE of the domain controller (clock, naming contexts, functional levels) |
 | [Invoke-LDAPSearch](#invoke-ldapsearch) | Low-level LDAP search engine |
 | [Get-DomainDNSZone / Get-DomainDNSRecord](#get-domaindnszone--get-domaindnsrecord) | Query AD-integrated DNS zones and records |
 
@@ -575,6 +576,7 @@ Get-DomainObject
     [-ShowOwner]
     [-Raw]
     [-IncludeDeleted]
+    [-GlobalCatalog]
     [-ResultLimit <Int>]
     [-Domain <String>]
     [-Server <String>]
@@ -614,6 +616,7 @@ Get-DomainObject
 | `-ShowOwner` | Switch | Include Owner and OwnerSID properties on returned objects |
 | `-Raw` | Switch | Return raw LDAP values without conversions |
 | `-IncludeDeleted` | Switch | Send the show-deleted control, so deleted objects and the Deleted Objects container are returned as well - as far as the account may list and read them |
+| `-GlobalCatalog` | Switch | Ask the Global Catalog of the forest instead of the session's domain controller - for an object of another domain of the forest. Without `-SearchBase` the whole forest is searched; only the partial attribute set comes back. Returns nothing when no Global Catalog is reachable |
 | `-ResultLimit` | Int | Limit the number of results returned. Default: 0 (unlimited) |
 | `-Domain` | String | Target domain (FQDN) |
 | `-Server` | String | Specific Domain Controller to query |
@@ -651,6 +654,12 @@ Get-DomainObject -PreauthNotRequired
 
 # Get the deleted objects this account may read
 Get-DomainObject -SearchBase "CN=Deleted Objects,DC=contoso,DC=com" -Scope OneLevel -IncludeDeleted
+
+# Read the certificate templates from the Configuration partition, descriptors as bytes
+Get-DomainObject -SearchBase "CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration,DC=contoso,DC=com" -LDAPFilter "(objectClass=pKICertificateTemplate)" -Properties distinguishedName,nTSecurityDescriptor -Raw
+
+# Read a group of another domain of the forest from the Global Catalog
+Get-DomainObject -GlobalCatalog -SearchBase "CN=PKI Ops,OU=Groups,DC=child,DC=contoso,DC=com" -Scope Base
 ```
 
 ---
@@ -919,9 +928,33 @@ Get-CertificateAuthority -Identity "contoso-CA01-CA"
 
 ---
 
+## Get-RootDSE
+
+Reads attributes of the rootDSE, the entry with the empty DN in which the domain controller of the session describes itself. It lies outside every naming context, so neither `Get-DomainObject` nor `Invoke-LDAPSearch` reaches it.
+
+### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `-Properties` | String[] | The rootDSE attributes to read (required) |
+
+Returns one property per attribute the domain controller returned: a string, or a string array for an attribute with several values. Values are text; the binary `tokenGroups` is not read here.
+
+### Examples
+
+```powershell
+# The domain controller's clock (Generalized Time, UTC)
+Get-RootDSE -Properties currentTime
+
+# Its name and every naming context it holds
+Get-RootDSE -Properties dnsHostName, namingContexts
+```
+
+---
+
 ## Invoke-LDAPSearch
 
-The low-level LDAP search engine. All `Get-Domain*` functions build on it; call it directly only when a query cannot be expressed through them (for example a read of the Configuration partition by explicit `-SearchBase`, or a deleted-object read).
+The low-level LDAP search engine. All `Get-Domain*` functions build on it; call it directly only for what `Get-DomainObject` does not offer: `-CountOnly`, `-PageSize`, `-AdditionalProperties`, or a connection of your own (`-LdapConnection`).
 
 ### Parameters
 

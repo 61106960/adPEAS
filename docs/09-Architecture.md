@@ -125,7 +125,9 @@ Check Module
     |               +-> Invoke-LDAPSearch
     |                       |
     |                       +-> $Script:LdapConnection (LdapConnection)
+    |                       +-> Global Catalog connection (Get-DomainObject -GlobalCatalog)
     |
+    +-> Get-RootDSE (the domain controller's rootDSE, e.g. its clock)
     +-> Get-ObjectACL (ACL analysis checks)
     +-> Get-CertificateTemplate / Get-CertificateAuthority (ADCS checks)
     +-> Get-DomainWriteAccess (what an account may write in the directory)
@@ -133,16 +135,12 @@ Check Module
 
 ### Rules
 
-1. **Check Modules**: Call Get-Domain* functions, Get-ObjectACL, Get-CertificateTemplate, Get-CertificateAuthority and Get-DomainWriteAccess
+1. **Check Modules**: Call Get-Domain* functions, Get-RootDSE, Get-ObjectACL, Get-CertificateTemplate, Get-CertificateAuthority and Get-DomainWriteAccess - never Invoke-LDAPSearch or a connection directly
 2. **Get-Domain Functions**: Only call Get-DomainObject
-3. **Get-DomainObject**: Only calls Invoke-LDAPSearch
-4. **Invoke-LDAPSearch**: Only uses `$Script:LdapConnection`
-5. **Set-DomainObject**: Uses `ModifyRequest` via `$Script:LdapConnection`
-
-A few checks call `Invoke-LDAPSearch` directly, where `Get-DomainObject` cannot express
-the query: reads of the Configuration partition by explicit `SearchBase` (the ADCS checks),
-a search over a Global Catalog connection (`Get-PrivilegedGroupMembers`), and a RootDSE read
-with an empty base. These are the deliberate exceptions to rule 1.
+3. **Get-DomainObject**: Only calls Invoke-LDAPSearch. The Configuration partition is read with `-SearchBase`, an object of another domain of the forest with `-GlobalCatalog`
+4. **Invoke-LDAPSearch**: Uses `$Script:LdapConnection`, or the connection it is handed (the Global Catalog)
+5. **Get-RootDSE**: One base search on the empty DN via `$Script:LdapConnection` - the rootDSE lies outside every naming context, which Invoke-LDAPSearch cannot search
+6. **Set-DomainObject**: Uses `ModifyRequest` via `$Script:LdapConnection`
 
 ---
 

@@ -54,6 +54,13 @@ function Get-DomainObject {
     sends the show-deleted control). Search below the Deleted Objects container with
     -SearchBase to get the deleted objects alone.
 
+.PARAMETER GlobalCatalog
+    Ask the Global Catalog of the forest (Get-GCConnection) instead of the domain controller
+    of the session. It holds every object of the forest, with the partial attribute set;
+    without -SearchBase the search covers the whole forest. Returns nothing when no Global
+    Catalog is reachable: the domain controller of the session does not hold the objects of
+    another domain, so its answer would read as "not found".
+
 .PARAMETER IsEnabled
     LDAP-optimized filter: Return only enabled accounts (ACCOUNTDISABLE flag NOT set).
     Uses bitwise LDAP filter for server-side filtering (fast).
@@ -152,6 +159,10 @@ function Get-DomainObject {
     Get-DomainObject -ObjectClass "user" -IsEnabled -HasSPN
     Returns all enabled accounts with SPNs set (potential Kerberoast targets).
 
+.EXAMPLE
+    Get-DomainObject -GlobalCatalog -SearchBase "CN=Alice,OU=Users,DC=child,DC=contoso,DC=com" -Scope Base
+    Reads an object of another domain of the forest from the Global Catalog.
+
 .OUTPUTS
     PSCustomObject with object attributes, plus objectClass property showing type.
 
@@ -200,6 +211,9 @@ function Get-DomainObject {
 
         [Parameter(Mandatory=$false)]
         [int]$ResultLimit = 0,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$GlobalCatalog,
 
         # ===== LDAP-Optimized Account Filters =====
         # These use bitwise LDAP filters for server-side filtering (fast!)
@@ -537,10 +551,9 @@ function Get-DomainObject {
 
             # An object of the Configuration or Schema partition asked for by its DN. Its DN
             # ends in the domain DN as text, but the partition is a naming context of its own,
-            # and a subtree search from the domain does not enter it - so the Directory
-            # Service object, the Partitions container, the schema and every site came back
-            # as "not found", and the checks reading them reported unknown or "could not be
-            # read" for objects every domain user can read. Asked for where it is, by a base
+            # and a subtree search from the domain does not enter it: the Directory Service
+            # object, the Partitions container, the schema and every site would read as "not
+            # found", though every domain user can read them. Asked for where it is, by a base
             # search on the DN itself. Only below the Configuration naming context, which the
             # schema sits under too: a DN of another domain of the forest is not held by this
             # domain controller, and a base search there would answer with a referral where
@@ -565,8 +578,15 @@ function Get-DomainObject {
                 $SearchParams['SizeLimit'] = $ResultLimit
             }
 
-            # For cross-domain queries, use Global Catalog
-            if ($crossDomainQuery) {
+            # A DOMAIN\name identity of another domain goes to the Global Catalog as well.
+            if ($GlobalCatalog) {
+                $gcConn = Get-GCConnection
+                if (-not $gcConn) {
+                    Write-Log "[Get-DomainObject] -GlobalCatalog: no Global Catalog reachable - nothing returned"
+                    return
+                }
+                $SearchParams['LdapConnection'] = $gcConn
+            } elseif ($crossDomainQuery) {
                 $gcConn = Get-GCConnection
                 if ($gcConn) {
                     Write-Log "[Get-DomainObject] Using GC connection for cross-domain query"
@@ -624,7 +644,7 @@ function Get-DomainObject {
                             # DateTime and keeps only a value it cannot convert as the raw
                             # FILETIME string. Each needs its own comparison: a DateTime
                             # compared with an Int64 makes PowerShell read the FILETIME as
-                            # ticks since year 1 (year 0426), so no account ever came out as
+                            # ticks since year 1 (year 0426), and no account would count as
                             # expired.
                             $ExpireTime = $Obj.accountExpires
                             if ($ExpireTime -is [DateTime]) {

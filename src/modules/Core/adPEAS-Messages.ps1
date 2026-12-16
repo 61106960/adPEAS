@@ -1876,6 +1876,7 @@ $Script:adPEASHelpCommands = [ordered]@{
         @{ Name = 'Get-DomainGroup';          Text = 'Query AD groups' }
         @{ Name = 'Get-DomainGPO';            Text = 'Query Group Policy Objects' }
         @{ Name = 'Get-DomainObject';         Text = 'Query any AD object' }
+        @{ Name = 'Get-RootDSE';              Text = 'Read the rootDSE of the domain controller' }
         @{ Name = 'Get-ObjectACL';            Text = 'Query object ACLs' }
         @{ Name = 'Get-DomainWriteAccess';    Text = 'What an account may write in the directory' }
         @{ Name = 'Get-CertificateTemplate';  Text = 'Query certificate templates' }

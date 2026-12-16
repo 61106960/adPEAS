@@ -567,21 +567,14 @@ function Get-DomainInformation {
                 $ticketLifetimeVerdict = 'EXTENDED - ' + (@($verdictClauses) -join ', ')
             }
 
-            # Query DC current time from RootDSE (direct LdapConnection query, not via Invoke-LDAPSearch
-            # because Invoke-LDAPSearch overrides empty SearchBase with DomainDN)
+            # The domain controller's clock, from its rootDSE.
             $dcTimeText = $null
             try {
-                $rootDSEReq = New-Object System.DirectoryServices.Protocols.SearchRequest
-                $rootDSEReq.DistinguishedName = ""
-                $rootDSEReq.Filter = "(objectClass=*)"
-                $rootDSEReq.Scope = [System.DirectoryServices.Protocols.SearchScope]::Base
-                [void]$rootDSEReq.Attributes.Add("currentTime")
-                $rootDSEResp = $Script:LdapConnection.SendRequest($rootDSEReq)
-                if ($rootDSEResp -and $rootDSEResp.Entries.Count -gt 0 -and $rootDSEResp.Entries[0].Attributes.Contains("currenttime")) {
-                    $dcTimeStr = $rootDSEResp.Entries[0].Attributes["currenttime"].GetValues([string])[0]
+                $rootDSE = Get-RootDSE -Properties 'currentTime'
+                if ($rootDSE -and $rootDSE.currentTime) {
                     # currentTime is a Generalized Time (yyyyMMddHHmmss.0Z), read by the one
                     # parser adPEAS has for it; the skew is taken in UTC on both sides.
-                    $dcTime = ConvertFrom-adPEASGeneralizedTime $dcTimeStr
+                    $dcTime = ConvertFrom-adPEASGeneralizedTime ([string]$rootDSE.currentTime)
                     $clockSkew = $dcTime.ToUniversalTime() - [DateTime]::UtcNow
                     $skewSeconds = [Math]::Round($clockSkew.TotalSeconds)
                     $skewAbs = [Math]::Abs($skewSeconds)

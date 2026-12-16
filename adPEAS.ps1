@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-16 21:54:17
-    Version: 2.15.0+20261216-2154
+    Build: 2026-12-16 23:46:14
+    Version: 2.15.0+20261216-2346
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -36383,6 +36383,7 @@ $Script:adPEASHelpCommands = [ordered]@{
         @{ Name = 'Get-DomainGroup';          Text = 'Query AD groups' }
         @{ Name = 'Get-DomainGPO';            Text = 'Query Group Policy Objects' }
         @{ Name = 'Get-DomainObject';         Text = 'Query any AD object' }
+        @{ Name = 'Get-RootDSE';              Text = 'Read the rootDSE of the domain controller' }
         @{ Name = 'Get-ObjectACL';            Text = 'Query object ACLs' }
         @{ Name = 'Get-DomainWriteAccess';    Text = 'What an account may write in the directory' }
         @{ Name = 'Get-CertificateTemplate';  Text = 'Query certificate templates' }
@@ -44473,6 +44474,85 @@ function Invoke-LDAPSearch {
 
 
 
+# ----- Get-RootDSE.ps1 -----
+
+function Get-RootDSE {
+<#
+.SYNOPSIS
+    Reads attributes of the rootDSE of the domain controller of the session.
+
+.DESCRIPTION
+    The rootDSE is the entry with the empty DN in which a domain controller describes
+    itself: the naming contexts it holds, its functional levels, its DNS host name, its
+    clock. It lies outside every naming context, and Invoke-LDAPSearch puts the domain DN
+    in place of an empty search base - so it is read here, by one base search on the empty
+    DN over the session's connection.
+
+    Values come back as text. tokenGroups, the rootDSE attribute that holds binary SIDs, is
+    read by Read-RootDSETokenGroups.
+
+.PARAMETER Properties
+    The rootDSE attributes to read, by name.
+
+.EXAMPLE
+    Get-RootDSE -Properties currentTime
+    The domain controller's clock, as Generalized Time (yyyyMMddHHmmss.0Z, UTC).
+
+.EXAMPLE
+    Get-RootDSE -Properties dnsHostName, namingContexts
+    The domain controller's name and every naming context it holds.
+
+.OUTPUTS
+    PSCustomObject with one property per attribute the domain controller returned, named as
+    asked: a string, or a string array for an attribute with several values. $null without
+    a session or when no entry came back.
+
+.NOTES
+    Author: Alexander Sturz (@_61106960_)
+#>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string[]]$Properties
+    )
+
+    if (-not (Ensure-LDAPConnection)) {
+        return $null
+    }
+
+    $request = New-Object System.DirectoryServices.Protocols.SearchRequest
+    $request.DistinguishedName = ''
+    $request.Filter = '(objectClass=*)'
+    $request.Scope = [System.DirectoryServices.Protocols.SearchScope]::Base
+    foreach ($name in $Properties) {
+        [void]$request.Attributes.Add($name)
+    }
+
+    $response = $Script:LdapConnection.SendRequest($request)
+    if (-not $response -or @($response.Entries).Count -eq 0) {
+        Write-Log "[Get-RootDSE] No rootDSE entry returned"
+        return $null
+    }
+
+    $entry = @($response.Entries)[0]
+    $result = [ordered]@{}
+    foreach ($name in $Properties) {
+        if (-not $entry.Attributes.Contains($name)) { continue }
+        $values = @($entry.Attributes.get_Item([string]$name).GetValues([string]))
+        if ($values.Count -eq 0) { continue }
+        if ($values.Count -eq 1) {
+            $result[$name] = [string]$values[0]
+        } else {
+            $result[$name] = [string[]]$values
+        }
+    }
+
+    Write-Log "[Get-RootDSE] Read $($result.Count) of $(@($Properties).Count) attribute(s)"
+    return [PSCustomObject]$result
+}
+
+
+
 # ----- Get-DomainObject.ps1 -----
 
 function Get-DomainObject {
@@ -44530,6 +44610,13 @@ function Get-DomainObject {
     Switch to return deleted objects as well (passed through to Invoke-LDAPSearch, which
     sends the show-deleted control). Search below the Deleted Objects container with
     -SearchBase to get the deleted objects alone.
+
+.PARAMETER GlobalCatalog
+    Ask the Global Catalog of the forest (Get-GCConnection) instead of the domain controller
+    of the session. It holds every object of the forest, with the partial attribute set;
+    without -SearchBase the search covers the whole forest. Returns nothing when no Global
+    Catalog is reachable: the domain controller of the session does not hold the objects of
+    another domain, so its answer would read as "not found".
 
 .PARAMETER IsEnabled
     LDAP-optimized filter: Return only enabled accounts (ACCOUNTDISABLE flag NOT set).
@@ -44629,6 +44716,10 @@ function Get-DomainObject {
     Get-DomainObject -ObjectClass "user" -IsEnabled -HasSPN
     Returns all enabled accounts with SPNs set (potential Kerberoast targets).
 
+.EXAMPLE
+    Get-DomainObject -GlobalCatalog -SearchBase "CN=Alice,OU=Users,DC=child,DC=contoso,DC=com" -Scope Base
+    Reads an object of another domain of the forest from the Global Catalog.
+
 .OUTPUTS
     PSCustomObject with object attributes, plus objectClass property showing type.
 
@@ -44677,6 +44768,9 @@ function Get-DomainObject {
 
         [Parameter(Mandatory=$false)]
         [int]$ResultLimit = 0,
+
+        [Parameter(Mandatory=$false)]
+        [switch]$GlobalCatalog,
 
         # ===== LDAP-Optimized Account Filters =====
         # These use bitwise LDAP filters for server-side filtering (fast!)
@@ -45014,10 +45108,9 @@ function Get-DomainObject {
 
             # An object of the Configuration or Schema partition asked for by its DN. Its DN
             # ends in the domain DN as text, but the partition is a naming context of its own,
-            # and a subtree search from the domain does not enter it - so the Directory
-            # Service object, the Partitions container, the schema and every site came back
-            # as "not found", and the checks reading them reported unknown or "could not be
-            # read" for objects every domain user can read. Asked for where it is, by a base
+            # and a subtree search from the domain does not enter it: the Directory Service
+            # object, the Partitions container, the schema and every site would read as "not
+            # found", though every domain user can read them. Asked for where it is, by a base
             # search on the DN itself. Only below the Configuration naming context, which the
             # schema sits under too: a DN of another domain of the forest is not held by this
             # domain controller, and a base search there would answer with a referral where
@@ -45042,8 +45135,15 @@ function Get-DomainObject {
                 $SearchParams['SizeLimit'] = $ResultLimit
             }
 
-            # For cross-domain queries, use Global Catalog
-            if ($crossDomainQuery) {
+            # A DOMAIN\name identity of another domain goes to the Global Catalog as well.
+            if ($GlobalCatalog) {
+                $gcConn = Get-GCConnection
+                if (-not $gcConn) {
+                    Write-Log "[Get-DomainObject] -GlobalCatalog: no Global Catalog reachable - nothing returned"
+                    return
+                }
+                $SearchParams['LdapConnection'] = $gcConn
+            } elseif ($crossDomainQuery) {
                 $gcConn = Get-GCConnection
                 if ($gcConn) {
                     Write-Log "[Get-DomainObject] Using GC connection for cross-domain query"
@@ -45101,7 +45201,7 @@ function Get-DomainObject {
                             # DateTime and keeps only a value it cannot convert as the raw
                             # FILETIME string. Each needs its own comparison: a DateTime
                             # compared with an Int64 makes PowerShell read the FILETIME as
-                            # ticks since year 1 (year 0426), so no account ever came out as
+                            # ticks since year 1 (year 0426), and no account would count as
                             # expired.
                             $ExpireTime = $Obj.accountExpires
                             if ($ExpireTime -is [DateTime]) {
@@ -120483,21 +120583,14 @@ function Get-DomainInformation {
                 $ticketLifetimeVerdict = 'EXTENDED - ' + (@($verdictClauses) -join ', ')
             }
 
-            # Query DC current time from RootDSE (direct LdapConnection query, not via Invoke-LDAPSearch
-            # because Invoke-LDAPSearch overrides empty SearchBase with DomainDN)
+            # The domain controller's clock, from its rootDSE.
             $dcTimeText = $null
             try {
-                $rootDSEReq = New-Object System.DirectoryServices.Protocols.SearchRequest
-                $rootDSEReq.DistinguishedName = ""
-                $rootDSEReq.Filter = "(objectClass=*)"
-                $rootDSEReq.Scope = [System.DirectoryServices.Protocols.SearchScope]::Base
-                [void]$rootDSEReq.Attributes.Add("currentTime")
-                $rootDSEResp = $Script:LdapConnection.SendRequest($rootDSEReq)
-                if ($rootDSEResp -and $rootDSEResp.Entries.Count -gt 0 -and $rootDSEResp.Entries[0].Attributes.Contains("currenttime")) {
-                    $dcTimeStr = $rootDSEResp.Entries[0].Attributes["currenttime"].GetValues([string])[0]
+                $rootDSE = Get-RootDSE -Properties 'currentTime'
+                if ($rootDSE -and $rootDSE.currentTime) {
                     # currentTime is a Generalized Time (yyyyMMddHHmmss.0Z), read by the one
                     # parser adPEAS has for it; the skew is taken in UTC on both sides.
-                    $dcTime = ConvertFrom-adPEASGeneralizedTime $dcTimeStr
+                    $dcTime = ConvertFrom-adPEASGeneralizedTime ([string]$rootDSE.currentTime)
                     $clockSkew = $dcTime.ToUniversalTime() - [DateTime]::UtcNow
                     $skewSeconds = [Math]::Round($clockSkew.TotalSeconds)
                     $skewAbs = [Math]::Abs($skewSeconds)
@@ -124321,15 +124414,11 @@ function Get-PrivilegedGroupMembers {
                             if (-not $Member -and $domainDN -and -not $MemberDN.EndsWith(",$domainDN")) {
                                 Write-Log "[Get-PrivilegedGroupMembers] Cross-domain member detected: $MemberDN - trying GC lookup"
                                 try {
-                                    $gcConn = Get-GCConnection
-                                    if ($gcConn) {
-                                        # Use Invoke-LDAPSearch with GC connection for full attribute conversion.
-                                        # Escape the member DN (may contain '(' ')' '\,' - e.g. "CN=Doe\, Jane (Contractor),...").
-                                        $escapedMemberDN = Escape-LDAPFilterDN -DistinguishedName $MemberDN
-                                        $Member = @(Invoke-LDAPSearch -Filter "(&(objectClass=*)(distinguishedName=$escapedMemberDN))" -SizeLimit 1 -LdapConnection $gcConn)[0]
-                                        if ($Member) {
-                                            Write-Log "[Get-PrivilegedGroupMembers] GC resolved cross-domain member: $($Member.distinguishedName)"
-                                        }
+                                    # Escape the member DN (may contain '(' ')' '\,' - e.g. "CN=Doe\, Jane (Contractor),...").
+                                    $escapedMemberDN = Escape-LDAPFilterDN -DistinguishedName $MemberDN
+                                    $Member = @(Get-DomainObject -GlobalCatalog -LDAPFilter "(&(objectClass=*)(distinguishedName=$escapedMemberDN))" -ResultLimit 1 @CredentialParams)[0]
+                                    if ($Member) {
+                                        Write-Log "[Get-PrivilegedGroupMembers] GC resolved cross-domain member: $($Member.distinguishedName)"
                                     }
                                 } catch {
                                     Write-Log "[Get-PrivilegedGroupMembers] GC lookup failed for $MemberDN : $_"
@@ -148967,7 +149056,7 @@ function Get-ADCSVulnerabilities {
             # --- Root CAs (trusted root certificates in AD) ---
             try {
                 $rootCASearchBase = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
-                $rootCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
+                $rootCAs = @(Get-DomainObject -LDAPFilter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($rootCAs).Count -gt 0) {
                     Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration:" -Class Note
@@ -149008,7 +149097,7 @@ function Get-ADCSVulnerabilities {
             Show-SubHeader "Checking the NTAuth store..." -ObjectType "NTAuthCertificate"
             try {
                 $ntAuthSearchBase = "CN=Public Key Services,CN=Services,$configNC"
-                $ntAuthResults = @(Invoke-LDAPSearch -Filter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel)
+                $ntAuthResults = @(Get-DomainObject -LDAPFilter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($ntAuthResults).Count -gt 0) {
                     $ntAuthObj = $ntAuthResults[0]
@@ -149107,7 +149196,7 @@ function Get-ADCSVulnerabilities {
             Show-SubHeader "Checking AIA CAs..." -ObjectType "AIACA"
             try {
                 $aiaSearchBase = "CN=AIA,CN=Public Key Services,CN=Services,$configNC"
-                $aiaCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
+                $aiaCAs = @(Get-DomainObject -LDAPFilter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($aiaCAs).Count -gt 0) {
                     Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s):" -Class Note
@@ -149216,9 +149305,8 @@ function Get-ADCSVulnerabilities {
                 $dangerousACEs = @()
                 $caACLUnread = $false
                 try {
-                    # Base search on the CA's own DN: Get-DomainObject searches the domain
-                    # partition and finds nothing for a Configuration partition DN.
-                    $caSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $ca.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
+                    # Base search on the CA's own DN; -Raw for the descriptor as bytes.
+                    $caSDObj = @(Get-DomainObject -LDAPFilter "(objectClass=*)" -SearchBase $ca.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base @CredParams)[0]
                     $securityDescriptor = $null
                     if ($caSDObj -and $caSDObj.nTSecurityDescriptor) {
                         $securityDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
@@ -149835,9 +149923,9 @@ function Get-ADCSVulnerabilities {
                         $policySelectors += "(msPKI-Cert-Template-OID=$(Escape-LDAPFilterValue -Value $templatePolicyOID))"
                     }
 
-                    $policyObjects = @(Invoke-LDAPSearch -Filter "(&(objectClass=msPKI-Enterprise-Oid)(|$($policySelectors -join '')))" `
+                    $policyObjects = @(Get-DomainObject -LDAPFilter "(&(objectClass=msPKI-Enterprise-Oid)(|$($policySelectors -join '')))" `
                         -SearchBase "CN=OID,CN=Public Key Services,CN=Services,$configNC" -Scope OneLevel `
-                        -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw)
+                        -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw @CredParams)
 
                     foreach ($policyObject in $policyObjects) {
                         if (-not $policyObject -or -not $policyObject.distinguishedName) { continue }
@@ -149898,7 +149986,7 @@ function Get-ADCSVulnerabilities {
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
                         } else {
-                            $containerObj = @(Invoke-LDAPSearch -Filter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree)[0]
+                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
                         }
                         # An object that exists and brought no descriptor was not read; one the
@@ -150206,10 +150294,10 @@ function Get-ADCSVulnerabilities {
             $oidToGroupLink = @{}
             try {
                 $oidSearchBase = "CN=OID,CN=Public Key Services,CN=Services,$configNC"
-                $oidObjects = @(Invoke-LDAPSearch -Filter "(objectClass=msPKI-Enterprise-Oid)" `
-                                                  -SearchBase $oidSearchBase `
-                                                  -Properties 'cn','displayName','msPKI-Cert-Template-OID','msDS-OIDToGroupLink' `
-                                                  -Scope OneLevel)
+                $oidObjects = @(Get-DomainObject -LDAPFilter "(objectClass=msPKI-Enterprise-Oid)" `
+                                                 -SearchBase $oidSearchBase `
+                                                 -Properties 'cn','displayName','msPKI-Cert-Template-OID','msDS-OIDToGroupLink' `
+                                                 -Scope OneLevel @CredParams)
 
                 foreach ($oidObj in $oidObjects) {
                     $oid = $oidObj.'msPKI-Cert-Template-OID'
@@ -150251,8 +150339,8 @@ function Get-ADCSVulnerabilities {
             $templateDescriptors = @{}
             try {
                 $templateContainerDN = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$configNC"
-                $rawTemplates = @(Invoke-LDAPSearch -Filter '(objectClass=pKICertificateTemplate)' `
-                    -SearchBase $templateContainerDN -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw)
+                $rawTemplates = @(Get-DomainObject -LDAPFilter '(objectClass=pKICertificateTemplate)' `
+                    -SearchBase $templateContainerDN -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw @CredParams)
 
                 foreach ($rawTemplate in $rawTemplates) {
                     if ($rawTemplate.distinguishedName -and $rawTemplate.nTSecurityDescriptor) {
@@ -150356,7 +150444,7 @@ function Get-ADCSVulnerabilities {
                     # own DN (Configuration partition), -Raw for the descriptor as byte[].
                     $rawDescriptor = $templateDescriptors[[string]$template.DistinguishedName]
                     if (-not $rawDescriptor) {
-                        $templateSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
+                        $templateSDObj = @(Get-DomainObject -LDAPFilter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base @CredParams)[0]
                         if ($templateSDObj) { $rawDescriptor = $templateSDObj.nTSecurityDescriptor }
                     }
                     if (-not $rawDescriptor) { $unreadTemplateNames += [string]$template.Name }
@@ -150588,11 +150676,8 @@ function Get-ADCSVulnerabilities {
                                     $linkDomainDN = (@($linkDN -split '(?<!\\),' | Where-Object { $_ -match '^DC=' }) -join ',')
                                     if ($scannedDomainDN -and $linkDomainDN -ine $scannedDomainDN) {
                                         $groupUnreadReason = 'the group is in another domain and the Global Catalog did not return it'
-                                        $gcConnection = Get-GCConnection
-                                        if ($gcConnection) {
-                                            $groupObj = @(Invoke-LDAPSearch -LdapConnection $gcConnection -SearchBase $linkDN -Scope Base `
-                                                -Filter '(objectClass=group)' -Properties 'sAMAccountName', 'name', 'objectSid', 'distinguishedName')[0]
-                                        }
+                                        $groupObj = @(Get-DomainObject -GlobalCatalog -SearchBase $linkDN -Scope Base `
+                                            -LDAPFilter '(objectClass=group)' -Properties 'sAMAccountName', 'name', 'objectSid', 'distinguishedName' @CredParams)[0]
                                     }
                                 }
 
@@ -172499,7 +172584,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261216-2154"
+$Script:adPEASVersion = "2.15.0+20261216-2346"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

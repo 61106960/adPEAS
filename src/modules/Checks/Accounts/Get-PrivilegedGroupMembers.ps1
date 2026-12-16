@@ -216,15 +216,11 @@ function Get-PrivilegedGroupMembers {
                             if (-not $Member -and $domainDN -and -not $MemberDN.EndsWith(",$domainDN")) {
                                 Write-Log "[Get-PrivilegedGroupMembers] Cross-domain member detected: $MemberDN - trying GC lookup"
                                 try {
-                                    $gcConn = Get-GCConnection
-                                    if ($gcConn) {
-                                        # Use Invoke-LDAPSearch with GC connection for full attribute conversion.
-                                        # Escape the member DN (may contain '(' ')' '\,' - e.g. "CN=Doe\, Jane (Contractor),...").
-                                        $escapedMemberDN = Escape-LDAPFilterDN -DistinguishedName $MemberDN
-                                        $Member = @(Invoke-LDAPSearch -Filter "(&(objectClass=*)(distinguishedName=$escapedMemberDN))" -SizeLimit 1 -LdapConnection $gcConn)[0]
-                                        if ($Member) {
-                                            Write-Log "[Get-PrivilegedGroupMembers] GC resolved cross-domain member: $($Member.distinguishedName)"
-                                        }
+                                    # Escape the member DN (may contain '(' ')' '\,' - e.g. "CN=Doe\, Jane (Contractor),...").
+                                    $escapedMemberDN = Escape-LDAPFilterDN -DistinguishedName $MemberDN
+                                    $Member = @(Get-DomainObject -GlobalCatalog -LDAPFilter "(&(objectClass=*)(distinguishedName=$escapedMemberDN))" -ResultLimit 1 @CredentialParams)[0]
+                                    if ($Member) {
+                                        Write-Log "[Get-PrivilegedGroupMembers] GC resolved cross-domain member: $($Member.distinguishedName)"
                                     }
                                 } catch {
                                     Write-Log "[Get-PrivilegedGroupMembers] GC lookup failed for $MemberDN : $_"

@@ -165,7 +165,7 @@ function Get-ADCSVulnerabilities {
             # --- Root CAs (trusted root certificates in AD) ---
             try {
                 $rootCASearchBase = "CN=Certification Authorities,CN=Public Key Services,CN=Services,$configNC"
-                $rootCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
+                $rootCAs = @(Get-DomainObject -LDAPFilter "(objectClass=certificationAuthority)" -SearchBase $rootCASearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($rootCAs).Count -gt 0) {
                     Show-Line "Found $(@($rootCAs).Count) trusted Root CA(s) in AD configuration:" -Class Note
@@ -206,7 +206,7 @@ function Get-ADCSVulnerabilities {
             Show-SubHeader "Checking the NTAuth store..." -ObjectType "NTAuthCertificate"
             try {
                 $ntAuthSearchBase = "CN=Public Key Services,CN=Services,$configNC"
-                $ntAuthResults = @(Invoke-LDAPSearch -Filter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel)
+                $ntAuthResults = @(Get-DomainObject -LDAPFilter "(cn=NTAuthCertificates)" -SearchBase $ntAuthSearchBase -Properties 'cn','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($ntAuthResults).Count -gt 0) {
                     $ntAuthObj = $ntAuthResults[0]
@@ -305,7 +305,7 @@ function Get-ADCSVulnerabilities {
             Show-SubHeader "Checking AIA CAs..." -ObjectType "AIACA"
             try {
                 $aiaSearchBase = "CN=AIA,CN=Public Key Services,CN=Services,$configNC"
-                $aiaCAs = @(Invoke-LDAPSearch -Filter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel)
+                $aiaCAs = @(Get-DomainObject -LDAPFilter "(objectClass=certificationAuthority)" -SearchBase $aiaSearchBase -Properties 'cn','distinguishedName','cACertificate' -Scope OneLevel @CredParams)
 
                 if (@($aiaCAs).Count -gt 0) {
                     Show-Line "Found $(@($aiaCAs).Count) AIA (Authority Information Access) CA(s):" -Class Note
@@ -414,9 +414,8 @@ function Get-ADCSVulnerabilities {
                 $dangerousACEs = @()
                 $caACLUnread = $false
                 try {
-                    # Base search on the CA's own DN: Get-DomainObject searches the domain
-                    # partition and finds nothing for a Configuration partition DN.
-                    $caSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $ca.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
+                    # Base search on the CA's own DN; -Raw for the descriptor as bytes.
+                    $caSDObj = @(Get-DomainObject -LDAPFilter "(objectClass=*)" -SearchBase $ca.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base @CredParams)[0]
                     $securityDescriptor = $null
                     if ($caSDObj -and $caSDObj.nTSecurityDescriptor) {
                         $securityDescriptor = New-Object System.DirectoryServices.ActiveDirectorySecurity
@@ -1033,9 +1032,9 @@ function Get-ADCSVulnerabilities {
                         $policySelectors += "(msPKI-Cert-Template-OID=$(Escape-LDAPFilterValue -Value $templatePolicyOID))"
                     }
 
-                    $policyObjects = @(Invoke-LDAPSearch -Filter "(&(objectClass=msPKI-Enterprise-Oid)(|$($policySelectors -join '')))" `
+                    $policyObjects = @(Get-DomainObject -LDAPFilter "(&(objectClass=msPKI-Enterprise-Oid)(|$($policySelectors -join '')))" `
                         -SearchBase "CN=OID,CN=Public Key Services,CN=Services,$configNC" -Scope OneLevel `
-                        -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw)
+                        -Properties 'distinguishedName', 'displayName', 'cn', 'msPKI-Cert-Template-OID', 'nTSecurityDescriptor' -Raw @CredParams)
 
                     foreach ($policyObject in $policyObjects) {
                         if (-not $policyObject -or -not $policyObject.distinguishedName) { continue }
@@ -1096,7 +1095,7 @@ function Get-ADCSVulnerabilities {
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
                         } else {
-                            $containerObj = @(Invoke-LDAPSearch -Filter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree)[0]
+                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
                         }
                         # An object that exists and brought no descriptor was not read; one the
@@ -1404,10 +1403,10 @@ function Get-ADCSVulnerabilities {
             $oidToGroupLink = @{}
             try {
                 $oidSearchBase = "CN=OID,CN=Public Key Services,CN=Services,$configNC"
-                $oidObjects = @(Invoke-LDAPSearch -Filter "(objectClass=msPKI-Enterprise-Oid)" `
-                                                  -SearchBase $oidSearchBase `
-                                                  -Properties 'cn','displayName','msPKI-Cert-Template-OID','msDS-OIDToGroupLink' `
-                                                  -Scope OneLevel)
+                $oidObjects = @(Get-DomainObject -LDAPFilter "(objectClass=msPKI-Enterprise-Oid)" `
+                                                 -SearchBase $oidSearchBase `
+                                                 -Properties 'cn','displayName','msPKI-Cert-Template-OID','msDS-OIDToGroupLink' `
+                                                 -Scope OneLevel @CredParams)
 
                 foreach ($oidObj in $oidObjects) {
                     $oid = $oidObj.'msPKI-Cert-Template-OID'
@@ -1449,8 +1448,8 @@ function Get-ADCSVulnerabilities {
             $templateDescriptors = @{}
             try {
                 $templateContainerDN = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$configNC"
-                $rawTemplates = @(Invoke-LDAPSearch -Filter '(objectClass=pKICertificateTemplate)' `
-                    -SearchBase $templateContainerDN -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw)
+                $rawTemplates = @(Get-DomainObject -LDAPFilter '(objectClass=pKICertificateTemplate)' `
+                    -SearchBase $templateContainerDN -Properties 'distinguishedName', 'nTSecurityDescriptor' -Raw @CredParams)
 
                 foreach ($rawTemplate in $rawTemplates) {
                     if ($rawTemplate.distinguishedName -and $rawTemplate.nTSecurityDescriptor) {
@@ -1554,7 +1553,7 @@ function Get-ADCSVulnerabilities {
                     # own DN (Configuration partition), -Raw for the descriptor as byte[].
                     $rawDescriptor = $templateDescriptors[[string]$template.DistinguishedName]
                     if (-not $rawDescriptor) {
-                        $templateSDObj = @(Invoke-LDAPSearch -Filter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base)[0]
+                        $templateSDObj = @(Get-DomainObject -LDAPFilter "(objectClass=*)" -SearchBase $template.DistinguishedName -Properties 'nTSecurityDescriptor' -Raw -Scope Base @CredParams)[0]
                         if ($templateSDObj) { $rawDescriptor = $templateSDObj.nTSecurityDescriptor }
                     }
                     if (-not $rawDescriptor) { $unreadTemplateNames += [string]$template.Name }
@@ -1786,11 +1785,8 @@ function Get-ADCSVulnerabilities {
                                     $linkDomainDN = (@($linkDN -split '(?<!\\),' | Where-Object { $_ -match '^DC=' }) -join ',')
                                     if ($scannedDomainDN -and $linkDomainDN -ine $scannedDomainDN) {
                                         $groupUnreadReason = 'the group is in another domain and the Global Catalog did not return it'
-                                        $gcConnection = Get-GCConnection
-                                        if ($gcConnection) {
-                                            $groupObj = @(Invoke-LDAPSearch -LdapConnection $gcConnection -SearchBase $linkDN -Scope Base `
-                                                -Filter '(objectClass=group)' -Properties 'sAMAccountName', 'name', 'objectSid', 'distinguishedName')[0]
-                                        }
+                                        $groupObj = @(Get-DomainObject -GlobalCatalog -SearchBase $linkDN -Scope Base `
+                                            -LDAPFilter '(objectClass=group)' -Properties 'sAMAccountName', 'name', 'objectSid', 'distinguishedName' @CredParams)[0]
                                     }
                                 }
 
