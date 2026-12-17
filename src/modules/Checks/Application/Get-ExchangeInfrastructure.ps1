@@ -102,6 +102,28 @@ function Get-ExchangeInfrastructure {
             return $merged
         }
 
+        # Exchange setup creates its groups with fixed English names in OU=Microsoft Exchange
+        # Security Groups; split permissions moves Exchange Windows Permissions into
+        # OU=Microsoft Exchange Protected Groups. A group of the same name anywhere else is not
+        # one of them - in a child domain it would stand in for the forest root's group and
+        # keep the check from asking there. -Identity also matches cn and name, so more than
+        # one group can come back.
+        function Select-ExchangeSecurityGroup {
+            param([object[]]$Group)
+
+            $scopeDN = [string]$Script:LDAPContext.DomainDN
+            foreach ($candidate in @($Group)) {
+                if (-not $candidate) { continue }
+                $candidateDN = [string]$candidate.distinguishedName
+                foreach ($exchangeOU in @('OU=Microsoft Exchange Security Groups', 'OU=Microsoft Exchange Protected Groups')) {
+                    if ($candidateDN.EndsWith(",$exchangeOU,$scopeDN", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        return $candidate
+                    }
+                }
+            }
+            return $null
+        }
+
         try {
             # Connection parameters only: -OPSEC belongs to this check and binds on none of
             # the calls below.
@@ -398,7 +420,7 @@ function Get-ExchangeInfrastructure {
 
                 # Also check for Exchange Servers group membership
                 $groupMembers = @()
-                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)[0]
+                $exchangeServersGroup = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)
 
                 if ($exchangeServersGroup -and $exchangeServersGroup.member) {
                     foreach ($memberDN in $exchangeServersGroup.member) {
@@ -1155,7 +1177,7 @@ function Get-ExchangeInfrastructure {
             $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
-                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @connectionParams)[0]
+                    $modelGroup = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity $modelGroupName @connectionParams)
                     if ($modelGroup -and $modelGroup.objectSid) {
                         $modelGroups += [PSCustomObject]@{
                             Name = $modelGroupName
@@ -1440,7 +1462,7 @@ function Get-ExchangeInfrastructure {
                 Show-SubHeader $serviceGroup.Title -ObjectType $serviceGroup.ObjectType
 
                 try {
-                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)[0]
+                    $groupObject = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)
 
                     if (-not $groupObject) {
                         # Exchange creates these groups at install time, so in an existing

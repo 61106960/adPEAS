@@ -94994,6 +94994,20 @@ function Get-ExchangeInfrastructure {
             }
             return $merged
         }
+        function Select-ExchangeSecurityGroup {
+            param([object[]]$Group)
+            $scopeDN = [string]$Script:LDAPContext.DomainDN
+            foreach ($candidate in @($Group)) {
+                if (-not $candidate) { continue }
+                $candidateDN = [string]$candidate.distinguishedName
+                foreach ($exchangeOU in @('OU=Microsoft Exchange Security Groups', 'OU=Microsoft Exchange Protected Groups')) {
+                    if ($candidateDN.EndsWith(",$exchangeOU,$scopeDN", [System.StringComparison]::OrdinalIgnoreCase)) {
+                        return $candidate
+                    }
+                }
+            }
+            return $null
+        }
         try {
             $connectionParams = @{}
             if ($Domain)     { $connectionParams['Domain']     = $Domain }
@@ -95208,7 +95222,7 @@ function Get-ExchangeInfrastructure {
             try {
                 $servers = Get-DomainComputer -LDAPFilter "(msExchCurrentServerRoles>=1)" @connectionParams
                 $groupMembers = @()
-                $exchangeServersGroup = @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)[0]
+                $exchangeServersGroup = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity "Exchange Servers" @connectionParams)
                 if ($exchangeServersGroup -and $exchangeServersGroup.member) {
                     foreach ($memberDN in $exchangeServersGroup.member) {
                         $memberObj = @(Get-DomainObject -Identity $memberDN @connectionParams)[0]
@@ -95720,7 +95734,7 @@ function Get-ExchangeInfrastructure {
             $modelGroupsUnread = @()
             foreach ($modelGroupName in @('Exchange Windows Permissions', 'Exchange Trusted Subsystem')) {
                 try {
-                    $modelGroup = @(Get-DomainGroup -Identity $modelGroupName @connectionParams)[0]
+                    $modelGroup = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity $modelGroupName @connectionParams)
                     if ($modelGroup -and $modelGroup.objectSid) {
                         $modelGroups += [PSCustomObject]@{
                             Name = $modelGroupName
@@ -95907,7 +95921,7 @@ function Get-ExchangeInfrastructure {
             foreach ($serviceGroup in $exchangeServiceGroups) {
                 Show-SubHeader $serviceGroup.Title -ObjectType $serviceGroup.ObjectType
                 try {
-                    $groupObject = @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)[0]
+                    $groupObject = Select-ExchangeSecurityGroup @(Get-DomainGroup -Identity $serviceGroup.Name @connectionParams)
                     if (-not $groupObject) {
                         if ($rootNC -and $rootNC -ne $domainDN) {
                             if (-not $rootServiceGroupsAsked) {
@@ -110364,7 +110378,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261217-0859"
+$Script:adPEASVersion = "2.15.0+20261217-1034"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

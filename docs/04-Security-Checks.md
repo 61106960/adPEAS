@@ -1843,6 +1843,7 @@ Analyzes enterprise application infrastructure.
 - Exchange Trusted Subsystem group membership (high-privilege service accounts)
 - Exchange Windows Permissions group membership (can have DCSync rights via WriteDacl on domain root). Expected members are the Exchange servers - recognised by their Exchange SPNs - and the groups directly in `OU=Microsoft Exchange Security Groups`; any other account, a computer account created under the machine account quota among them, is a finding
 - Organization Management group membership (full Exchange admin control)
+- The Exchange groups (also Exchange Servers, which finds servers by membership) are taken only from `OU=Microsoft Exchange Security Groups` or, under split permissions, `OU=Microsoft Exchange Protected Groups`, directly below the domain. Exchange creates them there with fixed English names, in the forest root domain; a group of the same name elsewhere is not one of them. In a child domain the check then asks the forest root for them through the Global Catalog instead of reporting the namesake
 
 **Security Impact**: Exchange servers often have high privileges in AD. The "Exchange Windows Permissions" group has WriteDacl on the domain root by default, which can be abused for DCSync. "Exchange Trusted Subsystem" members can modify any Exchange object. Outdated Exchange versions receive no fix for pre-authentication flaws in their web endpoints. Missing EPA enables NTLM relay attacks against Exchange endpoints.
 
