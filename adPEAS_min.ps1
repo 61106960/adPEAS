@@ -99013,7 +99013,7 @@ function Get-CredentialRoaming {
                 $readerSeesAll = ($emptyConfidentiality.Confidential -eq $false)
                 if (-not $readerSeesAll) {
                     $tokenSIDs = @()
-                    try { $tokenSIDs = @(Get-CurrentUserTokenGroups) } catch { $tokenSIDs = @() }
+                    try { $tokenSIDs = Get-CurrentUserTokenGroups } catch { $tokenSIDs = @() }
                     $readerSeesAll = @($tokenSIDs | Where-Object {
                         $_ -and (([string]$_ -eq 'S-1-5-32-544') -or ((Test-IsPrivilegedRID -SID ([string]$_)) -in @('-512', '-519')))
                     }).Count -gt 0
@@ -110491,7 +110491,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261217-1926"
+$Script:adPEASVersion = "2.15.0+20261217-2134"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

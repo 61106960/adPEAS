@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-17 19:26:39
-    Version: 2.15.0+20261217-1926
+    Build: 2026-12-17 21:34:02
+    Version: 2.15.0+20261217-2134
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -158645,9 +158645,11 @@ function Get-CredentialRoaming {
                 $readerSeesAll = ($emptyConfidentiality.Confidential -eq $false)
                 if (-not $readerSeesAll) {
                     # Domain Admins, Enterprise Admins and BUILTIN\Administrators hold
-                    # Control Access on user objects by default.
+                    # Control Access on user objects by default. Get-CurrentUserTokenGroups
+                    # hands its list back as one object: @() around the call would make a
+                    # one-element array whose only item is the whole list, matching no SID.
                     $tokenSIDs = @()
-                    try { $tokenSIDs = @(Get-CurrentUserTokenGroups) } catch { $tokenSIDs = @() }
+                    try { $tokenSIDs = Get-CurrentUserTokenGroups } catch { $tokenSIDs = @() }
                     $readerSeesAll = @($tokenSIDs | Where-Object {
                         $_ -and (([string]$_ -eq 'S-1-5-32-544') -or ((Test-IsPrivilegedRID -SID ([string]$_)) -in @('-512', '-519')))
                     }).Count -gt 0
@@ -172753,7 +172755,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261217-1926"
+$Script:adPEASVersion = "2.15.0+20261217-2134"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
