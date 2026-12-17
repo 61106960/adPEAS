@@ -115,6 +115,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "All configured AD sites"
             "IP subnet assignments per site"
             "Domain Controllers assigned to each site"
+            "Subnets assigned to no site"
         )
     }
 

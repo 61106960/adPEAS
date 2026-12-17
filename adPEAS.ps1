@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-17 13:07:23
-    Version: 2.15.0+20261217-1307
+    Build: 2026-12-17 13:49:17
+    Version: 2.15.0+20261217-1349
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -10103,6 +10103,42 @@ $Script:FindingDefinitions = @{
         MITRE = ""
         Triggers = @(
             @{ Attribute = 'accountStatus'; Pattern = 'Disabled'; Severity = 'Secure' }
+        )
+    }
+
+    'SUBNET_WITHOUT_SITE' = @{
+        Title = "Subnet Without a Site"
+        Risk = "Hint"
+        BaseScore = 5
+        Description = "These subnets are defined in Active Directory Sites and Services but assigned to no site (siteObject is empty). A client whose address falls into one of them maps to no site: the domain controllers report it in Netlogon event 5807 and as NO_CLIENT_SITE in netlogon.log, and the DC locator does not prefer the domain controllers near the client, so it may authenticate against one across a WAN link."
+        Impact = @(
+            "Clients in these subnets may authenticate against a distant domain controller, with slower logons and Group Policy processing"
+            "Group Policy linked to a site does not apply to computers in these subnets"
+        )
+        Attack = @()
+        Remediation = @(
+            "Assign each subnet to the site whose domain controllers serve it"
+            "Delete subnets that are no longer in use"
+            "Search netlogon.log on the domain controllers for NO_CLIENT_SITE to find addresses that no subnet covers at all"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the subnets assigned to no site"
+                Command = "Get-ADReplicationSubnet -Filter * | Where-Object { -not `$_.Site } | Select-Object Name, Location"
+            }
+            @{
+                Description = "Assign a subnet to a site"
+                Command = "Set-ADReplicationSubnet -Identity '10.0.5.0/24' -Site 'Berlin'"
+            }
+        )
+        References = @(
+            @{ Title = "Domain controller delayed response to LDAP or Kerberos requests (event 5807, NO_CLIENT_SITE)"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/dc-delayed-response-to-ldap-kerberos-request" }
+            @{ Title = "Set-ADReplicationSubnet"; Url = "https://learn.microsoft.com/en-us/powershell/module/activedirectory/set-adreplicationsubnet" }
+        )
+        Tools = @()
+        MITRE = ""
+        Triggers = @(
+            @{ Attribute = 'subnetsWithoutSite'; Pattern = '.'; Severity = 'Hint' }
         )
     }
 
@@ -31127,6 +31163,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "All configured AD sites"
             "IP subnet assignments per site"
             "Domain Controllers assigned to each site"
+            "Subnets assigned to no site"
         )
     }
 
@@ -120046,7 +120083,7 @@ function Search-Value {
     - Kerberos Policy
     - krbtgt Account Security Check
     - Guest Account Status (enabled/disabled, group memberships, privileged or not)
-    - Active Directory Sites and Subnets
+    - Active Directory Sites and Subnets, and the subnets assigned to no site (Hint)
 
 .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -120322,24 +120359,28 @@ function Get-DomainInformation {
                         if ($siteObj.name) {
                             $Sites += [PSCustomObject]@{
                                 Name = $siteObj.name
+                                DistinguishedName = [string]$siteObj.distinguishedName
                                 DomainControllers = @()
                             }
                         }
                     }
 
-                    # Query all subnet objects
+                    # A subnet names its site by DN in siteObject, compared whole: cut out of
+                    # the DN, a site name with an escaped comma would lose its subnets. An
+                    # empty siteObject is a subnet assigned to no site.
                     $subnetContainer = "CN=Subnets,$sitesContainer"
                     $subnetObjects = Get-DomainObject -LDAPFilter "(objectClass=subnet)" -SearchBase $subnetContainer -Properties 'name','siteObject' @PSBoundParameters
                     foreach ($subnetObj in @($subnetObjects)) {
                         if ($subnetObj.name) {
-                            # Extract site name from siteObject DN: CN=<SiteName>,CN=Sites,...
-                            $subnetSiteName = $null
-                            if ($subnetObj.siteObject -match '^CN=([^,]+),CN=Sites') {
-                                $subnetSiteName = $Matches[1]
+                            $subnetSiteDN = [string]$subnetObj.siteObject
+                            $subnetSite = $null
+                            if ($subnetSiteDN) {
+                                $subnetSite = @($Sites | Where-Object { $_.DistinguishedName -eq $subnetSiteDN })[0]
                             }
                             $Subnets += [PSCustomObject]@{
-                                Name = $subnetObj.name
-                                Site = $subnetSiteName
+                                Name    = $subnetObj.name
+                                Site    = $(if ($subnetSite) { $subnetSite.Name } else { $null })
+                                HasSite = [bool]$subnetSiteDN
                             }
                         }
                     }
@@ -120355,13 +120396,13 @@ function Get-DomainInformation {
                         $serverDNS = $serverObj.dNSHostName
                         if (-not $serverDN -or -not $serverDNS) { continue }
 
-                        # Extract site name from DN: CN=<DC>,CN=Servers,CN=<SiteName>,CN=Sites,...
-                        if ($serverDN -match 'CN=Servers,CN=([^,]+),CN=Sites') {
-                            $siteName = $Matches[1]
-                            $siteEntry = $Sites | Where-Object { $_.Name -eq $siteName }
-                            if ($siteEntry) {
-                                $siteEntry.DomainControllers += $serverDNS
-                            }
+                        # CN=<DC>,CN=Servers,<site DN>, matched on the whole site DN for the
+                        # same reason as the subnets above.
+                        $siteEntry = @($Sites | Where-Object {
+                            $_.DistinguishedName -and $serverDN.EndsWith(",CN=Servers,$($_.DistinguishedName)", [System.StringComparison]::OrdinalIgnoreCase)
+                        })[0]
+                        if ($siteEntry) {
+                            $siteEntry.DomainControllers += $serverDNS
                         }
                     }
                     Write-Log "[Get-DomainInformation] DC-to-Site mapping completed"
@@ -120830,12 +120871,17 @@ function Get-DomainInformation {
 
             # ===================================================================
             # SubCheck 5: Sites and Subnets
-            # Severity: Hint (no subnets), Note (subnets found)
+            # Severity: Note per site, Hint for subnets assigned to no site and for no site at all
             # ===================================================================
             Show-SubHeader "Searching for Sites and Subnets..." -ObjectType "SitesAndSubnets"
 
             if (@($Sites).Count -gt 0) {
-                Show-Line "Found $(@($Sites).Count) site(s) and $(@($Subnets).Count) subnet(s):" -Class Note
+                # Counted in the headline and part of no site: a client in such a subnet maps
+                # to no site, so the DC locator does not prefer the domain controllers near
+                # it. Listed after the sites as a Hint, which the headline takes on.
+                $sitelessSubnets = @($Subnets | Where-Object { -not $_.HasSite })
+                $sitesHeadline = if ($sitelessSubnets.Count -gt 0) { 'Hint' } else { 'Note' }
+                Show-Line "Found $(@($Sites).Count) site(s) and $(@($Subnets).Count) subnet(s):" -Class $sitesHeadline
 
                 foreach ($siteInfo in $Sites) {
                     # Build site object with subnets and DCs
@@ -120862,6 +120908,15 @@ function Get-DomainInformation {
                     }
                     $siteObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
                     Show-Object $siteObj -Class Note
+                }
+
+                if ($sitelessSubnets.Count -gt 0) {
+                    $sitelessObj = [PSCustomObject]@{
+                        Name               = 'Subnets without a site'
+                        subnetsWithoutSite = (@($sitelessSubnets | ForEach-Object { $_.Name }) -join "`n")
+                    }
+                    $sitelessObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
+                    Show-Object $sitelessObj -Class Hint
                 }
             } elseif ($SitesReadFailed) {
                 Show-Line "The sites and subnets could not be read - not checked" -Class Note
@@ -172640,7 +172695,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261217-1307"
+$Script:adPEASVersion = "2.15.0+20261217-1349"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

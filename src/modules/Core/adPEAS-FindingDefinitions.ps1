@@ -648,6 +648,42 @@ $Script:FindingDefinitions = @{
         )
     }
 
+    'SUBNET_WITHOUT_SITE' = @{
+        Title = "Subnet Without a Site"
+        Risk = "Hint"
+        BaseScore = 5
+        Description = "These subnets are defined in Active Directory Sites and Services but assigned to no site (siteObject is empty). A client whose address falls into one of them maps to no site: the domain controllers report it in Netlogon event 5807 and as NO_CLIENT_SITE in netlogon.log, and the DC locator does not prefer the domain controllers near the client, so it may authenticate against one across a WAN link."
+        Impact = @(
+            "Clients in these subnets may authenticate against a distant domain controller, with slower logons and Group Policy processing"
+            "Group Policy linked to a site does not apply to computers in these subnets"
+        )
+        Attack = @()
+        Remediation = @(
+            "Assign each subnet to the site whose domain controllers serve it"
+            "Delete subnets that are no longer in use"
+            "Search netlogon.log on the domain controllers for NO_CLIENT_SITE to find addresses that no subnet covers at all"
+        )
+        RemediationCommands = @(
+            @{
+                Description = "List the subnets assigned to no site"
+                Command = "Get-ADReplicationSubnet -Filter * | Where-Object { -not `$_.Site } | Select-Object Name, Location"
+            }
+            @{
+                Description = "Assign a subnet to a site"
+                Command = "Set-ADReplicationSubnet -Identity '10.0.5.0/24' -Site 'Berlin'"
+            }
+        )
+        References = @(
+            @{ Title = "Domain controller delayed response to LDAP or Kerberos requests (event 5807, NO_CLIENT_SITE)"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/dc-delayed-response-to-ldap-kerberos-request" }
+            @{ Title = "Set-ADReplicationSubnet"; Url = "https://learn.microsoft.com/en-us/powershell/module/activedirectory/set-adreplicationsubnet" }
+        )
+        Tools = @()
+        MITRE = ""
+        Triggers = @(
+            @{ Attribute = 'subnetsWithoutSite'; Pattern = '.'; Severity = 'Hint' }
+        )
+    }
+
     # ============================================================================
     # DELEGATION FINDINGS
     # ============================================================================

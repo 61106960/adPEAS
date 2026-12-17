@@ -138,6 +138,7 @@ Analyzes domain-level configuration and security settings.
 - Domain functional level
 - Forest functional level
 - Domain Controllers
+- Sites with their subnets and domain controllers. Subnets assigned to no site (`siteObject` empty) follow in one object of their own, as a hint: a client in such a subnet maps to no site (Netlogon event 5807, `NO_CLIENT_SITE` in `netlogon.log`), so the DC locator does not prefer the domain controllers near it, and Group Policy linked to a site does not reach it
 - What a deletion leaves behind in the forest: the tombstone lifetime (`tombstoneLifetime` on `CN=Directory Service`, 60 days when not set; below the 180 days of a new forest is a hint - a backup older than that can no longer be restored) and whether the Active Directory Recycle Bin is enabled (`msDS-EnabledFeature` on the Partitions container; disabled at forest functional level 2008 R2 or higher is a hint), with the deleted-object lifetime when it is
 - Which service replicates SYSVOL: DFSR, FRS, or both while a migration has not reached Eliminated - read from the FRS replica set and the DFSR replication group of SYSVOL under `CN=System` and the global state in `msDFSR-Flags`. FRS is a hint: it is deprecated, and no domain controller from Windows Server 1709 on can be added to such a domain
 

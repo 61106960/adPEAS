@@ -11,7 +11,7 @@
     - Kerberos Policy
     - krbtgt Account Security Check
     - Guest Account Status (enabled/disabled, group memberships, privileged or not)
-    - Active Directory Sites and Subnets
+    - Active Directory Sites and Subnets, and the subnets assigned to no site (Hint)
 
 .PARAMETER Domain
     Target domain (optional, uses current domain if not specified)
@@ -287,24 +287,28 @@ function Get-DomainInformation {
                         if ($siteObj.name) {
                             $Sites += [PSCustomObject]@{
                                 Name = $siteObj.name
+                                DistinguishedName = [string]$siteObj.distinguishedName
                                 DomainControllers = @()
                             }
                         }
                     }
 
-                    # Query all subnet objects
+                    # A subnet names its site by DN in siteObject, compared whole: cut out of
+                    # the DN, a site name with an escaped comma would lose its subnets. An
+                    # empty siteObject is a subnet assigned to no site.
                     $subnetContainer = "CN=Subnets,$sitesContainer"
                     $subnetObjects = Get-DomainObject -LDAPFilter "(objectClass=subnet)" -SearchBase $subnetContainer -Properties 'name','siteObject' @PSBoundParameters
                     foreach ($subnetObj in @($subnetObjects)) {
                         if ($subnetObj.name) {
-                            # Extract site name from siteObject DN: CN=<SiteName>,CN=Sites,...
-                            $subnetSiteName = $null
-                            if ($subnetObj.siteObject -match '^CN=([^,]+),CN=Sites') {
-                                $subnetSiteName = $Matches[1]
+                            $subnetSiteDN = [string]$subnetObj.siteObject
+                            $subnetSite = $null
+                            if ($subnetSiteDN) {
+                                $subnetSite = @($Sites | Where-Object { $_.DistinguishedName -eq $subnetSiteDN })[0]
                             }
                             $Subnets += [PSCustomObject]@{
-                                Name = $subnetObj.name
-                                Site = $subnetSiteName
+                                Name    = $subnetObj.name
+                                Site    = $(if ($subnetSite) { $subnetSite.Name } else { $null })
+                                HasSite = [bool]$subnetSiteDN
                             }
                         }
                     }
@@ -320,13 +324,13 @@ function Get-DomainInformation {
                         $serverDNS = $serverObj.dNSHostName
                         if (-not $serverDN -or -not $serverDNS) { continue }
 
-                        # Extract site name from DN: CN=<DC>,CN=Servers,CN=<SiteName>,CN=Sites,...
-                        if ($serverDN -match 'CN=Servers,CN=([^,]+),CN=Sites') {
-                            $siteName = $Matches[1]
-                            $siteEntry = $Sites | Where-Object { $_.Name -eq $siteName }
-                            if ($siteEntry) {
-                                $siteEntry.DomainControllers += $serverDNS
-                            }
+                        # CN=<DC>,CN=Servers,<site DN>, matched on the whole site DN for the
+                        # same reason as the subnets above.
+                        $siteEntry = @($Sites | Where-Object {
+                            $_.DistinguishedName -and $serverDN.EndsWith(",CN=Servers,$($_.DistinguishedName)", [System.StringComparison]::OrdinalIgnoreCase)
+                        })[0]
+                        if ($siteEntry) {
+                            $siteEntry.DomainControllers += $serverDNS
                         }
                     }
                     Write-Log "[Get-DomainInformation] DC-to-Site mapping completed"
@@ -795,12 +799,17 @@ function Get-DomainInformation {
 
             # ===================================================================
             # SubCheck 5: Sites and Subnets
-            # Severity: Hint (no subnets), Note (subnets found)
+            # Severity: Note per site, Hint for subnets assigned to no site and for no site at all
             # ===================================================================
             Show-SubHeader "Searching for Sites and Subnets..." -ObjectType "SitesAndSubnets"
 
             if (@($Sites).Count -gt 0) {
-                Show-Line "Found $(@($Sites).Count) site(s) and $(@($Subnets).Count) subnet(s):" -Class Note
+                # Counted in the headline and part of no site: a client in such a subnet maps
+                # to no site, so the DC locator does not prefer the domain controllers near
+                # it. Listed after the sites as a Hint, which the headline takes on.
+                $sitelessSubnets = @($Subnets | Where-Object { -not $_.HasSite })
+                $sitesHeadline = if ($sitelessSubnets.Count -gt 0) { 'Hint' } else { 'Note' }
+                Show-Line "Found $(@($Sites).Count) site(s) and $(@($Subnets).Count) subnet(s):" -Class $sitesHeadline
 
                 foreach ($siteInfo in $Sites) {
                     # Build site object with subnets and DCs
@@ -827,6 +836,15 @@ function Get-DomainInformation {
                     }
                     $siteObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
                     Show-Object $siteObj -Class Note
+                }
+
+                if ($sitelessSubnets.Count -gt 0) {
+                    $sitelessObj = [PSCustomObject]@{
+                        Name               = 'Subnets without a site'
+                        subnetsWithoutSite = (@($sitelessSubnets | ForEach-Object { $_.Name }) -join "`n")
+                    }
+                    $sitelessObj | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'SitesAndSubnets' -Force
+                    Show-Object $sitelessObj -Class Hint
                 }
             } elseif ($SitesReadFailed) {
                 Show-Line "The sites and subnets could not be read - not checked" -Class Note
