@@ -11356,7 +11356,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "Computer Ownership Re-assigned After Creation"
         Risk = "Finding"
         BaseScore = 65
-        Description = "The owner of this computer object is not the principal that created it. A workstation joined by a helpdesk technician leaves that technician as owner, which is ordinary and accounts for most non-default owners in a real domain. Ownership that changed afterwards did not happen by itself - somebody with the rights to do it took control of this computer object."
+        Description = "The owner of this computer object was changed after the object was created. The account was created through the machine account quota: the domain controller recorded its creator and made Domain Admins its owner, not the creator. Any other owner - the creator included - was set afterwards, and that does not happen by itself: somebody with the rights to do it took control of this computer object. A workstation joined by a helpdesk technician through a delegated create right keeps that technician as owner and records no creator; that is ordinary and is reported as a non-default owner only."
         Impact = @(
             "The owner holds implicit WriteDACL and can grant itself any right on the object"
             "Writing msDS-AllowedToActOnBehalfOfOtherIdentity gives local SYSTEM on the machine via resource-based constrained delegation"

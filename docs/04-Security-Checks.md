@@ -1743,6 +1743,7 @@ Get-InfrastructureServers
 **What it checks**:
 - Computer object owner attribute
 - Computers owned by regular users instead of Domain Admins
+- Whether the owner was changed after creation: an account created through `ms-DS-MachineAccountQuota` records its creator in `mS-DS-CreatorSID`, and the domain controller makes Domain Admins its owner, not the creator (measured). A non-default owner on such an account - the creator included - was set afterwards and is a *Finding* (*Computer Ownership Re-assigned After Creation*). An account created through a delegated create right keeps the creating account as owner and records no creator; that is the ordinary helpdesk join and stays a *Hint*
 - Entries written on the computer object itself (not inherited) that give a principal outside Tier-0 full control, a generic write, a write on every attribute or on the DACL, the right to take ownership, all extended rights, the password reset right, or a write on `msDS-AllowedToActOnBehalfOfOtherIdentity`, `msDS-KeyCredentialLink`, `servicePrincipalName` or `dNSHostName`
 - The entries the computer class writes for its creator, the owner, SELF and the operators are not reported; inherited entries are reported by the OU permission check where the delegation is defined
 

@@ -15232,7 +15232,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
 	    Title = "Computer Ownership Re-assigned After Creation"
 	    Risk = "Finding"
 	    BaseScore = 65
-	    Description = "The owner of this computer object is not the principal that created it. A workstation joined by a helpdesk technician leaves that technician as owner, which is ordinary and accounts for most non-default owners in a real domain. Ownership that changed afterwards did not happen by itself - somebody with the rights to do it took control of this computer object."
+	    Description = "The owner of this computer object was changed after the object was created. The account was created through the machine account quota: the domain controller recorded its creator and made Domain Admins its owner, not the creator. Any other owner - the creator included - was set afterwards, and that does not happen by itself: somebody with the rights to do it took control of this computer object. A workstation joined by a helpdesk technician through a delegated create right keeps that technician as owner and records no creator; that is ordinary and is reported as a non-default owner only."
 	    Impact = @(
 	        "The owner holds implicit WriteDACL and can grant itself any right on the object"
 	        "Writing msDS-AllowedToActOnBehalfOfOtherIdentity gives local SYSTEM on the machine via resource-based constrained delegation"
@@ -85193,7 +85193,8 @@ function Get-NonDefaultComputerOwners {
 	                        if ($creatorName) { $creatorName } else { $finding.CreatorSID }) -Force
 	                    $fullComputer | Add-Member -NotePropertyName 'creatorSID' -NotePropertyValue $finding.CreatorSID -Force
 	                    if ($finding.CreatorSID -eq $finding.OwnerSID) {
-	                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - the account was joined by this principal' -Force
+	                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - but the quota makes Domain Admins the owner, so the creator was given ownership afterwards' -Force
+	                        $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'An account created through the machine account quota is owned by Domain Admins, not by its creator. Ownership does not change by itself: somebody with the rights to do it handed this computer object to the principal that created it.' -Force
 	                    } else {
 	                        $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'False - ownership was re-assigned after the account was created' -Force
 	                        $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this computer object.' -Force
@@ -85222,7 +85223,7 @@ function Get-NonDefaultComputerOwners {
 	        }
 	        if (@($nonDefaultOwnerComputers).Count -gt 0) {
 	            $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
-	            $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
+	            $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them re-assigned after creation" } else { "" }
 	            $clusterOwned = @($nonDefaultOwnerComputers | Where-Object {
 	                $_.PSObject.Properties['ownerKind'] -and "$($_.ownerKind)" -like 'Computer account*' }).Count
 	            if ($clusterOwned -gt 0) {
@@ -107134,7 +107135,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261216-2346"
+$Script:adPEASVersion = "2.15.0+20261217-0859"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

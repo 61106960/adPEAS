@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-16 23:46:14
-    Version: 2.15.0+20261216-2346
+    Build: 2026-12-17 08:59:23
+    Version: 2.15.0+20261217-0859
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -20814,7 +20814,7 @@ if (($template.'msPKI-Enrollment-Flag' -band 0x80000) -eq 0x80000) {
         Title = "Computer Ownership Re-assigned After Creation"
         Risk = "Finding"
         BaseScore = 65
-        Description = "The owner of this computer object is not the principal that created it. A workstation joined by a helpdesk technician leaves that technician as owner, which is ordinary and accounts for most non-default owners in a real domain. Ownership that changed afterwards did not happen by itself - somebody with the rights to do it took control of this computer object."
+        Description = "The owner of this computer object was changed after the object was created. The account was created through the machine account quota: the domain controller recorded its creator and made Domain Admins its owner, not the creator. Any other owner - the creator included - was set afterwards, and that does not happen by itself: somebody with the rights to do it took control of this computer object. A workstation joined by a helpdesk technician through a delegated create right keeps that technician as owner and records no creator; that is ordinary and is reported as a non-default owner only."
         Impact = @(
             "The owner holds implicit WriteDACL and can grant itself any right on the object"
             "Writing msDS-AllowedToActOnBehalfOfOtherIdentity gives local SYSTEM on the machine via resource-based constrained delegation"
@@ -139597,14 +139597,15 @@ function Get-NonDefaultComputerOwners {
 
     Two things decide how much a finding is worth, and the check reports both.
 
-    Whether the owner is also the creator. A workstation joined by a helpdesk technician
-    using their own account leaves that technician as owner - ordinary, and in a real domain
-    it is most of the list. mS-DS-CreatorSID records who created the account, so ownership
-    that was changed to somebody else AFTER creation can be told apart from the join. That
-    is the case worth looking at: it does not happen by itself. The attribute is written only
-    for an account created through ms-DS-MachineAccountQuota; one created by an
-    administrator, by a domain controller or through a delegated create right records no
-    creator, and the row says so.
+    Whether the owner was changed after the account was created. A workstation joined by a
+    helpdesk technician through a delegated create right leaves that technician as owner -
+    ordinary, and in a real domain it is most of the list. Such an account records no
+    creator, and neither does one created by an administrator or a domain controller; the
+    row says so. An account created through ms-DS-MachineAccountQuota records its creator in
+    mS-DS-CreatorSID, and the domain controller makes Domain Admins its owner, not the
+    creator. Such an account appears here only because its owner was changed afterwards -
+    to somebody else or to the creator itself - and that is the case worth looking at: it
+    does not happen by itself.
 
     Whether the account is disabled. Disabled accounts are included on purpose. Ownership
     survives the disable, and the owner can re-enable the account, set its password and take
@@ -139830,9 +139831,11 @@ function Get-NonDefaultComputerOwners {
                         $fullComputer | Add-Member -NotePropertyName 'ownerKind' -NotePropertyValue $ownerKindText -Force
                     }
 
-                    # Who created the account, and whether that is still who owns it. Without
-                    # this the ordinary MAQ join and a deliberately re-assigned owner look
-                    # exactly alike, and in a real domain the first drowns the second.
+                    # Who created the account, and whether its owner changed since. An account
+                    # the machine account quota created records its creator, and the domain
+                    # controller makes Domain Admins its owner, not the creator (measured on a
+                    # Server 2019 DC). Any non-default owner of such an account - the creator
+                    # included - was set afterwards by somebody allowed to change the owner.
                     if ($finding.CreatorSID) {
                         $creatorName = ConvertFrom-SID -SID $finding.CreatorSID
                         $fullComputer | Add-Member -NotePropertyName 'creator' -NotePropertyValue $(
@@ -139840,7 +139843,8 @@ function Get-NonDefaultComputerOwners {
                         $fullComputer | Add-Member -NotePropertyName 'creatorSID' -NotePropertyValue $finding.CreatorSID -Force
 
                         if ($finding.CreatorSID -eq $finding.OwnerSID) {
-                            $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - the account was joined by this principal' -Force
+                            $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'True - but the quota makes Domain Admins the owner, so the creator was given ownership afterwards' -Force
+                            $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'An account created through the machine account quota is owned by Domain Admins, not by its creator. Ownership does not change by itself: somebody with the rights to do it handed this computer object to the principal that created it.' -Force
                         } else {
                             $fullComputer | Add-Member -NotePropertyName 'ownerIsCreator' -NotePropertyValue 'False - ownership was re-assigned after the account was created' -Force
                             $fullComputer | Add-Member -NotePropertyName 'ownershipChanged' -NotePropertyValue 'The owner is not the principal that created this account. Ownership does not change by itself: somebody with the rights to do it took control of this computer object.' -Force
@@ -139885,7 +139889,7 @@ function Get-NonDefaultComputerOwners {
 
             if (@($nonDefaultOwnerComputers).Count -gt 0) {
                 $reassigned = @($nonDefaultOwnerComputers | Where-Object { $_.PSObject.Properties['ownershipChanged'] }).Count
-                $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them owned by somebody other than the creator" } else { "" }
+                $reassignedInfo = if ($reassigned -gt 0) { ", $reassigned of them re-assigned after creation" } else { "" }
 
                 # The cluster-owned ones are counted, not subtracted: these objects really
                 # have a non-default owner, and a reader deciding where to look needs to know
@@ -172584,7 +172588,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261216-2346"
+$Script:adPEASVersion = "2.15.0+20261217-0859"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
