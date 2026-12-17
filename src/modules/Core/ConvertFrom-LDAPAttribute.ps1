@@ -1173,6 +1173,23 @@ function ConvertFrom-LDAPAttribute {
                     } catch {
                         $ConvertedProperties[$PropName] = $PropValue[0]
                     }
+                } elseif ($PropNameLower -eq 'mspkiroamingtimestamp') {
+                    # Two FILETIMEs, little-endian (measured on a Server 2019 DC). The second
+                    # moved when a new certificate roamed, the first stayed at the first
+                    # synchronisation, and a synchronisation without change rewrote neither:
+                    # the second is the "last change to roaming tokens" the schema names.
+                    # Any other length is a layout nobody has measured and stays bytes.
+                    try {
+                        $Bytes = $PropValue[0]
+                        $LastChange = if ($Bytes.Length -eq 16) { [BitConverter]::ToInt64($Bytes, 8) } else { 0 }
+                        if ($LastChange -gt 0) {
+                            $ConvertedProperties[$PropName] = [DateTime]::FromFileTime($LastChange)
+                        } else {
+                            $ConvertedProperties[$PropName] = $PropValue[0]
+                        }
+                    } catch {
+                        $ConvertedProperties[$PropName] = $PropValue[0]
+                    }
                 } elseif ($PropNameLower -eq 'userparameters') {
                     # TSPropertyArray ([MS-TSTS] 2.2.1.1) - per-user TS settings.
                     $tsLines = ConvertFrom-TSProperties -Bytes $PropValue

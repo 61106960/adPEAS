@@ -11873,7 +11873,9 @@ certutil -getreg policy\DisableExtensionList
                 Description = "List every user carrying roamed credential material, without retrieving the blobs"
                 Command = @'
 Get-ADUser -LDAPFilter '(msPKIDPAPIMasterKeys=*)' -Properties msPKIRoamingTimeStamp |
-    Select-Object SamAccountName, msPKIRoamingTimeStamp
+    Select-Object SamAccountName, @{ Name = 'MaterialLastChanged'; Expression = {
+        $stamp = [byte[]]$_.msPKIRoamingTimeStamp
+        if ($stamp.Length -eq 16) { [DateTime]::FromFileTime([BitConverter]::ToInt64($stamp, 8)) } } }
 '@
             }
             @{

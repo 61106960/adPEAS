@@ -15695,7 +15695,9 @@ certutil -getreg policy\DisableExtensionList
                 Description = "List every user carrying roamed credential material, without retrieving the blobs"
                 Command = @'
 Get-ADUser -LDAPFilter '(msPKIDPAPIMasterKeys=*)' -Properties msPKIRoamingTimeStamp |
-    Select-Object SamAccountName, msPKIRoamingTimeStamp
+    Select-Object SamAccountName, @{ Name = 'MaterialLastChanged'; Expression = {
+        $stamp = [byte[]]$_.msPKIRoamingTimeStamp
+        if ($stamp.Length -eq 16) { [DateTime]::FromFileTime([BitConverter]::ToInt64($stamp, 8)) } } }
 '@
             }
             @{
@@ -31014,6 +31016,18 @@ function ConvertFrom-LDAPAttribute {
                             } else {
                                 $ConvertedProperties[$PropName] = @("NONE")
                             }
+                        } else {
+                            $ConvertedProperties[$PropName] = $PropValue[0]
+                        }
+                    } catch {
+                        $ConvertedProperties[$PropName] = $PropValue[0]
+                    }
+                } elseif ($PropNameLower -eq 'mspkiroamingtimestamp') {
+                    try {
+                        $Bytes = $PropValue[0]
+                        $LastChange = if ($Bytes.Length -eq 16) { [BitConverter]::ToInt64($Bytes, 8) } else { 0 }
+                        if ($LastChange -gt 0) {
+                            $ConvertedProperties[$PropName] = [DateTime]::FromFileTime($LastChange)
                         } else {
                             $ConvertedProperties[$PropName] = $PropValue[0]
                         }
@@ -98933,11 +98947,19 @@ function Get-CredentialRoaming {
                 } catch {
                     Write-Log "[Get-CredentialRoaming] Privilege check failed for '$($user.sAMAccountName)': $_"
                 }
+                $roamingTime = $user.msPKIRoamingTimeStamp
+                $roamingTimeText = if ($roamingTime -is [DateTime]) {
+                    Format-adPEASTime $roamingTime
+                } elseif ($roamingTime -is [byte[]] -and $roamingTime.Length -gt 0) {
+                    '0x' + (($roamingTime | ForEach-Object { $_.ToString('X2') }) -join '')
+                } else {
+                    'Unknown'
+                }
                 $finding = [PSCustomObject]@{
                     sAMAccountName    = [string]$user.sAMAccountName
                     distinguishedName = [string]$user.distinguishedName
                     RoamedMaterial    = (@($entry.Material) -join ', ')
-                    RoamingTimeStamp  = $(if ($user.msPKIRoamingTimeStamp) { [string]$user.msPKIRoamingTimeStamp } else { 'Unknown' })
+                    RoamingTimeStamp  = $roamingTimeText
                     PrivilegedAccount = $(if ($privileged) { 'Yes' } else { 'No' })
                     ReadableBy        = $confidential.ReadableBy
                 }
@@ -110378,7 +110400,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.15.0+20261217-1034"
+$Script:adPEASVersion = "2.15.0+20261217-1307"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

@@ -15,7 +15,7 @@ function Get-CredentialRoaming {
 
         msPKIAccountCredentials   certificates, requests and private keys
         msPKIDPAPIMasterKeys      the user's DPAPI master keys
-        msPKIRoamingTimeStamp     when it last synchronised
+        msPKIRoamingTimeStamp     when the roamed material last changed
 
     The contents are not plaintext. A master key blob is protected by a pre-key derived from
     the user's password AND by the domain backup key; the private keys are in turn protected
@@ -225,11 +225,22 @@ function Get-CredentialRoaming {
                     Write-Log "[Get-CredentialRoaming] Privilege check failed for '$($user.sAMAccountName)': $_"
                 }
 
+                # ConvertFrom-LDAPAttribute decodes the measured layout to a time; a value
+                # of any other length arrives as bytes and is shown as stored.
+                $roamingTime = $user.msPKIRoamingTimeStamp
+                $roamingTimeText = if ($roamingTime -is [DateTime]) {
+                    Format-adPEASTime $roamingTime
+                } elseif ($roamingTime -is [byte[]] -and $roamingTime.Length -gt 0) {
+                    '0x' + (($roamingTime | ForEach-Object { $_.ToString('X2') }) -join '')
+                } else {
+                    'Unknown'
+                }
+
                 $finding = [PSCustomObject]@{
                     sAMAccountName    = [string]$user.sAMAccountName
                     distinguishedName = [string]$user.distinguishedName
                     RoamedMaterial    = (@($entry.Material) -join ', ')
-                    RoamingTimeStamp  = $(if ($user.msPKIRoamingTimeStamp) { [string]$user.msPKIRoamingTimeStamp } else { 'Unknown' })
+                    RoamingTimeStamp  = $roamingTimeText
                     PrivilegedAccount = $(if ($privileged) { 'Yes' } else { 'No' })
                     ReadableBy        = $confidential.ReadableBy
                 }

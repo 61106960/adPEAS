@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-17 10:34:44
-    Version: 2.15.0+20261217-1034
+    Build: 2026-12-17 13:07:23
+    Version: 2.15.0+20261217-1307
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -21331,7 +21331,9 @@ certutil -getreg policy\DisableExtensionList
                 Description = "List every user carrying roamed credential material, without retrieving the blobs"
                 Command = @'
 Get-ADUser -LDAPFilter '(msPKIDPAPIMasterKeys=*)' -Properties msPKIRoamingTimeStamp |
-    Select-Object SamAccountName, msPKIRoamingTimeStamp
+    Select-Object SamAccountName, @{ Name = 'MaterialLastChanged'; Expression = {
+        $stamp = [byte[]]$_.msPKIRoamingTimeStamp
+        if ($stamp.Length -eq 16) { [DateTime]::FromFileTime([BitConverter]::ToInt64($stamp, 8)) } } }
 '@
             }
             @{
@@ -43259,6 +43261,23 @@ function ConvertFrom-LDAPAttribute {
                             } else {
                                 $ConvertedProperties[$PropName] = @("NONE")
                             }
+                        } else {
+                            $ConvertedProperties[$PropName] = $PropValue[0]
+                        }
+                    } catch {
+                        $ConvertedProperties[$PropName] = $PropValue[0]
+                    }
+                } elseif ($PropNameLower -eq 'mspkiroamingtimestamp') {
+                    # Two FILETIMEs, little-endian (measured on a Server 2019 DC). The second
+                    # moved when a new certificate roamed, the first stayed at the first
+                    # synchronisation, and a synchronisation without change rewrote neither:
+                    # the second is the "last change to roaming tokens" the schema names.
+                    # Any other length is a layout nobody has measured and stays bytes.
+                    try {
+                        $Bytes = $PropValue[0]
+                        $LastChange = if ($Bytes.Length -eq 16) { [BitConverter]::ToInt64($Bytes, 8) } else { 0 }
+                        if ($LastChange -gt 0) {
+                            $ConvertedProperties[$PropName] = [DateTime]::FromFileTime($LastChange)
                         } else {
                             $ConvertedProperties[$PropName] = $PropValue[0]
                         }
@@ -158349,7 +158368,7 @@ function Get-CredentialRoaming {
 
         msPKIAccountCredentials   certificates, requests and private keys
         msPKIDPAPIMasterKeys      the user's DPAPI master keys
-        msPKIRoamingTimeStamp     when it last synchronised
+        msPKIRoamingTimeStamp     when the roamed material last changed
 
     The contents are not plaintext. A master key blob is protected by a pre-key derived from
     the user's password AND by the domain backup key; the private keys are in turn protected
@@ -158559,11 +158578,22 @@ function Get-CredentialRoaming {
                     Write-Log "[Get-CredentialRoaming] Privilege check failed for '$($user.sAMAccountName)': $_"
                 }
 
+                # ConvertFrom-LDAPAttribute decodes the measured layout to a time; a value
+                # of any other length arrives as bytes and is shown as stored.
+                $roamingTime = $user.msPKIRoamingTimeStamp
+                $roamingTimeText = if ($roamingTime -is [DateTime]) {
+                    Format-adPEASTime $roamingTime
+                } elseif ($roamingTime -is [byte[]] -and $roamingTime.Length -gt 0) {
+                    '0x' + (($roamingTime | ForEach-Object { $_.ToString('X2') }) -join '')
+                } else {
+                    'Unknown'
+                }
+
                 $finding = [PSCustomObject]@{
                     sAMAccountName    = [string]$user.sAMAccountName
                     distinguishedName = [string]$user.distinguishedName
                     RoamedMaterial    = (@($entry.Material) -join ', ')
-                    RoamingTimeStamp  = $(if ($user.msPKIRoamingTimeStamp) { [string]$user.msPKIRoamingTimeStamp } else { 'Unknown' })
+                    RoamingTimeStamp  = $roamingTimeText
                     PrivilegedAccount = $(if ($privileged) { 'Yes' } else { 'No' })
                     ReadableBy        = $confidential.ReadableBy
                 }
@@ -172610,7 +172640,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.15.0+20261217-1034"
+$Script:adPEASVersion = "2.15.0+20261217-1307"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
