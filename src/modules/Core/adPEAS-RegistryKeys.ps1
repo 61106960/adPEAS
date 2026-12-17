@@ -99,6 +99,11 @@
                                            https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-configure-encryption-types-allowed-for-kerberos
       - Office VBAWarnings (1 = enable all macros; STIG: 1 is a finding):
                                            https://stigviewer.com/stig/microsoft_excel_2016/2024-02-21/finding/V-238191
+      - Credential Roaming policy values (DIMSRoaming under the AutoEnrollment policy key):
+                                           https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897
+                                           (bits 0 and 3 read from the Group Policy Management report)
+                                           https://cloud.google.com/blog/topics/threat-intelligence/apt29-windows-credential-roaming
+                                           (stored user names and passwords roamed by Windows Vista only)
 #>
 
 # =============================================================================
@@ -1113,6 +1118,24 @@ $Script:DangerousRegistryKeys = @(
         FindingId         = 'REGISTRY_OFFICE_MACROS_ON'
         VulnerabilityName = 'Office macros run without a prompt'
         RiskReason        = 'Every macro in a document runs as soon as it is opened - signed or not, from the internet or not'
+    }
+    @{
+        # Public Key Policies/Certificate Services Client - Credential Roaming, "Roam the user's
+        # Certificates and Keys". Bit 0 is that switch: the Group Policy Management report
+        # reads 1, 3, 5 and 7 as Enabled and 0, 2, 4 and 6 as not (measured). Bit 3 is "Roam
+        # stored user names and passwords", a Windows Vista option later versions dropped.
+        # Get-CredentialRoaming reports what has synchronised and who can read it.
+        Id                = 'CREDENTIAL_ROAMING'
+        Hive              = 'HKCU'
+        Key               = 'Software\Policies\Microsoft\Cryptography\AutoEnrollment'
+        ValueName         = 'DIMSRoaming'
+        Match             = 'BitSet'
+        MatchValue        = 1
+        Severity          = 'Medium'
+        ConsoleClass      = 'Hint'
+        FindingId         = 'REGISTRY_CREDENTIAL_ROAMING'
+        VulnerabilityName = 'Credential Roaming switched on'
+        RiskReason        = 'Private keys and DPAPI master keys of the users in scope are copied into their user objects in AD'
     }
 )
 

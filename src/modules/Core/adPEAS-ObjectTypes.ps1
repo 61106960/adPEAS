@@ -1582,9 +1582,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Which users carry msPKIDPAPIMasterKeys or msPKIAccountCredentials"
             "Whether those attributes are marked confidential in the schema (searchFlags bit 7)"
             "Whether a roamed account is privileged"
+            "Not here: the policy that switches roaming on - Get-GPORegistrySettings reports it"
         )
         FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. The confidential flag answers the blanket readability that comes from the default ACL; who has been given an explicit read on top of it is reported in a section of its own. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
-        SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory."
+        SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory. A policy that switches it on is reported under GPO Registry Settings."
         PrimaryFindingId = 'CREDENTIAL_ROAMING_READABLE'
     }
 
@@ -2271,7 +2272,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
             "Administrative Templates (Registry.pol, PReg binary)"
             "Group Policy Preferences (Registry.xml)"
             "Security Options (GptTmpl.inf, [Registry Values])"
-            "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
+            "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled, Credential Roaming switched on)"
             "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Netlogon secure channel allow-list)"
             "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures, update server certificate pinning not enforced)"
             "UNC hardening of SYSVOL and NETLOGON switched off or weakened (Hardened UNC Paths)"

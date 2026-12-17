@@ -2618,6 +2618,19 @@ $Script:DangerousRegistryKeys = @(
 	    VulnerabilityName = 'Office macros run without a prompt'
 	    RiskReason        = 'Every macro in a document runs as soon as it is opened - signed or not, from the internet or not'
 	}
+	@{
+	    Id                = 'CREDENTIAL_ROAMING'
+	    Hive              = 'HKCU'
+	    Key               = 'Software\Policies\Microsoft\Cryptography\AutoEnrollment'
+	    ValueName         = 'DIMSRoaming'
+	    Match             = 'BitSet'
+	    MatchValue        = 1
+	    Severity          = 'Medium'
+	    ConsoleClass      = 'Hint'
+	    FindingId         = 'REGISTRY_CREDENTIAL_ROAMING'
+	    VulnerabilityName = 'Credential Roaming switched on'
+	    RiskReason        = 'Private keys and DPAPI master keys of the users in scope are copied into their user objects in AD'
+	}
 )
 $Script:RegistryValuesReadElsewhere = @(
 	@{ Check = 'Get-GPOPointAndPrint'; Key = 'Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint'
@@ -15737,7 +15750,7 @@ foreach ($name in 'ms-PKI-AccountCredentials', 'ms-PKI-DPAPIMasterKeys') {
 	        }
 	    )
 	    References = @(
-	        @{ Title = "Credential Roaming (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming" }
+	        @{ Title = "Certs On Wheels: Understanding Credential Roaming (Microsoft Directory Services Team)"; Url = "https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897" }
 	        @{ Title = "Confidential attributes (searchFlags fCONFIDENTIAL)"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/a-searchflags" }
 	    )
 	    Tools = @("adPEAS", "SharpDPAPI", "Mimikatz")
@@ -15797,7 +15810,7 @@ Get-ADUser <targetuser> -Properties msPKIAccountCredentials, msPKIDPAPIMasterKey
 	    )
 	    References = @(
 	        @{ Title = "Confidential attributes (searchFlags fCONFIDENTIAL)"; Url = "https://learn.microsoft.com/en-us/windows/win32/adschema/a-searchflags" }
-	        @{ Title = "Credential Roaming (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming" }
+	        @{ Title = "Certs On Wheels: Understanding Credential Roaming (Microsoft Directory Services Team)"; Url = "https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897" }
 	    )
 	    Tools = @("adPEAS", "SharpDPAPI", "Mimikatz")
 	    MITRE = "T1552.004"
@@ -15861,7 +15874,7 @@ Set-Acl -Path "AD:\<container DN>" -AclObject $acl
 	        }
 	    )
 	    References = @(
-	        @{ Title = "Credential Roaming (Microsoft Learn)"; Url = "https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming" }
+	        @{ Title = "Certs On Wheels: Understanding Credential Roaming (Microsoft Directory Services Team)"; Url = "https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897" }
 	        @{ Title = "Confidential attributes - READ_PROPERTY plus CONTROL_ACCESS"; Url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/mark-attribute-as-confidential" }
 	    )
 	    Tools = @("adPEAS", "SharpDPAPI", "Mimikatz")
@@ -20424,6 +20437,35 @@ $acl.Access | Where-Object {
 	        @{ Attribute = 'VulnerabilityName'; Pattern = '^Office macros run without a prompt'; Severity = 'Finding' }
 	    )
 	}
+	'REGISTRY_CREDENTIAL_ROAMING' = @{
+	    Title = "Credential Roaming Switched On via GPO"
+	    Risk = "Hint"
+	    BaseScore = 35
+	    Description = "A Group Policy enables 'Roam the user's Certificates and Keys' under Public Key Policies/Certificate Services Client - Credential Roaming in its user half, which writes DIMSRoaming with bit 0 set under Software\Policies\Microsoft\Cryptography\AutoEnrollment. For every user it applies to, Windows then copies the certificates, private keys and DPAPI master keys of the profile into the user object - msPKIAccountCredentials and msPKIDPAPIMasterKeys - and keeps them in step from every computer the user logs on to. The copies are encrypted with the user's master keys, which open with the user's password or hash, or with the domain backup key every domain administrator can export. A user synchronises at a logon or policy refresh after the policy reached them, so the policy can be in place before any material is. What has synchronised, and who may read it, is reported by Get-CredentialRoaming."
+	    Impact = @(
+	        "The private keys and DPAPI master keys of every user in scope end up in the directory, where whoever may read the two attributes copies them"
+	        "With a user's password or hash, or the domain backup key, the copies decrypt - and with the master keys every DPAPI secret of the profile"
+	        "Switching the policy off later stops the synchronisation but leaves what has already synchronised in the user objects"
+	    )
+	    Remediation = @(
+	        "Set the policy to Not configured or Disabled where roaming is not genuinely needed"
+	        "Where it stays, mark msPKIAccountCredentials and msPKIDPAPIMasterKeys confidential in the schema (Get-CredentialRoaming shows whether they are)"
+	        "Clear the three msPKI roaming attributes of users who no longer need roaming"
+	    )
+	    RemediationCommands = @(
+	        @{
+	            Description = "Show the setting for the user logged on"
+	            Command = "Get-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Cryptography\AutoEnrollment' -Name DIMSRoaming -ErrorAction SilentlyContinue"
+	        }
+	    )
+	    References = @(
+	        @{ Title = "Certs On Wheels: Understanding Credential Roaming (Microsoft Directory Services Team)"; Url = "https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897" }
+	    )
+	    MITRE = "T1552.004"
+	    Triggers = @(
+	        @{ Attribute = 'VulnerabilityName'; Pattern = '^Credential Roaming switched on'; Severity = 'Hint' }
+	    )
+	}
 	'GPO_POINTANDPRINT_EXPLOITABLE' = @{
 	    Title = "Point and Print Allows Silent Driver Installation by Non-Administrators"
 	    Risk = "Finding"
@@ -24659,9 +24701,10 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "Which users carry msPKIDPAPIMasterKeys or msPKIAccountCredentials"
 	        "Whether those attributes are marked confidential in the schema (searchFlags bit 7)"
 	        "Whether a roamed account is privileged"
+	        "Not here: the policy that switches roaming on - Get-GPORegistrySettings reports it"
 	    )
 	    FilteringNote = "The blob attributes are never retrieved. Their presence is established with an LDAP presence filter and only the name, the DN and the sync timestamp are read back, so no ciphertext travels and none reaches the report. Both attributes are also excluded from display centrally, so another check fetching a full user object cannot surface them either. The confidential flag answers the blanket readability that comes from the default ACL; who has been given an explicit read on top of it is reported in a section of its own. Nothing here constrains DCSync, a copy of ntds.dit or an AD backup, which read the material regardless of the flag."
-	    SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory."
+	    SecureMessage = "No user object carries roamed credential material. Credential Roaming is either not in use or has never synchronised, so no private keys or DPAPI master keys are stored in the directory. A policy that switches it on is reported under GPO Registry Settings."
 	    PrimaryFindingId = 'CREDENTIAL_ROAMING_READABLE'
 	}
 	'CredentialRoamingPermission' = @{
@@ -25285,7 +25328,7 @@ $Script:ObjectTypeDefinitions = [ordered]@{
 	        "Administrative Templates (Registry.pol, PReg binary)"
 	        "Group Policy Preferences (Registry.xml)"
 	        "Security Options (GptTmpl.inf, [Registry Values])"
-	        "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled)"
+	        "Credential-theft enablers (WDigest, LM/NTLMv1, LSA/Credential Guard disabled, Credential Roaming switched on)"
 	        "Lateral-movement enablers (Remote UAC, RDP Restricted Admin, Netlogon secure channel allow-list)"
 	        "Privilege-escalation enablers (AlwaysInstallElevated, WSUS over HTTP, intranet updates accepted with non-Microsoft signatures, update server certificate pinning not enforced)"
 	        "UNC hardening of SYSVOL and NETLOGON switched off or weakened (Hardened UNC Paths)"
@@ -107219,7 +107262,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.15.0+20261217-1349"
+$Script:adPEASVersion = "2.15.0+20261217-1926"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

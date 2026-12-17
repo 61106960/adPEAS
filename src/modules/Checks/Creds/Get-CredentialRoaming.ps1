@@ -56,6 +56,10 @@ function Get-CredentialRoaming {
     anything is not reported - there is nothing there to read - and it becomes visible as
     soon as the first user synchronises.
 
+    The policy that switches roaming on is a registry value in the user half of a GPO, and
+    Get-GPORegistrySettings reports it. Until the first user in its scope has synchronised,
+    that policy is the only trace: this check finds no material.
+
     Nor does any of this constrain somebody with DCSync, a copy of ntds.dit or an AD backup.
     They read the material regardless of the attribute ACL and regardless of the flag, so
     the hardening below protects against ordinary users and not against Tier 0.
@@ -90,7 +94,7 @@ function Get-CredentialRoaming {
     .NOTES
     Category: Creds
     Author: Alexander Sturz (@_61106960_)
-    Reference: https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/credential-roaming
+    Reference: https://techcommunity.microsoft.com/t5/ask-the-directory-services-team/certs-on-wheels-understanding-credential-roaming/ba-p/395897
     #>
 
     [CmdletBinding()]
