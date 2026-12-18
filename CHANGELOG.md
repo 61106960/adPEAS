@@ -6,6 +6,228 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [2.16.0] - 2026-12-18
+
+### Added
+
+- **Group Policy read from another folder is reported.** A client reads `gpt.ini` and the
+  content of a GPO from the folder `gPCFileSysPath` names, not from the GUID folder in SYSVOL.
+  Whoever may write that folder decides what every computer in the policy's scope applies,
+  without any right on the policy. `Get-GPOPermissions` classifies every content path: the
+  domain's own SYSVOL path is the default; the SYSVOL share of a single domain controller is a
+  hint where the policy is linked - it fails where that server is down - and a note where not;
+  anything else - another server or share, another folder in SYSVOL, no network path - is a
+  finding where the policy is linked and not wholly disabled, and a hint where it applies
+  nowhere (`GPO_CONTENT_PATH_REDIRECTED`). The card names the path and who may write the
+  folder. The SYSVOL folder of such a policy is no longer judged in its place, and a SYSVOL
+  folder another policy is read from is not called orphaned.
+- **Every GPO check reads a redirected policy where its clients read it**: settings, scripts,
+  scheduled tasks, local groups, user rights, logon restrictions, the loopback mode, the GPO
+  comment and the credential scan. Another folder in SYSVOL comes from the SYSVOL listing, a
+  share on another host is read over SMB - only under the domain's name or one of its enabled
+  computers, files up to 10 MB. A folder that is not read is named in the coverage note of each
+  GPO section. The credential scan still reads the policy's own SYSVOL folder as well, since a
+  password there is readable either way. Under `-OPSEC` only SYSVOL and NETLOGON on the domain
+  controllers are read; `Get-GPOPermissions` takes `-OPSEC` of its own.
+- **`Set-DomainGPO` writes where a GPO's clients read it.** Every content change and the version
+  bump go to the folder `gPCFileSysPath` names, and the console names a redirected folder;
+  `-Export`, `-Import` and the `-Remove*` switches follow it. Before, a change to a redirected
+  GPO landed in a SYSVOL folder no client reads, while the command reported success. A redirect
+  to a path adPEAS cannot reach over SMB is refused.
+- **Certificates deployed through Group Policy are listed.** `Get-GPORegistrySettings` shows the
+  certificates the Public Key Policies deploy - from `Registry.pol`, computer and user half, and
+  from Preferences registry items - on a card of their own: store, subject, issuer, validity,
+  intended purposes, public key, signature algorithm and thumbprint. Most of it is inventory. A
+  hint where a certificate in a store that grants trust (trusted roots, third-party roots,
+  intermediate CAs, Trusted Publishers) has an RSA or DSA key below 2048 bits or was signed by
+  another certificate with MD5 or SHA-1, where a certificate in Trusted Publishers is
+  self-signed, and where a certificate in the computers' Trusted Publishers is accepted as a
+  signer of intranet updates. Purposes the policy restricts ("Enable only the following
+  purposes") are applied: `intendedPurposes` shows what is left, and a root or intermediate CA
+  left with no purpose is not rated, since every chain through it fails. The reach to a domain
+  controller is marked only on a certificate that carries a hint, so the EFS recovery agent
+  certificate every Default Domain Policy deploys stays an inventory row.
+- **Four more settings that take back a Windows protection.** `Get-GPORegistrySettings` reports:
+  - UNC hardening of SYSVOL or NETLOGON switched off (`NetworkProvider\HardenedPaths`). Mutual
+    authentication and integrity both at 0 is a finding: an attacker in the network path can
+    answer for SYSVOL or NETLOGON with policy files and startup scripts of their own, which run
+    as SYSTEM, unless the client requires SMB signing itself. One of the two at 0 is a hint. An
+    entry for a whole server and a 0 for other shares are not judged.
+  - `DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection=1`: TLS certificate pinning for an
+    https:// update server switched off - a hint.
+  - `AcceptTrustedPublisherCerts=1` ("Allow signed updates from an intranet Microsoft update
+    service location"): an update from the intranet update server passes when any certificate
+    in Trusted Publishers signed it, not only Microsoft - a hint. Publishing third-party updates
+    through WSUS needs it.
+  - Credential Roaming switched on (`DIMSRoaming` bit 0, user half): a hint with its own card,
+    `REGISTRY_CREDENTIAL_ROAMING`. `Get-CredentialRoaming` sees only material that has already
+    roamed and points to it.
+- **dsHeuristics: characters 28, 29 and 31.** `Get-LDAPConfiguration` reads
+  AttributeAuthorizationOnLDAPAdd (28), BlockOwnerImplicitRights (29) and
+  DisableConfidentialAttributeEncryptionRequirements (31). 28 and 29 at their default only
+  audit - a hint; switched off (2) a finding; the undocumented 3 is shown as unknown. Character
+  31 lifting the encryption Windows Server 2025 requires for confidential attributes is a hint.
+- **Exchange receive connectors that trust remote hosts as internal.** A connector with
+  `ExternalAuthoritative` treats every host in its remote IP ranges as an internal sender: relay
+  to any domain, any internal sender address, no credential. The connector's DACL does not show
+  it, only bit 0x20 of `msExchSMTPReceiveInboundSecurityFlag` does. Such a connector is a finding
+  when its ranges take every address or cannot be read, and a hint when they are restricted
+  (`EXCHANGE_SMTP_CONNECTOR_EXTERNALLY_SECURED`).
+- **Subnets assigned to no site are listed.** `Get-DomainInformation` counted them but named only
+  subnets under a site. A client in such a subnet maps to no site: the DC locator does not
+  prefer the domain controllers near it, Group Policy linked to a site does not reach it, and
+  the domain controllers log Netlogon event 5807. A hint with its own card,
+  `SUBNET_WITHOUT_SITE`.
+- **Checks name the policies they did not read.** LDAP signing, channel binding and null
+  sessions, SMB signing, the Kerberos policy and the authentication policies show which policy
+  files they could not read. A posture rated secure from the policies that were read becomes a
+  note when one that was not read may override it.
+- **`Get-DomainObject -GlobalCatalog` and `Get-RootDSE`.** `-GlobalCatalog` sends the query to
+  the forest's Global Catalog with the caller's search base and scope; without a reachable
+  Global Catalog it returns nothing rather than an answer from the session's domain controller,
+  which would read as "not found". `Get-RootDSE -Properties` reads attributes of the rootDSE.
+
+### Changed
+
+- **ESC15 is a hint.** What holds on every CA is the subject: a schema version 1 template that
+  lets the enrollee supply it issues a certificate in the name of any account or host, for the
+  purposes its own EKUs allow - a web server template, a TLS certificate for any server name.
+  Adding Client Authentication through Application Policies works only on a CA without current
+  updates, which LDAP cannot tell apart; the card names it as that reservation. A template that
+  is ESC1 as well stays a finding.
+- **ESC9, weak explicit certificate mappings and the KDC certificate binding policies are
+  hints** (user decision). Domain controllers with the Windows updates since September 2025
+  require a strong certificate mapping for Kerberos and no longer read
+  `StrongCertificateBindingEnforcement`; the paths stay open on a domain controller without those
+  updates and over Schannel. adPEAS cannot read the patch level over LDAP. The Schannel UPN
+  mapping card stays a finding. The ESC9 card describes the UPN swap on an account allowed to
+  enroll and shows how to read `CertificateMappingMethods` on the domain controllers.
+- **Cards explain the mechanism instead of naming bugs.** Coercion is named by its protocol
+  (MS-RPRN, MS-EFSR, MS-DFSNM); vulnerability and bulletin numbers are gone from texts,
+  references and links, and references and tools named after a fixed bug are removed. The
+  Netlogon allow-list card explains that listed accounts may set up a secure channel without
+  secure RPC; its FindingId is now `REGISTRY_NETLOGON_ALLOWLIST`, so a JSON report written before
+  2.16.0 shows that row without its card. The ESX Admins card names the host setting
+  `esxAdminsGroupAutoAdd` instead of a release to install.
+- **A check that SYSVOL left blind says so as a hint in every check.** The user rights, logon
+  restriction, LAPS policy and SeMachineAccountPrivilege checks said it as a note.
+- **The HTML and JSON reports name every item of a list of unread objects** - SYSVOL folders and
+  files, redirected policies, unread security descriptors, names without an address, logon
+  scripts. The console and the text report still show ten and count the rest.
+- **A certificate template shows one list of writers**, `DangerousACEs`, the one ESC4 is decided
+  on (user decision). `templateACL` is removed: it left out writers of single attributes and
+  Deny entries, so the two lists could disagree on the same card.
+- **Every account `Get-AdminPasswordNeverExpires` lists is a hint**, old passwords included
+  (user decision): a password that never expires is an indicator, not a weakness on its own.
+
+### Fixed
+
+- **Accounts with a comma in their name.** The nested-membership search double-escaped the
+  comma of `CN=Doe\, Jane`, and the in-chain match then found no group, so every account named
+  "Last, First" read as a member of no group and as unprivileged however it was nested -
+  `Test-IsPrivileged` feeds 28 checks. Elsewhere such a name was cut at the comma: member rows
+  showed "Doe\", the BloodHound collector filed the user under a parent that does not exist, so
+  its OU had no Contains edge to it and a GPO linked there reached no one in the graph, the
+  source of an inherited ACE was not found, the LAPS checks grouped the computer under a
+  non-existent OU, and the BitLocker and Protected Users checks named it "Doe\".
+- **Membership in the forest root's groups counts from a child domain.** Enterprise Admins,
+  Schema Admins, Enterprise Key Admins and Enterprise Read-only Domain Controllers exist in the
+  forest root only; from a child domain a member read as ordinary, its by-design rights were
+  reported as findings, and the admin checks never selected it. Their members are read once
+  through the Global Catalog, and a child domain's group in them is resolved in that domain.
+- **The privileged account filter asks for the BUILTIN groups.** Members of
+  BUILTIN\Administrators and the operator groups reached the admin checks only through
+  `adminCount=1`, which is missing until AdminSDHolder runs and after someone clears it.
+- **A built-in account named without its domain is the member computer's own.** A policy that
+  names "Administrator" rather than CORP\Administrator means, on a member computer, its local
+  account. User rights and scheduled tasks reported it as the domain's Tier 0 account; they now
+  show "Administrator (local account)" where the policy reaches member computers.
+- **A logon denied to BUILTIN\Administrators gets a verdict**: on domain controllers it locks
+  out the tier-0 accounts (a hint), on member computers it keeps the local administrators off.
+- **An owner an OWNER RIGHTS ACE restricts is not reported.** An OWNER RIGHTS ACE (S-1-3-4)
+  replaces the owner's implicit READ_CONTROL and WRITE_DAC. Eleven checks reported such an owner
+  as able to rewrite the DACL. The texts say the owner may rewrite the DACL, not that it holds
+  full control.
+- **An Allow that a Deny cancels completely is not reported as access.** The rule of
+  `Get-OUPermissions` - one earlier Deny for the same trustee covering every right, the object
+  type and the reach of the Allow - now applies to `Get-DangerousACLs`, `Get-CriticalObjectACLs`,
+  `Get-AddComputerRights`, `Get-AuthenticationPolicySilos`, `Get-DeletedObjectAccess`, the
+  Exchange permissions model and the SCCM container (`Get-ObjectACL -ExcludeDenied`). A partial
+  Deny, or one through a group, leaves the finding.
+- **The owner of a gMSA or dMSA membership descriptor is no finding.** That descriptor is an
+  attribute value, not the access check of an object: owning it grants nothing (measured).
+  `GMSA_MEMBERSHIP_OWNER` and `DMSA_MEMBERSHIP_OWNER` are removed.
+- **Pre-Windows 2000 Compatible Access with a create right on the computer container is
+  reported.** By default the group holds read rights only; its members are often Authenticated
+  Users or Everyone, who could then create computer accounts without the quota.
+- **Computer owners and creators.** A computer created through the machine account quota is
+  owned by Domain Admins, not by its creator (measured), so a quota computer owned by its
+  creator has been re-assigned and is rated so. `Get-NonDefaultUserOwners` no longer shows
+  creator rows: a user object records no creator.
+- **Privileged accounts with a never-expiring password and `pwdLastSet` 0 are reported.** With
+  DONT_EXPIRE_PASSWD set the domain controller forces no change at the next logon, and the old
+  password keeps working (measured). The row reads "Unknown - no time recorded".
+- **AS-REP roastable accounts leave out expired accounts**, which the KDC refuses like disabled
+  ones (measured). Kerberoasting keeps them: service tickets are still issued.
+- **A Fine-Grained Password Policy counts only the targets it applies to** - users and global
+  security groups, nested ones included. A policy named on a universal group such as Enterprise
+  Admins, on an OU or on a computer applies to none of them (measured); such targets are listed
+  apart (`notAppliedTo`), and a policy named only on them is reported as unassigned.
+- **SHA-2 `userPassword` values are named for their digest**; the unsalted SHA-2 schemes are a
+  finding like `{SHA}` and `{MD5}`.
+- **The PASSWD_NOTREQD secure line leaves the trust accounts out**, which carry the flag by
+  design and are listed in a note above it.
+- **Credential Roaming.** `msPKIRoamingTimeStamp` is shown as the time of the last change instead
+  of its bytes, and an administrator who finds no roamed material is told the domain is clean
+  instead of "not checked".
+- **LAPS.** The LAPS checks read the computer half of a policy only and report a policy they
+  could not parse. The coverage card notes that a policy not read may back the password up to
+  Entra ID.
+- **AlwaysInstallElevated is reported when two policies set its two halves** - the common
+  deployment: one policy sets HKLM, another HKCU.
+- **SMB signing settles Require and Enable separately** in the GPO precedence. A policy that set
+  only Enable above one that requires signing overrode the requirement.
+- **Group Policy Preferences local groups name their action** (Create, Replace, Update); a
+  Restricted Groups line that empties a group no longer claims it removes the local
+  Administrator from every group.
+- **A scheduled task's start time is one instant with its date**, so `-UTC` and the HTML time
+  switch convert it.
+- **`Set-DomainGPO` keeps the text of policy files without a byte order mark.** Read as ANSI on
+  Windows PowerShell 5.1 and saved as UTF-8, every non-ASCII character came back double-encoded,
+  and an item with such a name could not be removed. `-Import` reads a backup as UTF-8.
+- **GPO writes work when adPEAS is sourced from another script.** `Set-DomainGPO`,
+  `New-DomainGPO` and the version bump failed there midway with "The term ... is not
+  recognized".
+- **`Get-CertificateAuthority -Identity` or `-Properties` connects to the domain it is given**;
+  it searched the current session instead.
+- **ASN.1 object identifiers decode and encode correctly for every arc.** `2.23.140.1.1` read as
+  `3.23.140.1.1`, and an application policy OID for `Request-ADCSCertificate` from 2.48 on was
+  written wrong or refused.
+- **A weak certificate mapping card shows each mapping once.**
+- **Delegation to a domain controller is recognised by any SPN it registered**, an alias or the
+  DSA GUID of its replication service included. Resource-based constrained delegation to a
+  foreign or unidentifiable SID is a finding.
+- **Exchange.** The SMTP extended rights are looked up by cn, so receive connectors no longer
+  read "Unknown"; Exchange groups are taken only from the Exchange OUs - in a child domain a
+  namesake group was taken for the Exchange one; with no server found the line reads "No
+  Exchange server found in this domain".
+- **SCCM** names site codes without a management point as a likely central administration site,
+  instead of deriving a site type from the client installation code.
+- **The null session section no longer rates RestrictAnonymous on domain controllers**, where it
+  has no effect (measured). `Get-GPORegistrySettings` still reports it for the machines a policy
+  reaches.
+- **Times parse independently of the host's culture** (a Thai host read the year as 1483), and
+  the krbtgt password age no longer drops out for a `pwdLastSet` of 0.
+- **A card is ranked and filed by its own finding.** Every user-rights card was ranked as
+  SeDebugPrivilege and every domain root ACL card as DCSync, whatever they carried. An
+  unprotected tier-0 account is filed under its own remediation.
+- **The domain and Kerberos headlines rise to a row a trigger colours**, such as a forest
+  functional level below 2016 or a widened ticket lifetime.
+- **Texts say what the checks do.** The computer password cards name their thresholds and
+  parameters, three checks say what they could not evaluate when they fail, and the
+  descriptions of the trust, domain and GPO registry checks promise only what they show.
+- **The share hunt reads as many files as its limit allows**, the last one included.
+
 ## [2.15.0] - 2026-12-03
 
 ### Added
