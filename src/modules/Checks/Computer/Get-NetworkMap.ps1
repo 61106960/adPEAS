@@ -79,12 +79,12 @@ function Resolve-NetworkMapName {
 
     .DESCRIPTION
     The fallback of Get-NetworkMap for a name the AD-integrated zones did not hold. It asks
-    the given server and no other. Resolve-HostnameToIP falls back to the resolver of this
-    machine, which on a tester's own laptop is a server outside the domain, and a computer
-    name of the domain has no business there - least of all one the domain's own DNS server
-    did not know. Without a server, which is a session on a domain-joined machine where no
-    address of a domain controller was recorded, the resolver of this machine is the
-    domain's.
+    the given server and no other, and without a server it returns nothing. The resolver of
+    this machine is never asked: on a tester's own laptop it is a server outside the domain,
+    and a computer name of the domain has no business there. On a domain-joined machine it
+    answers the machine's own name from the local adapters, not from DNS - virtual switches,
+    host-only and mobile networks included, registered in DNS or not (measured) - and those
+    are networks of the scanning host, not of the domain.
 
     Every A record of the name is returned, not the first.
 
@@ -101,26 +101,20 @@ function Resolve-NetworkMapName {
         [string]$DnsServer
     )
 
-    if ($DnsServer) {
-        try {
-            return @(Resolve-DnsName -Name $Name -Server $DnsServer -Type A -DnsOnly -QuickTimeout -ErrorAction Stop |
-                Where-Object { $_.Type -eq 'A' } | ForEach-Object { [string]$_.IPAddress })
-        } catch [System.Management.Automation.CommandNotFoundException] {
-            # Windows 7 and Server 2008 R2 have no Resolve-DnsName.
-            $address = Invoke-RawDnsQuery -Name $Name -DnsServer $DnsServer -Type A -Timeout 2000
-            return @($address | Where-Object { $_ })
-        } catch {
-            Write-Log "[Get-NetworkMap] $Name did not resolve at ${DnsServer}: $($_.Exception.Message)"
-            return @()
-        }
+    if (-not $DnsServer) {
+        Write-Log "[Get-NetworkMap] $Name not resolved: no DNS server to ask"
+        return @()
     }
 
     try {
-        return @([System.Net.Dns]::GetHostAddresses($Name) |
-            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
-            ForEach-Object { $_.IPAddressToString })
+        return @(Resolve-DnsName -Name $Name -Server $DnsServer -Type A -DnsOnly -QuickTimeout -ErrorAction Stop |
+            Where-Object { $_.Type -eq 'A' } | ForEach-Object { [string]$_.IPAddress })
+    } catch [System.Management.Automation.CommandNotFoundException] {
+        # Windows 7 and Server 2008 R2 have no Resolve-DnsName.
+        $address = Invoke-RawDnsQuery -Name $Name -DnsServer $DnsServer -Type A -Timeout 2000
+        return @($address | Where-Object { $_ })
     } catch {
-        Write-Log "[Get-NetworkMap] $Name did not resolve: $($_.Exception.Message)"
+        Write-Log "[Get-NetworkMap] $Name did not resolve at ${DnsServer}: $($_.Exception.Message)"
         return @()
     }
 }
@@ -237,8 +231,10 @@ function Get-NetworkMap {
     The addresses come from the AD-integrated DNS zones the names fall in, read over LDAP
     from the connected domain controller: one search per zone, no DNS query, and every
     address of a name. A name not found there - its zone is not stored in Active Directory,
-    or its record is hidden from this account - is resolved by a DNS query to the domain
-    controller, unless -OPSEC is set.
+    or its record is hidden from this account - is resolved by a DNS query to the DNS server
+    of the session, or else to the connected domain controller, unless -OPSEC is set. The
+    resolver of this machine is never asked: it answers the scanning host's own name from
+    its local adapters, and would map networks that exist only on that host.
 
     Where Sites and Services defines the subnet of an address, the object names the most
     specific one with its site. A subnet with computers that no defined subnet contains is
@@ -430,6 +426,12 @@ function Get-NetworkMap {
             $dnsServer = $null
             if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
             elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
+            elseif ($Script:LDAPContext['Server'] -and -not $OPSEC) {
+                # A Windows-auth session records no address of its domain controller; its name
+                # is found the way the LDAP connection found it.
+                $dnsServer = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
+                if (-not $dnsServer) { Write-Log "[Get-NetworkMap] No address for $($Script:LDAPContext['Server']) - no DNS query" }
+            }
 
             $subnets = @{}
             $mapped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -447,7 +449,7 @@ function Get-NetworkMap {
                 if ($addressMap.ContainsKey($candidate.FQDN)) {
                     $ipv4 = @($addressMap[$candidate.FQDN].IPv4)
                     $ipv6 = @($addressMap[$candidate.FQDN].IPv6)
-                } elseif ($OPSEC) {
+                } elseif ($OPSEC -or -not $dnsServer) {
                     $notInZones++
                     continue
                 } else {
@@ -511,11 +513,12 @@ function Get-NetworkMap {
             if ($withoutName -gt 0) {
                 Show-Line "$withoutName active computer(s) without a DNS name (dNSHostName) - not mapped" -Class Note
             }
-            if ($notInZones -gt 0) {
+            if ($notInZones -gt 0 -and $OPSEC) {
                 Show-Line "OPSEC mode: $notInZones active computer(s) not found in the AD-integrated DNS zones - not resolved by DNS query" -Class Note
+            } elseif ($notInZones -gt 0) {
+                Show-Line "$notInZones active computer(s) not found in the AD-integrated DNS zones - no DNS server to ask, not resolved" -Class Note
             } elseif ($queried -gt 0 -and $zonesRead -eq 0) {
-                $askedServer = if ($dnsServer) { $dnsServer } else { 'the DNS resolver of this machine' }
-                Show-Line "No AD-integrated DNS zone of these names could be read - addresses by DNS query to $askedServer" -Class Note
+                Show-Line "No AD-integrated DNS zone of these names could be read - addresses by DNS query to $dnsServer" -Class Note
             }
             if ($withoutAddress -gt 0) {
                 Show-Line "$withoutAddress active computer(s) without a usable IPv4 address in DNS - not mapped" -Class Note

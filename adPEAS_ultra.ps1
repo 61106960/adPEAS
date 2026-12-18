@@ -85529,21 +85529,15 @@ function Resolve-NetworkMapName {
 	    [Parameter(Mandatory=$false)]
 	    [string]$DnsServer
 	)
-	if ($DnsServer) {
-	    try {
-	        return @(Resolve-DnsName -Name $Name -Server $DnsServer -Type A -DnsOnly -QuickTimeout -ErrorAction Stop |
-	            Where-Object { $_.Type -eq 'A' } | ForEach-Object { [string]$_.IPAddress })
-	    } catch [System.Management.Automation.CommandNotFoundException] {
-	        $address = Invoke-RawDnsQuery -Name $Name -DnsServer $DnsServer -Type A -Timeout 2000
-	        return @($address | Where-Object { $_ })
-	    } catch {
-	        return @()
-	    }
+	if (-not $DnsServer) {
+	    return @()
 	}
 	try {
-	    return @([System.Net.Dns]::GetHostAddresses($Name) |
-	        Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
-	        ForEach-Object { $_.IPAddressToString })
+	    return @(Resolve-DnsName -Name $Name -Server $DnsServer -Type A -DnsOnly -QuickTimeout -ErrorAction Stop |
+	        Where-Object { $_.Type -eq 'A' } | ForEach-Object { [string]$_.IPAddress })
+	} catch [System.Management.Automation.CommandNotFoundException] {
+	    $address = Invoke-RawDnsQuery -Name $Name -DnsServer $DnsServer -Type A -Timeout 2000
+	    return @($address | Where-Object { $_ })
 	} catch {
 	    return @()
 	}
@@ -85696,6 +85690,10 @@ function Get-NetworkMap {
 	        $dnsServer = $null
 	        if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
 	        elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
+	        elseif ($Script:LDAPContext['Server'] -and -not $OPSEC) {
+	            $dnsServer = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
+	            if (-not $dnsServer) {  }
+	        }
 	        $subnets = @{}
 	        $mapped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 	        $notInZones = 0
@@ -85711,7 +85709,7 @@ function Get-NetworkMap {
 	            if ($addressMap.ContainsKey($candidate.FQDN)) {
 	                $ipv4 = @($addressMap[$candidate.FQDN].IPv4)
 	                $ipv6 = @($addressMap[$candidate.FQDN].IPv6)
-	            } elseif ($OPSEC) {
+	            } elseif ($OPSEC -or -not $dnsServer) {
 	                $notInZones++
 	                continue
 	            } else {
@@ -85764,11 +85762,12 @@ function Get-NetworkMap {
 	        if ($withoutName -gt 0) {
 	            Show-Line "$withoutName active computer(s) without a DNS name (dNSHostName) - not mapped" -Class Note
 	        }
-	        if ($notInZones -gt 0) {
+	        if ($notInZones -gt 0 -and $OPSEC) {
 	            Show-Line "OPSEC mode: $notInZones active computer(s) not found in the AD-integrated DNS zones - not resolved by DNS query" -Class Note
+	        } elseif ($notInZones -gt 0) {
+	            Show-Line "$notInZones active computer(s) not found in the AD-integrated DNS zones - no DNS server to ask, not resolved" -Class Note
 	        } elseif ($queried -gt 0 -and $zonesRead -eq 0) {
-	            $askedServer = if ($dnsServer) { $dnsServer } else { 'the DNS resolver of this machine' }
-	            Show-Line "No AD-integrated DNS zone of these names could be read - addresses by DNS query to $askedServer" -Class Note
+	            Show-Line "No AD-integrated DNS zone of these names could be read - addresses by DNS query to $dnsServer" -Class Note
 	        }
 	        if ($withoutAddress -gt 0) {
 	            Show-Line "$withoutAddress active computer(s) without a usable IPv4 address in DNS - not mapped" -Class Note
@@ -107262,7 +107261,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.0"
+$Script:adPEASVersion = "2.16.0+20261218-1444"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
