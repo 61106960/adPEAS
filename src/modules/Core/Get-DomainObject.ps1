@@ -128,7 +128,7 @@ function Get-DomainObject {
     These accounts are protected from delegation attacks.
 
 .EXAMPLE
-    Get-DomainObject -Identity "CN=Brad Pitt,OU=Users,DC=contoso,DC=com"
+    Get-DomainObject -Identity "CN=Jane Doe,OU=Users,DC=contoso,DC=com"
     Returns any object with this DN (automatically detects if User, Group, etc.).
 
 .EXAMPLE

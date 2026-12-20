@@ -513,7 +513,7 @@ function Invoke-KerberosAuthFlow {
             $ConnParams = @{}
             $ConnParams['Domain'] = $Domain
             # For Kerberos authentication, we MUST connect to the DC hostname that matches the SPN
-            # (e.g., ldap/srv-dc.praxis.local). Connecting to the domain name won't work because
+            # (e.g., ldap/dc01.contoso.com). Connecting to the domain name won't work because
             # Windows can't match the SPN. Use explicit Server if provided, otherwise use DCHostname.
             if ($Server) {
                 $ConnParams['Server'] = $Server

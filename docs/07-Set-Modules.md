@@ -553,7 +553,7 @@ Requests a certificate from an ADCS Certificate Authority via the `/certsrv/` We
 | ------------------------ | ----------------------------------- | --------------------------------------------- | ---------------------- |
 | **Basic Request**        | `-TemplateName`                     | Request certificate from a template           | Certificate enrollment |
 | **Impersonate User**     | `-Impersonate "admin@contoso.com"`  | Request certificate as another user (UPN SAN) | ESC1                   |
-| **Impersonate Computer** | `-Impersonate "srv-dc.contoso.com"` | Request certificate with DNS SAN              | ESC1                   |
+| **Impersonate Computer** | `-Impersonate "dc01.contoso.com"`   | Request certificate with DNS SAN              | ESC1                   |
 | **Custom Subject/SAN**   | `-Subject -UPN -DNS`                | Manual subject and SAN control                | ESC1                   |
 | **Modify Template**      | `-ModifyTemplate`                   | Temporarily modify template for exploitation  | ESC4                   |
 | **No Password**          | `-NoPassword`                       | Export PFX without password protection        | Convenience            |
@@ -638,7 +638,7 @@ The `-Impersonate` parameter accepts three formats and automatically derives Sub
 |-------|-------------|---------|-----|
 | `"administrator"` | Username | CN=administrator | UPN:administrator@contoso.com |
 | `"admin@contoso.com"` | UPN | CN=admin | UPN:admin@contoso.com |
-| `"srv-dc.contoso.com"` | FQDN | CN=srv-dc | DNS:srv-dc.contoso.com |
+| `"dc01.contoso.com"` | FQDN | CN=dc01 | DNS:dc01.contoso.com |
 
 ### Examples
 

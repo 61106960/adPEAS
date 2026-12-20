@@ -893,7 +893,7 @@ function Connect-adPEAS {
                         $CredObject = New-Object System.Management.Automation.PSCredential($CredentialUsername, $SecurePassword)
 
                         # Extract sAMAccountName and detect cross-domain authentication
-                        # Cross-domain: user realm differs from target domain (e.g., contoso.com\b.pitt -> dev.contoso.com)
+                        # Cross-domain: user realm differs from target domain (e.g., contoso.com\jdoe -> dev.contoso.com)
                         $SamAccountName = $Username
                         $UserRealm = $null  # null = same as target domain, set when cross-domain detected
 
@@ -979,7 +979,7 @@ function Connect-adPEAS {
                         $Script:LDAPContext['Credential'] = $CredObject
                     }
                     # ===== Primary: Kerberos Authentication =====
-                    # Cross-domain with NetBIOS prefix (e.g., CONTOSO\b.pitt): skip Kerberos
+                    # Cross-domain with NetBIOS prefix (e.g., CONTOSO\jdoe): skip Kerberos
                     # Cannot discover KDC for NetBIOS name, go directly to NTLM/SimpleBind
                     #
                     # -ForceKerberos must be honored here too - without this check, this branch
@@ -1464,10 +1464,10 @@ function Connect-adPEAS {
                             # UPN format (user@domain.com) -> extract username part
                             $CertUserName = ($Username -split '@')[0]
                         } elseif ($Username -match '\..*\.') {
-                            # FQDN format (srv-dc.contoso.com) -> computer account
+                            # FQDN format (dc01.contoso.com) -> computer account
                             $CertUserName = "$(($Username -split '\.')[0])`$"
                         } elseif ($Username -match '\$$') {
-                            # Explicit computer account (SRV-DC$) -> use as-is
+                            # Explicit computer account (DC01$) -> use as-is
                             $CertUserName = $Username
                         } else {
                             # Simple name - check if it matches a DNS identity (-> computer) or use as-is (-> user)

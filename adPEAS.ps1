@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-20 17:15:42
-    Version: 2.16.0+20261220-1715
+    Build: 2026-12-20 17:42:43
+    Version: 2.16.0+20261220-1742
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -40246,7 +40246,7 @@ function Connect-adPEAS {
                         $CredObject = New-Object System.Management.Automation.PSCredential($CredentialUsername, $SecurePassword)
 
                         # Extract sAMAccountName and detect cross-domain authentication
-                        # Cross-domain: user realm differs from target domain (e.g., contoso.com\b.pitt -> dev.contoso.com)
+                        # Cross-domain: user realm differs from target domain (e.g., contoso.com\jdoe -> dev.contoso.com)
                         $SamAccountName = $Username
                         $UserRealm = $null  # null = same as target domain, set when cross-domain detected
 
@@ -40332,7 +40332,7 @@ function Connect-adPEAS {
                         $Script:LDAPContext['Credential'] = $CredObject
                     }
                     # ===== Primary: Kerberos Authentication =====
-                    # Cross-domain with NetBIOS prefix (e.g., CONTOSO\b.pitt): skip Kerberos
+                    # Cross-domain with NetBIOS prefix (e.g., CONTOSO\jdoe): skip Kerberos
                     # Cannot discover KDC for NetBIOS name, go directly to NTLM/SimpleBind
                     #
                     # -ForceKerberos must be honored here too - without this check, this branch
@@ -40817,10 +40817,10 @@ function Connect-adPEAS {
                             # UPN format (user@domain.com) -> extract username part
                             $CertUserName = ($Username -split '@')[0]
                         } elseif ($Username -match '\..*\.') {
-                            # FQDN format (srv-dc.contoso.com) -> computer account
+                            # FQDN format (dc01.contoso.com) -> computer account
                             $CertUserName = "$(($Username -split '\.')[0])`$"
                         } elseif ($Username -match '\$$') {
-                            # Explicit computer account (SRV-DC$) -> use as-is
+                            # Explicit computer account (DC01$) -> use as-is
                             $CertUserName = $Username
                         } else {
                             # Simple name - check if it matches a DNS identity (-> computer) or use as-is (-> user)
@@ -44795,7 +44795,7 @@ function Get-DomainObject {
     These accounts are protected from delegation attacks.
 
 .EXAMPLE
-    Get-DomainObject -Identity "CN=Brad Pitt,OU=Users,DC=contoso,DC=com"
+    Get-DomainObject -Identity "CN=Jane Doe,OU=Users,DC=contoso,DC=com"
     Returns any object with this DN (automatically detects if User, Group, etc.).
 
 .EXAMPLE
@@ -47301,7 +47301,7 @@ function Set-DomainObject {
     Useful for scripting and automation.
 
 .EXAMPLE
-    Set-DomainObject -Identity "CN=Brad Pitt,OU=Users,DC=contoso,DC=com" -Set @{ description = "Actor" }
+    Set-DomainObject -Identity "CN=Jane Doe,OU=Users,DC=contoso,DC=com" -Set @{ description = "Contractor" }
     Sets the description attribute on the user object.
 
 .EXAMPLE
@@ -92255,7 +92255,7 @@ function Invoke-KerberosAuthFlow {
             $ConnParams = @{}
             $ConnParams['Domain'] = $Domain
             # For Kerberos authentication, we MUST connect to the DC hostname that matches the SPN
-            # (e.g., ldap/srv-dc.praxis.local). Connecting to the domain name won't work because
+            # (e.g., ldap/dc01.contoso.com). Connecting to the domain name won't work because
             # Windows can't match the SPN. Use explicit Server if provided, otherwise use DCHostname.
             if ($Server) {
                 $ConnParams['Server'] = $Server
@@ -118928,10 +118928,10 @@ function Request-ADCSCertificate {
     Accepted formats:
     - "administrator"              - Username only; domain appended, creates UPN SAN
     - "administrator@contoso.com"  - Full UPN; used as-is, creates UPN SAN
-    - "srv-dc.contoso.com"         - FQDN; creates DNS SAN (for computer accounts)
+    - "dc01.contoso.com"           - FQDN; creates DNS SAN (for computer accounts)
 
     User example: -Impersonate "administrator" is equivalent to -Subject "CN=administrator" -UPN "administrator@contoso.com"
-    Computer example: -Impersonate "srv-dc.contoso.com" is equivalent to -Subject "CN=srv-dc" -DNS "srv-dc.contoso.com"
+    Computer example: -Impersonate "dc01.contoso.com" is equivalent to -Subject "CN=dc01" -DNS "dc01.contoso.com"
 
 .PARAMETER Subject
     Certificate subject name. The "CN=" prefix is added automatically if omitted.
@@ -119545,7 +119545,7 @@ function Request-ADCSCertificate {
 
             if ($Impersonate) {
                 # -Impersonate: derive Subject and SAN from a single value
-                # Detection: UPN (has @), FQDN (has dots like srv-dc.contoso.com), or simple name
+                # Detection: UPN (has @), FQDN (has dots like dc01.contoso.com), or simple name
                 if ($Impersonate -match '@') {
                     # Full UPN provided: "administrator@contoso.com"
                     $impersonateUPN = $Impersonate
@@ -119555,7 +119555,7 @@ function Request-ADCSCertificate {
                     Write-Log "$FunctionPrefix Impersonate resolved as UPN: Subject=$resolvedSubjectDN, UPN=$impersonateUPN"
                 }
                 elseif ($Impersonate -match '^[^@]+\.[^@]+\.[^@]+$') {
-                    # FQDN format: "srv-dc.contoso.com" (at least two dots, no @)
+                    # FQDN format: "dc01.contoso.com" (at least two dots, no @)
                     # Computer certificates use DNS SAN, not UPN
                     $hostPart = ($Impersonate -split '\.')[0]
                     $resolvedSubjectDN = "CN=$hostPart"
@@ -119563,7 +119563,7 @@ function Request-ADCSCertificate {
                     Write-Log "$FunctionPrefix Impersonate resolved as DNS (FQDN): Subject=$resolvedSubjectDN, DNS=$Impersonate"
                 }
                 else {
-                    # Simple username: "administrator" or short hostname: "srv-dc"
+                    # Simple username: "administrator" or short hostname: "dc01"
                     $impersonateUser = $Impersonate
                     if ($sessionDomain) {
                         $impersonateUPN = "$Impersonate@$sessionDomain"
@@ -119602,7 +119602,7 @@ function Request-ADCSCertificate {
                 elseif ($DNS) {
                     # -DNS specified without -Subject: derive CN from first DNS name (hostname part)
                     # ESC1 pattern for computer account impersonation:
-                    #   -DNS srv-dc.contoso.com  ->  Subject: CN=srv-dc
+                    #   -DNS dc01.contoso.com  ->  Subject: CN=dc01
                     $firstDNS = $DNS[0]
                     $hostPart = ($firstDNS -split '\.')[0]
                     $resolvedSubjectDN = "CN=$hostPart"
@@ -172783,7 +172783,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261220-1715"
+$Script:adPEASVersion = "2.16.0+20261220-1742"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

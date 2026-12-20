@@ -94,7 +94,7 @@ function Set-DomainObject {
     Useful for scripting and automation.
 
 .EXAMPLE
-    Set-DomainObject -Identity "CN=Brad Pitt,OU=Users,DC=contoso,DC=com" -Set @{ description = "Actor" }
+    Set-DomainObject -Identity "CN=Jane Doe,OU=Users,DC=contoso,DC=com" -Set @{ description = "Contractor" }
     Sets the description attribute on the user object.
 
 .EXAMPLE

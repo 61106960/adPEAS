@@ -1687,10 +1687,10 @@ function Request-ADCSCertificate {
     Accepted formats:
     - "administrator"              - Username only; domain appended, creates UPN SAN
     - "administrator@contoso.com"  - Full UPN; used as-is, creates UPN SAN
-    - "srv-dc.contoso.com"         - FQDN; creates DNS SAN (for computer accounts)
+    - "dc01.contoso.com"           - FQDN; creates DNS SAN (for computer accounts)
 
     User example: -Impersonate "administrator" is equivalent to -Subject "CN=administrator" -UPN "administrator@contoso.com"
-    Computer example: -Impersonate "srv-dc.contoso.com" is equivalent to -Subject "CN=srv-dc" -DNS "srv-dc.contoso.com"
+    Computer example: -Impersonate "dc01.contoso.com" is equivalent to -Subject "CN=dc01" -DNS "dc01.contoso.com"
 
 .PARAMETER Subject
     Certificate subject name. The "CN=" prefix is added automatically if omitted.
@@ -2304,7 +2304,7 @@ function Request-ADCSCertificate {
 
             if ($Impersonate) {
                 # -Impersonate: derive Subject and SAN from a single value
-                # Detection: UPN (has @), FQDN (has dots like srv-dc.contoso.com), or simple name
+                # Detection: UPN (has @), FQDN (has dots like dc01.contoso.com), or simple name
                 if ($Impersonate -match '@') {
                     # Full UPN provided: "administrator@contoso.com"
                     $impersonateUPN = $Impersonate
@@ -2314,7 +2314,7 @@ function Request-ADCSCertificate {
                     Write-Log "$FunctionPrefix Impersonate resolved as UPN: Subject=$resolvedSubjectDN, UPN=$impersonateUPN"
                 }
                 elseif ($Impersonate -match '^[^@]+\.[^@]+\.[^@]+$') {
-                    # FQDN format: "srv-dc.contoso.com" (at least two dots, no @)
+                    # FQDN format: "dc01.contoso.com" (at least two dots, no @)
                     # Computer certificates use DNS SAN, not UPN
                     $hostPart = ($Impersonate -split '\.')[0]
                     $resolvedSubjectDN = "CN=$hostPart"
@@ -2322,7 +2322,7 @@ function Request-ADCSCertificate {
                     Write-Log "$FunctionPrefix Impersonate resolved as DNS (FQDN): Subject=$resolvedSubjectDN, DNS=$Impersonate"
                 }
                 else {
-                    # Simple username: "administrator" or short hostname: "srv-dc"
+                    # Simple username: "administrator" or short hostname: "dc01"
                     $impersonateUser = $Impersonate
                     if ($sessionDomain) {
                         $impersonateUPN = "$Impersonate@$sessionDomain"
@@ -2361,7 +2361,7 @@ function Request-ADCSCertificate {
                 elseif ($DNS) {
                     # -DNS specified without -Subject: derive CN from first DNS name (hostname part)
                     # ESC1 pattern for computer account impersonation:
-                    #   -DNS srv-dc.contoso.com  ->  Subject: CN=srv-dc
+                    #   -DNS dc01.contoso.com  ->  Subject: CN=dc01
                     $firstDNS = $DNS[0]
                     $hostPart = ($firstDNS -split '\.')[0]
                     $resolvedSubjectDN = "CN=$hostPart"
