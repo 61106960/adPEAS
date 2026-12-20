@@ -68683,9 +68683,7 @@ function Invoke-PortScan {
                 if ($names.Count -gt 0) {
                     Show-Progress -Activity 'Port scan' -Current 1 -Total 1 -Status "Resolving $($names.Count) computer name(s)"
                     $zoneAddresses = (Get-NetworkMapAddressMap -Name @($names) @connectionParams).Addresses
-                    $dnsServer = $null
-                    if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
-                    elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
+                    $dnsServer = Get-NetworkMapDnsServer
                     $index = 0
                     foreach ($name in $names) {
                         $index++
@@ -88317,6 +88315,21 @@ function Resolve-NetworkMapName {
         return @()
     }
 }
+function Get-NetworkMapDnsServer {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [switch]$NoLookup
+    )
+    if ($Script:LDAPContext['DnsServer']) { return [string]$Script:LDAPContext['DnsServer'] }
+    if ($Script:LDAPContext['ServerIP'])  { return [string]$Script:LDAPContext['ServerIP'] }
+    if ($NoLookup -or -not $Script:LDAPContext['Server']) { return $null }
+    $address = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
+    if ($address) { return $address }
+    Write-Log "[Get-NetworkMap] No address for $($Script:LDAPContext['Server']) - no DNS query"
+    return $null
+}
 function Get-NetworkMapAddressMap {
     [CmdletBinding()]
     param(
@@ -88470,13 +88483,7 @@ function Get-NetworkMap {
                 Write-Log "[Get-NetworkMap] The subnets of Sites and Services could not be read: $_"
                 $adSubnets = $null
             }
-            $dnsServer = $null
-            if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
-            elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
-            elseif ($Script:LDAPContext['Server'] -and -not $OPSEC) {
-                $dnsServer = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
-                if (-not $dnsServer) { Write-Log "[Get-NetworkMap] No address for $($Script:LDAPContext['Server']) - no DNS query" }
-            }
+            $dnsServer = Get-NetworkMapDnsServer -NoLookup:$OPSEC
             $subnets = @{}
             $mapped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
             $notInZones = 0
@@ -110490,7 +110497,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.16.0+20261218-1444"
+$Script:adPEASVersion = "2.16.0+20261220-1715"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

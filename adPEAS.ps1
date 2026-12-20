@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-18 14:44:18
-    Version: 2.16.0+20261218-1444
+    Build: 2026-12-20 17:15:42
+    Version: 2.16.0+20261220-1715
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -108177,9 +108177,7 @@ function Invoke-PortScan {
                 if ($names.Count -gt 0) {
                     Show-Progress -Activity 'Port scan' -Current 1 -Total 1 -Status "Resolving $($names.Count) computer name(s)"
                     $zoneAddresses = (Get-NetworkMapAddressMap -Name @($names) @connectionParams).Addresses
-                    $dnsServer = $null
-                    if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
-                    elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
+                    $dnsServer = Get-NetworkMapDnsServer
 
                     $index = 0
                     foreach ($name in $names) {
@@ -140481,6 +140479,41 @@ function Resolve-NetworkMapName {
     }
 }
 
+function Get-NetworkMapDnsServer {
+    <#
+    .SYNOPSIS
+    The DNS server Resolve-NetworkMapName asks: the session's, else the domain controller's.
+
+    .DESCRIPTION
+    The DNS server recorded for the session, else the address of the domain controller it is
+    bound to. A Windows-auth session records neither, only the name of its domain
+    controller; that name is resolved the way the LDAP connection found it. Returns nothing
+    when no address is known - Resolve-NetworkMapName then resolves nobody.
+
+    .PARAMETER NoLookup
+    Only what the session recorded: the name of the domain controller is not resolved, since
+    that is a DNS query of its own (-OPSEC).
+
+    .NOTES
+    Internal helper function, shared by Get-NetworkMap and Invoke-PortScan
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory=$false)]
+        [switch]$NoLookup
+    )
+
+    if ($Script:LDAPContext['DnsServer']) { return [string]$Script:LDAPContext['DnsServer'] }
+    if ($Script:LDAPContext['ServerIP'])  { return [string]$Script:LDAPContext['ServerIP'] }
+    if ($NoLookup -or -not $Script:LDAPContext['Server']) { return $null }
+
+    $address = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
+    if ($address) { return $address }
+    Write-Log "[Get-NetworkMap] No address for $($Script:LDAPContext['Server']) - no DNS query"
+    return $null
+}
+
 function Get-NetworkMapAddressMap {
     <#
     .SYNOPSIS
@@ -140785,15 +140818,7 @@ function Get-NetworkMap {
             }
 
             # ===== One entry per /24 =====
-            $dnsServer = $null
-            if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
-            elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
-            elseif ($Script:LDAPContext['Server'] -and -not $OPSEC) {
-                # A Windows-auth session records no address of its domain controller; its name
-                # is found the way the LDAP connection found it.
-                $dnsServer = [string](Resolve-adPEASName -Name ([string]$Script:LDAPContext['Server']))
-                if (-not $dnsServer) { Write-Log "[Get-NetworkMap] No address for $($Script:LDAPContext['Server']) - no DNS query" }
-            }
+            $dnsServer = Get-NetworkMapDnsServer -NoLookup:$OPSEC
 
             $subnets = @{}
             $mapped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -172758,7 +172783,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261218-1444"
+$Script:adPEASVersion = "2.16.0+20261220-1715"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

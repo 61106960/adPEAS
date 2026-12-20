@@ -671,9 +671,7 @@ function Invoke-PortScan {
                 if ($names.Count -gt 0) {
                     Show-Progress -Activity 'Port scan' -Current 1 -Total 1 -Status "Resolving $($names.Count) computer name(s)"
                     $zoneAddresses = (Get-NetworkMapAddressMap -Name @($names) @connectionParams).Addresses
-                    $dnsServer = $null
-                    if ($Script:LDAPContext['DnsServer']) { $dnsServer = [string]$Script:LDAPContext['DnsServer'] }
-                    elseif ($Script:LDAPContext['ServerIP']) { $dnsServer = [string]$Script:LDAPContext['ServerIP'] }
+                    $dnsServer = Get-NetworkMapDnsServer
 
                     $index = 0
                     foreach ($name in $names) {
