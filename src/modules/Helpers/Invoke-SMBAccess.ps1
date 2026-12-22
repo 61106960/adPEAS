@@ -9,7 +9,8 @@
     - Automatic credential handling (uses $Script:LDAPCredential or custom credentials)
     - PSDrive mounting for secure credential handling
     - Automatic SYSVOL/NETLOGON path detection
-    - Retry logic for transient network errors
+    - A share that could not be mounted is marked as failed for the session; later calls
+      for it return without trying again
     - Comprehensive error handling and logging
     - Automatic cleanup (PSDrive removal)
     - Nesting: a call made from inside another call's scriptblock for the same share runs
@@ -40,11 +41,6 @@
     Optional description for logging/debugging purposes.
     Helps identify what operation is being performed.
 
-.PARAMETER RetryCount
-    Number of retry attempts on transient network errors while mounting the share.
-    Default: 2. The scriptblock itself runs once: an exception in it is handled as
-    ErrorHandling says, and does not mark the share as failed.
-
 .PARAMETER Timeout
     Timeout in seconds for PSDrive mount operations.
     Default: 5 seconds (sufficient for LAN/VPN, quick failure on unreachable hosts)
@@ -54,6 +50,8 @@
     - Silent: Suppress errors, return $null (default)
     - Warn: Write warnings, continue execution
     - Stop: Throw errors, stop execution
+    A failed mount is not retried. The scriptblock runs once: an exception in it is
+    handled as above, and does not mark the share as failed.
 
 .EXAMPLE
     # Basic usage - SYSVOL access with auto-credentials
@@ -75,8 +73,8 @@
     }
 
 .EXAMPLE
-    # With retry logic and custom timeout
-    Invoke-SMBAccess -UNCPath "\\slowserver\share" -RetryCount 5 -Timeout 60 -ScriptBlock {
+    # Custom mount timeout
+    Invoke-SMBAccess -UNCPath "\\slowserver\share" -Timeout 60 -ScriptBlock {
         Get-Content "\\slowserver\share\file.txt"
     }
 
@@ -887,10 +885,6 @@ function Invoke-SMBAccess {
         [string]$Description,
 
         [Parameter(Mandatory=$false)]
-        [ValidateRange(0, 10)]
-        [int]$RetryCount = 2,
-
-        [Parameter(Mandatory=$false)]
         [ValidateRange(1, 300)]
         [int]$Timeout = 5,
 
@@ -1095,11 +1089,6 @@ function Invoke-SMBAccess {
                 $heldShare = $true
             }
 
-            # Execute with PSDrive mounting (secure credential handling)
-            $attempt = 0
-            $success = $false
-            $lastError = $null
-
             # Determine if we should use runspace for timeout control
             # For Kerberos sessions, we MUST NOT use runspace because:
             # 1. Runspace is an isolated execution context
@@ -1111,52 +1100,42 @@ function Invoke-SMBAccess {
                 Write-Log "[Invoke-SMBAccess] Kerberos session detected - using direct mount (no runspace) to preserve ticket context"
             }
 
-            while (-not $success -and $attempt -le $RetryCount) {
-                $attempt++
+            # PSDrive mounting for secure credential handling. A failed mount is not retried
+            # (user decision): what makes it fail in a domain - port 445 closed, the host or
+            # the share missing, access denied, a credential conflict - is still there a
+            # moment later. The catch block below marks the share as failed.
+            $driveName = "adPEAS_SMB_$(Get-Random -Minimum 1000 -Maximum 9999)"
 
-                if ($attempt -gt 1) {
-                    Write-Log "[Invoke-SMBAccess] Retry attempt $attempt of $RetryCount"
-                    Start-Sleep -Seconds 2
+            Write-Log "[Invoke-SMBAccess] Mounting PSDrive: $targetPath as ${driveName}:"
+
+            if ($kerberosSession -or $credToUse) {
+                # Direct mount in main process for:
+                # 1. Kerberos sessions (preserve ticket context from LSA cache)
+                # 2. Sessions with explicit credentials (credential object works in main process)
+                if ($credToUse) {
+                    Write-Log "[Invoke-SMBAccess] Direct mount with credentials"
+                    New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Credential $credToUse -Scope Script -ErrorAction Stop | Out-Null
+                } else {
+                    # Kerberos - no credentials needed, ticket in LSA cache is used automatically
+                    Write-Log "[Invoke-SMBAccess] Direct mount with Kerberos (ticket from LSA cache)"
+                    New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Scope Script -ErrorAction Stop | Out-Null
                 }
-
+                $driveMounted = $true
+                Write-Log "[Invoke-SMBAccess] PSDrive mounted successfully (direct)"
+            } else {
+                # Use runspace for timeout control when no credentials and no Kerberos
+                # This is for current user context where we want timeout protection
                 try {
-                    # PSDrive mounting for secure credential handling
-                    $driveName = "adPEAS_SMB_$(Get-Random -Minimum 1000 -Maximum 9999)"
+                    # Mount PSDrive with timeout using runspace
+                    # Note: Runspace provides true timeout control for slow/unreachable SMB targets
+                    $runspace = [runspacefactory]::CreateRunspace()
+                    $runspace.Open()
 
-                    Write-Log "[Invoke-SMBAccess] Mounting PSDrive: $targetPath as ${driveName}:"
+                    $powershell = [powershell]::Create()
+                    $powershell.Runspace = $runspace
 
-                    if ($kerberosSession -or $credToUse) {
-                        # Direct mount in main process for:
-                        # 1. Kerberos sessions (preserve ticket context from LSA cache)
-                        # 2. Sessions with explicit credentials (credential object works in main process)
-                        try {
-                            if ($credToUse) {
-                                Write-Log "[Invoke-SMBAccess] Direct mount with credentials"
-                                New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Credential $credToUse -Scope Script -ErrorAction Stop | Out-Null
-                            } else {
-                                # Kerberos - no credentials needed, ticket in LSA cache is used automatically
-                                Write-Log "[Invoke-SMBAccess] Direct mount with Kerberos (ticket from LSA cache)"
-                                New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Scope Script -ErrorAction Stop | Out-Null
-                            }
-                            $driveMounted = $true
-                            Write-Log "[Invoke-SMBAccess] PSDrive mounted successfully (direct)"
-                        } catch {
-                            throw $_.Exception.Message
-                        }
-                    } else {
-                        # Use runspace for timeout control when no credentials and no Kerberos
-                        # This is for current user context where we want timeout protection
-                        try {
-                            # Mount PSDrive with timeout using runspace
-                            # Note: Runspace provides true timeout control for slow/unreachable SMB targets
-                            $runspace = [runspacefactory]::CreateRunspace()
-                            $runspace.Open()
-
-                            $powershell = [powershell]::Create()
-                            $powershell.Runspace = $runspace
-
-                            # Build the script dynamically
-                            $scriptText = @"
+                    # Build the script dynamically
+                    $scriptText = @"
 param(`$driveName, `$targetPath)
 try {
     New-PSDrive -Name `$driveName -PSProvider FileSystem -Root `$targetPath -Scope Global -ErrorAction Stop | Out-Null
@@ -1165,74 +1144,49 @@ try {
     return @{ Success = `$false; Error = `$_.Exception.Message }
 }
 "@
-                            $null = $powershell.AddScript($scriptText)
-                            $null = $powershell.AddParameter('driveName', $driveName)
-                            $null = $powershell.AddParameter('targetPath', $targetPath)
+                    $null = $powershell.AddScript($scriptText)
+                    $null = $powershell.AddParameter('driveName', $driveName)
+                    $null = $powershell.AddParameter('targetPath', $targetPath)
 
-                            $asyncResult = $powershell.BeginInvoke()
+                    $asyncResult = $powershell.BeginInvoke()
 
-                            # Wait with actual timeout
-                            $timeoutMs = $Timeout * 1000
-                            $completed = $asyncResult.AsyncWaitHandle.WaitOne($timeoutMs)
+                    # Wait with actual timeout
+                    $timeoutMs = $Timeout * 1000
+                    $completed = $asyncResult.AsyncWaitHandle.WaitOne($timeoutMs)
 
-                            if ($completed) {
-                                # Operation completed within timeout
-                                $result = $powershell.EndInvoke($asyncResult)
+                    if ($completed) {
+                        # Operation completed within timeout
+                        $result = $powershell.EndInvoke($asyncResult)
 
-                                if ($result -and $result.Success) {
-                                    $driveMounted = $true
-                                    Write-Log "[Invoke-SMBAccess] PSDrive mounted successfully (runspace)"
-                                } else {
-                                    $errorMsg = if ($result -and $result.Error) { $result.Error } else { "Unknown error during PSDrive mount" }
-                                    throw $errorMsg
-                                }
-                            } else {
-                                # True timeout - operation did not complete
-                                Write-Log "[Invoke-SMBAccess] PSDrive mount timeout after $Timeout seconds - aborting runspace"
-                                throw "PSDrive mount timeout after $Timeout seconds (SMB connection could not be established)"
-                            }
-                        } finally {
-                            # Cleanup runspace resources
-                            if ($powershell) {
-                                $powershell.Stop()
-                                $powershell.Dispose()
-                            }
-                            if ($runspace) {
-                                $runspace.Close()
-                                $runspace.Dispose()
-                            }
+                        if ($result -and $result.Success) {
+                            $driveMounted = $true
+                            Write-Log "[Invoke-SMBAccess] PSDrive mounted successfully (runspace)"
+                        } else {
+                            $errorMsg = if ($result -and $result.Error) { $result.Error } else { "Unknown error during PSDrive mount" }
+                            throw $errorMsg
                         }
+                    } else {
+                        # True timeout - operation did not complete
+                        Write-Log "[Invoke-SMBAccess] PSDrive mount timeout after $Timeout seconds - aborting runspace"
+                        throw "PSDrive mount timeout after $Timeout seconds (SMB connection could not be established)"
                     }
-
-                    # Mounted. What is retried is the mount, never the block - see below.
-                    $success = $true
-                } catch {
-                    $lastError = $_
-                    Write-Log "[Invoke-SMBAccess] Error on attempt ${attempt}: $_"
-
-                    # Check if error is retryable using central error code module
-                    $errorInfo = Get-ExceptionErrorInfo -Exception $_.Exception -Context "SMB"
-                    Write-Log "[Invoke-SMBAccess] Error analysis: $($errorInfo.Name) - $($errorInfo.Message) (Retryable: $($errorInfo.IsRetryable))"
-
-                    if (-not $errorInfo.IsRetryable -or $attempt -gt $RetryCount) {
-                        # Non-retryable error or max retries reached
-                        throw
+                } finally {
+                    # Cleanup runspace resources
+                    if ($powershell) {
+                        $powershell.Stop()
+                        $powershell.Dispose()
+                    }
+                    if ($runspace) {
+                        $runspace.Close()
+                        $runspace.Dispose()
                     }
                 }
             }
 
-            # The loop throws on its last failed attempt itself; this keeps the block below
-            # off a share that was not mounted should that ever change.
-            if (-not $success) {
-                throw $lastError
-            }
-
-            # The block runs once, on the mounted share. It used to run inside the retry
-            # loop, so an exception in it counted as a failed mount: the block ran again,
-            # beside whatever it had collected the first time, and then the share was cached
-            # as failed - every later access to it was turned away for the rest of the
-            # session. One check that broke on one file left each SYSVOL check after it
-            # reading nothing, and saying so as a result.
+            # The block runs once, on the mounted share. An exception in it is no failed
+            # mount: it is handled as ErrorHandling says, and the share is not marked as
+            # failed - it is reachable, and the mark would turn every later access to it
+            # away for the rest of the session.
             try {
                 & $ScriptBlock $targetPath
             } catch {

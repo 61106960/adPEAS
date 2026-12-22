@@ -344,7 +344,7 @@ function Add-GPOContentFromShare {
     # The scriptblock gets the root Invoke-SMBAccess mounted, which is not always the one it
     # was given: a SimpleBind session with its own DNS server swaps the host name for an
     # address the local resolver does not know.
-    $read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -RetryCount 0 -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
+    $read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
         $redirectMountedRoot = $redirectShareRoot
         if ($args.Count -gt 0 -and $args[0]) { $redirectMountedRoot = [string]$args[0] }
         $redirectFolder = $redirectMountedRoot + $redirectShareRest

@@ -163,7 +163,7 @@ function Read-UNCPathAccess {
         # The scriptblock gets the root Invoke-SMBAccess mounted, which is not always the
         # one it was given: a SimpleBind session with its own DNS server swaps the host
         # name for an address the local resolver does not know.
-        $read = @(Invoke-SMBAccess -UNCPath $uncShareRoot -RetryCount 0 -Description "Reading the NTFS permissions of $Path" -ScriptBlock {
+        $read = @(Invoke-SMBAccess -UNCPath $uncShareRoot -Description "Reading the NTFS permissions of $Path" -ScriptBlock {
             $uncMountedRoot = $uncShareRoot
             if ($args.Count -gt 0 -and $args[0]) { $uncMountedRoot = [string]$args[0] }
 

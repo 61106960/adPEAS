@@ -48026,9 +48026,6 @@ function Invoke-SMBAccess {
 	    [Parameter(Mandatory=$false)]
 	    [string]$Description,
 	    [Parameter(Mandatory=$false)]
-	    [ValidateRange(0, 10)]
-	    [int]$RetryCount = 2,
-	    [Parameter(Mandatory=$false)]
 	    [ValidateRange(1, 300)]
 	    [int]$Timeout = 5,
 	    [Parameter(Mandatory=$false)]
@@ -48158,37 +48155,24 @@ function Invoke-SMBAccess {
 	            $Script:SMBHeldShares[$shareKey] = $operationDesc
 	            $heldShare = $true
 	        }
-	        $attempt = 0
-	        $success = $false
-	        $lastError = $null
 	        $kerberosSession = $Script:LDAPContext -and $Script:LDAPContext['KerberosUsed']
 	        if ($kerberosSession) {
 	        }
-	        while (-not $success -and $attempt -le $RetryCount) {
-	            $attempt++
-	            if ($attempt -gt 1) {
-	                Start-Sleep -Seconds 2
+	        $driveName = "adPEAS_SMB_$(Get-Random -Minimum 1000 -Maximum 9999)"
+	        if ($kerberosSession -or $credToUse) {
+	            if ($credToUse) {
+	                New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Credential $credToUse -Scope Script -ErrorAction Stop | Out-Null
+	            } else {
+	                New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Scope Script -ErrorAction Stop | Out-Null
 	            }
+	            $driveMounted = $true
+	        } else {
 	            try {
-	                $driveName = "adPEAS_SMB_$(Get-Random -Minimum 1000 -Maximum 9999)"
-	                if ($kerberosSession -or $credToUse) {
-	                    try {
-	                        if ($credToUse) {
-	                            New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Credential $credToUse -Scope Script -ErrorAction Stop | Out-Null
-	                        } else {
-	                            New-PSDrive -Name $driveName -PSProvider FileSystem -Root $targetPath -Scope Script -ErrorAction Stop | Out-Null
-	                        }
-	                        $driveMounted = $true
-	                    } catch {
-	                        throw $_.Exception.Message
-	                    }
-	                } else {
-	                    try {
-	                        $runspace = [runspacefactory]::CreateRunspace()
-	                        $runspace.Open()
-	                        $powershell = [powershell]::Create()
-	                        $powershell.Runspace = $runspace
-	                        $scriptText = @"
+	                $runspace = [runspacefactory]::CreateRunspace()
+	                $runspace.Open()
+	                $powershell = [powershell]::Create()
+	                $powershell.Runspace = $runspace
+	                $scriptText = @"
 param(`$driveName, `$targetPath)
 try {
     New-PSDrive -Name `$driveName -PSProvider FileSystem -Root `$targetPath -Scope Global -ErrorAction Stop | Out-Null
@@ -48197,45 +48181,33 @@ try {
     return @{ Success = `$false; Error = `$_.Exception.Message }
 }
 "@
-	                        $null = $powershell.AddScript($scriptText)
-	                        $null = $powershell.AddParameter('driveName', $driveName)
-	                        $null = $powershell.AddParameter('targetPath', $targetPath)
-	                        $asyncResult = $powershell.BeginInvoke()
-	                        $timeoutMs = $Timeout * 1000
-	                        $completed = $asyncResult.AsyncWaitHandle.WaitOne($timeoutMs)
-	                        if ($completed) {
-	                            $result = $powershell.EndInvoke($asyncResult)
-	                            if ($result -and $result.Success) {
-	                                $driveMounted = $true
-	                            } else {
-	                                $errorMsg = if ($result -and $result.Error) { $result.Error } else { "Unknown error during PSDrive mount" }
-	                                throw $errorMsg
-	                            }
-	                        } else {
-	                            throw "PSDrive mount timeout after $Timeout seconds (SMB connection could not be established)"
-	                        }
-	                    } finally {
-	                        if ($powershell) {
-	                            $powershell.Stop()
-	                            $powershell.Dispose()
-	                        }
-	                        if ($runspace) {
-	                            $runspace.Close()
-	                            $runspace.Dispose()
-	                        }
+	                $null = $powershell.AddScript($scriptText)
+	                $null = $powershell.AddParameter('driveName', $driveName)
+	                $null = $powershell.AddParameter('targetPath', $targetPath)
+	                $asyncResult = $powershell.BeginInvoke()
+	                $timeoutMs = $Timeout * 1000
+	                $completed = $asyncResult.AsyncWaitHandle.WaitOne($timeoutMs)
+	                if ($completed) {
+	                    $result = $powershell.EndInvoke($asyncResult)
+	                    if ($result -and $result.Success) {
+	                        $driveMounted = $true
+	                    } else {
+	                        $errorMsg = if ($result -and $result.Error) { $result.Error } else { "Unknown error during PSDrive mount" }
+	                        throw $errorMsg
 	                    }
+	                } else {
+	                    throw "PSDrive mount timeout after $Timeout seconds (SMB connection could not be established)"
 	                }
-	                $success = $true
-	            } catch {
-	                $lastError = $_
-	                $errorInfo = Get-ExceptionErrorInfo -Exception $_.Exception -Context "SMB"
-	                if (-not $errorInfo.IsRetryable -or $attempt -gt $RetryCount) {
-	                    throw
+	            } finally {
+	                if ($powershell) {
+	                    $powershell.Stop()
+	                    $powershell.Dispose()
+	                }
+	                if ($runspace) {
+	                    $runspace.Close()
+	                    $runspace.Dispose()
 	                }
 	            }
-	        }
-	        if (-not $success) {
-	            throw $lastError
 	        }
 	        try {
 	            & $ScriptBlock $targetPath
@@ -48437,7 +48409,7 @@ function Read-UNCPathAccess {
 	    $uncRest = [string]$readRoot.Rest
 	    $uncParentRest = ''
 	    if ($uncRest) { $uncParentRest = $uncRest.Substring(0, $uncRest.LastIndexOf([char]0x5C)) }
-	    $read = @(Invoke-SMBAccess -UNCPath $uncShareRoot -RetryCount 0 -Description "Reading the NTFS permissions of $Path" -ScriptBlock {
+	    $read = @(Invoke-SMBAccess -UNCPath $uncShareRoot -Description "Reading the NTFS permissions of $Path" -ScriptBlock {
 	        $uncMountedRoot = $uncShareRoot
 	        if ($args.Count -gt 0 -and $args[0]) { $uncMountedRoot = [string]$args[0] }
 	        $fileRules = $null
@@ -48746,7 +48718,7 @@ function Add-GPOContentFromShare {
 	}
 	$redirectShareRoot = [string]$readRoot.Root
 	$redirectShareRest = [string]$readRoot.Rest
-	$read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -RetryCount 0 -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
+	$read = @(Invoke-SMBAccess -UNCPath $redirectShareRoot -Description "Reading the policy content at $($Entry.Path)" -ScriptBlock {
 	    $redirectMountedRoot = $redirectShareRoot
 	    if ($args.Count -gt 0 -and $args[0]) { $redirectMountedRoot = [string]$args[0] }
 	    $redirectFolder = $redirectMountedRoot + $redirectShareRest
@@ -107306,7 +107278,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.0+20261222-1507"
+$Script:adPEASVersion = "2.16.0+20261222-1535"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
