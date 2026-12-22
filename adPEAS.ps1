@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-22 12:49:53
-    Version: 2.16.0+20261222-1249
+    Build: 2026-12-22 13:15:37
+    Version: 2.16.0+20261222-1315
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -106116,7 +106116,9 @@ function Export-adPEASFile {
 
 .PARAMETER NoFallback
     Disables automatic WMI fallback when SMB fails.
-    By default, if SMB fails due to port/connectivity issues, WMI is tried.
+    By default, if SMB fails due to port/connectivity issues, or because this logon session
+    already holds a connection to the host under other credentials (Windows allows one set
+    per server, so the given credentials could not be tested over SMB), WMI is tried.
 
 .EXAMPLE
     Test-RemoteAdminAccess -ComputerName "SERVER01"
@@ -106224,11 +106226,16 @@ function Test-RemoteAdminAccess {
             }
 
             # A bare username would be treated as a local account by SMB/WMI - prefix the
-            # NetBIOS name of the connected domain, same normalization as Connect-adPEAS
+            # NetBIOS name of the connected domain. That name is read from the crossRef at
+            # connect time and need not be the first label of the DNS name (a domain
+            # corp.contoso.com can be CONTOSO), which is only the fallback.
             $CredentialUsername = $Username
             if ($Username -notmatch '\\' -and $Username -notmatch '@') {
                 if ($Script:LDAPContext -and $Script:LDAPContext['Domain']) {
-                    $NetBIOSDomain = ($Script:LDAPContext['Domain'] -split '\.')[0].ToUpper()
+                    $NetBIOSDomain = [string]$Script:LDAPContext['DomainNetBIOS']
+                    if (-not $NetBIOSDomain) {
+                        $NetBIOSDomain = ($Script:LDAPContext['Domain'] -split '\.')[0].ToUpper()
+                    }
                     $CredentialUsername = "$NetBIOSDomain\$Username"
                     Write-Log "[Test-RemoteAdminAccess] Username normalized for SMB: $Username -> $CredentialUsername"
                 }
@@ -106296,6 +106303,11 @@ function Test-RemoteAdminAccess {
 
                 $hresult = $Exception.HResult
                 $win32Code = if ($hresult) { $hresult -band 0xFFFF } else { 0 }
+                # New-PSDrive reports a failed mapping as Win32Exception, whose HResult is
+                # always E_FAIL (0x80004005); the Win32 code is in NativeErrorCode (measured).
+                if ($Exception -is [System.ComponentModel.Win32Exception]) {
+                    $win32Code = $Exception.NativeErrorCode
+                }
 
                 # Win32 Error Codes (language-independent):
                 # 5    = ERROR_ACCESS_DENIED
@@ -106320,8 +106332,12 @@ function Test-RemoteAdminAccess {
                         $errorInfo.IsAccessDenied = $true
                     }
                     1219 {
-                        $errorInfo.Message = "Session credential conflict"
-                        $errorInfo.IsAccessDenied = $true
+                        # This logon session already holds an SMB connection to the host
+                        # under other credentials, and Windows allows one set per server:
+                        # the given credentials were never presented. WMI authenticates
+                        # on its own connection and can still test them.
+                        $errorInfo.Message = "Session credential conflict - an existing connection to this host uses other credentials, the given ones were not tested"
+                        $errorInfo.ShouldFallback = $true
                     }
                     { $_ -in @(53, 67) } {
                         $errorInfo.Message = "Network path not found"
@@ -106444,16 +106460,6 @@ function Test-RemoteAdminAccess {
                             $errInfo = Get-Win32ErrorInfo -Exception $_.Exception -Context "SMB"
                             $smbResult.Error = $errInfo.Message
                             $smbResult.ShouldFallback = $errInfo.ShouldFallback
-
-                            # Special handling for credential conflict - try existing session
-                            $win32Code = if ($_.Exception.HResult) { $_.Exception.HResult -band 0xFFFF } else { 0 }
-                            if ($win32Code -eq 1219) {
-                                $testPathResult = Test-Path -Path $adminShare -ErrorAction SilentlyContinue
-                                if ($testPathResult) {
-                                    $smbResult.Success = $true
-                                    $smbResult.Error = $null
-                                }
-                            }
                         } finally {
                             # Always remove PSDrive
                             if ($psDrive) {
@@ -172786,7 +172792,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261222-1249"
+$Script:adPEASVersion = "2.16.0+20261222-1315"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

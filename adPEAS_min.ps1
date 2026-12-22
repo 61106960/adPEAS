@@ -67555,7 +67555,10 @@ function Test-RemoteAdminAccess {
             $CredentialUsername = $Username
             if ($Username -notmatch '\\' -and $Username -notmatch '@') {
                 if ($Script:LDAPContext -and $Script:LDAPContext['Domain']) {
-                    $NetBIOSDomain = ($Script:LDAPContext['Domain'] -split '\.')[0].ToUpper()
+                    $NetBIOSDomain = [string]$Script:LDAPContext['DomainNetBIOS']
+                    if (-not $NetBIOSDomain) {
+                        $NetBIOSDomain = ($Script:LDAPContext['Domain'] -split '\.')[0].ToUpper()
+                    }
                     $CredentialUsername = "$NetBIOSDomain\$Username"
                     Write-Log "[Test-RemoteAdminAccess] Username normalized for SMB: $Username -> $CredentialUsername"
                 }
@@ -67604,6 +67607,9 @@ function Test-RemoteAdminAccess {
                 }
                 $hresult = $Exception.HResult
                 $win32Code = if ($hresult) { $hresult -band 0xFFFF } else { 0 }
+                if ($Exception -is [System.ComponentModel.Win32Exception]) {
+                    $win32Code = $Exception.NativeErrorCode
+                }
                 switch ($win32Code) {
                     5 {
                         $errorInfo.Message = "Access denied"
@@ -67614,8 +67620,8 @@ function Test-RemoteAdminAccess {
                         $errorInfo.IsAccessDenied = $true
                     }
                     1219 {
-                        $errorInfo.Message = "Session credential conflict"
-                        $errorInfo.IsAccessDenied = $true
+                        $errorInfo.Message = "Session credential conflict - an existing connection to this host uses other credentials, the given ones were not tested"
+                        $errorInfo.ShouldFallback = $true
                     }
                     { $_ -in @(53, 67) } {
                         $errorInfo.Message = "Network path not found"
@@ -67715,14 +67721,6 @@ function Test-RemoteAdminAccess {
                             $errInfo = Get-Win32ErrorInfo -Exception $_.Exception -Context "SMB"
                             $smbResult.Error = $errInfo.Message
                             $smbResult.ShouldFallback = $errInfo.ShouldFallback
-                            $win32Code = if ($_.Exception.HResult) { $_.Exception.HResult -band 0xFFFF } else { 0 }
-                            if ($win32Code -eq 1219) {
-                                $testPathResult = Test-Path -Path $adminShare -ErrorAction SilentlyContinue
-                                if ($testPathResult) {
-                                    $smbResult.Success = $true
-                                    $smbResult.Error = $null
-                                }
-                            }
                         } finally {
                             if ($psDrive) {
                                 try { Remove-PSDrive -Name $driveName -Force -ErrorAction SilentlyContinue } catch { }
@@ -110497,7 +110495,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.16.0+20261222-1249"
+$Script:adPEASVersion = "2.16.0+20261222-1315"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
