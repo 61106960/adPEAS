@@ -1021,7 +1021,7 @@ What decides is whether a migration can have written the entry. DsAddSidHistory 
 | Well-known privileged RID of another domain of this forest | Finding |
 | Well-known privileged RID of another forest on an object without that RID | Finding |
 | Any other SID of this domain, or an unprivileged well-known SID | Finding (not a migration artifact) |
-| Well-known privileged RID of another forest on the group with the same RID | Hint (a migrated well-known group) |
+| Well-known privileged RID of another forest on the principal with the same RID | Hint (a migrated well-known group, or the built-in Administrator) |
 | Any other SID of another domain | Hint, with `-IncludeNonPrivileged` (migration artifact) |
 
 **Usage**:

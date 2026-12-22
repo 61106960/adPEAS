@@ -5863,7 +5863,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "Privileged SID of Another Domain in SID History"
         Risk = "Hint"
         BaseScore = 35
-        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known group of another forest into the group with the same RID when that group is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
+        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known principal of another forest - a group such as Domain Admins, or the built-in Administrator - into the principal with the same RID when it is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
         Impact = @(
             "If SID filtering is not enforced on the trust, the SID is honoured and grants privileged access from the other domain"
             "If the source domain is gone, the SID still lands in the token at every logon here and is honoured by every ACL that names it - sidHistorySource says whether a trust or the forest still leads to it"

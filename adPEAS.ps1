@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-20 17:42:43
-    Version: 2.16.0+20261220-1742
+    Build: 2026-12-22 12:49:53
+    Version: 2.16.0+20261222-1249
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -15344,7 +15344,7 @@ Set-ADComputer -Identity 'TIER0_COMPUTER$' -Replace @{ 'msDS-SupportedEncryption
         Title = "Privileged SID of Another Domain in SID History"
         Risk = "Hint"
         BaseScore = 35
-        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known group of another forest into the group with the same RID when that group is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
+        Description = "This object carries a privileged SID of another domain in sIDHistory that a migration can explain: DsAddSidHistory writes the SID of a well-known principal of another forest - a group such as Domain Admins, or the built-in Administrator - into the principal with the same RID when it is migrated. Across a trust without SID filtering the SID is honoured as what it was in the source domain, and if the source domain is gone it is clutter. A well-known privileged SID on any other object is no migration result and is reported as an injection."
         Impact = @(
             "If SID filtering is not enforced on the trust, the SID is honoured and grants privileged access from the other domain"
             "If the source domain is gone, the SID still lands in the token at every logon here and is honoured by every ACL that names it - sidHistorySource says whether a trust or the forest still leads to it"
@@ -130321,7 +130321,8 @@ function Get-SIDHistoryInjection {
             #       injection. Any other RID: the same anomaly with a less obvious target.
             #   well-known privileged RID of a domain of this forest -> injection.
             #   well-known privileged RID of another forest -> injection, unless the object
-            #       is a group with that very RID (a migrated well-known group).
+            #       carries that very RID (a migrated well-known group, or the built-in
+            #       Administrator migrated onto this domain's Administrator).
             #   any other SID of another domain -> migration leftover.
             $ownDomainSID = $Script:LDAPContext.DomainSID
             if ([string]::IsNullOrWhiteSpace($ownDomainSID)) {
@@ -130457,17 +130458,19 @@ function Get-SIDHistoryInjection {
                         }
 
                         # A well-known privileged RID of another domain: what DsAddSidHistory
-                        # allows there is a group of the same RID, and only across forests.
+                        # allows there is the principal with the same RID, and only across
+                        # forests. A well-known RID names one object type (-500 a user, -512
+                        # a group), so the same RID is the same type as well.
                         $injectedForeign = $false
                         if ($isPrivilegedRID -and $isForeignDomain -and $isWellKnownPrivilegedRID) {
                             $sourceDomainOfSID = $sidString -replace '-\d+$', ''
                             $fromThisForest = ($null -ne $forestDomains -and $forestDomains.ContainsKey($sourceDomainOfSID))
                             $objectRID = Get-SIDRIDSuffix -SID ([string]$obj.objectSid)
-                            $isSameRIDGroup = (@($obj.objectClass) -contains 'group') -and ($objectRID -eq $ridSuffix)
+                            $isSameRIDPrincipal = ($objectRID -eq $ridSuffix)
                             if ($fromThisForest) {
                                 $injectedForeign = $true
                                 $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'Forest' -Force
-                            } elseif (-not $isSameRIDGroup) {
+                            } elseif (-not $isSameRIDPrincipal) {
                                 $injectedForeign = $true
                                 $sidInfo | Add-Member -NotePropertyName 'Origin' -NotePropertyValue 'OtherForest' -Force
                             }
@@ -130518,7 +130521,7 @@ function Get-SIDHistoryInjection {
                             $reasons += 'it belongs to another domain of this forest, and a migration within a forest carries the account''s own SID'
                         }
                         if ($origins -contains 'OtherForest') {
-                            $reasons += 'it is a well-known privileged RID of another forest on an object that does not carry that RID, where DsAddSidHistory writes it only into a group with the same RID'
+                            $reasons += 'it is a well-known privileged RID of another forest on an object that does not carry that RID, where DsAddSidHistory writes it only into the principal with the same RID'
                         }
                         $obj | Add-Member -NotePropertyName 'sidHistoryNotFromSourceDomain' -NotePropertyValue (
                             $(if ($ownDomainSID) {
@@ -130551,7 +130554,7 @@ function Get-SIDHistoryInjection {
 
                         $obj | Add-Member -NotePropertyName 'foreignPrivilegedSIDHistory' -NotePropertyValue $foreignPrivilegedDisplay -Force
                         $obj | Add-Member -NotePropertyName 'sidHistoryForeignPrivileged' -NotePropertyValue (
-                            'This is a privileged SID of another domain that a migration can explain - a well-known group migrated with DsAddSidHistory carries it in a group with the same RID. Across a trust without SID filtering it is honoured as what it was in the source domain, and sidHistorySource says whether a trust still leads there.'
+                            'This is a privileged SID of another domain that a migration can explain - a well-known principal migrated with DsAddSidHistory (a group such as Domain Admins, or the built-in Administrator) carries it in the principal with the same RID. Across a trust without SID filtering it is honoured as what it was in the source domain, and sidHistorySource says whether a trust still leads there.'
                         ) -Force
                         $obj | Add-Member -NotePropertyName 'sidHistorySource' -NotePropertyValue $sourceDisplay -Force
 
@@ -172783,7 +172786,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261220-1742"
+$Script:adPEASVersion = "2.16.0+20261222-1249"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
