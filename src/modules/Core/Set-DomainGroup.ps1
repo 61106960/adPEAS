@@ -121,7 +121,7 @@ function Set-DomainGroup {
 
 .EXAMPLE
     Set-DomainGroup -Identity "IT-Support" -SetScope DomainLocal
-    Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-1111111111-2222222222-3333333333-1105"
+    Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-4444444444-5555555555-6666666666-1105"
     Changes the global group to Domain Local (via Universal), then adds a user of a trusted
     domain outside the forest by its SID.
 

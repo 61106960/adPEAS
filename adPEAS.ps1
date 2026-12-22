@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-22 13:15:37
-    Version: 2.16.0+20261222-1315
+    Build: 2026-12-22 13:46:37
+    Version: 2.16.0+20261222-1346
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -49807,8 +49807,9 @@ function Get-DomainGPO {
     - DisplayName: "Default Domain Policy" (wildcards supported)
 
 .PARAMETER AppliedToOU
-    Returns all GPOs that are applied to the specified OU (DN format).
-    Finds GPOs by querying the OU's gPLink attribute.
+    Returns the GPOs linked to the specified OU (DN format): the ones its own gPLink
+    attribute names, disabled links included. GPOs that reach the OU from a parent OU, the
+    domain or a site are not returned.
 
 .PARAMETER Enabled
     Only fully enabled GPOs (flags=0).
@@ -49830,8 +49831,9 @@ function Get-DomainGPO {
     Alternative SearchBase (DN). Default: CN=Policies,CN=System,DC=domain,DC=com
 
 .PARAMETER ShowLinkedOU
-    Returns only the OUs where the GPO is linked (array of DNs).
-    Similar to -ShowMembers in Get-DomainGroup.
+    Returns only the OUs and the domain object whose gPLink names the GPO (array of DNs),
+    disabled links included. Links on sites live in the configuration partition and are
+    not returned. Similar to -ShowMembers in Get-DomainGroup.
     Does not return the GPO object itself.
 
 .PARAMETER ShowDangerousSettings
@@ -49862,7 +49864,7 @@ function Get-DomainGPO {
 
 .EXAMPLE
     Get-DomainGPO -AppliedToOU "OU=Workstations,DC=contoso,DC=com"
-    Returns all GPOs applied to the Workstations OU.
+    Returns the GPOs linked to the Workstations OU itself.
 
 .EXAMPLE
     Get-DomainGPO -Enabled
@@ -49874,7 +49876,7 @@ function Get-DomainGPO {
 
 .EXAMPLE
     Get-DomainGPO -Identity "Default Domain Policy" -ShowLinkedOU
-    Returns only the OUs where Default Domain Policy is linked (array of DNs).
+    Returns only the OUs and the domain object where Default Domain Policy is linked (array of DNs).
 
 .EXAMPLE
     Get-DomainGPO -ShowDangerousSettings
@@ -50006,7 +50008,7 @@ function Get-DomainGPO {
                 Write-Log "[Get-DomainGPO] Filtering for disabled GPOs (flags=3)"
             }
 
-            # AppliedToOU filter - search for GPOs applied to specific OU
+            # AppliedToOU filter - the GPOs the OU's own gPLink names
             if ($AppliedToOU) {
                 Write-Log "[Get-DomainGPO] Searching for GPOs applied to OU: $AppliedToOU"
 
@@ -50351,15 +50353,13 @@ function Get-DomainGPO {
                                 [System.DirectoryServices.ActiveDirectoryRights]::GenericWrite
                             )
 
-                            # The rights were read with a bare -band, which asks whether the
-                            # masks overlap. GenericAll is 0xF01FF and GenericWrite carries
-                            # ReadControl, so the read and Apply Group Policy ACE every GPO
-                            # grants Authenticated Users overlapped both, and every GPO
-                            # reported that broad group as holding GenericAll - Critical. The
-                            # SDDL generic bit an attacker's tooling writes (GA, 0x10000000)
-                            # overlapped none of them and was missed. Test-ADRightsMask
-                            # requires every bit of the right, generic bits expanded. Read as
-                            # the GPO check reads them besides: an inherit-only ACE grants
+                            # Test-ADRightsMask requires every bit of the right, generic bits
+                            # expanded. A bare -band only asks whether the masks overlap:
+                            # GenericAll is 0xF01FF and GenericWrite carries ReadControl, so the
+                            # read and Apply Group Policy ACE every GPO grants Authenticated
+                            # Users would overlap both, while the SDDL generic bit an attacker's
+                            # tooling writes (GA, 0x10000000) overlaps neither. Read as the GPO
+                            # check reads them besides: an inherit-only ACE grants
                             # nothing on the GPO, an object ACE grants its mask on the node
                             # its GUID names only (MS-ADTS 5.1.3.3.3), and an explicit Deny
                             # of the same trustee takes the right away.
@@ -54531,7 +54531,7 @@ function Set-DomainGroup {
 
 .EXAMPLE
     Set-DomainGroup -Identity "IT-Support" -SetScope DomainLocal
-    Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-1111111111-2222222222-3333333333-1105"
+    Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-4444444444-5555555555-6666666666-1105"
     Changes the global group to Domain Local (via Universal), then adds a user of a trusted
     domain outside the forest by its SID.
 
@@ -66991,6 +66991,7 @@ function Test-IsPrivileged {
     - 'OU': ACLs on Organizational Units
     - 'Container': ACLs on containers like CN=Computers
     - 'Object': ACLs on individual objects (users, computers, groups)
+    - 'GPO': ACLs on Group Policy objects and their folders in SYSVOL
 
 .OUTPUTS
     [PSCustomObject] with:
@@ -67048,9 +67049,9 @@ function Test-IsExpectedACLIdentity {
             elseif (($SID -in $Script:BroadGroupSIDs) -or (Test-IsBroadGroupRID -SID $SID)) {
                 # Don't skip completely - only skip "All Properties" findings.
                 # The RID check matters: Domain Users is domain-relative (-513) and lives
-                # in $Script:BroadGroupRIDSuffixes, not in the static SID list, so it used
-                # to keep the blanket read finding that Authenticated Users and Everyone
-                # were exempt from - the same default right treated two different ways.
+                # in $Script:BroadGroupRIDSuffixes, not in the static SID list; without it
+                # Domain Users would keep the blanket read finding that Authenticated Users
+                # and Everyone are exempt from.
                 $result.Skip = $false
                 $result.SkipAllPropertiesOnly = $true
                 $result.Reason = "Broad group (has default read rights)"
@@ -74860,8 +74861,7 @@ try {
     Shared by the two checks that read NTFS permissions over SMB: Get-GPOPermissions for the
     policy folder in SYSVOL, and Get-GPOScheduledTasks for the program a SYSTEM or privileged
     task starts from a share. Both ask the same question - who besides the accounts expected to
-    administer Group Policy can change what a policy makes every computer in scope run -
-    and the evaluation used to exist only inside the first of them.
+    administer Group Policy can change what a policy makes every computer in scope run.
 
     Deny first and per trustee: a Deny rule wins the access check, so an Allow it covers
     grants nothing. Masks rather than names, because FileSystemRights is a flag field and
@@ -74870,9 +74870,13 @@ try {
 
     The same two gates the directory half of Get-GPOPermissions uses, so one identity is not
     expected on the object and a finding on its folder:
-      Test-IsExpectedACLIdentity -Context 'GPO'   skips the default administrators
-      Test-IsExpectedInScope -Scope 'GPO'         skips Expected, and Attention unless
+      Test-IsExpectedACLIdentity -Context 'GPO'   skips SELF and CREATOR OWNER
+      Test-IsExpectedInScope -Scope 'GPO'         skips Expected (SYSTEM, Administrators,
+                                                  the built-in Administrator, Domain Admins,
+                                                  Enterprise Admins), and Attention unless
                                                   -IncludePrivileged is set
+    Unlike the directory half, -IncludePrivileged does not bring the Expected ones back: the
+    default ACL of every policy folder lets these administrators write it.
 
 .PARAMETER Rules
     The access rules, as Get-DirectoryAccessRules or Get-FileAccessRules return them. The
@@ -95283,10 +95287,8 @@ function Get-GPOEffectiveSettingText {
             return 'Unknown - the linkage could not be resolved'
         }
         default {
-            # NotLinked used to live here, which made this the fall-through for every scope
-            # the function does not recognise - including the unresolved one, which was then
-            # reported as the definite "linked nowhere" while the LinkedOUs row on the same
-            # object correctly said Unknown. The two contradicted each other in one block.
+            # Not NotLinked: an unrecognised scope reported as the definite "linked nowhere"
+            # would contradict a LinkedOUs row that says Unknown on the same object.
             #
             # Failing to "unknown" is the right direction for an unexpected value: a wrong
             # claim about where a policy applies sends a reader to the wrong GPO, an admission
@@ -95876,9 +95878,8 @@ function Show-GPOSuppressedGroup {
     if ($rows.Count -eq 0) { return }
 
     # Name, a space, GUID - one line per policy, so the policies travel as one attribute value
-    # rather than one Show-Line each. The GUID used to start on column 45: GPO names vary so
-    # much in length that the column left a wide gap after a short name, and a name of 39
-    # characters or more ran straight into the GUID with no gap at all.
+    # rather than one Show-Line each. No column: GPO names vary so much in length that a
+    # fixed one leaves a wide gap after a short name and none after a long one.
     $lines = foreach ($row in $rows) {
         $guid = "$($row.GPOGUID)"; if ([string]::IsNullOrWhiteSpace($guid)) { $guid = '(GUID unknown)' }
         $name = "$($row.GPOName)"; if ([string]::IsNullOrWhiteSpace($name)) { $name = '(name unavailable)' }
@@ -95977,12 +95978,12 @@ function Get-GPOPolicySummary {
         from the domain root down to the domain controller blocks inheritance and the link
         is not enforced.
 
-    Given the policy's GUID, it also reads the policy's security filtering (coverage item
-    A10, Get-GPOSecurityFilter): a link that reaches a domain controller does not apply the
+    Given the policy's GUID, it also reads the policy's security filtering
+    (Get-GPOSecurityFilter): a link that reaches a domain controller does not apply the
     policy there unless the domain controller's token holds a principal granted Apply Group
     Policy and none denied it. Such a policy is "No - by its link on X it would, but only Y may
     apply it", and "Unknown" when a principal that could decide it could not be read. A
-    policy whose filtering is not known is judged by its links, as before.
+    policy whose filtering is not known is judged by its links alone.
 
     WHAT IT DOES NOT READ, which is why every answer says "by its link": WMI filters, and
     whether the policy's computer half is switched on - GPOStatus is that row's subject.
@@ -96269,10 +96270,10 @@ function Get-DNParentChain {
     The domain controllers one GPO link reaches, by the rules Group Policy applies.
 
 .DESCRIPTION
-    Shared by Get-GPODomainControllerReach and Get-GPODCPrecedence (coverage item A11), so
-    the reach row and the signing contest answer the same question the same way - the
-    contest used to file a policy by the name of the OU it was linked to, and knew nothing
-    of a moved domain controller, a site link or a container that blocks inheritance.
+    Shared by Get-GPODomainControllerReach and Get-GPODCPrecedence, so the reach row and the
+    signing contest answer the same question the same way: by where the domain controllers
+    actually are, their sites and the containers that block inheritance, not by the name of
+    the OU a policy is linked to.
 
     A link on a container above a domain controller's computer object reaches it, and so
     does a link on the domain controller's site - unless a container the link has to pass
@@ -96384,11 +96385,10 @@ function Get-GPOLinkDCReach {
       Unknown           - the linkage could not be resolved
 
     Which domain controllers a link reaches is Get-GPOLinkDCReach's answer, the one the
-    reachesDomainControllers row gives (coverage item A11): where the domain controllers
-    actually are, their sites, and the containers that block inheritance. The contest used to
-    go by the name of the OU a link was on and knew nothing of a block, a site or a moved
-    domain controller. When the domain controllers cannot be read, a link on an OU named
-    Domain Controllers and a link at the domain root are filed as before.
+    reachesDomainControllers row gives: where the domain controllers actually are, their
+    sites, and the containers that block inheritance. When the domain controllers cannot be
+    read, it goes by the names: a link on an OU named Domain Controllers and a link at the
+    domain root are taken to reach them.
 
     For a policy that reaches a domain controller it also ranks the policy, by the link that
     ranks highest. Group Policy applies site, domain and OUs in that order, the deeper OU
@@ -96469,8 +96469,8 @@ function Get-GPODCPrecedence {
             }
         }
     } else {
-        # The domain controllers could not be read: by the names, as before - a link on an
-        # OU called Domain Controllers, or at the domain root.
+        # The domain controllers could not be read: by the names - a link on an OU called
+        # Domain Controllers, or at the domain root.
         foreach ($activeLink in $activeLinks) {
             $linkOrder = $(if ($activeLink.LinkOrder) { [int]$activeLink.LinkOrder } else { 999 })
             if ("$($activeLink.DistinguishedName)" -match 'OU=Domain Controllers') {
@@ -96919,7 +96919,7 @@ function ConvertTo-GPOSecurityFilter {
     Every policy object's descriptor is read in one query the first time a check asks, and
     the answer is kept in $Script:GPOSecurityFilterMap for the session; Disconnect-adPEAS
     clears it. A policy whose descriptor could not be read has no entry, and $null is the
-    caller's cue to speak of the links alone, as before.
+    caller's cue to speak of the links alone.
 
 .PARAMETER GPOGUID
     The policy's GUID, with or without braces.
@@ -100169,13 +100169,11 @@ function Get-GPOLinkage {
 
             $results = @(Invoke-LDAPSearch -Filter "(gPLink=*)" -Properties "distinguishedName","gPLink","name","objectClass")
 
-            # And the sites, which are not in the domain partition. A search without
-            # -SearchBase runs against the domain NC, so CN=Sites,CN=Configuration was out
-            # of reach: $configDN was read, logged and never used, and the $scope = "Site"
-            # branch below was dead code. Every site-linked GPO therefore counted as linked
-            # nowhere - which makes Get-GPOReach report "the policy is linked nowhere", and
-            # the GPO checks hold such a finding back as a dormant policy unless
-            # -IncludeInactive is given.
+            # And the sites, which are not in the domain partition: a search without
+            # -SearchBase runs against the domain NC and never sees
+            # CN=Sites,CN=Configuration. Without them every site-linked GPO would count as
+            # linked nowhere, and the GPO checks would hold its findings back as a dormant
+            # policy unless -IncludeInactive is given.
             if ($configDN) {
                 try {
                     $siteResults = @(Invoke-LDAPSearch -Filter "(gPLink=*)" -SearchBase "CN=Sites,$configDN" `
@@ -100211,14 +100209,11 @@ function Get-GPOLinkage {
                 # Parse gPLink attribute, Format: [LDAP://cn={GUID},cn=policies,cn=system,DC=domain,DC=com;0][LDAP://cn={GUID2},...;1]
                 #
                 # Each entry is parsed as a unit, because the GUID and its options are not
-                # adjacent. The previous version searched for the GUID and its option digit
-                # with one pattern - "\{GUID\};(\d+)" - which requires the ";0" to follow
-                # the closing brace directly. In a real gPLink the rest of the DN sits in
-                # between, so that pattern never matched, the options fell back to 0, and
-                # every link came back Enabled and not enforced. Five checks filter on
-                # "LinkStatus -ne 'Disabled'", so a GPO whose link an administrator had
-                # disabled was still reported as applying, and enforcement - which decides
-                # precedence between containers - was never seen at all.
+                # adjacent: the rest of the DN sits between the closing brace and the ";0",
+                # so a pattern like "\{GUID\};(\d+)" never matches. The options decide
+                # whether a link is disabled - five checks filter on
+                # "LinkStatus -ne 'Disabled'" - and whether it is enforced, which decides
+                # precedence between containers.
                 $entryPattern = '\[LDAP://(?<dn>[^;\]]+);(?<options>\d+)\]'
                 $entries = [regex]::Matches($gPLink, $entryPattern)
 
@@ -100315,13 +100310,9 @@ function Get-GPOLinkage {
             # about the links it never read, and an empty or partial hashtable is
             # indistinguishable from "nothing is linked in this domain" - note that @{} is
             # truthy in PowerShell, unlike @(), so a caller testing the result for truth
-            # cannot tell the two apart either.
-            #
-            # That difference used to be cosmetic: a finding showed "Not linked" where it
-            # should have said "Unknown". It stopped being cosmetic once callers began
-            # dampening findings on policies that reach nothing, because a transient LDAP
-            # failure would then silence the entire GPO analysis and report the quietest
-            # possible result as the truth.
+            # cannot tell the two apart either. Callers damp findings on policies that
+            # reach nothing, so a transient LDAP failure would otherwise silence the entire
+            # GPO analysis and report the quietest possible result as the truth.
             #
             # The cache is cleared with it, so the next call retries rather than serving a
             # failure as an answer for the rest of the session.
@@ -117344,10 +117335,10 @@ function New-PKCS10Request {
         }
 
         if ($ApplicationPolicies -and $ApplicationPolicies.Count -gt 0) {
-            # ESC13/ESC15: inject Microsoft Application Policies (szOID_APPLICATION_CERT_POLICIES).
-            # On schema-v1 templates these are not sanitised, so
-            # arbitrary EKUs (e.g. Client Authentication, Certificate Request Agent) can
-            # be requested even when the template does not list them.
+            # ESC15: inject Microsoft Application Policies (szOID_APPLICATION_CERT_POLICIES).
+            # A CA that is not on current updates copies them unchecked into a certificate
+            # of a schema-v1 template, so EKUs the template does not list (Client
+            # Authentication, Certificate Request Agent) can be requested.
             $apExtension = New-ApplicationPoliciesExtension -PolicyOIDs $ApplicationPolicies
             if ($apExtension) {
                 $extensionBlobs.AddRange([byte[]]$apExtension)
@@ -117631,7 +117622,7 @@ function New-NTDSCASecurityExtension {
 <#
 .SYNOPSIS
     Builds the Microsoft Application Policies extension (szOID_APPLICATION_CERT_POLICIES,
-    1.3.6.1.4.1.311.21.10) for ESC13/ESC15.
+    1.3.6.1.4.1.311.21.10) for ESC15.
 .DESCRIPTION
     Encodes a CertificatePolicies value (SEQUENCE OF PolicyInformation, each just a
     policyIdentifier OID, no qualifiers) - the same shape as RFC 5280 certificatePolicies.
@@ -118889,9 +118880,10 @@ function Request-ADCSCertificate {
 .PARAMETER SID
     Object SID embedded in the NTDS CA Security Extension (1.3.6.1.4.1.311.25.2) for
     strong certificate mapping. Required for ESC1/ESC6 impersonation to authenticate
-    against DCs with StrongCertificateBindingEnforcement (KB5014754, mandatory since
-    Feb 2025). When omitted, the SID is auto-resolved via LDAP from the impersonated
-    identity (UPN/DNS/Subject) if a session exists.
+    against DCs in Full Enforcement of StrongCertificateBindingEnforcement (KB5014754),
+    the only Kerberos mode since the September 2025 updates. When omitted, the SID is
+    auto-resolved via LDAP from the impersonated identity (UPN/DNS/Subject) if a session
+    exists.
 
 .PARAMETER NoSID
     Disable SID resolution/embedding entirely (e.g., for templates/CAs where the SID
@@ -118962,10 +118954,10 @@ function Request-ADCSCertificate {
     Prefer -UPN and -DNS parameters for simpler usage.
 
 .PARAMETER ApplicationPolicies
-    ESC13/ESC15: inject Microsoft Application Policy OIDs
-    into the request via the szOID_APPLICATION_CERT_POLICIES extension
-    (1.3.6.1.4.1.311.21.10). On schema-v1 templates these are not sanitised, so EKUs
-    the template does not list can be obtained. Accepts raw OIDs or friendly names:
+    ESC15: inject Microsoft Application Policy OIDs into the request via the
+    szOID_APPLICATION_CERT_POLICIES extension (1.3.6.1.4.1.311.21.10). A CA that is not
+    on current updates copies them unchecked into a certificate of a schema-v1 template,
+    so EKUs the template does not list can be obtained. Accepts raw OIDs or friendly names:
     "Client Authentication", "Server Authentication", "Smart Card Logon",
     "Certificate Request Agent", "Code Signing", "PKINIT Client Authentication",
     "Secure Email", "Any Purpose".
@@ -119104,7 +119096,7 @@ function Request-ADCSCertificate {
         # Disable automatic SID resolution/embedding entirely.
         [switch]$NoSID,
 
-        # ESC13/ESC15: inject Microsoft Application Policy OIDs or friendly names
+        # ESC15: inject Microsoft Application Policy OIDs or friendly names
         # (e.g. "Client Authentication", "Certificate Request Agent") into the request.
         [string[]]$ApplicationPolicies,
 
@@ -141876,8 +141868,11 @@ function Get-GPOPermissions {
     PSCredential object for authentication (optional, uses current user if not specified)
 
     .PARAMETER IncludePrivileged
-    Also lists the principals whose rights on a GPO are expected - the privileged groups
-    and the defaults that hold them by design - as hints. Without it they are left out.
+    Also lists, as hints, the principals whose rights on a GPO object are expected - the
+    privileged groups and the defaults that hold them by design (SYSTEM, Administrators,
+    Domain Admins, Enterprise Admins). On the policy folder in SYSVOL it adds the other
+    privileged groups only; the defaults, which can write every policy folder, stay out.
+    Without it both are left out.
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: who may write the content folder of a
@@ -150230,10 +150225,11 @@ function Get-ADCSVulnerabilities {
 
                         if ($containerACL) {
                             # Beside the generic rights, CreateChild and WriteProperty are
-                            # what ESC5 is: CreateChild on Certificate Templates publishes an
-                            # attacker's own template, CreateChild on Enrollment Services
-                            # registers a CA, WriteProperty on NTAuthCertificates adds a CA
-                            # certificate the whole forest trusts for authentication.
+                            # what ESC5 is: CreateChild on Certificate Templates creates an
+                            # attacker's own template (a CA issues it once its name is in the
+                            # CA object's certificateTemplates), CreateChild on Enrollment
+                            # Services registers a CA, WriteProperty on NTAuthCertificates adds
+                            # a CA certificate the whole forest trusts for authentication.
                             $dangerousACEs = $containerACL | Where-Object {
                                 $_.ExpandedRights -match 'GenericAll|WriteDacl|WriteOwner|GenericWrite|CreateChild|WriteProperty' -and
                                 $_.AccessControlType -eq 'Allow'
@@ -150673,10 +150669,12 @@ function Get-ADCSVulnerabilities {
                             }
 
                             # WriteProperty, on every property or on one of the six that are
-                            # an ESC4 path by themselves: a write to msPKI-Certificate-Name-Flag
-                            # alone sets ENROLLEE_SUPPLIES_SUBJECT, to msPKI-Enrollment-Flag
-                            # drops manager approval, to nTSecurityDescriptor grants
-                            # enrollment - each one modification away from ESC1.
+                            # an ESC4 path by themselves ($Script:ESC4TemplateAttributes): a
+                            # write to msPKI-Certificate-Name-Flag alone sets
+                            # ENROLLEE_SUPPLIES_SUBJECT, to msPKI-Enrollment-Flag drops manager
+                            # approval, to pKIExtendedKeyUsage adds Client Authentication -
+                            # each one modification away from ESC1. A write of the descriptor
+                            # is WriteDacl or WriteOwner, judged above.
                             # A scoped GenericAll or GenericWrite carries the WriteProperty
                             # bit, so it writes the attribute it names as well.
                             if (-not $hasDangerousRight -and $aceRights -match 'WriteProperty|GenericAll|GenericWrite') {
@@ -172792,7 +172790,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261222-1315"
+$Script:adPEASVersion = "2.16.0+20261222-1346"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

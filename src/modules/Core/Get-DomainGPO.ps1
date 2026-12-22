@@ -20,8 +20,9 @@ function Get-DomainGPO {
     - DisplayName: "Default Domain Policy" (wildcards supported)
 
 .PARAMETER AppliedToOU
-    Returns all GPOs that are applied to the specified OU (DN format).
-    Finds GPOs by querying the OU's gPLink attribute.
+    Returns the GPOs linked to the specified OU (DN format): the ones its own gPLink
+    attribute names, disabled links included. GPOs that reach the OU from a parent OU, the
+    domain or a site are not returned.
 
 .PARAMETER Enabled
     Only fully enabled GPOs (flags=0).
@@ -43,8 +44,9 @@ function Get-DomainGPO {
     Alternative SearchBase (DN). Default: CN=Policies,CN=System,DC=domain,DC=com
 
 .PARAMETER ShowLinkedOU
-    Returns only the OUs where the GPO is linked (array of DNs).
-    Similar to -ShowMembers in Get-DomainGroup.
+    Returns only the OUs and the domain object whose gPLink names the GPO (array of DNs),
+    disabled links included. Links on sites live in the configuration partition and are
+    not returned. Similar to -ShowMembers in Get-DomainGroup.
     Does not return the GPO object itself.
 
 .PARAMETER ShowDangerousSettings
@@ -75,7 +77,7 @@ function Get-DomainGPO {
 
 .EXAMPLE
     Get-DomainGPO -AppliedToOU "OU=Workstations,DC=contoso,DC=com"
-    Returns all GPOs applied to the Workstations OU.
+    Returns the GPOs linked to the Workstations OU itself.
 
 .EXAMPLE
     Get-DomainGPO -Enabled
@@ -87,7 +89,7 @@ function Get-DomainGPO {
 
 .EXAMPLE
     Get-DomainGPO -Identity "Default Domain Policy" -ShowLinkedOU
-    Returns only the OUs where Default Domain Policy is linked (array of DNs).
+    Returns only the OUs and the domain object where Default Domain Policy is linked (array of DNs).
 
 .EXAMPLE
     Get-DomainGPO -ShowDangerousSettings
@@ -219,7 +221,7 @@ function Get-DomainGPO {
                 Write-Log "[Get-DomainGPO] Filtering for disabled GPOs (flags=3)"
             }
 
-            # AppliedToOU filter - search for GPOs applied to specific OU
+            # AppliedToOU filter - the GPOs the OU's own gPLink names
             if ($AppliedToOU) {
                 Write-Log "[Get-DomainGPO] Searching for GPOs applied to OU: $AppliedToOU"
 
@@ -564,15 +566,13 @@ function Get-DomainGPO {
                                 [System.DirectoryServices.ActiveDirectoryRights]::GenericWrite
                             )
 
-                            # The rights were read with a bare -band, which asks whether the
-                            # masks overlap. GenericAll is 0xF01FF and GenericWrite carries
-                            # ReadControl, so the read and Apply Group Policy ACE every GPO
-                            # grants Authenticated Users overlapped both, and every GPO
-                            # reported that broad group as holding GenericAll - Critical. The
-                            # SDDL generic bit an attacker's tooling writes (GA, 0x10000000)
-                            # overlapped none of them and was missed. Test-ADRightsMask
-                            # requires every bit of the right, generic bits expanded. Read as
-                            # the GPO check reads them besides: an inherit-only ACE grants
+                            # Test-ADRightsMask requires every bit of the right, generic bits
+                            # expanded. A bare -band only asks whether the masks overlap:
+                            # GenericAll is 0xF01FF and GenericWrite carries ReadControl, so the
+                            # read and Apply Group Policy ACE every GPO grants Authenticated
+                            # Users would overlap both, while the SDDL generic bit an attacker's
+                            # tooling writes (GA, 0x10000000) overlaps neither. Read as the GPO
+                            # check reads them besides: an inherit-only ACE grants
                             # nothing on the GPO, an object ACE grants its mask on the node
                             # its GUID names only (MS-ADTS 5.1.3.3.3), and an explicit Deny
                             # of the same trustee takes the right away.

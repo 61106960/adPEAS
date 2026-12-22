@@ -390,7 +390,7 @@ Set-DomainGroup -Identity "Domain Admins" -GrantRights WriteMembers -Principal "
 # Admit a user of a trusted domain outside the forest (needs write access to groupType and member)
 Set-DomainGroup -Identity "IT-Support" -SetScope DomainLocal
 # Global -> Universal -> DomainLocal: two writes
-Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-1111111111-2222222222-3333333333-1105"
+Set-DomainGroup -Identity "IT-Support" -AddMember "S-1-5-21-4444444444-5555555555-6666666666-1105"
 # The domain controller creates the foreign security principal (it does not check the SID)
 ```
 
@@ -602,7 +602,7 @@ Request-ADCSCertificate
 | `-UPN` | String | User Principal Name for SAN (e.g., "admin@contoso.com") |
 | `-DNS` | String[] | DNS hostnames for SAN (e.g., "dc01.contoso.com") |
 | `-SID` / `-NoSID` | String / Switch | Set the szOID_NTDS_CA_SECURITY_EXT SID, or omit it (ESC9/ESC16 context). |
-| `-ApplicationPolicies` | String[] | Application-policy OIDs to place in the request (ESC13/ESC15). |
+| `-ApplicationPolicies` | String[] | Application-policy OIDs to place in the request (ESC15). |
 | `-AlternativeNames` | String[] | Additional subject alternative names. |
 | `-KeyLength` | Int | RSA key length in bits. Default: 2048. |
 | `-Method` | String | How to submit the request: `Auto` (default), `Web` (certsrv) or `COM` (DCOM/RPC). |

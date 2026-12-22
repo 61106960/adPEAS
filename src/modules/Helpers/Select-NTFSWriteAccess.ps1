@@ -7,8 +7,7 @@
     Shared by the two checks that read NTFS permissions over SMB: Get-GPOPermissions for the
     policy folder in SYSVOL, and Get-GPOScheduledTasks for the program a SYSTEM or privileged
     task starts from a share. Both ask the same question - who besides the accounts expected to
-    administer Group Policy can change what a policy makes every computer in scope run -
-    and the evaluation used to exist only inside the first of them.
+    administer Group Policy can change what a policy makes every computer in scope run.
 
     Deny first and per trustee: a Deny rule wins the access check, so an Allow it covers
     grants nothing. Masks rather than names, because FileSystemRights is a flag field and
@@ -17,9 +16,13 @@
 
     The same two gates the directory half of Get-GPOPermissions uses, so one identity is not
     expected on the object and a finding on its folder:
-      Test-IsExpectedACLIdentity -Context 'GPO'   skips the default administrators
-      Test-IsExpectedInScope -Scope 'GPO'         skips Expected, and Attention unless
+      Test-IsExpectedACLIdentity -Context 'GPO'   skips SELF and CREATOR OWNER
+      Test-IsExpectedInScope -Scope 'GPO'         skips Expected (SYSTEM, Administrators,
+                                                  the built-in Administrator, Domain Admins,
+                                                  Enterprise Admins), and Attention unless
                                                   -IncludePrivileged is set
+    Unlike the directory half, -IncludePrivileged does not bring the Expected ones back: the
+    default ACL of every policy folder lets these administrators write it.
 
 .PARAMETER Rules
     The access rules, as Get-DirectoryAccessRules or Get-FileAccessRules return them. The

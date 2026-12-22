@@ -1170,10 +1170,11 @@ function Get-ADCSVulnerabilities {
 
                         if ($containerACL) {
                             # Beside the generic rights, CreateChild and WriteProperty are
-                            # what ESC5 is: CreateChild on Certificate Templates publishes an
-                            # attacker's own template, CreateChild on Enrollment Services
-                            # registers a CA, WriteProperty on NTAuthCertificates adds a CA
-                            # certificate the whole forest trusts for authentication.
+                            # what ESC5 is: CreateChild on Certificate Templates creates an
+                            # attacker's own template (a CA issues it once its name is in the
+                            # CA object's certificateTemplates), CreateChild on Enrollment
+                            # Services registers a CA, WriteProperty on NTAuthCertificates adds
+                            # a CA certificate the whole forest trusts for authentication.
                             $dangerousACEs = $containerACL | Where-Object {
                                 $_.ExpandedRights -match 'GenericAll|WriteDacl|WriteOwner|GenericWrite|CreateChild|WriteProperty' -and
                                 $_.AccessControlType -eq 'Allow'
@@ -1613,10 +1614,12 @@ function Get-ADCSVulnerabilities {
                             }
 
                             # WriteProperty, on every property or on one of the six that are
-                            # an ESC4 path by themselves: a write to msPKI-Certificate-Name-Flag
-                            # alone sets ENROLLEE_SUPPLIES_SUBJECT, to msPKI-Enrollment-Flag
-                            # drops manager approval, to nTSecurityDescriptor grants
-                            # enrollment - each one modification away from ESC1.
+                            # an ESC4 path by themselves ($Script:ESC4TemplateAttributes): a
+                            # write to msPKI-Certificate-Name-Flag alone sets
+                            # ENROLLEE_SUPPLIES_SUBJECT, to msPKI-Enrollment-Flag drops manager
+                            # approval, to pKIExtendedKeyUsage adds Client Authentication -
+                            # each one modification away from ESC1. A write of the descriptor
+                            # is WriteDacl or WriteOwner, judged above.
                             # A scoped GenericAll or GenericWrite carries the WriteProperty
                             # bit, so it writes the attribute it names as well.
                             if (-not $hasDangerousRight -and $aceRights -match 'WriteProperty|GenericAll|GenericWrite') {

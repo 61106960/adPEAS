@@ -97,10 +97,10 @@ function New-PKCS10Request {
         }
 
         if ($ApplicationPolicies -and $ApplicationPolicies.Count -gt 0) {
-            # ESC13/ESC15: inject Microsoft Application Policies (szOID_APPLICATION_CERT_POLICIES).
-            # On schema-v1 templates these are not sanitised, so
-            # arbitrary EKUs (e.g. Client Authentication, Certificate Request Agent) can
-            # be requested even when the template does not list them.
+            # ESC15: inject Microsoft Application Policies (szOID_APPLICATION_CERT_POLICIES).
+            # A CA that is not on current updates copies them unchecked into a certificate
+            # of a schema-v1 template, so EKUs the template does not list (Client
+            # Authentication, Certificate Request Agent) can be requested.
             $apExtension = New-ApplicationPoliciesExtension -PolicyOIDs $ApplicationPolicies
             if ($apExtension) {
                 $extensionBlobs.AddRange([byte[]]$apExtension)
@@ -384,7 +384,7 @@ function New-NTDSCASecurityExtension {
 <#
 .SYNOPSIS
     Builds the Microsoft Application Policies extension (szOID_APPLICATION_CERT_POLICIES,
-    1.3.6.1.4.1.311.21.10) for ESC13/ESC15.
+    1.3.6.1.4.1.311.21.10) for ESC15.
 .DESCRIPTION
     Encodes a CertificatePolicies value (SEQUENCE OF PolicyInformation, each just a
     policyIdentifier OID, no qualifiers) - the same shape as RFC 5280 certificatePolicies.
@@ -1642,9 +1642,10 @@ function Request-ADCSCertificate {
 .PARAMETER SID
     Object SID embedded in the NTDS CA Security Extension (1.3.6.1.4.1.311.25.2) for
     strong certificate mapping. Required for ESC1/ESC6 impersonation to authenticate
-    against DCs with StrongCertificateBindingEnforcement (KB5014754, mandatory since
-    Feb 2025). When omitted, the SID is auto-resolved via LDAP from the impersonated
-    identity (UPN/DNS/Subject) if a session exists.
+    against DCs in Full Enforcement of StrongCertificateBindingEnforcement (KB5014754),
+    the only Kerberos mode since the September 2025 updates. When omitted, the SID is
+    auto-resolved via LDAP from the impersonated identity (UPN/DNS/Subject) if a session
+    exists.
 
 .PARAMETER NoSID
     Disable SID resolution/embedding entirely (e.g., for templates/CAs where the SID
@@ -1715,10 +1716,10 @@ function Request-ADCSCertificate {
     Prefer -UPN and -DNS parameters for simpler usage.
 
 .PARAMETER ApplicationPolicies
-    ESC13/ESC15: inject Microsoft Application Policy OIDs
-    into the request via the szOID_APPLICATION_CERT_POLICIES extension
-    (1.3.6.1.4.1.311.21.10). On schema-v1 templates these are not sanitised, so EKUs
-    the template does not list can be obtained. Accepts raw OIDs or friendly names:
+    ESC15: inject Microsoft Application Policy OIDs into the request via the
+    szOID_APPLICATION_CERT_POLICIES extension (1.3.6.1.4.1.311.21.10). A CA that is not
+    on current updates copies them unchecked into a certificate of a schema-v1 template,
+    so EKUs the template does not list can be obtained. Accepts raw OIDs or friendly names:
     "Client Authentication", "Server Authentication", "Smart Card Logon",
     "Certificate Request Agent", "Code Signing", "PKINIT Client Authentication",
     "Secure Email", "Any Purpose".
@@ -1857,7 +1858,7 @@ function Request-ADCSCertificate {
         # Disable automatic SID resolution/embedding entirely.
         [switch]$NoSID,
 
-        # ESC13/ESC15: inject Microsoft Application Policy OIDs or friendly names
+        # ESC15: inject Microsoft Application Policy OIDs or friendly names
         # (e.g. "Client Authentication", "Certificate Request Agent") into the request.
         [string[]]$ApplicationPolicies,
 

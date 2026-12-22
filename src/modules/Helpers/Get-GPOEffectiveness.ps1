@@ -256,10 +256,8 @@ function Get-GPOEffectiveSettingText {
             return 'Unknown - the linkage could not be resolved'
         }
         default {
-            # NotLinked used to live here, which made this the fall-through for every scope
-            # the function does not recognise - including the unresolved one, which was then
-            # reported as the definite "linked nowhere" while the LinkedOUs row on the same
-            # object correctly said Unknown. The two contradicted each other in one block.
+            # Not NotLinked: an unrecognised scope reported as the definite "linked nowhere"
+            # would contradict a LinkedOUs row that says Unknown on the same object.
             #
             # Failing to "unknown" is the right direction for an unexpected value: a wrong
             # claim about where a policy applies sends a reader to the wrong GPO, an admission
@@ -849,9 +847,8 @@ function Show-GPOSuppressedGroup {
     if ($rows.Count -eq 0) { return }
 
     # Name, a space, GUID - one line per policy, so the policies travel as one attribute value
-    # rather than one Show-Line each. The GUID used to start on column 45: GPO names vary so
-    # much in length that the column left a wide gap after a short name, and a name of 39
-    # characters or more ran straight into the GUID with no gap at all.
+    # rather than one Show-Line each. No column: GPO names vary so much in length that a
+    # fixed one leaves a wide gap after a short name and none after a long one.
     $lines = foreach ($row in $rows) {
         $guid = "$($row.GPOGUID)"; if ([string]::IsNullOrWhiteSpace($guid)) { $guid = '(GUID unknown)' }
         $name = "$($row.GPOName)"; if ([string]::IsNullOrWhiteSpace($name)) { $name = '(name unavailable)' }
@@ -950,12 +947,12 @@ function Get-GPOPolicySummary {
         from the domain root down to the domain controller blocks inheritance and the link
         is not enforced.
 
-    Given the policy's GUID, it also reads the policy's security filtering (coverage item
-    A10, Get-GPOSecurityFilter): a link that reaches a domain controller does not apply the
+    Given the policy's GUID, it also reads the policy's security filtering
+    (Get-GPOSecurityFilter): a link that reaches a domain controller does not apply the
     policy there unless the domain controller's token holds a principal granted Apply Group
     Policy and none denied it. Such a policy is "No - by its link on X it would, but only Y may
     apply it", and "Unknown" when a principal that could decide it could not be read. A
-    policy whose filtering is not known is judged by its links, as before.
+    policy whose filtering is not known is judged by its links alone.
 
     WHAT IT DOES NOT READ, which is why every answer says "by its link": WMI filters, and
     whether the policy's computer half is switched on - GPOStatus is that row's subject.
@@ -1242,10 +1239,10 @@ function Get-DNParentChain {
     The domain controllers one GPO link reaches, by the rules Group Policy applies.
 
 .DESCRIPTION
-    Shared by Get-GPODomainControllerReach and Get-GPODCPrecedence (coverage item A11), so
-    the reach row and the signing contest answer the same question the same way - the
-    contest used to file a policy by the name of the OU it was linked to, and knew nothing
-    of a moved domain controller, a site link or a container that blocks inheritance.
+    Shared by Get-GPODomainControllerReach and Get-GPODCPrecedence, so the reach row and the
+    signing contest answer the same question the same way: by where the domain controllers
+    actually are, their sites and the containers that block inheritance, not by the name of
+    the OU a policy is linked to.
 
     A link on a container above a domain controller's computer object reaches it, and so
     does a link on the domain controller's site - unless a container the link has to pass
@@ -1357,11 +1354,10 @@ function Get-GPOLinkDCReach {
       Unknown           - the linkage could not be resolved
 
     Which domain controllers a link reaches is Get-GPOLinkDCReach's answer, the one the
-    reachesDomainControllers row gives (coverage item A11): where the domain controllers
-    actually are, their sites, and the containers that block inheritance. The contest used to
-    go by the name of the OU a link was on and knew nothing of a block, a site or a moved
-    domain controller. When the domain controllers cannot be read, a link on an OU named
-    Domain Controllers and a link at the domain root are filed as before.
+    reachesDomainControllers row gives: where the domain controllers actually are, their
+    sites, and the containers that block inheritance. When the domain controllers cannot be
+    read, it goes by the names: a link on an OU named Domain Controllers and a link at the
+    domain root are taken to reach them.
 
     For a policy that reaches a domain controller it also ranks the policy, by the link that
     ranks highest. Group Policy applies site, domain and OUs in that order, the deeper OU
@@ -1442,8 +1438,8 @@ function Get-GPODCPrecedence {
             }
         }
     } else {
-        # The domain controllers could not be read: by the names, as before - a link on an
-        # OU called Domain Controllers, or at the domain root.
+        # The domain controllers could not be read: by the names - a link on an OU called
+        # Domain Controllers, or at the domain root.
         foreach ($activeLink in $activeLinks) {
             $linkOrder = $(if ($activeLink.LinkOrder) { [int]$activeLink.LinkOrder } else { 999 })
             if ("$($activeLink.DistinguishedName)" -match 'OU=Domain Controllers') {
@@ -1892,7 +1888,7 @@ function ConvertTo-GPOSecurityFilter {
     Every policy object's descriptor is read in one query the first time a check asks, and
     the answer is kept in $Script:GPOSecurityFilterMap for the session; Disconnect-adPEAS
     clears it. A policy whose descriptor could not be read has no entry, and $null is the
-    caller's cue to speak of the links alone, as before.
+    caller's cue to speak of the links alone.
 
 .PARAMETER GPOGUID
     The policy's GUID, with or without braces.

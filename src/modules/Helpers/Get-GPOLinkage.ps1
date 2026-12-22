@@ -77,13 +77,11 @@ function Get-GPOLinkage {
 
             $results = @(Invoke-LDAPSearch -Filter "(gPLink=*)" -Properties "distinguishedName","gPLink","name","objectClass")
 
-            # And the sites, which are not in the domain partition. A search without
-            # -SearchBase runs against the domain NC, so CN=Sites,CN=Configuration was out
-            # of reach: $configDN was read, logged and never used, and the $scope = "Site"
-            # branch below was dead code. Every site-linked GPO therefore counted as linked
-            # nowhere - which makes Get-GPOReach report "the policy is linked nowhere", and
-            # the GPO checks hold such a finding back as a dormant policy unless
-            # -IncludeInactive is given.
+            # And the sites, which are not in the domain partition: a search without
+            # -SearchBase runs against the domain NC and never sees
+            # CN=Sites,CN=Configuration. Without them every site-linked GPO would count as
+            # linked nowhere, and the GPO checks would hold its findings back as a dormant
+            # policy unless -IncludeInactive is given.
             if ($configDN) {
                 try {
                     $siteResults = @(Invoke-LDAPSearch -Filter "(gPLink=*)" -SearchBase "CN=Sites,$configDN" `
@@ -119,14 +117,11 @@ function Get-GPOLinkage {
                 # Parse gPLink attribute, Format: [LDAP://cn={GUID},cn=policies,cn=system,DC=domain,DC=com;0][LDAP://cn={GUID2},...;1]
                 #
                 # Each entry is parsed as a unit, because the GUID and its options are not
-                # adjacent. The previous version searched for the GUID and its option digit
-                # with one pattern - "\{GUID\};(\d+)" - which requires the ";0" to follow
-                # the closing brace directly. In a real gPLink the rest of the DN sits in
-                # between, so that pattern never matched, the options fell back to 0, and
-                # every link came back Enabled and not enforced. Five checks filter on
-                # "LinkStatus -ne 'Disabled'", so a GPO whose link an administrator had
-                # disabled was still reported as applying, and enforcement - which decides
-                # precedence between containers - was never seen at all.
+                # adjacent: the rest of the DN sits between the closing brace and the ";0",
+                # so a pattern like "\{GUID\};(\d+)" never matches. The options decide
+                # whether a link is disabled - five checks filter on
+                # "LinkStatus -ne 'Disabled'" - and whether it is enforced, which decides
+                # precedence between containers.
                 $entryPattern = '\[LDAP://(?<dn>[^;\]]+);(?<options>\d+)\]'
                 $entries = [regex]::Matches($gPLink, $entryPattern)
 
@@ -223,13 +218,9 @@ function Get-GPOLinkage {
             # about the links it never read, and an empty or partial hashtable is
             # indistinguishable from "nothing is linked in this domain" - note that @{} is
             # truthy in PowerShell, unlike @(), so a caller testing the result for truth
-            # cannot tell the two apart either.
-            #
-            # That difference used to be cosmetic: a finding showed "Not linked" where it
-            # should have said "Unknown". It stopped being cosmetic once callers began
-            # dampening findings on policies that reach nothing, because a transient LDAP
-            # failure would then silence the entire GPO analysis and report the quietest
-            # possible result as the truth.
+            # cannot tell the two apart either. Callers damp findings on policies that
+            # reach nothing, so a transient LDAP failure would otherwise silence the entire
+            # GPO analysis and report the quietest possible result as the truth.
             #
             # The cache is cleared with it, so the next call retries rather than serving a
             # failure as an answer for the rest of the session.

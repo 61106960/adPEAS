@@ -465,10 +465,10 @@ Get-DomainGPO
 | `-LDAPFilter` | String | Custom LDAP filter for special queries |
 | `-SearchBase` | String | Alternative SearchBase (DN) |
 | `-Properties` | String[] | Array of attribute names to return |
-| `-AppliedToOU` | String | Get GPOs linked to a specific OU (DN format) |
+| `-AppliedToOU` | String | Get the GPOs linked to a specific OU (DN format): what its own `gPLink` names, disabled links included - not what it inherits from a parent OU, the domain or a site |
 | `-Enabled` | Switch | Only enabled GPOs (flags=0, all settings active) |
 | `-Disabled` | Switch | Only fully disabled GPOs (flags=3, both Computer and User settings disabled) |
-| `-ShowLinkedOU` | Switch | Return the OU/domain DNs the GPO is linked to (an array of DNs), **instead of** the GPO object. Requires `-Identity`; ignored (with a warning) without it |
+| `-ShowLinkedOU` | Switch | Return the OU/domain DNs the GPO is linked to (an array of DNs), **instead of** the GPO object; disabled links included, site links not. Requires `-Identity`; ignored (with a warning) without it |
 | `-ShowDangerousSettings` | Switch | Analyze GPO for dangerous settings (scheduled tasks, scripts, registry, etc.) and add a `DangerousSettings` property |
 | `-ShowPermissions` | Switch | Add a `DangerousPermissions` property (who can edit) |
 | `-Raw` | Switch | Return PSCustomObjects with the original, unconverted LDAP values (not DirectoryEntry objects) |

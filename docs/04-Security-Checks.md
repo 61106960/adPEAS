@@ -1336,9 +1336,9 @@ distinct GPOs it covers, and one card per reason names the policies held back:
 Group:       Dormant policies - not linked
 Reason:      Linked nowhere, so the settings reach no machine until the policy is linked.
 Count:       3 policies
-Policies:    Workstation Baseline V2              {11111111-1111-1111-1111-111111111111}
-             DC Hardening V2                     {22222222-2222-2222-2222-222222222222}
-             Member Server Baseline V2           {33333333-3333-3333-3333-333333333333}
+Policies:    DC Hardening V2 {22222222-2222-2222-2222-222222222222}
+             Member Server Baseline V2 {33333333-3333-3333-3333-333333333333}
+             Workstation Baseline V2 {11111111-1111-1111-1111-111111111111}
 ```
 
 **The count comes first, the cards after the findings.** After the `[?] Analyzing` line a
@@ -1351,10 +1351,11 @@ such switch and leaves it off.
 Each reason is one **card** - a grey object in the console, a collapsible card in the HTML
 report, folded by default and sorted behind the real findings. One card per reason, not per
 policy: sixteen held-back GPOs become two or three cards. The policies live inside the card,
-display name left and GUID on column 45 - both, because the name is what a reader recognises
-and the GUID is the folder under `\\<domain>\SYSVOL\<domain>\Policies\` they need in order to
-look. A name longer than the column pushes its GUID right rather than being truncated; a
-cut-off GPO name is no longer findable in SYSVOL.
+one per line: display name, a space, GUID - both, because the name is what a reader
+recognises and the GUID is the folder under `\\<domain>\SYSVOL\<domain>\Policies\` they need
+in order to look. No column: GPO names vary so much in length that a fixed one leaves a wide
+gap after a short name and none after a long one. The name is never truncated; a cut-off GPO
+name is no longer findable in SYSVOL.
 
 The count line counts findings and the card counts policies, which is why it names its unit
 (`on N GPO(s)`) whenever the two numbers differ - ten registry values in one unlinked GPO are

@@ -23,8 +23,11 @@ function Get-GPOPermissions {
     PSCredential object for authentication (optional, uses current user if not specified)
 
     .PARAMETER IncludePrivileged
-    Also lists the principals whose rights on a GPO are expected - the privileged groups
-    and the defaults that hold them by design - as hints. Without it they are left out.
+    Also lists, as hints, the principals whose rights on a GPO object are expected - the
+    privileged groups and the defaults that hold them by design (SYSTEM, Administrators,
+    Domain Admins, Enterprise Admins). On the policy folder in SYSVOL it adds the other
+    privileged groups only; the defaults, which can write every policy folder, stay out.
+    Without it both are left out.
 
     .PARAMETER OPSEC
     Connect to no host but the domain controllers: who may write the content folder of a

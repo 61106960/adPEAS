@@ -1241,6 +1241,7 @@ function Test-IsPrivileged {
     - 'OU': ACLs on Organizational Units
     - 'Container': ACLs on containers like CN=Computers
     - 'Object': ACLs on individual objects (users, computers, groups)
+    - 'GPO': ACLs on Group Policy objects and their folders in SYSVOL
 
 .OUTPUTS
     [PSCustomObject] with:
@@ -1298,9 +1299,9 @@ function Test-IsExpectedACLIdentity {
             elseif (($SID -in $Script:BroadGroupSIDs) -or (Test-IsBroadGroupRID -SID $SID)) {
                 # Don't skip completely - only skip "All Properties" findings.
                 # The RID check matters: Domain Users is domain-relative (-513) and lives
-                # in $Script:BroadGroupRIDSuffixes, not in the static SID list, so it used
-                # to keep the blanket read finding that Authenticated Users and Everyone
-                # were exempt from - the same default right treated two different ways.
+                # in $Script:BroadGroupRIDSuffixes, not in the static SID list; without it
+                # Domain Users would keep the blanket read finding that Authenticated Users
+                # and Everyone are exempt from.
                 $result.Skip = $false
                 $result.SkipAllPropertiesOnly = $true
                 $result.Reason = "Broad group (has default read rights)"
