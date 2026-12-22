@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [2.16.1] - 2026-12-22
+
+### Removed
+
+- **`Invoke-SMBAccess -RetryCount`.** The helper was to retry a failed share mount; it never
+  did, because the error code of a failed mount did not reach the retry decision. What makes a
+  mount fail in a domain - port 445 closed, a missing host or share, access denied, a credential
+  conflict - is still there a moment later, so the retry goes instead of being repaired.
+  Behaviour is unchanged; a script that passes `-RetryCount` gets a parameter error.
+
+### Fixed
+
+- **The network map and the port scan ask the domain controller, not the scanning computer's
+  resolver.** `Get-NetworkMap` and `Invoke-PortScan -DomainComputers` look up computer names the
+  AD-integrated DNS zones do not hold. A Windows-auth session records no DNS server, and such a
+  name went to the resolver of the scanning computer, which answers its own name from its local
+  adapters: a scan from a domain-joined laptop listed its virtual switches, host-only and mobile
+  networks as subnets "Not in Sites and Services". Both now ask the session's DNS server, else
+  the domain controller; where not even that has an address, the names are counted as not
+  resolved. `-OPSEC` still sends no DNS query.
+- **A username without a domain works where the NetBIOS name differs from the DNS name.**
+  `Connect-adPEAS -Username user` prefixed the name with the first label of the DNS name, so for
+  `corp.example.com` named `EXAMPLE` the SimpleBind fallback bound `CORP\user` and failed. It
+  now binds `user@corp.example.com`, and the session credential that SMB and the EPA probe reuse
+  carries the NetBIOS name read from the directory (`EXAMPLE\user`). `Test-RemoteAdminAccess
+  -Username` qualifies a bare name the same way.
+- **`Test-RemoteAdminAccess` tells why an SMB test failed.** With `-Credential` or `-Username`
+  it read the wrong field of the error, so access denied and bad credentials came back as "SMB
+  error (0x80004005)" and an unreachable path never fell back to WMI. An existing connection to
+  the host under other credentials (error 1219) is reported as untested and falls back to WMI,
+  which logs on with the given credentials.
+- **A migrated built-in Administrator is no SID history injection.** A cross-forest migration
+  writes the SID of the source forest's Administrator (-500) into this domain's Administrator,
+  as it does for the well-known groups; `Get-SIDHistoryInjection` accepted that only for groups
+  and reported the Administrator as an injection. It is now the hint that asks about SID
+  filtering; the same SID on any other account stays a finding.
+- **AD CS templates whose rights could not be read in full are no longer called unchecked.**
+  Their own settings are judged all the same; the note now reads "enrollment or write rights
+  undecided".
+
 ## [2.16.0] - 2026-12-18
 
 ### Added
