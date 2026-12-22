@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-22 14:18:57
-    Version: 2.16.0+20261222-1418
+    Build: 2026-12-22 15:07:39
+    Version: 2.16.0+20261222-1507
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -39879,6 +39879,17 @@ function Connect-adPEAS {
             Write-Log "[Connect-adPEAS] Session state cleanup completed"
         }
 
+        # The NetBIOS name of the session this call replaces. Invoke-adPEAS hands the
+        # session credential back in, and that carries the NetBIOS name from the crossRef,
+        # which need not be the first label of the DNS name: without it, the prefix would
+        # read as another domain.
+        $replacedSessionDomain = $null
+        $replacedSessionNetBIOS = $null
+        if ($Script:LDAPContext) {
+            $replacedSessionDomain = [string]$Script:LDAPContext['Domain']
+            $replacedSessionNetBIOS = [string]$Script:LDAPContext['DomainNetBIOS']
+        }
+
         Remove-ConnectSessionState
 
         # ===== License Loading =====
@@ -40010,6 +40021,12 @@ function Connect-adPEAS {
 
                 $Domain = $computerSystem.Domain
                 Write-Log "[Connect-adPEAS] No domain specified, using the domain this computer is joined to: $Domain"
+            }
+
+            # A user prefix equal to this name is the target domain, not another one
+            $targetNetBIOS = $null
+            if ($replacedSessionNetBIOS -and $replacedSessionDomain -ieq $Domain) {
+                $targetNetBIOS = $replacedSessionNetBIOS
             }
 
             # ===== Initialize Auth Info Tracking =====
@@ -40147,6 +40164,7 @@ function Connect-adPEAS {
                     #   $SamAccountName  - for Kerberos auth
                     #   $PlainPassword   - for Kerberos auth
                     #   $CredObject      - PSCredential for NTLM impersonation and SimpleBind
+                    $guessedNetBIOS = $null
 
                     if ($AuthMethod -eq 'PSCredential') {
                         Write-Log "[Connect-adPEAS] Domain: $Domain"
@@ -40173,7 +40191,7 @@ function Connect-adPEAS {
 
                             # Check if user domain differs from target domain
                             $targetPrefix = ($Domain -split '\.')[0]
-                            if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+                            if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
                                 $UserRealm = $UserDomainPrefix
                                 if ($UserRealm -match '\.') {
                                     Write-Log "[Connect-adPEAS] Cross-domain detected: user in '$UserRealm' (FQDN), target '$Domain'"
@@ -40192,6 +40210,7 @@ function Connect-adPEAS {
                         }
 
                         $CredObject = $Credential
+                        $SimpleBindCredObject = $Credential
                     }
                     else {
                         # UsernamePassword
@@ -40234,16 +40253,29 @@ function Connect-adPEAS {
                         }
 
                         # Normalize Username for credential creation
-                        # If no domain prefix/suffix, add NetBIOS domain prefix for SMB compatibility
+                        # If no domain prefix/suffix, add a domain prefix: SMB would treat a
+                        # bare name as a local account of the target. Before the bind only the
+                        # DNS name is known, so the prefix is its first label; once connected,
+                        # the session credential gets the NetBIOS name from the crossRef
+                        # instead (see "Store Credential" below).
                         $CredentialUsername = $Username
                         if ($Username -notmatch '\\' -and $Username -notmatch '@') {
-                            $NetBIOSDomain = ($Domain -split '\.')[0].ToUpper()
-                            $CredentialUsername = "$NetBIOSDomain\$Username"
+                            $guessedNetBIOS = ($Domain -split '\.')[0].ToUpper()
+                            $CredentialUsername = "$guessedNetBIOS\$Username"
                             Write-Log "[Connect-adPEAS] Username normalized for SMB: $Username -> $CredentialUsername"
                         }
 
                         # Create PSCredential for NTLM impersonation and SimpleBind fallback
                         $CredObject = New-Object System.Management.Automation.PSCredential($CredentialUsername, $SecurePassword)
+
+                        # SimpleBind gets the bare name: Connect-LDAP binds it as
+                        # sAMAccountName@<DNS domain>, a name form AD accepts for a simple bind
+                        # (MS-ADTS 5.1.1.1.1) that does not rest on the guessed NetBIOS name. A
+                        # domain corp.contoso.com can be CONTOSO, and "CORP\user" names no account.
+                        $SimpleBindCredObject = $CredObject
+                        if ($guessedNetBIOS) {
+                            $SimpleBindCredObject = New-Object System.Management.Automation.PSCredential($Username, $SecurePassword)
+                        }
 
                         # Extract sAMAccountName and detect cross-domain authentication
                         # Cross-domain: user realm differs from target domain (e.g., contoso.com\jdoe -> dev.contoso.com)
@@ -40256,7 +40288,7 @@ function Connect-adPEAS {
 
                             # Check if user domain differs from target domain
                             $targetPrefix = ($Domain -split '\.')[0]
-                            if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+                            if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
                                 $UserRealm = $UserDomainPrefix
                                 if ($UserRealm -match '\.') {
                                     Write-Log "[Connect-adPEAS] Cross-domain detected: user in '$UserRealm' (FQDN), target '$Domain'"
@@ -40554,7 +40586,7 @@ function Connect-adPEAS {
 
                             $ConnParams['IgnoreSSLErrors'] = $IgnoreSSLErrors
                             $ConnParams['TimeoutSeconds'] = $TimeoutSeconds
-                            $ConnParams['Credential'] = $CredObject
+                            $ConnParams['Credential'] = $SimpleBindCredObject
 
                             # Suppress error display on first attempt when LDAPS auto-upgrade might trigger
                             if (-not $UseLDAPS) {
@@ -40586,7 +40618,7 @@ function Connect-adPEAS {
                                 Write-Log "[Connect-adPEAS] SimpleBind failed with LDAP_STRONG_AUTH_REQUIRED - auto-upgrading to LDAPS..."
                                 # Port 389 without TLS: there is no channel to bind, so the
                                 # refusal can only be the signing requirement - a simple bind
-                                # cannot be signed. The line used to name channel binding too.
+                                # cannot be signed.
                                 Show-Line "LDAP signing required - the simple bind was refused on port 389, auto-upgrading to LDAPS" -Class Hint
 
                                 $ConnParams['UseLDAPS'] = $true
@@ -41137,7 +41169,7 @@ function Connect-adPEAS {
                         $SamAccountName = $Matches[2]
 
                         $targetPrefix = ($Domain -split '\.')[0]
-                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
                             $UserRealm = $UserDomainPrefix
                             if ($UserRealm -match '\.') {
                                 Write-Log "[Connect-adPEAS] Cross-domain detected: user in '$UserRealm' (FQDN), target '$Domain'"
@@ -41420,6 +41452,39 @@ function Connect-adPEAS {
                 elseif ($Credential) {
                     $Script:LDAPContext['Credential'] = $Credential
                     Write-Log "[Connect-adPEAS] Stored credential in LDAPContext for later use"
+                }
+            }
+
+            # A bare account name, or the one prefixed above with the first label of the DNS
+            # name, gets the NetBIOS name Connect-LDAP read from the crossRef. SMB and the
+            # NTLM logon of the EPA probe reuse the session credential with its domain part
+            # as it stands; a bare name would be treated as a local account of the target,
+            # and the first label is a guess (a domain corp.contoso.com can be CONTOSO).
+            # $Script:LDAPCredential too - Invoke-SMBAccess prefers it.
+            $sessionNetBIOS = [string]$Script:LDAPContext['DomainNetBIOS']
+            $storedCredential = $Script:LDAPContext['Credential']
+            if ($sessionNetBIOS -and $storedCredential -is [System.Management.Automation.PSCredential] -and
+                $AuthMethod -in @('PSCredential', 'UsernamePassword')) {
+                $storedName = [string]$storedCredential.UserName
+                $accountName = $null
+                if ($storedName -notmatch '[\\@]') {
+                    $accountName = $storedName
+                } elseif ($guessedNetBIOS -and $storedName -eq "$guessedNetBIOS\$Username") {
+                    $accountName = $Username
+                }
+                $sessionName = "$sessionNetBIOS\$accountName"
+                if ($accountName -and $storedName -ne $sessionName) {
+                    $sessionCredential = New-Object System.Management.Automation.PSCredential($sessionName, $storedCredential.Password)
+                    $Script:LDAPContext['Credential'] = $sessionCredential
+                    $boundCredential = $Script:LDAPCredential
+                    if ($boundCredential -is [System.Management.Automation.PSCredential] -and
+                        @($storedName, $accountName) -contains [string]$boundCredential.UserName) {
+                        $Script:LDAPCredential = $sessionCredential
+                    }
+                    if (@($storedName, $accountName) -contains [string]$Script:LDAPContext['Username']) {
+                        $Script:LDAPContext['Username'] = $sessionName
+                    }
+                    Write-Log "[Connect-adPEAS] Session credential: $storedName -> $sessionName (NetBIOS name from the crossRef)"
                 }
             }
 
@@ -172793,7 +172858,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.0+20261222-1418"
+$Script:adPEASVersion = "2.16.0+20261222-1507"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

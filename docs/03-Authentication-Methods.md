@@ -566,6 +566,8 @@ Connect-adPEAS -Domain "contoso.com" -Username "user@otherdom.example" -Password
 
 adPEAS does not chase cross-realm referrals; the error message lists the fixes (OS DNS that resolves both realms, an account in the target domain, or a password instead of a hash). A hash or key login, and `-ForceKerberos`, need an FQDN/UPN - they fail with a NetBIOS prefix.
 
+Before the bind, adPEAS knows the target only by its DNS name: a NetBIOS prefix counts as the target domain when it is the first label of that name (`CONTOSO` for `contoso.com`), or the NetBIOS name of the session the call replaces. If a domain's NetBIOS name differs from its first label (`corp.contoso.com` as `CONTOSO`), give the account without a prefix. adPEAS reads the NetBIOS name from the directory when it connects and stores the session credential with it (`CONTOSO\john.doe`), the form SMB and the NTLM logon of the EPA probe reuse.
+
 ### Scenario: Kerberos Required (Security Policy)
 
 ```powershell

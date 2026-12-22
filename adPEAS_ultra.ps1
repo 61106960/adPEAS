@@ -28564,6 +28564,12 @@ function Connect-adPEAS {
 	        }
 	        Clear-SessionState
 	    }
+	    $replacedSessionDomain = $null
+	    $replacedSessionNetBIOS = $null
+	    if ($Script:LDAPContext) {
+	        $replacedSessionDomain = [string]$Script:LDAPContext['Domain']
+	        $replacedSessionNetBIOS = [string]$Script:LDAPContext['DomainNetBIOS']
+	    }
 	    Remove-ConnectSessionState
 	    if ($PSBoundParameters.ContainsKey('License') -and $License) {
 	        if (Test-Path $License -ErrorAction SilentlyContinue) {
@@ -28660,6 +28666,10 @@ function Connect-adPEAS {
 	            }
 	            $Domain = $computerSystem.Domain
 	        }
+	        $targetNetBIOS = $null
+	        if ($replacedSessionNetBIOS -and $replacedSessionDomain -ieq $Domain) {
+	            $targetNetBIOS = $replacedSessionNetBIOS
+	        }
 	        $Script:AuthInfo = @{
 	            Method = $null
 	            ParameterSet = $AuthMethod
@@ -28742,6 +28752,7 @@ function Connect-adPEAS {
 	        }
 	        switch ($AuthMethod) {
 	            { $_ -in @('PSCredential', 'UsernamePassword') } {
+	                $guessedNetBIOS = $null
 	                if ($AuthMethod -eq 'PSCredential') {
 	                    if ($Server) {  }
 	                    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($Credential.Password)
@@ -28758,7 +28769,7 @@ function Connect-adPEAS {
 	                        $UserDomainPrefix = $Matches[1]
 	                        $SamAccountName = $Matches[2]
 	                        $targetPrefix = ($Domain -split '\.')[0]
-	                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+	                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
 	                            $UserRealm = $UserDomainPrefix
 	                            if ($UserRealm -match '\.') {
 	                            } else {
@@ -28773,6 +28784,7 @@ function Connect-adPEAS {
 	                        }
 	                    }
 	                    $CredObject = $Credential
+	                    $SimpleBindCredObject = $Credential
 	                }
 	                else {
 	                    if ($Server) {  }
@@ -28803,17 +28815,21 @@ function Connect-adPEAS {
 	                    }
 	                    $CredentialUsername = $Username
 	                    if ($Username -notmatch '\\' -and $Username -notmatch '@') {
-	                        $NetBIOSDomain = ($Domain -split '\.')[0].ToUpper()
-	                        $CredentialUsername = "$NetBIOSDomain\$Username"
+	                        $guessedNetBIOS = ($Domain -split '\.')[0].ToUpper()
+	                        $CredentialUsername = "$guessedNetBIOS\$Username"
 	                    }
 	                    $CredObject = New-Object System.Management.Automation.PSCredential($CredentialUsername, $SecurePassword)
+	                    $SimpleBindCredObject = $CredObject
+	                    if ($guessedNetBIOS) {
+	                        $SimpleBindCredObject = New-Object System.Management.Automation.PSCredential($Username, $SecurePassword)
+	                    }
 	                    $SamAccountName = $Username
 	                    $UserRealm = $null
 	                    if ($Username -match '^([^\\]+)\\(.+)$') {
 	                        $UserDomainPrefix = $Matches[1]
 	                        $SamAccountName = $Matches[2]
 	                        $targetPrefix = ($Domain -split '\.')[0]
-	                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+	                        if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
 	                            $UserRealm = $UserDomainPrefix
 	                            if ($UserRealm -match '\.') {
 	                            } else {
@@ -29001,7 +29017,7 @@ function Connect-adPEAS {
 	                        if ($UseLDAPS) { $ConnParams['UseLDAPS'] = $true }
 	                        $ConnParams['IgnoreSSLErrors'] = $IgnoreSSLErrors
 	                        $ConnParams['TimeoutSeconds'] = $TimeoutSeconds
-	                        $ConnParams['Credential'] = $CredObject
+	                        $ConnParams['Credential'] = $SimpleBindCredObject
 	                        if (-not $UseLDAPS) {
 	                            $ConnParams['SuppressErrorDisplay'] = $true
 	                        }
@@ -29357,7 +29373,7 @@ function Connect-adPEAS {
 	                    $UserDomainPrefix = $Matches[1]
 	                    $SamAccountName = $Matches[2]
 	                    $targetPrefix = ($Domain -split '\.')[0]
-	                    if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain) {
+	                    if ($UserDomainPrefix -ine $targetPrefix -and $UserDomainPrefix -ine $Domain -and $UserDomainPrefix -ine $targetNetBIOS) {
 	                        $UserRealm = $UserDomainPrefix
 	                        if ($UserRealm -match '\.') {
 	                        } else {
@@ -29543,6 +29559,31 @@ function Connect-adPEAS {
 	            }
 	            elseif ($Credential) {
 	                $Script:LDAPContext['Credential'] = $Credential
+	            }
+	        }
+	        $sessionNetBIOS = [string]$Script:LDAPContext['DomainNetBIOS']
+	        $storedCredential = $Script:LDAPContext['Credential']
+	        if ($sessionNetBIOS -and $storedCredential -is [System.Management.Automation.PSCredential] -and
+	            $AuthMethod -in @('PSCredential', 'UsernamePassword')) {
+	            $storedName = [string]$storedCredential.UserName
+	            $accountName = $null
+	            if ($storedName -notmatch '[\\@]') {
+	                $accountName = $storedName
+	            } elseif ($guessedNetBIOS -and $storedName -eq "$guessedNetBIOS\$Username") {
+	                $accountName = $Username
+	            }
+	            $sessionName = "$sessionNetBIOS\$accountName"
+	            if ($accountName -and $storedName -ne $sessionName) {
+	                $sessionCredential = New-Object System.Management.Automation.PSCredential($sessionName, $storedCredential.Password)
+	                $Script:LDAPContext['Credential'] = $sessionCredential
+	                $boundCredential = $Script:LDAPCredential
+	                if ($boundCredential -is [System.Management.Automation.PSCredential] -and
+	                    @($storedName, $accountName) -contains [string]$boundCredential.UserName) {
+	                    $Script:LDAPCredential = $sessionCredential
+	                }
+	                if (@($storedName, $accountName) -contains [string]$Script:LDAPContext['Username']) {
+	                    $Script:LDAPContext['Username'] = $sessionName
+	                }
 	            }
 	        }
 	        if ($AuthMethod -eq 'NTHash') {
@@ -107265,7 +107306,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.0+20261222-1418"
+$Script:adPEASVersion = "2.16.0+20261222-1507"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
