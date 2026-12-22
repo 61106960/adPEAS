@@ -1940,7 +1940,10 @@ function Get-ADCSVulnerabilities {
             $interestingCount = @($interestingTemplates).Count
             $unreadTemplateNames = @($unreadTemplateNames | Select-Object -Unique)
             if (@($unreadTemplateNames).Count -gt 0) {
-                Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - not checked: $(@($unreadTemplateNames) -join ', ')" -Class Note
+                # Not "not checked": the template's own settings were judged, and one whose
+                # settings meet an ESC condition is listed below, damped, with the reason on
+                # its card. What is missing is only who may enroll in it or write it.
+                Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - enrollment or write rights undecided: $(@($unreadTemplateNames) -join ', ')" -Class Note
             }
 
             if ($interestingCount -gt 0) {

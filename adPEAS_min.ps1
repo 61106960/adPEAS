@@ -94623,7 +94623,7 @@ function Get-ADCSVulnerabilities {
             $interestingCount = @($interestingTemplates).Count
             $unreadTemplateNames = @($unreadTemplateNames | Select-Object -Unique)
             if (@($unreadTemplateNames).Count -gt 0) {
-                Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - not checked: $(@($unreadTemplateNames) -join ', ')" -Class Note
+                Show-Line "The rights of $(@($unreadTemplateNames).Count) template(s) could not be read in full - enrollment or write rights undecided: $(@($unreadTemplateNames) -join ', ')" -Class Note
             }
             if ($interestingCount -gt 0) {
                 $templateEntries = @(foreach ($tmpl in $interestingTemplates) {
@@ -110495,7 +110495,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.16.0+20261222-1346"
+$Script:adPEASVersion = "2.16.0+20261222-1418"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
