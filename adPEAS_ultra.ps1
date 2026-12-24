@@ -93641,7 +93641,9 @@ function Get-SCCMInfrastructure {
 	            foreach ($knownMP in @($sccmManagementPointNames)) {
 	                if ([string]::IsNullOrWhiteSpace($knownMP)) { continue }
 	                $mpHost = ([string]$knownMP).Split('.')[0]
-	                if ([string]::IsNullOrWhiteSpace($mpHost)) { continue }
+	                if ($mpHost -notmatch '^[\w-]+$') {
+	                    continue
+	                }
 	                try {
 	                    $mpComputer = @(Get-DomainComputer -Identity $mpHost -Properties 'objectSid', 'dNSHostName' @PSBoundParameters)[0]
 	                    if ($mpComputer -and $mpComputer.objectSid) {
@@ -107431,7 +107433,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1555"
+$Script:adPEASVersion = "2.16.1+20261224-1607"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

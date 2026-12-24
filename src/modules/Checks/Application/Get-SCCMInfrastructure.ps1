@@ -340,7 +340,13 @@ function Get-SCCMInfrastructure {
                 foreach ($knownMP in @($sccmManagementPointNames)) {
                     if ([string]::IsNullOrWhiteSpace($knownMP)) { continue }
                     $mpHost = ([string]$knownMP).Split('.')[0]
-                    if ([string]::IsNullOrWhiteSpace($mpHost)) { continue }
+                    # -Identity takes wildcards, a DN and DOMAIN\name. Whoever may write the
+                    # attribute could name any computer with one of these and have its ACE
+                    # taken for a management point's, so only a plain host name is looked up.
+                    if ($mpHost -notmatch '^[\w-]+$') {
+                        Write-Log "[Get-SCCMInfrastructure] Management point '$knownMP' is no host name - not looked up"
+                        continue
+                    }
                     try {
                         $mpComputer = @(Get-DomainComputer -Identity $mpHost -Properties 'objectSid', 'dNSHostName' @PSBoundParameters)[0]
                         if ($mpComputer -and $mpComputer.objectSid) {
