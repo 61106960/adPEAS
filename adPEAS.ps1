@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-24 13:10:54
-    Version: 2.16.1+20261224-1310
+    Build: 2026-12-24 14:43:42
+    Version: 2.16.1+20261224-1443
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -51495,7 +51495,7 @@ function Get-CertificateTemplate {
                         Write-Log "[Get-CertificateTemplate] Re-querying template '$($template.cn)' with all attributes for export"
 
                         $FullTemplateParams = @{
-                            LDAPFilter = "(cn=$($template.cn))"
+                            LDAPFilter = "(cn=$(Escape-LDAPFilterValue -Value $template.cn))"
                             SearchBase = $SearchBase
                             Properties = @('*')  # Load ALL attributes
                             Raw = $true          # Raw values for restore
@@ -83478,7 +83478,7 @@ function Invoke-Kerberoast {
             param([string]$SPN)
 
             Write-Log "[Invoke-Kerberoast] Looking up SAMAccountName for SPN: $SPN"
-            $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$SPN)" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
+            $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$(Escape-LDAPFilterValue -Value $SPN))" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
             if ($user) {
                 return $user.sAMAccountName
             }
@@ -173070,7 +173070,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.1+20261224-1310"
+$Script:adPEASVersion = "2.16.1+20261224-1443"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

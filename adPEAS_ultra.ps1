@@ -35295,7 +35295,7 @@ function Get-CertificateTemplate {
 	                $ExportData = @()
 	                foreach ($template in $ResultTemplates) {
 	                    $FullTemplateParams = @{
-	                        LDAPFilter = "(cn=$($template.cn))"
+	                        LDAPFilter = "(cn=$(Escape-LDAPFilterValue -Value $template.cn))"
 	                        SearchBase = $SearchBase
 	                        Properties = @('*')
 	                        Raw = $true
@@ -53115,7 +53115,7 @@ function Invoke-Kerberoast {
 	    }
 	     function Resolve-SPNOwner {
 	        param([string]$SPN)
-	        $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$SPN)" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
+	        $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$(Escape-LDAPFilterValue -Value $SPN))" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
 	        if ($user) {
 	            return $user.sAMAccountName
 	        }
@@ -107425,7 +107425,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1310"
+$Script:adPEASVersion = "2.16.1+20261224-1443"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

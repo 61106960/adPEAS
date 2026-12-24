@@ -167,7 +167,7 @@ function Invoke-Kerberoast {
             param([string]$SPN)
 
             Write-Log "[Invoke-Kerberoast] Looking up SAMAccountName for SPN: $SPN"
-            $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$SPN)" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
+            $user = @(Get-DomainUser -LDAPFilter "(servicePrincipalName=$(Escape-LDAPFilterValue -Value $SPN))" -Properties sAMAccountName @Script:KerberoastCredParams)[0]
             if ($user) {
                 return $user.sAMAccountName
             }

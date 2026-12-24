@@ -597,7 +597,7 @@ function Get-CertificateTemplate {
                         Write-Log "[Get-CertificateTemplate] Re-querying template '$($template.cn)' with all attributes for export"
 
                         $FullTemplateParams = @{
-                            LDAPFilter = "(cn=$($template.cn))"
+                            LDAPFilter = "(cn=$(Escape-LDAPFilterValue -Value $template.cn))"
                             SearchBase = $SearchBase
                             Properties = @('*')  # Load ALL attributes
                             Raw = $true          # Raw values for restore
