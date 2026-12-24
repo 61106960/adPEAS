@@ -705,6 +705,13 @@ function Import-FindingsFromCache {
     )
 
     $result = foreach ($f in $Cache.Findings) {
+        # Both become CSS classes and parameters of the Show-* functions. A file edited by
+        # hand can hold any text there, so only the classes adPEAS writes are taken over.
+        $severity = $f.Severity
+        if ($severity -and -not $Script:SeverityClasses.ContainsKey([string]$severity)) { $severity = 'Standard' }
+        $class = $f.Class
+        if ($class -and -not $Script:SeverityClasses.ContainsKey([string]$class)) { $class = 'Standard' }
+
         # Reconstruct AD-Object from serialized properties using hashtable construction
         $adObject = $null
         if ($f.ObjectProperties) {
@@ -751,8 +758,8 @@ function Import-FindingsFromCache {
             Category            = $f.Category
             CheckName           = $f.CheckName
             CheckTitle          = $f.CheckTitle
-            Severity            = $f.Severity
-            Class               = $f.Class
+            Severity            = $severity
+            Class               = $class
             Type                = $f.Type
             Object              = $adObject
             Text                = $f.Text

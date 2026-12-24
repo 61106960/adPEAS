@@ -823,11 +823,13 @@
             return html;
         }
 
+        // For element content and for attribute values in either kind of quotes. Not for a
+        // string inside an inline handler: the HTML parser decodes the entities before the
+        // script runs, so a handler reads its values from data attributes instead.
         function escapeHtml(text) {
             if (!text) return '';
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+            return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         // Escape JSON for use in HTML data attributes
@@ -835,8 +837,8 @@
         function escapeJsonForAttr(obj) {
             if (!obj) return '';
             const json = JSON.stringify(obj);
-            // Replace single quotes with escaped version for safe embedding
-            return json.replace(/'/g, '&#39;');
+            // The ampersand first: an entity in the data must come out of the attribute as text
+            return json.replace(/&/g, '&amp;').replace(/'/g, '&#39;');
         }
 
         // Decode HTML entities in a string (for parsing data attributes)
@@ -2794,7 +2796,7 @@
                 // Build buttons HTML (info button + score badge)
                 let buttonsHtml = '';
                 if (checkInfo) {
-                    buttonsHtml += `<button class="top-action-info-btn" onclick="event.stopPropagation(); showTopActionInfo(this, '${escapeHtml(objectType)}', '${escapeHtml(checkTitle)}')" data-object-type="${escapeHtml(objectType)}" data-check-title="${escapeHtml(checkTitle)}" title="More Info">?</button>`;
+                    buttonsHtml += `<button class="top-action-info-btn" onclick="event.stopPropagation(); showTopActionInfo(this, this.dataset.objectType, this.dataset.checkTitle)" data-object-type="${escapeHtml(objectType)}" data-check-title="${escapeHtml(checkTitle)}" title="More Info">?</button>`;
                 }
                 const scoreClass = item.score >= scoreThresholds.critical ? 'score-critical' : item.score >= scoreThresholds.high ? 'score-high' : item.score >= scoreThresholds.medium ? 'score-medium' : item.score >= scoreThresholds.low ? 'score-low' : 'score-info';
                 const breakdownJson = escapeJsonForAttr(item.breakdown);

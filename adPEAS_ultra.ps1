@@ -23078,7 +23078,7 @@ function Render-HtmlRow {
 	        if ($isImageData) {
 	            $allowedMimeTypes = @('image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/webp')
 	            $mimeType = if ($rawValue.MimeType -in $allowedMimeTypes) { $rawValue.MimeType } else { 'image/png' }
-	            $imgSrc = "data:$mimeType;base64,$($rawValue.Base64)"
+	            $imgSrc = "data:$mimeType;base64,$(ConvertTo-HtmlEncode $rawValue.Base64)"
 	            $imgTypeEncoded = ConvertTo-HtmlEncode $rawValue.ImageType
 	            $imgSizeEncoded = ConvertTo-HtmlEncode $rawValue.SizeKB
 	            $imgTitle = "$imgTypeEncoded image, $imgSizeEncoded KB"
@@ -26286,6 +26286,10 @@ function Import-FindingsFromCache {
 	    $Cache
 	)
 	$result = foreach ($f in $Cache.Findings) {
+	    $severity = $f.Severity
+	    if ($severity -and -not $Script:SeverityClasses.ContainsKey([string]$severity)) { $severity = 'Standard' }
+	    $class = $f.Class
+	    if ($class -and -not $Script:SeverityClasses.ContainsKey([string]$class)) { $class = 'Standard' }
 	    $adObject = $null
 	    if ($f.ObjectProperties) {
 	        $props = @{}
@@ -26315,8 +26319,8 @@ function Import-FindingsFromCache {
 	        Category            = $f.Category
 	        CheckName           = $f.CheckName
 	        CheckTitle          = $f.CheckTitle
-	        Severity            = $f.Severity
-	        Class               = $f.Class
+	        Severity            = $severity
+	        Class               = $class
 	        Type                = $f.Type
 	        Object              = $adObject
 	        Text                = $f.Text
@@ -97265,7 +97269,7 @@ function Build-FindingCardHtml {
 	            Get-FindingIdForAttribute -Name $finding.Key -Value $finding.Value
 	        } else { $null }
 	        $valueSpan = if ($findingId) {
-	            "<span class=`"finding-value`" data-finding-id=`"$findingId`">$valueHtml</span>"
+	            "<span class=`"finding-value`" data-finding-id=`"$(ConvertTo-HtmlEncode $findingId)`">$valueHtml</span>"
 	        } else {
 	            "<span class=`"finding-value`">$valueHtml</span>"
 	        }
@@ -97276,7 +97280,7 @@ function Build-FindingCardHtml {
 	    }
 	    elseif ($finding.Type -eq 'Line' -and $finding.Text) {
 	        $textHtml = ConvertTo-HtmlTimeSpans (ConvertTo-HtmlEncode $finding.Text)
-	        $dataAttr = if ($finding.FindingId) { " data-finding-id=`"$($finding.FindingId)`"" } else { "" }
+	        $dataAttr = if ($finding.FindingId) { " data-finding-id=`"$(ConvertTo-HtmlEncode $finding.FindingId)`"" } else { "" }
 	        [void]$card.AppendLine("                <div class=`"finding-item finding-line $severityClass`"$dataAttr>$textHtml</div>")
 	    }
 	    if ($position -eq $scopeLines - 1) {
@@ -101271,11 +101275,13 @@ function Get-HTMLTemplate {
             return html;
         }
 
+        // For element content and for attribute values in either kind of quotes. Not for a
+        // string inside an inline handler: the HTML parser decodes the entities before the
+        // script runs, so a handler reads its values from data attributes instead.
         function escapeHtml(text) {
             if (!text) return '';
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+            return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         // Escape JSON for use in HTML data attributes
@@ -101283,8 +101289,8 @@ function Get-HTMLTemplate {
         function escapeJsonForAttr(obj) {
             if (!obj) return '';
             const json = JSON.stringify(obj);
-            // Replace single quotes with escaped version for safe embedding
-            return json.replace(/'/g, '&#39;');
+            // The ampersand first: an entity in the data must come out of the attribute as text
+            return json.replace(/&/g, '&amp;').replace(/'/g, '&#39;');
         }
 
         // Decode HTML entities in a string (for parsing data attributes)
@@ -103242,7 +103248,7 @@ function Get-HTMLTemplate {
                 // Build buttons HTML (info button + score badge)
                 let buttonsHtml = '';
                 if (checkInfo) {
-                    buttonsHtml += `<button class="top-action-info-btn" onclick="event.stopPropagation(); showTopActionInfo(this, '${escapeHtml(objectType)}', '${escapeHtml(checkTitle)}')" data-object-type="${escapeHtml(objectType)}" data-check-title="${escapeHtml(checkTitle)}" title="More Info">?</button>`;
+                    buttonsHtml += `<button class="top-action-info-btn" onclick="event.stopPropagation(); showTopActionInfo(this, this.dataset.objectType, this.dataset.checkTitle)" data-object-type="${escapeHtml(objectType)}" data-check-title="${escapeHtml(checkTitle)}" title="More Info">?</button>`;
                 }
                 const scoreClass = item.score >= scoreThresholds.critical ? 'score-critical' : item.score >= scoreThresholds.high ? 'score-high' : item.score >= scoreThresholds.medium ? 'score-medium' : item.score >= scoreThresholds.low ? 'score-low' : 'score-info';
                 const breakdownJson = escapeJsonForAttr(item.breakdown);
@@ -107323,7 +107329,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1337"
+$Script:adPEASVersion = "2.16.1+20261224-1333"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

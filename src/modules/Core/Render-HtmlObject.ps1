@@ -145,7 +145,7 @@ function Render-HtmlRow {
                 $allowedMimeTypes = @('image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/webp')
                 $mimeType = if ($rawValue.MimeType -in $allowedMimeTypes) { $rawValue.MimeType } else { 'image/png' }
 
-                $imgSrc = "data:$mimeType;base64,$($rawValue.Base64)"
+                $imgSrc = "data:$mimeType;base64,$(ConvertTo-HtmlEncode $rawValue.Base64)"
                 $imgTypeEncoded = ConvertTo-HtmlEncode $rawValue.ImageType
                 $imgSizeEncoded = ConvertTo-HtmlEncode $rawValue.SizeKB
                 $imgTitle = "$imgTypeEncoded image, $imgSizeEncoded KB"

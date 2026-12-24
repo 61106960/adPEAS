@@ -1242,7 +1242,7 @@ function Build-FindingCardHtml {
 
             # Build value span - with data-finding-id on the value for consistent tooltip behavior
             $valueSpan = if ($findingId) {
-                "<span class=`"finding-value`" data-finding-id=`"$findingId`">$valueHtml</span>"
+                "<span class=`"finding-value`" data-finding-id=`"$(ConvertTo-HtmlEncode $findingId)`">$valueHtml</span>"
             } else {
                 "<span class=`"finding-value`">$valueHtml</span>"
             }
@@ -1255,7 +1255,7 @@ function Build-FindingCardHtml {
         elseif ($finding.Type -eq 'Line' -and $finding.Text) {
             # Single line text with optional tooltip via FindingId
             $textHtml = ConvertTo-HtmlTimeSpans (ConvertTo-HtmlEncode $finding.Text)
-            $dataAttr = if ($finding.FindingId) { " data-finding-id=`"$($finding.FindingId)`"" } else { "" }
+            $dataAttr = if ($finding.FindingId) { " data-finding-id=`"$(ConvertTo-HtmlEncode $finding.FindingId)`"" } else { "" }
             [void]$card.AppendLine("                <div class=`"finding-item finding-line $severityClass`"$dataAttr>$textHtml</div>")
         }
 
