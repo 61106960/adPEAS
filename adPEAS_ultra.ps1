@@ -97521,6 +97521,8 @@ function Get-HTMLTemplate {
 <html lang="en" data-theme="{{DEFAULT_THEME}}">
 <head>
     <meta charset="UTF-8">
+    <!-- The report holds everything it needs: nothing is loaded from or sent to a network address -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>adPEAS Security Report - {{DOMAIN}}</title>
     <style>
@@ -104882,6 +104884,8 @@ function Get-DiffHTMLTemplate {
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
+    <!-- The report holds everything it needs: nothing is loaded from or sent to a network address -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>adPEAS Comparison Report - {{DOMAIN}}</title>
     <script>
@@ -107433,7 +107437,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1607"
+$Script:adPEASVersion = "2.16.1+20261224-1628"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
