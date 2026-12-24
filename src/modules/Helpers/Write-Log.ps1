@@ -59,6 +59,8 @@ function Write-Log {
         [string]$Level = 'Verbose'
     )
 
+    $Message = ConvertTo-adPEASVisibleText $Message
+
     # Console output (respects PowerShell preference variables)
     switch ($Level) {
         'Verbose' { Write-Verbose $Message }

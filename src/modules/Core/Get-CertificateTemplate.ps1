@@ -399,7 +399,7 @@ function Get-CertificateTemplate {
                     }
                 }
                 catch {
-                    Write-Warning "Error querying CA enrollment services: $_"
+                    Write-adPEASWarning "Error querying CA enrollment services: $_"
                     Write-Warning "Returning all templates instead."
                     $ResultTemplates = $Templates
                     $PublicationUnknown = $true
@@ -609,7 +609,7 @@ function Get-CertificateTemplate {
                         $FullTemplate = @(Get-DomainObject @FullTemplateParams)[0]
 
                         if (-not $FullTemplate) {
-                            Write-Warning "[Get-CertificateTemplate] Failed to re-query template '$($template.cn)' for export"
+                            Write-adPEASWarning "[Get-CertificateTemplate] Failed to re-query template '$($template.cn)' for export"
                             continue
                         }
 

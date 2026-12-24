@@ -153,7 +153,7 @@ function Convert-adPEASReport {
             # the export only ever ran at the end, so a missing flag means complete.
             if ($null -ne $cache.Complete -and -not $cache.Complete) {
                 $covered = if ($cache.CompletedModules) { @($cache.CompletedModules) -join ', ' } else { 'unknown' }
-                Write-Warning "[Convert-adPEASReport] This export is from an interrupted scan - it covers only: $covered"
+                Write-adPEASWarning "[Convert-adPEASReport] This export is from an interrupted scan - it covers only: $covered"
                 Show-Line "Source scan was interrupted - covers only these modules: $covered" -Class Finding -NoCollect
             }
 
@@ -179,7 +179,7 @@ function Convert-adPEASReport {
                 if (Test-Path $License) {
                     $_licJson = Get-Content -Path $License -Raw -Encoding UTF8
                 } else {
-                    Write-Warning "[Convert-adPEASReport] License file not found: $License"
+                    Write-adPEASWarning "[Convert-adPEASReport] License file not found: $License"
                 }
             } elseif ($Script:RuntimeLicense) {
                 $_licJson = $Script:RuntimeLicense
@@ -208,7 +208,7 @@ function Convert-adPEASReport {
             $resolvedInput = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InputJson)
             $outputJsonPath = "$resolvedBase.json"
             if ($Format -in @('All', 'JSON') -and $resolvedInput -eq $outputJsonPath) {
-                Write-Warning "[Convert-adPEASReport] Output path '$outputJsonPath' is the same as input file. JSON will be re-exported in place."
+                Write-adPEASWarning "[Convert-adPEASReport] Output path '$outputJsonPath' is the same as input file. JSON will be re-exported in place."
             }
 
             # Ensure output directory exists
@@ -229,7 +229,7 @@ function Convert-adPEASReport {
                     $htmlWritten = $true
                     Show-Line "HTML report saved to: $htmlPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Convert-adPEASReport] Error generating HTML report: $_"
+                    Write-adPEASWarning "[Convert-adPEASReport] Error generating HTML report: $_"
                 }
 
                 Clear-FindingsCollection
@@ -245,7 +245,7 @@ function Convert-adPEASReport {
                     Export-FindingsCache -Path $jsonPath
                     Show-Line "JSON export saved to: $jsonPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Convert-adPEASReport] Error saving JSON: $_"
+                    Write-adPEASWarning "[Convert-adPEASReport] Error saving JSON: $_"
                 }
 
                 Clear-FindingsCollection

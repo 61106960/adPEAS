@@ -324,7 +324,7 @@ function Set-DomainGroup {
                             Write-Log "[Set-DomainGroup] Queued member for add: $MemberIdentity ($MemberDN)"
 
                         } catch {
-                            Write-Warning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
+                            Write-adPEASWarning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
                             $FailedMembers += $MemberIdentity
                         }
                     }
@@ -417,7 +417,7 @@ function Set-DomainGroup {
                             Write-Log "[Set-DomainGroup] Queued member for removal: $MemberIdentity"
 
                         } catch {
-                            Write-Warning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
+                            Write-adPEASWarning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
                             $FailedMembers += $MemberIdentity
                         }
                     }

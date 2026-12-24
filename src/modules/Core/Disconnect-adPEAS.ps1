@@ -110,7 +110,7 @@ function Disconnect-adPEAS {
                     $cleanupErrors += "NTLM revert failed: $_"
                     Write-Log "[Disconnect-adPEAS] Error reverting NTLM impersonation: $_"
                     if (-not $Force) {
-                        Write-Warning "[Disconnect-adPEAS] Failed to revert NTLM impersonation: $_"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Failed to revert NTLM impersonation: $_"
                     }
                 }
                 $Script:NTLMTokenHandle = [IntPtr]::Zero
@@ -134,7 +134,7 @@ function Disconnect-adPEAS {
                     }
                     elseif ($hostsResult.RequiresElevation) {
                         Write-Warning "[Disconnect-adPEAS] Cannot clean hosts file - Administrator privileges required"
-                        Write-Warning "[Disconnect-adPEAS] Manually remove adPEAS entries from: $env:SystemRoot\System32\drivers\etc\hosts"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Manually remove adPEAS entries from: $env:SystemRoot\System32\drivers\etc\hosts"
                         Show-KeyValue "Hosts File:" "Cleanup requires Admin (manual removal needed)" -Class Hint
                     }
                 }
@@ -142,7 +142,7 @@ function Disconnect-adPEAS {
                     $cleanupErrors += "Hosts file cleanup failed: $_"
                     Write-Log "[Disconnect-adPEAS] Error cleaning hosts file: $_"
                     if (-not $Force) {
-                        Write-Warning "[Disconnect-adPEAS] Hosts file cleanup failed: $_"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Hosts file cleanup failed: $_"
                     }
                 }
             }

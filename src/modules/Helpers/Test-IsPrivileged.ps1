@@ -1445,7 +1445,7 @@ function Test-IsExpectedInScope {
         # ===== Get Scope Definition =====
         $scopeDef = $Script:SecurityScopes[$Scope]
         if (-not $scopeDef) {
-            Write-Warning "[Test-IsExpectedInScope] Unknown scope: $Scope"
+            Write-adPEASWarning "[Test-IsExpectedInScope] Unknown scope: $Scope"
             if ($ReturnDetails) {
                 return [PSCustomObject]@{
                     Severity = 'Finding'

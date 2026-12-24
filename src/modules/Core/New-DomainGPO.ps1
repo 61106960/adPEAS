@@ -346,7 +346,7 @@ function New-DomainGPO {
                 catch {
                     $SYSVOLError = $_.Exception.Message
                     if (-not $PassThru) {
-                        Write-Warning "[New-DomainGPO] Failed to create SYSVOL folders: $SYSVOLError"
+                        Write-adPEASWarning "[New-DomainGPO] Failed to create SYSVOL folders: $SYSVOLError"
                         Write-Warning "    The GPO AD object was created, but SYSVOL structure is missing."
                         Write-Warning "    GPO will appear broken in GPMC until SYSVOL is populated manually."
                     }

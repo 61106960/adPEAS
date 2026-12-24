@@ -272,14 +272,14 @@ function Add-adPEASHostsEntry {
         $ip = $null
         if (-not [System.Net.IPAddress]::TryParse($IPAddress, [ref]$ip)) {
             $Result.Message = "Invalid IP address format: $IPAddress"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
         # Validate hostname format
         if (-not (Test-ValidHostname -Hostname $Hostname)) {
             $Result.Message = "Invalid hostname format: $Hostname (must be valid RFC 1123 hostname)"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -287,7 +287,7 @@ function Add-adPEASHostsEntry {
         if (-not (Test-adPEASAdminPrivileges)) {
             $Result.RequiresElevation = $true
             $Result.Message = "Administrator privileges required to modify hosts file"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -373,7 +373,7 @@ function Add-adPEASHostsEntry {
         }
         catch {
             $Result.Message = "Failed to modify hosts file: $_"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
     }
@@ -428,7 +428,7 @@ function Remove-adPEASHostsEntry {
         if (-not (Test-adPEASAdminPrivileges)) {
             $Result.RequiresElevation = $true
             $Result.Message = "Administrator privileges required to modify hosts file"
-            Write-Warning "[Remove-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Remove-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -519,7 +519,7 @@ function Remove-adPEASHostsEntry {
         }
         catch {
             $Result.Message = "Failed to modify hosts file: $_"
-            Write-Warning "[Remove-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Remove-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
     }
@@ -575,7 +575,7 @@ function Get-adPEASHostsEntries {
             return $entries
         }
         catch {
-            Write-Warning "[Get-adPEASHostsEntries] Failed to read hosts file: $_"
+            Write-adPEASWarning "[Get-adPEASHostsEntries] Failed to read hosts file: $_"
             return @()
         }
     }

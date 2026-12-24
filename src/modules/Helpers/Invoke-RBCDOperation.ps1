@@ -323,7 +323,7 @@ function Invoke-RBCDOperation {
                             ExistingPrincipals = $ConfiguredPrincipals
                         }
                     } else {
-                        Write-Warning "[!] Principal '$Principal' not found in RBCD configuration on: $TargetSAMAccountName"
+                        Write-adPEASWarning "[!] Principal '$Principal' not found in RBCD configuration on: $TargetSAMAccountName"
                         Show-EmptyLine
                         Show-Line "Existing RBCD principals:" -Class Hint
                         foreach ($configuredPrincipal in $ConfiguredPrincipals) {
@@ -459,7 +459,7 @@ function Invoke-RBCDOperation {
                         Message = "Multiple principals found. Use -Principal <name> or -Force to proceed."
                     }
                 } else {
-                    Write-Warning "[!] Multiple RBCD principals ($ACECount) found on: $TargetSAMAccountName"
+                    Write-adPEASWarning "[!] Multiple RBCD principals ($ACECount) found on: $TargetSAMAccountName"
                     Show-EmptyLine
                     Show-Line "To remove a specific principal, use: -Principal <name>" -Class Note
                     Show-Line "To remove ALL principals, use: -Force" -Class Note

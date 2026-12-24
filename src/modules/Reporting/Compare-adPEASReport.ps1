@@ -148,7 +148,7 @@ function Compare-adPEASReport {
             # Cross-domain warning
             if ($baselineMeta.Domain -ne 'Unknown' -and $currentMeta.Domain -ne 'Unknown' -and
                 $baselineMeta.Domain -ne $currentMeta.Domain) {
-                Write-Warning "[Compare-adPEASReport] Domain mismatch: Baseline='$($baselineMeta.Domain)' vs Current='$($currentMeta.Domain)'"
+                Write-adPEASWarning "[Compare-adPEASReport] Domain mismatch: Baseline='$($baselineMeta.Domain)' vs Current='$($currentMeta.Domain)'"
                 Write-Warning "[Compare-adPEASReport] Comparison results may not be meaningful across different domains"
             }
 
@@ -162,7 +162,7 @@ function Compare-adPEASReport {
             foreach ($entry in @(@{Name='Baseline'; Cache=$baselineCache}, @{Name='Current'; Cache=$currentCache})) {
                 if ($null -ne $entry.Cache.Complete -and -not $entry.Cache.Complete) {
                     $covered = if ($entry.Cache.CompletedModules) { @($entry.Cache.CompletedModules) -join ', ' } else { 'unknown' }
-                    Write-Warning "[Compare-adPEASReport] $($entry.Name) is from an interrupted scan covering only: $covered"
+                    Write-adPEASWarning "[Compare-adPEASReport] $($entry.Name) is from an interrupted scan covering only: $covered"
                     Write-Warning "[Compare-adPEASReport] Findings from modules it never ran will appear as resolved"
                 }
             }
@@ -308,7 +308,7 @@ function Compare-adPEASReport {
                         -ScopeOnlyBaseline $scopeOnlyBaseline -ScopeOnlyCurrent $scopeOnlyCurrent
                     Show-Line "HTML diff report saved to: $htmlPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Compare-adPEASReport] Error generating HTML diff report: $_"
+                    Write-adPEASWarning "[Compare-adPEASReport] Error generating HTML diff report: $_"
                 }
             }
 
@@ -867,7 +867,7 @@ function Get-DiffHTMLTemplate {
 
     # Fallback: embedded template (replaced by Build-Release.ps1)
     # {{DIFF_TEMPLATE_EMBEDDED}}
-    Write-Warning "[Get-DiffHTMLTemplate] Diff template not found at: $diffTemplatePath"
+    Write-adPEASWarning "[Get-DiffHTMLTemplate] Diff template not found at: $diffTemplatePath"
     return $null
 }
 #endregion BUILD:EMBED

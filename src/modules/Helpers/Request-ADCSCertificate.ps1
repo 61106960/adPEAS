@@ -262,7 +262,7 @@ function New-SANExtension {
     foreach ($san in $AlternativeNames) {
         $colonIdx = $san.IndexOf(':')
         if ($colonIdx -lt 0) {
-            Write-Warning "[New-SANExtension] Invalid SAN format '$san', expected 'TYPE:value'. Skipping."
+            Write-adPEASWarning "[New-SANExtension] Invalid SAN format '$san', expected 'TYPE:value'. Skipping."
             continue
         }
 
@@ -302,7 +302,7 @@ function New-SANExtension {
                 $generalNames += [byte[]](@($urlTag) + $urlLen + $urlBytes)
             }
             default {
-                Write-Warning "[New-SANExtension] Unsupported SAN type '$sanType'. Supported: UPN, DNS, URL."
+                Write-adPEASWarning "[New-SANExtension] Unsupported SAN type '$sanType'. Supported: UPN, DNS, URL."
             }
         }
     }
@@ -354,7 +354,7 @@ function New-NTDSCASecurityExtension {
     $FunctionPrefix = "[New-NTDSCASecurityExtension]"
 
     if ($SID -notmatch '^S-1-\d+(-\d+)+$') {
-        Write-Warning "$FunctionPrefix '$SID' is not a valid SID string (expected S-1-5-21-...). Skipping SID extension."
+        Write-adPEASWarning "$FunctionPrefix '$SID' is not a valid SID string (expected S-1-5-21-...). Skipping SID extension."
         return $null
     }
 
@@ -430,7 +430,7 @@ function New-ApplicationPoliciesExtension {
             $oid = $nameToOid[$val.ToLower()]
         }
         else {
-            Write-Warning "$FunctionPrefix Unknown application policy '$p' (not an OID and not a known friendly name). Skipping."
+            Write-adPEASWarning "$FunctionPrefix Unknown application policy '$p' (not an OID and not a known friendly name). Skipping."
             continue
         }
 
@@ -507,7 +507,7 @@ function New-EnrollOnBehalfOfRequest {
     $FunctionPrefix = "[New-EnrollOnBehalfOfRequest]"
 
     if (-not $AgentCert.HasPrivateKey) {
-        Write-Warning "$FunctionPrefix Agent certificate has no associated private key - cannot sign the request."
+        Write-adPEASWarning "$FunctionPrefix Agent certificate has no associated private key - cannot sign the request."
         return $null
     }
 
@@ -543,7 +543,7 @@ function New-EnrollOnBehalfOfRequest {
         return [Convert]::ToBase64String($p7)
     }
     catch {
-        Write-Warning "$FunctionPrefix Failed to build/sign on-behalf-of request: $_"
+        Write-adPEASWarning "$FunctionPrefix Failed to build/sign on-behalf-of request: $_"
         return $null
     }
 }
@@ -1368,7 +1368,7 @@ function Save-IssuedCertificatePFX {
 
     $exportResult = Export-adPEASFile -Path $OutputPath -Content $pfxBytes -Type Binary -SanitizeFilename -Force:$Force
     if (-not $exportResult.Success) {
-        Write-Warning "[!] Failed to save PFX: $($exportResult.Message)"
+        Write-adPEASWarning "[!] Failed to save PFX: $($exportResult.Message)"
         return $null
     }
     $OutputPath = $exportResult.Path
@@ -1566,7 +1566,7 @@ function Invoke-ADCSRetrieve {
         $restored = Restore-PendingPrivateKey -KeyFile $KeyFile
     }
     catch {
-        Write-Warning "[!] $_"
+        Write-adPEASWarning "[!] $_"
         return $null
     }
     $rsa = $restored.RSA
@@ -1585,7 +1585,7 @@ function Invoke-ADCSRetrieve {
         }
 
         if (-not $issuedCert) {
-            Write-Warning "[!] Failed to retrieve certificate for Request ID $RetrieveID (not yet approved, denied, or wrong CA?)."
+            Write-adPEASWarning "[!] Failed to retrieve certificate for Request ID $RetrieveID (not yet approved, denied, or wrong CA?)."
             return $null
         }
 
@@ -1946,7 +1946,7 @@ function Request-ADCSCertificate {
                 }
             }
             catch {
-                Write-Warning "[!] Failed to read -PFX '$PFX' (not a valid file path or Base64): $_"
+                Write-adPEASWarning "[!] Failed to read -PFX '$PFX' (not a valid file path or Base64): $_"
                 return $null
             }
 
@@ -1956,7 +1956,7 @@ function Request-ADCSCertificate {
                     -ArgumentList ([byte[]]$pfxBytesIn), $pfxPwdIn, ([System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
             }
             catch {
-                Write-Warning "[!] Failed to load agent certificate from -PFX (wrong password?): $_"
+                Write-adPEASWarning "[!] Failed to load agent certificate from -PFX (wrong password?): $_"
                 return $null
             }
 
@@ -2052,7 +2052,7 @@ function Request-ADCSCertificate {
             $matchingCAs = @($allCAs | Where-Object { $_.CertificateTemplates -contains $TemplateName })
 
             if ($matchingCAs.Count -eq 0) {
-                Write-Warning "[!] Template '$TemplateName' is not published on any CA"
+                Write-adPEASWarning "[!] Template '$TemplateName' is not published on any CA"
                 $allTemplates = @($allCAs | ForEach-Object { $_.CertificateTemplates } | Sort-Object -Unique)
                 if ($allTemplates.Count -gt 0) {
                     Show-Line "Available templates across all CAs:"
@@ -2066,7 +2066,7 @@ function Request-ADCSCertificate {
             # Filter CAs with valid DNS hostname
             $candidateCAs = @($matchingCAs | Where-Object { $_.DNSHostName })
             if ($candidateCAs.Count -eq 0) {
-                Write-Warning "[!] CAs publishing '$TemplateName' have no DNS hostname. Specify -CAServer manually."
+                Write-adPEASWarning "[!] CAs publishing '$TemplateName' have no DNS hostname. Specify -CAServer manually."
                 return $null
             }
 
@@ -2208,13 +2208,13 @@ function Request-ADCSCertificate {
 
         if (-not $CAServer) {
             if ($Method -eq 'COM') {
-                Write-Warning "[!] No CA usable via COM/RPC. Ensure the logical CA name is known (use -CAName with -CAServer). Last error: $lastError"
+                Write-adPEASWarning "[!] No CA usable via COM/RPC. Ensure the logical CA name is known (use -CAName with -CAServer). Last error: $lastError"
             }
             elseif ($candidateCAs.Count -eq 1 -and $candidateCAs[0]._Explicit) {
-                Write-Warning "[!] Cannot reach CA server '$($candidateCAs[0].DNSHostName)': $lastError"
+                Write-adPEASWarning "[!] Cannot reach CA server '$($candidateCAs[0].DNSHostName)': $lastError"
             }
             else {
-                Write-Warning "[!] None of the $($candidateCAs.Count) candidate CAs are usable (method '$Method'). Last error: $lastError"
+                Write-adPEASWarning "[!] None of the $($candidateCAs.Count) candidate CAs are usable (method '$Method'). Last error: $lastError"
             }
             return $null
         }
@@ -2246,7 +2246,7 @@ function Request-ADCSCertificate {
                 Set-CertificateTemplate -Identity $TemplateName -Export $templateBackupPath @templateParams
             }
             catch {
-                Write-Warning "[!] Failed to backup template: $_"
+                Write-adPEASWarning "[!] Failed to backup template: $_"
                 return $null
             }
 
@@ -2277,14 +2277,14 @@ function Request-ADCSCertificate {
                 }
 
                 # Other errors: changes may have been partially applied, attempt restore
-                Write-Warning "[!] Failed to modify template: $_"
+                Write-adPEASWarning "[!] Failed to modify template: $_"
                 Show-Line "Attempting to restore original template from backup" -Class Note
                 try {
                     Set-CertificateTemplate -Identity $TemplateName -Import $templateBackupPath @templateParams -Confirm:$false
                     Show-Line "Original template restored successfully" -Class Hint
                 }
                 catch {
-                    Write-Warning "[!] CRITICAL: Failed to restore template! Manual restore required from: $templateBackupPath"
+                    Write-adPEASWarning "[!] CRITICAL: Failed to restore template! Manual restore required from: $templateBackupPath"
                 }
                 return $null
             }
@@ -2401,7 +2401,7 @@ function Request-ADCSCertificate {
                             Write-Log "$FunctionPrefix Auto-appended domain to UPN: $resolvedUPN"
                         }
                         else {
-                            Write-Warning "[!] UPN '$UPN' has no domain suffix and no domain context available. Use full UPN format (user@domain.com)."
+                            Write-adPEASWarning "[!] UPN '$UPN' has no domain suffix and no domain context available. Use full UPN format (user@domain.com)."
                             return $null
                         }
                     }
@@ -2508,7 +2508,7 @@ function Request-ADCSCertificate {
                 $csrResult = New-PKCS10Request @csrParams
             }
             catch {
-                Write-Warning "[!] Failed to generate CSR: $_"
+                Write-adPEASWarning "[!] Failed to generate CSR: $_"
                 return $null
             }
 
@@ -2558,7 +2558,7 @@ function Request-ADCSCertificate {
                         Show-Line "Certificate issued via COM/RPC (Request ID: $($comResult.RequestID))" -Class Hint
                     }
                     else {
-                        Write-Warning "[!] COM/RPC request failed: $($comResult.ErrorMessage)"
+                        Write-adPEASWarning "[!] COM/RPC request failed: $($comResult.ErrorMessage)"
                         return $null
                     }
                 }
@@ -2602,8 +2602,8 @@ function Request-ADCSCertificate {
                         }
                         else {
                             Write-Warning "[!] Both Web Enrollment and COM/RPC failed"
-                            Write-Warning "[!] Web Enrollment: $($submitResult.ErrorMessage)"
-                            Write-Warning "[!] COM/RPC: $($comResult.ErrorMessage)"
+                            Write-adPEASWarning "[!] Web Enrollment: $($submitResult.ErrorMessage)"
+                            Write-adPEASWarning "[!] COM/RPC: $($comResult.ErrorMessage)"
                             return $null
                         }
                     }
@@ -2612,7 +2612,7 @@ function Request-ADCSCertificate {
                         if ($isTransportFailure -and -not $resolvedCAName) {
                             Write-Log "$FunctionPrefix Transport failure but no CA name known for COM/RPC fallback (use -CAName)"
                         }
-                        Write-Warning "[!] $($submitResult.ErrorMessage)"
+                        Write-adPEASWarning "[!] $($submitResult.ErrorMessage)"
                         return $null
                     }
                 }
@@ -2632,7 +2632,7 @@ function Request-ADCSCertificate {
                             -OutputPath "${cnForKey}_req$($submitResult.RequestID).key.json" -Force:$Force
                     }
                     catch {
-                        Write-Warning "[!] Could not save the private key for later retrieval: $_"
+                        Write-adPEASWarning "[!] Could not save the private key for later retrieval: $_"
                     }
 
                     if ($savedKeyPath) {
@@ -2713,8 +2713,8 @@ function Request-ADCSCertificate {
                     Show-Line "Backup file kept for audit: $templateBackupPath" -Class Note
                 }
                 catch {
-                    Write-Warning "[!] CRITICAL: Failed to restore template '$TemplateName'!"
-                    Write-Warning "[!] Manual restore required: Set-CertificateTemplate -Identity '$TemplateName' -Import '$templateBackupPath'"
+                    Write-adPEASWarning "[!] CRITICAL: Failed to restore template '$TemplateName'!"
+                    Write-adPEASWarning "[!] Manual restore required: Set-CertificateTemplate -Identity '$TemplateName' -Import '$templateBackupPath'"
                 }
             }
         }

@@ -221,7 +221,7 @@ function Invoke-RevertToSelf {
             $Result = [adPEAS.NativeMethods.Impersonation]::CloseHandle($TokenHandle)
             if (-not $Result) {
                 $LastError = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-                Write-Warning "[Invoke-RevertToSelf] CloseHandle() failed: Error $LastError"
+                Write-adPEASWarning "[Invoke-RevertToSelf] CloseHandle() failed: Error $LastError"
             }
         }
 

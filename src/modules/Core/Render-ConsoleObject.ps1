@@ -86,8 +86,9 @@ function Render-ConsoleRow {
             $classifiedValues = @()
             foreach ($val in $Row.Values) {
                 # Written to the console directly, not through Write-adPEASOutput, so the
-                # labelled times are put into the display mode here.
-                $classifiedValues += [PSCustomObject]@{ Value = (ConvertTo-adPEASTimeText $val.Display); Class = $val.Severity }
+                # labelled times are put into the display mode and control characters made
+                # visible here.
+                $classifiedValues += [PSCustomObject]@{ Value = (ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $val.Display)); Class = $val.Severity }
             }
 
             if ($classifiedValues.Count -eq 0) { return }
@@ -104,7 +105,7 @@ function Render-ConsoleRow {
 
             # Build attribute name with padding
             $attrPadding = if ($hasAttrPrefix) { $AlignAt - 4 } else { $AlignAt }
-            $alignment = Get-adPEASAttributeAlignment -Name $Row.Name -Width $attrPadding
+            $alignment = Get-adPEASAttributeAlignment -Name (ConvertTo-adPEASVisibleText $Row.Name) -Width $attrPadding
             $paddedAttrName = $alignment.PaddedName
 
             # First value - output with attribute name

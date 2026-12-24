@@ -317,7 +317,7 @@ function Set-CertificateTemplate {
                         # Query template with all backup attributes + required properties
                         $ExistingTemplate = @(Get-CertificateTemplate -Identity $TemplateName -ShowAll -Raw -Properties $AllProperties)[0]
                         if (-not $ExistingTemplate) {
-                            Write-Warning "[!] Template '$TemplateName' does not exist in AD - skipping"
+                            Write-adPEASWarning "[!] Template '$TemplateName' does not exist in AD - skipping"
                             $FailedCount++
                             continue
                         }
@@ -415,13 +415,13 @@ function Set-CertificateTemplate {
                                 Show-Line "Successfully restored template: $TemplateName ($($RestoreAttributes.Count) attributes)" -Class Hint
                             }
                             catch {
-                                Write-Warning "[!] Failed to restore template '$TemplateName': $($_.Exception.Message)"
+                                Write-adPEASWarning "[!] Failed to restore template '$TemplateName': $($_.Exception.Message)"
                                 $FailedCount++
                             }
                         }
                     }
                     catch {
-                        Write-Warning "[!] Error processing template '$TemplateName': $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Error processing template '$TemplateName': $($_.Exception.Message)"
                         $FailedCount++
                     }
                 }
@@ -867,7 +867,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Certificate-Enrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Certificate-Enrollment: $_"
                             Write-Warning "[Set-CertificateTemplate] Certificate template ACL modifications via LDAP may require LDAPS"
                             $Modifications += "Failed to grant Certificate-Enrollment to $GrantEnrollment"
                         }
@@ -896,7 +896,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Full Control: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Full Control: $_"
                             $Modifications += "Failed to grant Full Control to $GrantFullControl"
                         }
                     }
@@ -924,7 +924,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant WriteProperty: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant WriteProperty: $_"
                             $Modifications += "Failed to grant WriteProperty to $GrantWrite"
                         }
                     }
@@ -952,7 +952,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to revoke Certificate-Enrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to revoke Certificate-Enrollment: $_"
                             $Modifications += "Failed to revoke Certificate-Enrollment from $RevokeEnrollment"
                         }
                     }
@@ -980,7 +980,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to change owner: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to change owner: $_"
                             $Modifications += "Failed to change owner to $SetOwner"
                         }
                     }
@@ -1009,7 +1009,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Certificate-AutoEnrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Certificate-AutoEnrollment: $_"
                             $Modifications += "Failed to grant Certificate-AutoEnrollment to $GrantAutoEnroll"
                         }
                     }
@@ -1047,7 +1047,7 @@ function Set-CertificateTemplate {
 
             # Permission errors: show warning and re-throw so callers (e.g. Request-ADCSCertificate) can abort early
             if ($ErrorMessage -match "Insufficient permissions to modify template") {
-                Write-Warning "[!] $ErrorMessage"
+                Write-adPEASWarning "[!] $ErrorMessage"
                 throw
             }
 

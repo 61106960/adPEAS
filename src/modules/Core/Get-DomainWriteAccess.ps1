@@ -243,7 +243,7 @@ function Get-DomainWriteAccess {
             try {
                 $objects = @(Get-DomainObject -SearchBase $base -LDAPFilter $LDAPFilter -Properties $properties -Raw @CredParams)
             } catch {
-                Write-Warning "[Get-DomainWriteAccess] $base could not be searched: $_"
+                Write-adPEASWarning "[Get-DomainWriteAccess] $base could not be searched: $_"
                 continue
             }
             Write-Log "[Get-DomainWriteAccess] $($objects.Count) object(s) under $base"
@@ -311,13 +311,13 @@ function Get-DomainWriteAccess {
             $coverage = 'they were not evaluated'
             if ($unreadableCovered -eq $unreadable) { $coverage = "only the directory's answer covers them" }
             elseif ($unreadableCovered -gt 0) { $coverage = "the directory's answer covers $unreadableCovered of them, the rest were not evaluated" }
-            Write-Warning "[Get-DomainWriteAccess] The ACL of $unreadable object(s) could not be read - $coverage (-Verbose names them)"
+            Write-adPEASWarning "[Get-DomainWriteAccess] The ACL of $unreadable object(s) could not be read - $coverage (-Verbose names them)"
         }
         if ($boundMode -and -not $effectiveSeen) {
             Write-Warning "[Get-DomainWriteAccess] The directory returned no effective rights - the result rests on the ACL evaluation alone"
         }
         if ($unconfirmed -gt 0) {
-            Write-Warning "[Get-DomainWriteAccess] $unconfirmed right(s) the ACL evaluation found were not confirmed by the directory and were left out (-Verbose names them)"
+            Write-adPEASWarning "[Get-DomainWriteAccess] $unconfirmed right(s) the ACL evaluation found were not confirmed by the directory and were left out (-Verbose names them)"
         }
 
         $summary = "[Get-DomainWriteAccess] $read object(s) read, $unreadable without a readable ACL; $reported right(s) reported"
@@ -959,11 +959,11 @@ function Get-WriteAccessToken {
         if ($exact.Count -eq 1) { $found = $exact }
     }
     if ($found.Count -eq 0) {
-        Write-Warning "[Get-DomainWriteAccess] '$Identity' was not found"
+        Write-adPEASWarning "[Get-DomainWriteAccess] '$Identity' was not found"
         return $null
     }
     if ($found.Count -gt 1) {
-        Write-Warning "[Get-DomainWriteAccess] '$Identity' matches $($found.Count) objects - name it by DN or SID"
+        Write-adPEASWarning "[Get-DomainWriteAccess] '$Identity' matches $($found.Count) objects - name it by DN or SID"
         return $null
     }
     $principal = $found[0]

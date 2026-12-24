@@ -266,7 +266,7 @@ function Get-ObjectACL {
                     # Use -Raw to get nTSecurityDescriptor as byte[] instead of converted format
                     $targetObject = @(Get-DomainObject -Identity $Identity -Properties 'distinguishedName','objectClass','nTSecurityDescriptor' -Raw @connectionParams)[0]
                     if (-not $targetObject) {
-                        Write-Warning "[Get-ObjectACL] Object not found: $Identity"
+                        Write-adPEASWarning "[Get-ObjectACL] Object not found: $Identity"
                         return $null
                     }
                     $targetDN = $targetObject.distinguishedName
@@ -293,14 +293,14 @@ function Get-ObjectACL {
                 # Use -Raw to get nTSecurityDescriptor as byte[] instead of converted format
                 $targetObject = @(Get-DomainObject -Identity $targetDN -Properties 'distinguishedName','objectClass','nTSecurityDescriptor' -Raw @connectionParams)[0]
                 if (-not $targetObject) {
-                    Write-Warning "[Get-ObjectACL] Failed to retrieve object: $targetDN"
+                    Write-adPEASWarning "[Get-ObjectACL] Failed to retrieve object: $targetDN"
                     return $null
                 }
             }
 
             # Check if nTSecurityDescriptor is available
             if (-not $targetObject.nTSecurityDescriptor) {
-                Write-Warning "[Get-ObjectACL] No nTSecurityDescriptor available for: $targetDN (access denied or not present)"
+                Write-adPEASWarning "[Get-ObjectACL] No nTSecurityDescriptor available for: $targetDN (access denied or not present)"
                 return $null
             }
 
@@ -320,7 +320,7 @@ function Get-ObjectACL {
                 # Parse via shared helper (handles byte[], ActiveDirectorySecurity, and array-wrapped bytes)
                 $sdParsed = ConvertTo-AccessRules -SecurityDescriptorBytes $securityDescriptor
                 if (-not $sdParsed) {
-                    Write-Warning "[Get-ObjectACL] Failed to parse nTSecurityDescriptor for: $targetDN"
+                    Write-adPEASWarning "[Get-ObjectACL] Failed to parse nTSecurityDescriptor for: $targetDN"
                     return $null
                 }
 
@@ -394,7 +394,7 @@ function Get-ObjectACL {
                 }
             }
             else {
-                Write-Warning "[Get-ObjectACL] Unknown nTSecurityDescriptor format for: $targetDN (Type: $($securityDescriptor.GetType().FullName))"
+                Write-adPEASWarning "[Get-ObjectACL] Unknown nTSecurityDescriptor format for: $targetDN (Type: $($securityDescriptor.GetType().FullName))"
                 return $null
             }
 

@@ -549,7 +549,7 @@ function Connect-adPEAS {
                 Write-Log "[Connect-adPEAS] Loaded runtime license from: $License"
             }
             else {
-                Write-Warning "[Connect-adPEAS] License file not found: $License"
+                Write-adPEASWarning "[Connect-adPEAS] License file not found: $License"
             }
         }
 
@@ -713,7 +713,7 @@ function Connect-adPEAS {
                     Write-Log "[Connect-adPEAS] Custom DNS server can resolve $Domain"
                 }
                 catch {
-                    Write-Warning "[Connect-adPEAS] DNS server $DnsServer not reachable or cannot resolve '$Domain'"
+                    Write-adPEASWarning "[Connect-adPEAS] DNS server $DnsServer not reachable or cannot resolve '$Domain'"
                 }
 
                 # If PatchHostsFile is requested, verify admin privileges
@@ -769,7 +769,7 @@ function Connect-adPEAS {
                             }
                         }
                         else {
-                            Write-Warning "[Connect-adPEAS] Could not resolve $earlyResolveTarget via custom DNS - hosts patching skipped"
+                            Write-adPEASWarning "[Connect-adPEAS] Could not resolve $earlyResolveTarget via custom DNS - hosts patching skipped"
                         }
                     }
                 }
@@ -1654,12 +1654,12 @@ function Connect-adPEAS {
                                 $PTTSuccess = $true
                             } else {
                                 $PTTError = if ($PTTResult.Error) { $PTTResult.Error } else { "Unknown error" }
-                                Write-Warning "[Connect-adPEAS] Failed to import TGT: $PTTError"
+                                Write-adPEASWarning "[Connect-adPEAS] Failed to import TGT: $PTTError"
                                 Write-Log "[Connect-adPEAS] Continuing without PTT - LDAP may require alternative auth"
                             }
                         }
                         catch {
-                            Write-Warning "[Connect-adPEAS] PTT failed: $_"
+                            Write-adPEASWarning "[Connect-adPEAS] PTT failed: $_"
                             Write-Log "[Connect-adPEAS] Continuing without PTT - LDAP may require alternative auth"
                         }
                     } else {
@@ -2298,7 +2298,7 @@ function Connect-adPEAS {
                 # -Quiet there is none, so the warning does. It used to read "Identity
                 # Mismatch Detected (see warning above)", with nothing above it.
                 if ($Connection.IdentityMismatch -and $Quiet) {
-                    Write-Warning "[Connect-adPEAS] Bound as $($Connection.AuthenticatedUser), not as the Windows logon $($Connection.LocalIdentity) - this session's network credentials are not the logon's"
+                    Write-adPEASWarning "[Connect-adPEAS] Bound as $($Connection.AuthenticatedUser), not as the Windows logon $($Connection.LocalIdentity) - this session's network credentials are not the logon's"
                 }
             }
             else {

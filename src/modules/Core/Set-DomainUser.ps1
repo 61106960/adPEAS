@@ -1948,7 +1948,7 @@ function Set-DomainUser {
                     Message    = $ErrorMsg
                 }
             } else {
-                Write-Warning "[!] $ErrorMsg"
+                Write-adPEASWarning "[!] $ErrorMsg"
             }
         } finally {
             if ($UserEntry) {

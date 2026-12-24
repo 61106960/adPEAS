@@ -650,8 +650,8 @@ function Invoke-PasswordSpray {
 
         # Warn about lockout risk
         if ($secrets.Count -gt 1 -and $Delay -lt 500) {
-            Write-Warning "Testing multiple $secretLabelPlural with low/no delay increases lockout risk!"
-            Write-Warning "Consider using -Delay 1000 or higher when testing multiple $secretLabelPlural."
+            Write-adPEASWarning "Testing multiple $secretLabelPlural with low/no delay increases lockout risk!"
+            Write-adPEASWarning "Consider using -Delay 1000 or higher when testing multiple $secretLabelPlural."
         }
 
         Write-Host "[*] Password Spray Configuration:" -ForegroundColor Cyan

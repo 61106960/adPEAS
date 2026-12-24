@@ -670,14 +670,14 @@ function Import-FindingsCache {
 
     # Version check
     if ($cache.CacheVersion -ne 1) {
-        Write-Warning "[FindingsCache] Unsupported cache version $($cache.CacheVersion) - expected 1"
+        Write-adPEASWarning "[FindingsCache] Unsupported cache version $($cache.CacheVersion) - expected 1"
         return @()
     }
 
     # Domain mismatch warning
     $currentDomain = if ($Script:LDAPContext) { $Script:LDAPContext.Domain } else { $null }
     if ($currentDomain -and $cache.Domain -and $cache.Domain -ne $currentDomain -and $cache.Domain -ne 'Unknown') {
-        Write-Warning "[FindingsCache] Cache domain '$($cache.Domain)' differs from current domain '$currentDomain'"
+        Write-adPEASWarning "[FindingsCache] Cache domain '$($cache.Domain)' differs from current domain '$currentDomain'"
         Write-Warning "[FindingsCache] Continuing with merge - findings may be from different domains"
     }
 

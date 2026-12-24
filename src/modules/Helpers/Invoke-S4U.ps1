@@ -496,7 +496,7 @@ function Invoke-S4UCore {
                                 $altTicketObj.Imported = $true
                                 Write-Log "[Invoke-S4UCore] Alternate ticket imported: $newSPN"
                             } else {
-                                Write-Warning "[!] Failed to import alternate ticket for $newSPN"
+                                Write-adPEASWarning "[!] Failed to import alternate ticket for $newSPN"
                             }
                         }
 
@@ -504,7 +504,7 @@ function Invoke-S4UCore {
                     }
                     catch {
                         $errMsg = $_.Exception.Message
-                        Write-Warning "[!] SPN substitution failed for ${newSPN}: $errMsg"
+                        Write-adPEASWarning "[!] SPN substitution failed for ${newSPN}: $errMsg"
                     }
                 }
 
@@ -553,7 +553,7 @@ function Invoke-S4UCore {
                     Write-Log "[Invoke-S4UCore] Ticket exported successfully"
                 }
                 catch {
-                    Write-Warning "[!] Failed to export .kirbi: $($_.Exception.Message)"
+                    Write-adPEASWarning "[!] Failed to export .kirbi: $($_.Exception.Message)"
                 }
 
                 foreach ($altTicket in @($alternateTickets)) {
@@ -568,7 +568,7 @@ function Invoke-S4UCore {
                         Write-Log "[Invoke-S4UCore] Alternate ticket exported: $altPath"
                     }
                     catch {
-                        Write-Warning "[!] Failed to export .kirbi for $($altTicket.SPN): $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Failed to export .kirbi for $($altTicket.SPN): $($_.Exception.Message)"
                     }
                 }
             }
@@ -1050,7 +1050,7 @@ function Invoke-RBCD {
                         $deleteRequest = New-Object System.DirectoryServices.Protocols.DeleteRequest($newComputerDN)
                         $Script:LdapConnection.SendRequest($deleteRequest) | Out-Null
                     } catch {
-                        Write-Warning "[!] Cleanup failed: $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Cleanup failed: $($_.Exception.Message)"
                     }
 
                     # .Message, not .Error - Set-DomainComputer's failure object has no
@@ -1367,7 +1367,7 @@ function Invoke-S4U {
                 }
                 if ($evidence.ClientName) {
                     if ($ImpersonateUser -and $ImpersonateUser -ne $evidence.ClientName) {
-                        Write-Warning "[!] -ImpersonateUser '$ImpersonateUser' differs from the client of the evidence ticket ('$($evidence.ClientName)') - the KDC issues the ticket for the latter, so that is the user used"
+                        Write-adPEASWarning "[!] -ImpersonateUser '$ImpersonateUser' differs from the client of the evidence ticket ('$($evidence.ClientName)') - the KDC issues the ticket for the latter, so that is the user used"
                     }
                     $ImpersonateUser = $evidence.ClientName
                 }

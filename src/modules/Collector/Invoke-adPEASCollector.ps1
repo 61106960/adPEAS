@@ -454,7 +454,7 @@ function Invoke-adPEASCollector {
                     Remove-Item $OutputPath -Force
                 }
                 elseif (Test-Path $OutputPath -PathType Container) {
-                    Write-Warning "OutputPath '$OutputPath' is a directory. Adding default filename."
+                    Write-adPEASWarning "OutputPath '$OutputPath' is a directory. Adding default filename."
                     $OutputPath = Join-Path $OutputPath "$($Script:CollectionTimestamp)_BloodHound.zip"
                 }
 
@@ -500,13 +500,13 @@ function Invoke-adPEASCollector {
             if ($Script:WriteCollectionStatus) {
                 & $Script:WriteCollectionStatus -Complete -Step 0 -Total 0
             }
-            Write-Warning "[Invoke-adPEASCollector] BloodHound collection failed: $_"
+            Write-adPEASWarning "[Invoke-adPEASCollector] BloodHound collection failed: $_"
             # Surface the failure origin without requiring -Verbose. The full stack trace above
             # only reaches the verbose stream; a collection failure should always be diagnosable,
             # so show the top frames (function + line) that raised the error.
             if ($collectStack) {
                 $topFrames = (($collectStack -split "`r?`n" | Where-Object { $_ -match '\S' }) | Select-Object -First 3) -join [Environment]::NewLine
-                Write-Warning "[Invoke-adPEASCollector] Failure origin (top of stack):$([Environment]::NewLine)$topFrames"
+                Write-adPEASWarning "[Invoke-adPEASCollector] Failure origin (top of stack):$([Environment]::NewLine)$topFrames"
             }
         }
     }

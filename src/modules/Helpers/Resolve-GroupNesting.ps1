@@ -750,7 +750,7 @@ function Resolve-GroupMemberNesting {
     }
 
     if ($unreadGroups.Count -gt 0) {
-        Write-Warning ("[Resolve-GroupMemberNesting] Members not read: $($unreadGroups -join ', ') - the Global Catalog holds no members " +
+        Write-adPEASWarning ("[Resolve-GroupMemberNesting] Members not read: $($unreadGroups -join ', ') - the Global Catalog holds no members " +
             "of a global group of another domain; listed are only the accounts whose primary group it is.")
     }
 

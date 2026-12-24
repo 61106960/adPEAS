@@ -114,13 +114,12 @@ function Write-adPEASOutput {
 
     begin {
         $ANSI = $Script:ANSI
-        $ANSI_esc = $Script:ANSI_esc
     }
 
     process {
         # Every labelled time in the display mode of the run - a line written in another
         # mode (replayed by Convert-adPEASReport from a UTC export) follows it.
-        $Text = ConvertTo-adPEASTimeText $Text
+        $Text = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Text)
 
         # Build prefix
         $prefix = if (-not $NoPrefix) { Get-ClassPrefix -Class $Class } else { "" }
@@ -151,8 +150,7 @@ function Write-adPEASOutput {
                 $color = Get-ClassColor -Class $Class
                 $fileText = $color + $plainText + $ANSI["Reset"]
             } else {
-                # Plain file output (-NoColor) - strip ANSI codes
-                $fileText = $plainText -replace "$ANSI_esc\[\d+(;\d+)*m", ""
+                $fileText = $plainText
             }
             # Add newline to text itself to avoid Out-File adding extra blank lines
             if (-not $NoNewline) {
@@ -211,10 +209,11 @@ function Write-adPEASAttribute {
     )
 
     $ANSI = $Script:ANSI
-    $ANSI_esc = $Script:ANSI_esc
 
     # Labelled times in the display mode of the run (see Write-adPEASOutput)
-    $Value = ConvertTo-adPEASTimeText $Value
+    $Value = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Value)
+
+    $Name = ConvertTo-adPEASVisibleText $Name
 
     # Determine if this is a continuation line (no name)
     $IsContinuationLine = [string]::IsNullOrEmpty($Name)
@@ -276,8 +275,7 @@ function Write-adPEASAttribute {
                 $fileText = $classColor + $attrPart + $ANSI["Reset"] + $valueColor + $Value + $ANSI["Reset"]
             }
         } else {
-            # Plain file output (-NoColor) - strip any ANSI codes
-            $fileText = $plainText -replace "$ANSI_esc\[\d+(;\d+)*m", ""
+            $fileText = $plainText
         }
         # Add newline to match console output exactly
         [System.IO.File]::AppendAllText($Script:adPEAS_Outputfile, $fileText + "`n", [System.Text.Encoding]::UTF8)
@@ -406,9 +404,8 @@ function Write-adPEASHeader {
     )
 
     $ANSI = $Script:ANSI
-    $ANSI_esc = $Script:ANSI_esc
 
-    $Value = ConvertTo-adPEASTimeText $Value
+    $Value = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Value)
 
     $SeparatorLine = "=" * 70
     $HeaderLine = "+++++ $Value +++++"

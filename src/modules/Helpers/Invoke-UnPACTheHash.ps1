@@ -161,7 +161,7 @@ function Invoke-UnPACTheHash {
             Write-Log "[Invoke-UnPACTheHash] PAC_CREDENTIAL_INFO: version=$credVersion, etype=$credEncType, data=$($serializedData.Length) bytes"
 
             if ($credVersion -ne 0) {
-                Write-Warning "[!] Unexpected PAC_CREDENTIAL_INFO version: $credVersion (expected 0)"
+                Write-adPEASWarning "[!] Unexpected PAC_CREDENTIAL_INFO version: $credVersion (expected 0)"
             }
 
             # Step 7: Decrypt PAC_CREDENTIAL_INFO with AS-REP Reply Key (KeyUsage=16)

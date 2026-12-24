@@ -1198,7 +1198,7 @@ function Invoke-KerberosAuth {
                     if ($exportResult.Success) {
                         Write-Log "[Invoke-KerberosAuth] Kirbi (KRB-CRED) saved to: $($exportResult.Path) ($($exportResult.BytesWritten) bytes)"
                     } else {
-                        Write-Warning "[Invoke-KerberosAuth] Failed to save kirbi: $($exportResult.Message)"
+                        Write-adPEASWarning "[Invoke-KerberosAuth] Failed to save kirbi: $($exportResult.Message)"
                     }
                 }
             }

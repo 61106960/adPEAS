@@ -135,10 +135,10 @@ function Search-Value {
                        elseif ($InputObject.distinguishedName) { $InputObject.distinguishedName }
                        else { "(object)" }
 
-            Write-Host "  $identity" -ForegroundColor Yellow
+            Write-Host "  $(ConvertTo-adPEASVisibleText $identity)" -ForegroundColor Yellow
             foreach ($m in $matchResults) {
-                Write-Host "    $($m.Property): " -ForegroundColor Cyan -NoNewline
-                Write-Host "$($m.Value)" -ForegroundColor White
+                Write-Host "    $(ConvertTo-adPEASVisibleText $m.Property): " -ForegroundColor Cyan -NoNewline
+                Write-Host (ConvertTo-adPEASVisibleText $m.Value) -ForegroundColor White
             }
         }
     }

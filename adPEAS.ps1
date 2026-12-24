@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-22 19:12:23
-    Version: 2.16.1
+    Build: 2026-12-24 12:54:31
+    Version: 2.16.1+20261224-1254
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -6904,6 +6904,73 @@ function Test-ValidUNCPath {
 
 
 
+# ----- ConvertTo-adPEASVisibleText.ps1 -----
+
+# Text read from the directory, from SYSVOL or from a web server is printed to a terminal that
+# acts on the control characters in it: an escape sequence in a description hides or rewrites
+# the lines around it, sets the window title or writes to the clipboard, and a text report
+# keeps it for every later "type". What adPEAS prints passes through here first.
+
+# C0 without tab and line feed, DEL and C1 - U+009B alone introduces a control sequence. A
+# carriage return is left where it ends a line; alone it returns to the start of the line,
+# and what follows overwrites it.
+$Script:ControlCharacterRegex = [regex]::new('[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]|\r(?!\n)')
+$Script:ControlCharacterEvaluator = [System.Text.RegularExpressions.MatchEvaluator] {
+    param($Match)
+    '\x{0:X2}' -f [int][char]$Match.Value
+}
+
+<#
+.SYNOPSIS
+    Replaces the control characters of a text by their visible escape, ESC as \x1B.
+.DESCRIPTION
+    For text on its way to the console or the text report. Tab and line breaks stay. The
+    colours adPEAS itself prints are added after this step, never passed through it.
+.PARAMETER Text
+    The text.
+.EXAMPLE
+    ConvertTo-adPEASVisibleText $user.description
+.OUTPUTS
+    [string]
+#>
+function ConvertTo-adPEASVisibleText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false, Position = 0)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Text
+    )
+
+    if (-not $Text -or -not $Script:ControlCharacterRegex.IsMatch($Text)) { return $Text }
+    return $Script:ControlCharacterRegex.Replace($Text, $Script:ControlCharacterEvaluator)
+}
+
+<#
+.SYNOPSIS
+    Write-Warning for a message that carries text adPEAS did not write itself.
+.DESCRIPTION
+    A name, a path or an error message can hold what someone else put into the directory or
+    a server's answer. Used for every warning that is not a fixed text.
+.PARAMETER Message
+    The warning.
+.EXAMPLE
+    Write-adPEASWarning "[Get-ObjectACL] Object not found: $Identity"
+#>
+function Write-adPEASWarning {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [AllowEmptyString()]
+        [string]$Message
+    )
+
+    Write-Warning (ConvertTo-adPEASVisibleText $Message)
+}
+
+
+
 # ----- Write-adPEASOutput.ps1 -----
 
 <#
@@ -7022,13 +7089,12 @@ function Write-adPEASOutput {
 
     begin {
         $ANSI = $Script:ANSI
-        $ANSI_esc = $Script:ANSI_esc
     }
 
     process {
         # Every labelled time in the display mode of the run - a line written in another
         # mode (replayed by Convert-adPEASReport from a UTC export) follows it.
-        $Text = ConvertTo-adPEASTimeText $Text
+        $Text = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Text)
 
         # Build prefix
         $prefix = if (-not $NoPrefix) { Get-ClassPrefix -Class $Class } else { "" }
@@ -7059,8 +7125,7 @@ function Write-adPEASOutput {
                 $color = Get-ClassColor -Class $Class
                 $fileText = $color + $plainText + $ANSI["Reset"]
             } else {
-                # Plain file output (-NoColor) - strip ANSI codes
-                $fileText = $plainText -replace "$ANSI_esc\[\d+(;\d+)*m", ""
+                $fileText = $plainText
             }
             # Add newline to text itself to avoid Out-File adding extra blank lines
             if (-not $NoNewline) {
@@ -7119,10 +7184,11 @@ function Write-adPEASAttribute {
     )
 
     $ANSI = $Script:ANSI
-    $ANSI_esc = $Script:ANSI_esc
 
     # Labelled times in the display mode of the run (see Write-adPEASOutput)
-    $Value = ConvertTo-adPEASTimeText $Value
+    $Value = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Value)
+
+    $Name = ConvertTo-adPEASVisibleText $Name
 
     # Determine if this is a continuation line (no name)
     $IsContinuationLine = [string]::IsNullOrEmpty($Name)
@@ -7184,8 +7250,7 @@ function Write-adPEASAttribute {
                 $fileText = $classColor + $attrPart + $ANSI["Reset"] + $valueColor + $Value + $ANSI["Reset"]
             }
         } else {
-            # Plain file output (-NoColor) - strip any ANSI codes
-            $fileText = $plainText -replace "$ANSI_esc\[\d+(;\d+)*m", ""
+            $fileText = $plainText
         }
         # Add newline to match console output exactly
         [System.IO.File]::AppendAllText($Script:adPEAS_Outputfile, $fileText + "`n", [System.Text.Encoding]::UTF8)
@@ -7314,9 +7379,8 @@ function Write-adPEASHeader {
     )
 
     $ANSI = $Script:ANSI
-    $ANSI_esc = $Script:ANSI_esc
 
-    $Value = ConvertTo-adPEASTimeText $Value
+    $Value = ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $Value)
 
     $SeparatorLine = "=" * 70
     $HeaderLine = "+++++ $Value +++++"
@@ -8516,7 +8580,7 @@ function Get-ObjectTypeForOrdering {
 
     } catch {
         # On any error during type detection, fall back to User
-        Write-Warning "[Get-ObjectTypeForOrdering] Error detecting object type: $_"
+        Write-adPEASWarning "[Get-ObjectTypeForOrdering] Error detecting object type: $_"
         return 'User'
     }
 }
@@ -8688,7 +8752,7 @@ function Get-OrderedAttributes {
     } catch {
         # On any error, return empty result with User type
         # Surface as warning so silent breakage (e.g. invalid transformer call) is visible.
-        Write-Warning "[Get-OrderedAttributes] Error processing attributes: $_"
+        Write-adPEASWarning "[Get-OrderedAttributes] Error processing attributes: $_"
         return [PSCustomObject]@{
             ObjectType = 'User'
             Primary = [System.Collections.ArrayList]@()
@@ -30403,8 +30467,9 @@ function Render-ConsoleRow {
             $classifiedValues = @()
             foreach ($val in $Row.Values) {
                 # Written to the console directly, not through Write-adPEASOutput, so the
-                # labelled times are put into the display mode here.
-                $classifiedValues += [PSCustomObject]@{ Value = (ConvertTo-adPEASTimeText $val.Display); Class = $val.Severity }
+                # labelled times are put into the display mode and control characters made
+                # visible here.
+                $classifiedValues += [PSCustomObject]@{ Value = (ConvertTo-adPEASVisibleText (ConvertTo-adPEASTimeText $val.Display)); Class = $val.Severity }
             }
 
             if ($classifiedValues.Count -eq 0) { return }
@@ -30421,7 +30486,7 @@ function Render-ConsoleRow {
 
             # Build attribute name with padding
             $attrPadding = if ($hasAttrPrefix) { $AlignAt - 4 } else { $AlignAt }
-            $alignment = Get-adPEASAttributeAlignment -Name $Row.Name -Width $attrPadding
+            $alignment = Get-adPEASAttributeAlignment -Name (ConvertTo-adPEASVisibleText $Row.Name) -Width $attrPadding
             $paddedAttrName = $alignment.PaddedName
 
             # First value - output with attribute name
@@ -35270,14 +35335,14 @@ function Import-FindingsCache {
 
     # Version check
     if ($cache.CacheVersion -ne 1) {
-        Write-Warning "[FindingsCache] Unsupported cache version $($cache.CacheVersion) - expected 1"
+        Write-adPEASWarning "[FindingsCache] Unsupported cache version $($cache.CacheVersion) - expected 1"
         return @()
     }
 
     # Domain mismatch warning
     $currentDomain = if ($Script:LDAPContext) { $Script:LDAPContext.Domain } else { $null }
     if ($currentDomain -and $cache.Domain -and $cache.Domain -ne $currentDomain -and $cache.Domain -ne 'Unknown') {
-        Write-Warning "[FindingsCache] Cache domain '$($cache.Domain)' differs from current domain '$currentDomain'"
+        Write-adPEASWarning "[FindingsCache] Cache domain '$($cache.Domain)' differs from current domain '$currentDomain'"
         Write-Warning "[FindingsCache] Continuing with merge - findings may be from different domains"
     }
 
@@ -39902,7 +39967,7 @@ function Connect-adPEAS {
                 Write-Log "[Connect-adPEAS] Loaded runtime license from: $License"
             }
             else {
-                Write-Warning "[Connect-adPEAS] License file not found: $License"
+                Write-adPEASWarning "[Connect-adPEAS] License file not found: $License"
             }
         }
 
@@ -40066,7 +40131,7 @@ function Connect-adPEAS {
                     Write-Log "[Connect-adPEAS] Custom DNS server can resolve $Domain"
                 }
                 catch {
-                    Write-Warning "[Connect-adPEAS] DNS server $DnsServer not reachable or cannot resolve '$Domain'"
+                    Write-adPEASWarning "[Connect-adPEAS] DNS server $DnsServer not reachable or cannot resolve '$Domain'"
                 }
 
                 # If PatchHostsFile is requested, verify admin privileges
@@ -40122,7 +40187,7 @@ function Connect-adPEAS {
                             }
                         }
                         else {
-                            Write-Warning "[Connect-adPEAS] Could not resolve $earlyResolveTarget via custom DNS - hosts patching skipped"
+                            Write-adPEASWarning "[Connect-adPEAS] Could not resolve $earlyResolveTarget via custom DNS - hosts patching skipped"
                         }
                     }
                 }
@@ -41007,12 +41072,12 @@ function Connect-adPEAS {
                                 $PTTSuccess = $true
                             } else {
                                 $PTTError = if ($PTTResult.Error) { $PTTResult.Error } else { "Unknown error" }
-                                Write-Warning "[Connect-adPEAS] Failed to import TGT: $PTTError"
+                                Write-adPEASWarning "[Connect-adPEAS] Failed to import TGT: $PTTError"
                                 Write-Log "[Connect-adPEAS] Continuing without PTT - LDAP may require alternative auth"
                             }
                         }
                         catch {
-                            Write-Warning "[Connect-adPEAS] PTT failed: $_"
+                            Write-adPEASWarning "[Connect-adPEAS] PTT failed: $_"
                             Write-Log "[Connect-adPEAS] Continuing without PTT - LDAP may require alternative auth"
                         }
                     } else {
@@ -41651,7 +41716,7 @@ function Connect-adPEAS {
                 # -Quiet there is none, so the warning does. It used to read "Identity
                 # Mismatch Detected (see warning above)", with nothing above it.
                 if ($Connection.IdentityMismatch -and $Quiet) {
-                    Write-Warning "[Connect-adPEAS] Bound as $($Connection.AuthenticatedUser), not as the Windows logon $($Connection.LocalIdentity) - this session's network credentials are not the logon's"
+                    Write-adPEASWarning "[Connect-adPEAS] Bound as $($Connection.AuthenticatedUser), not as the Windows logon $($Connection.LocalIdentity) - this session's network credentials are not the logon's"
                 }
             }
             else {
@@ -41886,7 +41951,7 @@ function Disconnect-adPEAS {
                     $cleanupErrors += "NTLM revert failed: $_"
                     Write-Log "[Disconnect-adPEAS] Error reverting NTLM impersonation: $_"
                     if (-not $Force) {
-                        Write-Warning "[Disconnect-adPEAS] Failed to revert NTLM impersonation: $_"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Failed to revert NTLM impersonation: $_"
                     }
                 }
                 $Script:NTLMTokenHandle = [IntPtr]::Zero
@@ -41910,7 +41975,7 @@ function Disconnect-adPEAS {
                     }
                     elseif ($hostsResult.RequiresElevation) {
                         Write-Warning "[Disconnect-adPEAS] Cannot clean hosts file - Administrator privileges required"
-                        Write-Warning "[Disconnect-adPEAS] Manually remove adPEAS entries from: $env:SystemRoot\System32\drivers\etc\hosts"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Manually remove adPEAS entries from: $env:SystemRoot\System32\drivers\etc\hosts"
                         Show-KeyValue "Hosts File:" "Cleanup requires Admin (manual removal needed)" -Class Hint
                     }
                 }
@@ -41918,7 +41983,7 @@ function Disconnect-adPEAS {
                     $cleanupErrors += "Hosts file cleanup failed: $_"
                     Write-Log "[Disconnect-adPEAS] Error cleaning hosts file: $_"
                     if (-not $Force) {
-                        Write-Warning "[Disconnect-adPEAS] Hosts file cleanup failed: $_"
+                        Write-adPEASWarning "[Disconnect-adPEAS] Hosts file cleanup failed: $_"
                     }
                 }
             }
@@ -45705,7 +45770,7 @@ function Get-ObjectACL {
                     # Use -Raw to get nTSecurityDescriptor as byte[] instead of converted format
                     $targetObject = @(Get-DomainObject -Identity $Identity -Properties 'distinguishedName','objectClass','nTSecurityDescriptor' -Raw @connectionParams)[0]
                     if (-not $targetObject) {
-                        Write-Warning "[Get-ObjectACL] Object not found: $Identity"
+                        Write-adPEASWarning "[Get-ObjectACL] Object not found: $Identity"
                         return $null
                     }
                     $targetDN = $targetObject.distinguishedName
@@ -45732,14 +45797,14 @@ function Get-ObjectACL {
                 # Use -Raw to get nTSecurityDescriptor as byte[] instead of converted format
                 $targetObject = @(Get-DomainObject -Identity $targetDN -Properties 'distinguishedName','objectClass','nTSecurityDescriptor' -Raw @connectionParams)[0]
                 if (-not $targetObject) {
-                    Write-Warning "[Get-ObjectACL] Failed to retrieve object: $targetDN"
+                    Write-adPEASWarning "[Get-ObjectACL] Failed to retrieve object: $targetDN"
                     return $null
                 }
             }
 
             # Check if nTSecurityDescriptor is available
             if (-not $targetObject.nTSecurityDescriptor) {
-                Write-Warning "[Get-ObjectACL] No nTSecurityDescriptor available for: $targetDN (access denied or not present)"
+                Write-adPEASWarning "[Get-ObjectACL] No nTSecurityDescriptor available for: $targetDN (access denied or not present)"
                 return $null
             }
 
@@ -45759,7 +45824,7 @@ function Get-ObjectACL {
                 # Parse via shared helper (handles byte[], ActiveDirectorySecurity, and array-wrapped bytes)
                 $sdParsed = ConvertTo-AccessRules -SecurityDescriptorBytes $securityDescriptor
                 if (-not $sdParsed) {
-                    Write-Warning "[Get-ObjectACL] Failed to parse nTSecurityDescriptor for: $targetDN"
+                    Write-adPEASWarning "[Get-ObjectACL] Failed to parse nTSecurityDescriptor for: $targetDN"
                     return $null
                 }
 
@@ -45833,7 +45898,7 @@ function Get-ObjectACL {
                 }
             }
             else {
-                Write-Warning "[Get-ObjectACL] Unknown nTSecurityDescriptor format for: $targetDN (Type: $($securityDescriptor.GetType().FullName))"
+                Write-adPEASWarning "[Get-ObjectACL] Unknown nTSecurityDescriptor format for: $targetDN (Type: $($securityDescriptor.GetType().FullName))"
                 return $null
             }
 
@@ -46244,7 +46309,7 @@ function Get-DomainWriteAccess {
             try {
                 $objects = @(Get-DomainObject -SearchBase $base -LDAPFilter $LDAPFilter -Properties $properties -Raw @CredParams)
             } catch {
-                Write-Warning "[Get-DomainWriteAccess] $base could not be searched: $_"
+                Write-adPEASWarning "[Get-DomainWriteAccess] $base could not be searched: $_"
                 continue
             }
             Write-Log "[Get-DomainWriteAccess] $($objects.Count) object(s) under $base"
@@ -46312,13 +46377,13 @@ function Get-DomainWriteAccess {
             $coverage = 'they were not evaluated'
             if ($unreadableCovered -eq $unreadable) { $coverage = "only the directory's answer covers them" }
             elseif ($unreadableCovered -gt 0) { $coverage = "the directory's answer covers $unreadableCovered of them, the rest were not evaluated" }
-            Write-Warning "[Get-DomainWriteAccess] The ACL of $unreadable object(s) could not be read - $coverage (-Verbose names them)"
+            Write-adPEASWarning "[Get-DomainWriteAccess] The ACL of $unreadable object(s) could not be read - $coverage (-Verbose names them)"
         }
         if ($boundMode -and -not $effectiveSeen) {
             Write-Warning "[Get-DomainWriteAccess] The directory returned no effective rights - the result rests on the ACL evaluation alone"
         }
         if ($unconfirmed -gt 0) {
-            Write-Warning "[Get-DomainWriteAccess] $unconfirmed right(s) the ACL evaluation found were not confirmed by the directory and were left out (-Verbose names them)"
+            Write-adPEASWarning "[Get-DomainWriteAccess] $unconfirmed right(s) the ACL evaluation found were not confirmed by the directory and were left out (-Verbose names them)"
         }
 
         $summary = "[Get-DomainWriteAccess] $read object(s) read, $unreadable without a readable ACL; $reported right(s) reported"
@@ -46960,11 +47025,11 @@ function Get-WriteAccessToken {
         if ($exact.Count -eq 1) { $found = $exact }
     }
     if ($found.Count -eq 0) {
-        Write-Warning "[Get-DomainWriteAccess] '$Identity' was not found"
+        Write-adPEASWarning "[Get-DomainWriteAccess] '$Identity' was not found"
         return $null
     }
     if ($found.Count -gt 1) {
-        Write-Warning "[Get-DomainWriteAccess] '$Identity' matches $($found.Count) objects - name it by DN or SID"
+        Write-adPEASWarning "[Get-DomainWriteAccess] '$Identity' matches $($found.Count) objects - name it by DN or SID"
         return $null
     }
     $principal = $found[0]
@@ -47931,7 +47996,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare SET for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare SET for ${AttrName}: $_"
                     }
                 }
             }
@@ -47961,7 +48026,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare APPEND for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare APPEND for ${AttrName}: $_"
                     }
                 }
             }
@@ -47991,7 +48056,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare REMOVE for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare REMOVE for ${AttrName}: $_"
                     }
                 }
             }
@@ -48011,7 +48076,7 @@ function Set-DomainObject {
                         Write-Log "[Set-DomainObject] Cleared $AttrName"
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare CLEAR for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare CLEAR for ${AttrName}: $_"
                     }
                 }
             }
@@ -51155,7 +51220,7 @@ function Get-CertificateTemplate {
                     }
                 }
                 catch {
-                    Write-Warning "Error querying CA enrollment services: $_"
+                    Write-adPEASWarning "Error querying CA enrollment services: $_"
                     Write-Warning "Returning all templates instead."
                     $ResultTemplates = $Templates
                     $PublicationUnknown = $true
@@ -51365,7 +51430,7 @@ function Get-CertificateTemplate {
                         $FullTemplate = @(Get-DomainObject @FullTemplateParams)[0]
 
                         if (-not $FullTemplate) {
-                            Write-Warning "[Get-CertificateTemplate] Failed to re-query template '$($template.cn)' for export"
+                            Write-adPEASWarning "[Get-CertificateTemplate] Failed to re-query template '$($template.cn)' for export"
                             continue
                         }
 
@@ -51747,7 +51812,7 @@ function Set-CertificateTemplate {
                         # Query template with all backup attributes + required properties
                         $ExistingTemplate = @(Get-CertificateTemplate -Identity $TemplateName -ShowAll -Raw -Properties $AllProperties)[0]
                         if (-not $ExistingTemplate) {
-                            Write-Warning "[!] Template '$TemplateName' does not exist in AD - skipping"
+                            Write-adPEASWarning "[!] Template '$TemplateName' does not exist in AD - skipping"
                             $FailedCount++
                             continue
                         }
@@ -51845,13 +51910,13 @@ function Set-CertificateTemplate {
                                 Show-Line "Successfully restored template: $TemplateName ($($RestoreAttributes.Count) attributes)" -Class Hint
                             }
                             catch {
-                                Write-Warning "[!] Failed to restore template '$TemplateName': $($_.Exception.Message)"
+                                Write-adPEASWarning "[!] Failed to restore template '$TemplateName': $($_.Exception.Message)"
                                 $FailedCount++
                             }
                         }
                     }
                     catch {
-                        Write-Warning "[!] Error processing template '$TemplateName': $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Error processing template '$TemplateName': $($_.Exception.Message)"
                         $FailedCount++
                     }
                 }
@@ -52297,7 +52362,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Certificate-Enrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Certificate-Enrollment: $_"
                             Write-Warning "[Set-CertificateTemplate] Certificate template ACL modifications via LDAP may require LDAPS"
                             $Modifications += "Failed to grant Certificate-Enrollment to $GrantEnrollment"
                         }
@@ -52326,7 +52391,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Full Control: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Full Control: $_"
                             $Modifications += "Failed to grant Full Control to $GrantFullControl"
                         }
                     }
@@ -52354,7 +52419,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant WriteProperty: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant WriteProperty: $_"
                             $Modifications += "Failed to grant WriteProperty to $GrantWrite"
                         }
                     }
@@ -52382,7 +52447,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to revoke Certificate-Enrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to revoke Certificate-Enrollment: $_"
                             $Modifications += "Failed to revoke Certificate-Enrollment from $RevokeEnrollment"
                         }
                     }
@@ -52410,7 +52475,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to change owner: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to change owner: $_"
                             $Modifications += "Failed to change owner to $SetOwner"
                         }
                     }
@@ -52439,7 +52504,7 @@ function Set-CertificateTemplate {
                             }
                         }
                         catch {
-                            Write-Warning "[Set-CertificateTemplate] Failed to grant Certificate-AutoEnrollment: $_"
+                            Write-adPEASWarning "[Set-CertificateTemplate] Failed to grant Certificate-AutoEnrollment: $_"
                             $Modifications += "Failed to grant Certificate-AutoEnrollment to $GrantAutoEnroll"
                         }
                     }
@@ -52477,7 +52542,7 @@ function Set-CertificateTemplate {
 
             # Permission errors: show warning and re-throw so callers (e.g. Request-ADCSCertificate) can abort early
             if ($ErrorMessage -match "Insufficient permissions to modify template") {
-                Write-Warning "[!] $ErrorMessage"
+                Write-adPEASWarning "[!] $ErrorMessage"
                 throw
             }
 
@@ -54455,7 +54520,7 @@ function Set-DomainUser {
                     Message    = $ErrorMsg
                 }
             } else {
-                Write-Warning "[!] $ErrorMsg"
+                Write-adPEASWarning "[!] $ErrorMsg"
             }
         } finally {
             if ($UserEntry) {
@@ -54799,7 +54864,7 @@ function Set-DomainGroup {
                             Write-Log "[Set-DomainGroup] Queued member for add: $MemberIdentity ($MemberDN)"
 
                         } catch {
-                            Write-Warning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
+                            Write-adPEASWarning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
                             $FailedMembers += $MemberIdentity
                         }
                     }
@@ -54892,7 +54957,7 @@ function Set-DomainGroup {
                             Write-Log "[Set-DomainGroup] Queued member for removal: $MemberIdentity"
 
                         } catch {
-                            Write-Warning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
+                            Write-adPEASWarning "[Set-DomainGroup] Failed to resolve member '$MemberIdentity': $_"
                             $FailedMembers += $MemberIdentity
                         }
                     }
@@ -57191,7 +57256,7 @@ function Set-DomainComputer {
                     Message    = $ErrorMsg
                 }
             } else {
-                Write-Warning "[!] $ErrorMsg"
+                Write-adPEASWarning "[!] $ErrorMsg"
             }
         } finally {
             # No cleanup needed - ModifyRequest does not create persistent objects
@@ -58419,7 +58484,7 @@ $taskEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -58599,7 +58664,7 @@ $groupEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -58783,7 +58848,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -58966,7 +59031,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         # Increment GPO version (User-side)
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementUser -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -59127,7 +59192,7 @@ $serviceEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -59299,7 +59364,7 @@ $fileEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -59466,7 +59531,7 @@ $ruleEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -59530,8 +59595,8 @@ $ruleEntryXml
                     }
                 } else {
                     if (-not $PassThru) {
-                        Write-Warning "[Set-DomainGPO] SYSVOL auto-sync failed: $($syncResult.Message)"
-                        Write-Warning "    Use -NoSYSVOL to skip SYSVOL sync, or fix manually with: Set-DomainGPO -Identity '$GPOName' -SyncSYSVOL"
+                        Write-adPEASWarning "[Set-DomainGPO] SYSVOL auto-sync failed: $($syncResult.Message)"
+                        Write-adPEASWarning "    Use -NoSYSVOL to skip SYSVOL sync, or fix manually with: Set-DomainGPO -Identity '$GPOName' -SyncSYSVOL"
                     }
                 }
             } elseif ($PSCmdlet.ParameterSetName -in @('SetOwner', 'GrantRights') -and $NoSYSVOL) {
@@ -60235,7 +60300,7 @@ function Import-GPOState {
     $backup = Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($backup.adPEASBackupType -ne 'GPO') { throw "Not an adPEAS GPO backup file: $Path" }
     if ($backup.gpoGuid -and ($backup.gpoGuid -ne $GPOGUID)) {
-        Write-Warning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
+        Write-adPEASWarning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
     }
 
     # --- SYSVOL restore ---
@@ -60287,7 +60352,7 @@ function Import-GPOState {
     }.GetNewClosure()
 
     if ($smb.Drift -and @($smb.Drift).Count -gt 0) {
-        Write-Warning "[Set-DomainGPO] $(@($smb.Drift).Count) SYSVOL file(s) had been modified after the backup and were overwritten: $(@($smb.Drift) -join ', ')"
+        Write-adPEASWarning "[Set-DomainGPO] $(@($smb.Drift).Count) SYSVOL file(s) had been modified after the backup and were overwritten: $(@($smb.Drift) -join ', ')"
     }
 
     # --- AD attribute restore ---
@@ -60539,7 +60604,7 @@ function Remove-GPOScriptEntry {
     }.GetNewClosure()
 
     if ($smb.Removed -eq 0) {
-        Write-Warning "[Set-DomainGPO] No scripts.ini entry matched '$ScriptName' in [$section] (script file removed if it existed)"
+        Write-adPEASWarning "[Set-DomainGPO] No scripts.ini entry matched '$ScriptName' in [$section] (script file removed if it existed)"
     }
 
     # Strip CSE if the section is now empty
@@ -62224,7 +62289,7 @@ function New-DomainGPO {
                 catch {
                     $SYSVOLError = $_.Exception.Message
                     if (-not $PassThru) {
-                        Write-Warning "[New-DomainGPO] Failed to create SYSVOL folders: $SYSVOLError"
+                        Write-adPEASWarning "[New-DomainGPO] Failed to create SYSVOL folders: $SYSVOLError"
                         Write-Warning "    The GPO AD object was created, but SYSVOL structure is missing."
                         Write-Warning "    GPO will appear broken in GPMC until SYSVOL is populated manually."
                     }
@@ -63331,6 +63396,8 @@ function Write-Log {
         [ValidateSet('Info', 'Verbose', 'Debug', 'Warning', 'Error')]
         [string]$Level = 'Verbose'
     )
+
+    $Message = ConvertTo-adPEASVisibleText $Message
 
     # Console output (respects PowerShell preference variables)
     switch ($Level) {
@@ -67260,7 +67327,7 @@ function Test-IsExpectedInScope {
         # ===== Get Scope Definition =====
         $scopeDef = $Script:SecurityScopes[$Scope]
         if (-not $scopeDef) {
-            Write-Warning "[Test-IsExpectedInScope] Unknown scope: $Scope"
+            Write-adPEASWarning "[Test-IsExpectedInScope] Unknown scope: $Scope"
             if ($ReturnDetails) {
                 return [PSCustomObject]@{
                     Severity = 'Finding'
@@ -74558,7 +74625,7 @@ function Invoke-SMBAccess {
                     Write-Log "[Invoke-SMBAccess] Security: $errorMsg"
 
                     switch ($ErrorHandling) {
-                        'Warn' { Write-Warning $errorMsg; return $null }
+                        'Warn' { Write-adPEASWarning $errorMsg; return $null }
                         'Stop' { throw $errorMsg }
                         default { return $null }
                     }
@@ -74622,7 +74689,7 @@ function Invoke-SMBAccess {
                     Write-Log "[Invoke-SMBAccess] $errorMsg"
 
                     switch ($ErrorHandling) {
-                        'Warn' { Write-Warning $errorMsg }
+                        'Warn' { Write-adPEASWarning $errorMsg }
                         'Stop' { throw $errorMsg }
                     }
 
@@ -74688,7 +74755,7 @@ function Invoke-SMBAccess {
                 Write-Log "[Invoke-SMBAccess] SKIPPED (cached failure): $operationDesc - Share '$shareKey' previously failed: $cachedError"
 
                 switch ($ErrorHandling) {
-                    'Warn' { Write-Warning "SMB access skipped (previously failed): $cachedError"; return $null }
+                    'Warn' { Write-adPEASWarning "SMB access skipped (previously failed): $cachedError"; return $null }
                     'Stop' { throw "SMB access skipped (previously failed): $cachedError" }
                     default { return $null }
                 }
@@ -74828,7 +74895,7 @@ try {
                     return $null
                 }
                 'Warn' {
-                    Write-Warning $errorMsg
+                    Write-adPEASWarning $errorMsg
                     return $null
                 }
                 'Stop' {
@@ -76183,7 +76250,7 @@ function Show-Progress {
     # Build status message
     $status = if ($Status) { $Status } else { "Testing $Current of $Total" }
     if ($ObjectName) {
-        $status += " - $ObjectName"
+        $status += " - $(ConvertTo-adPEASVisibleText $ObjectName)"
     }
 
     # Display progress
@@ -83070,7 +83137,7 @@ FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22
                 catch { }
             }
             catch {
-                Write-Warning "[!] Failed to decrypt AS-REP enc-part: $_"
+                Write-adPEASWarning "[!] Failed to decrypt AS-REP enc-part: $_"
                 Write-Warning "[!] This may be a key derivation issue. Continuing with ticket..."
             }
 
@@ -83105,7 +83172,7 @@ FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22
                     if ($exportResult.Success) {
                         Write-Log "[Invoke-PKINITAuth-Native] Kirbi (KRB-CRED) saved to: $($exportResult.Path) ($($exportResult.BytesWritten) bytes)"
                     } else {
-                        Write-Warning "[Invoke-PKINITAuth-Native] Failed to save kirbi: $($exportResult.Message)"
+                        Write-adPEASWarning "[Invoke-PKINITAuth-Native] Failed to save kirbi: $($exportResult.Message)"
                     }
                 }
             }
@@ -83388,7 +83455,7 @@ function Invoke-Kerberoast {
                 $effectiveSPN = $SPN
                 $effectiveSAMAccountName = Resolve-SPNOwner -SPN $SPN
                 if (-not $effectiveSAMAccountName) {
-                    Write-Warning "[Invoke-Kerberoast] Could not find account owning SPN: $SPN"
+                    Write-adPEASWarning "[Invoke-Kerberoast] Could not find account owning SPN: $SPN"
                     return [PSCustomObject]@{
                         SAMAccountName = "Unknown"
                         SPN = $SPN
@@ -83408,7 +83475,7 @@ function Invoke-Kerberoast {
                 $effectiveSAMAccountName = $SAMAccountName
                 $effectiveSPN = Resolve-UserSPN -SAMAccountName $SAMAccountName
                 if (-not $effectiveSPN) {
-                    Write-Warning "[Invoke-Kerberoast] Account '$SAMAccountName' has no SPNs"
+                    Write-adPEASWarning "[Invoke-Kerberoast] Account '$SAMAccountName' has no SPNs"
                     return [PSCustomObject]@{
                         SAMAccountName = $SAMAccountName
                         SPN = "None"
@@ -85840,7 +85907,7 @@ function Invoke-KerberosAuth {
                     if ($exportResult.Success) {
                         Write-Log "[Invoke-KerberosAuth] Kirbi (KRB-CRED) saved to: $($exportResult.Path) ($($exportResult.BytesWritten) bytes)"
                     } else {
-                        Write-Warning "[Invoke-KerberosAuth] Failed to save kirbi: $($exportResult.Message)"
+                        Write-adPEASWarning "[Invoke-KerberosAuth] Failed to save kirbi: $($exportResult.Message)"
                     }
                 }
             }
@@ -86704,7 +86771,7 @@ function Request-ServiceTicket {
             $encRepPart = Parse-EncTGSRepPart -Data $tgsRep.EncPart -Key $SessionKey -EType $tgsRep.EType
 
             if (-not $encRepPart.Success) {
-                Write-Warning "[!] Failed to decrypt enc-part: $($encRepPart.Error)"
+                Write-adPEASWarning "[!] Failed to decrypt enc-part: $($encRepPart.Error)"
                 Write-Warning "[!] Continuing with ticket (session key unknown)..."
                 $serviceSessionKey = $null
             } else {
@@ -86926,7 +86993,7 @@ function Invoke-UnPACTheHash {
             Write-Log "[Invoke-UnPACTheHash] PAC_CREDENTIAL_INFO: version=$credVersion, etype=$credEncType, data=$($serializedData.Length) bytes"
 
             if ($credVersion -ne 0) {
-                Write-Warning "[!] Unexpected PAC_CREDENTIAL_INFO version: $credVersion (expected 0)"
+                Write-adPEASWarning "[!] Unexpected PAC_CREDENTIAL_INFO version: $credVersion (expected 0)"
             }
 
             # Step 7: Decrypt PAC_CREDENTIAL_INFO with AS-REP Reply Key (KeyUsage=16)
@@ -87657,7 +87724,7 @@ function Invoke-S4UCore {
                                 $altTicketObj.Imported = $true
                                 Write-Log "[Invoke-S4UCore] Alternate ticket imported: $newSPN"
                             } else {
-                                Write-Warning "[!] Failed to import alternate ticket for $newSPN"
+                                Write-adPEASWarning "[!] Failed to import alternate ticket for $newSPN"
                             }
                         }
 
@@ -87665,7 +87732,7 @@ function Invoke-S4UCore {
                     }
                     catch {
                         $errMsg = $_.Exception.Message
-                        Write-Warning "[!] SPN substitution failed for ${newSPN}: $errMsg"
+                        Write-adPEASWarning "[!] SPN substitution failed for ${newSPN}: $errMsg"
                     }
                 }
 
@@ -87714,7 +87781,7 @@ function Invoke-S4UCore {
                     Write-Log "[Invoke-S4UCore] Ticket exported successfully"
                 }
                 catch {
-                    Write-Warning "[!] Failed to export .kirbi: $($_.Exception.Message)"
+                    Write-adPEASWarning "[!] Failed to export .kirbi: $($_.Exception.Message)"
                 }
 
                 foreach ($altTicket in @($alternateTickets)) {
@@ -87729,7 +87796,7 @@ function Invoke-S4UCore {
                         Write-Log "[Invoke-S4UCore] Alternate ticket exported: $altPath"
                     }
                     catch {
-                        Write-Warning "[!] Failed to export .kirbi for $($altTicket.SPN): $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Failed to export .kirbi for $($altTicket.SPN): $($_.Exception.Message)"
                     }
                 }
             }
@@ -88211,7 +88278,7 @@ function Invoke-RBCD {
                         $deleteRequest = New-Object System.DirectoryServices.Protocols.DeleteRequest($newComputerDN)
                         $Script:LdapConnection.SendRequest($deleteRequest) | Out-Null
                     } catch {
-                        Write-Warning "[!] Cleanup failed: $($_.Exception.Message)"
+                        Write-adPEASWarning "[!] Cleanup failed: $($_.Exception.Message)"
                     }
 
                     # .Message, not .Error - Set-DomainComputer's failure object has no
@@ -88528,7 +88595,7 @@ function Invoke-S4U {
                 }
                 if ($evidence.ClientName) {
                     if ($ImpersonateUser -and $ImpersonateUser -ne $evidence.ClientName) {
-                        Write-Warning "[!] -ImpersonateUser '$ImpersonateUser' differs from the client of the evidence ticket ('$($evidence.ClientName)') - the KDC issues the ticket for the latter, so that is the user used"
+                        Write-adPEASWarning "[!] -ImpersonateUser '$ImpersonateUser' differs from the client of the evidence ticket ('$($evidence.ClientName)') - the KDC issues the ticket for the latter, so that is the user used"
                     }
                     $ImpersonateUser = $evidence.ClientName
                 }
@@ -89899,11 +89966,11 @@ public class LSATicketImport
                     $endUtc = $returnObj.EndTime.ToUniversalTime()
                     if ($endUtc -lt $now) {
                         $expiredAgo = $now - $endUtc
-                        Write-Warning "[Import-KerberosTicket] Ticket is EXPIRED (ended $($expiredAgo.TotalHours.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)) hours ago at $(Format-adPEASTime $endUtc))"
+                        Write-adPEASWarning "[Import-KerberosTicket] Ticket is EXPIRED (ended $($expiredAgo.TotalHours.ToString('F1', [System.Globalization.CultureInfo]::InvariantCulture)) hours ago at $(Format-adPEASTime $endUtc))"
                         $returnObj.Message = "Ticket imported but is EXPIRED since $(Format-adPEASTime $endUtc)"
                     }
                     elseif (($endUtc - $now).TotalMinutes -lt 5) {
-                        Write-Warning "[Import-KerberosTicket] Ticket expires in less than 5 minutes (at $(Format-adPEASTime $endUtc))"
+                        Write-adPEASWarning "[Import-KerberosTicket] Ticket expires in less than 5 minutes (at $(Format-adPEASTime $endUtc))"
                     }
                 }
 
@@ -90161,7 +90228,7 @@ function Invoke-RevertToSelf {
             $Result = [adPEAS.NativeMethods.Impersonation]::CloseHandle($TokenHandle)
             if (-not $Result) {
                 $LastError = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-                Write-Warning "[Invoke-RevertToSelf] CloseHandle() failed: Error $LastError"
+                Write-adPEASWarning "[Invoke-RevertToSelf] CloseHandle() failed: Error $LastError"
             }
         }
 
@@ -91450,14 +91517,14 @@ function Add-adPEASHostsEntry {
         $ip = $null
         if (-not [System.Net.IPAddress]::TryParse($IPAddress, [ref]$ip)) {
             $Result.Message = "Invalid IP address format: $IPAddress"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
         # Validate hostname format
         if (-not (Test-ValidHostname -Hostname $Hostname)) {
             $Result.Message = "Invalid hostname format: $Hostname (must be valid RFC 1123 hostname)"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -91465,7 +91532,7 @@ function Add-adPEASHostsEntry {
         if (-not (Test-adPEASAdminPrivileges)) {
             $Result.RequiresElevation = $true
             $Result.Message = "Administrator privileges required to modify hosts file"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -91551,7 +91618,7 @@ function Add-adPEASHostsEntry {
         }
         catch {
             $Result.Message = "Failed to modify hosts file: $_"
-            Write-Warning "[Add-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Add-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
     }
@@ -91606,7 +91673,7 @@ function Remove-adPEASHostsEntry {
         if (-not (Test-adPEASAdminPrivileges)) {
             $Result.RequiresElevation = $true
             $Result.Message = "Administrator privileges required to modify hosts file"
-            Write-Warning "[Remove-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Remove-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
 
@@ -91697,7 +91764,7 @@ function Remove-adPEASHostsEntry {
         }
         catch {
             $Result.Message = "Failed to modify hosts file: $_"
-            Write-Warning "[Remove-adPEASHostsEntry] $($Result.Message)"
+            Write-adPEASWarning "[Remove-adPEASHostsEntry] $($Result.Message)"
             return $Result
         }
     }
@@ -91753,7 +91820,7 @@ function Get-adPEASHostsEntries {
             return $entries
         }
         catch {
-            Write-Warning "[Get-adPEASHostsEntries] Failed to read hosts file: $_"
+            Write-adPEASWarning "[Get-adPEASHostsEntries] Failed to read hosts file: $_"
             return @()
         }
     }
@@ -95037,7 +95104,7 @@ function Resolve-GroupMemberNesting {
     }
 
     if ($unreadGroups.Count -gt 0) {
-        Write-Warning ("[Resolve-GroupMemberNesting] Members not read: $($unreadGroups -join ', ') - the Global Catalog holds no members " +
+        Write-adPEASWarning ("[Resolve-GroupMemberNesting] Members not read: $($unreadGroups -join ', ') - the Global Catalog holds no members " +
             "of a global group of another domain; listed are only the accounts whose primary group it is.")
     }
 
@@ -105984,7 +106051,7 @@ function Export-adPEASFile {
 
             # Check existing file
             if ((Test-Path -LiteralPath $resolvedPath -ErrorAction SilentlyContinue) -and -not $Force) {
-                Write-Warning "[Export-adPEASFile] File already exists: $resolvedPath (use -Force to overwrite)"
+                Write-adPEASWarning "[Export-adPEASFile] File already exists: $resolvedPath (use -Force to overwrite)"
                 return [PSCustomObject]@{
                     Success = $false
                     Path = $resolvedPath
@@ -109011,7 +109078,7 @@ function Invoke-RBCDOperation {
                             ExistingPrincipals = $ConfiguredPrincipals
                         }
                     } else {
-                        Write-Warning "[!] Principal '$Principal' not found in RBCD configuration on: $TargetSAMAccountName"
+                        Write-adPEASWarning "[!] Principal '$Principal' not found in RBCD configuration on: $TargetSAMAccountName"
                         Show-EmptyLine
                         Show-Line "Existing RBCD principals:" -Class Hint
                         foreach ($configuredPrincipal in $ConfiguredPrincipals) {
@@ -109147,7 +109214,7 @@ function Invoke-RBCDOperation {
                         Message = "Multiple principals found. Use -Principal <name> or -Force to proceed."
                     }
                 } else {
-                    Write-Warning "[!] Multiple RBCD principals ($ACECount) found on: $TargetSAMAccountName"
+                    Write-adPEASWarning "[!] Multiple RBCD principals ($ACECount) found on: $TargetSAMAccountName"
                     Show-EmptyLine
                     Show-Line "To remove a specific principal, use: -Principal <name>" -Class Note
                     Show-Line "To remove ALL principals, use: -Force" -Class Note
@@ -109687,7 +109754,7 @@ function Invoke-ShadowCredentialOperation {
                             ExistingCredentials = $ParsedCredentials
                         }
                     } else {
-                        Write-Warning "[!] No Shadow Credential with DeviceID '$DeviceID' found on: $TargetSAMAccountName"
+                        Write-adPEASWarning "[!] No Shadow Credential with DeviceID '$DeviceID' found on: $TargetSAMAccountName"
                         Show-EmptyLine
                         Show-Line "Existing Shadow Credentials:" -Class Hint
 
@@ -109805,7 +109872,7 @@ function Invoke-ShadowCredentialOperation {
                         Message = "Multiple credentials found. Use -DeviceID <GUID> or -Force to proceed."
                     }
                 } else {
-                    Write-Warning "[!] Multiple Shadow Credentials ($CredentialCount) found on: $TargetSAMAccountName"
+                    Write-adPEASWarning "[!] Multiple Shadow Credentials ($CredentialCount) found on: $TargetSAMAccountName"
                     Show-EmptyLine
                     Show-Line "To delete a specific credential, use: -DeviceID <GUID>" -Class Note
                     Show-Line "To delete ALL credentials, use: -Force" -Class Note
@@ -112662,10 +112729,10 @@ function Invoke-TicketForge {
                 # ticket but is purely name resolution. Warn proactively so it is not mistaken
                 # for a forging error.
                 if (-not (Test-RealmKDCLocatable -Realm $result.Domain)) {
-                    Write-Warning ("[Invoke-TicketForge] Ticket imported, but Windows cannot locate a KDC for realm '$($result.Domain)' " +
+                    Write-adPEASWarning ("[Invoke-TicketForge] Ticket imported, but Windows cannot locate a KDC for realm '$($result.Domain)' " +
                         "(this host is not joined to it and no '_kerberos._tcp.$($result.Domain.ToLower())' SRV record resolves).")
                     Write-Warning "[Invoke-TicketForge] Windows tools (net view, klist get, PsExec) will fail with 'no logon servers' (0xc000005e) until the realm is resolvable. The ticket itself is valid."
-                    Write-Warning "[Invoke-TicketForge] Fix on THIS host (elevated): Add-DnsClientNrptRule -Namespace '.$($result.Domain.ToLower())' -NameServers '<DC-IP>'   (alternatively: ksetup /addkdc $($result.Domain) <dc.fqdn> + reboot)"
+                    Write-adPEASWarning "[Invoke-TicketForge] Fix on THIS host (elevated): Add-DnsClientNrptRule -Namespace '.$($result.Domain.ToLower())' -NameServers '<DC-IP>'   (alternatively: ksetup /addkdc $($result.Domain) <dc.fqdn> + reboot)"
                     Write-Log "[Invoke-TicketForge] KDC locator warning emitted for realm '$($result.Domain)'"
                 }
             }
@@ -116513,8 +116580,8 @@ function Invoke-PasswordSpray {
 
         # Warn about lockout risk
         if ($secrets.Count -gt 1 -and $Delay -lt 500) {
-            Write-Warning "Testing multiple $secretLabelPlural with low/no delay increases lockout risk!"
-            Write-Warning "Consider using -Delay 1000 or higher when testing multiple $secretLabelPlural."
+            Write-adPEASWarning "Testing multiple $secretLabelPlural with low/no delay increases lockout risk!"
+            Write-adPEASWarning "Consider using -Delay 1000 or higher when testing multiple $secretLabelPlural."
         }
 
         Write-Host "[*] Password Spray Configuration:" -ForegroundColor Cyan
@@ -116877,7 +116944,7 @@ function Get-CertificateInfo {
             $certResult = ConvertFrom-Base64OrFile -InputValue $Certificate -ExpectedFormat "Certificate" -ParameterName "Certificate"
 
             if (-not $certResult.Success) {
-                Write-Warning "[!] Failed to load certificate: $($certResult.Error)"
+                Write-adPEASWarning "[!] Failed to load certificate: $($certResult.Error)"
                 return $null
             }
 
@@ -116942,7 +117009,7 @@ function Get-CertificateInfo {
                     } elseif ($errorMsg -match "ASN1 bad tag value") {
                         Write-Warning "[!] Invalid certificate format (not a valid PFX/P12 file)."
                     } else {
-                        Write-Warning "[!] Failed to load certificate: $errorMsg"
+                        Write-adPEASWarning "[!] Failed to load certificate: $errorMsg"
                     }
                 }
             }
@@ -117519,7 +117586,7 @@ function New-SANExtension {
     foreach ($san in $AlternativeNames) {
         $colonIdx = $san.IndexOf(':')
         if ($colonIdx -lt 0) {
-            Write-Warning "[New-SANExtension] Invalid SAN format '$san', expected 'TYPE:value'. Skipping."
+            Write-adPEASWarning "[New-SANExtension] Invalid SAN format '$san', expected 'TYPE:value'. Skipping."
             continue
         }
 
@@ -117559,7 +117626,7 @@ function New-SANExtension {
                 $generalNames += [byte[]](@($urlTag) + $urlLen + $urlBytes)
             }
             default {
-                Write-Warning "[New-SANExtension] Unsupported SAN type '$sanType'. Supported: UPN, DNS, URL."
+                Write-adPEASWarning "[New-SANExtension] Unsupported SAN type '$sanType'. Supported: UPN, DNS, URL."
             }
         }
     }
@@ -117611,7 +117678,7 @@ function New-NTDSCASecurityExtension {
     $FunctionPrefix = "[New-NTDSCASecurityExtension]"
 
     if ($SID -notmatch '^S-1-\d+(-\d+)+$') {
-        Write-Warning "$FunctionPrefix '$SID' is not a valid SID string (expected S-1-5-21-...). Skipping SID extension."
+        Write-adPEASWarning "$FunctionPrefix '$SID' is not a valid SID string (expected S-1-5-21-...). Skipping SID extension."
         return $null
     }
 
@@ -117687,7 +117754,7 @@ function New-ApplicationPoliciesExtension {
             $oid = $nameToOid[$val.ToLower()]
         }
         else {
-            Write-Warning "$FunctionPrefix Unknown application policy '$p' (not an OID and not a known friendly name). Skipping."
+            Write-adPEASWarning "$FunctionPrefix Unknown application policy '$p' (not an OID and not a known friendly name). Skipping."
             continue
         }
 
@@ -117764,7 +117831,7 @@ function New-EnrollOnBehalfOfRequest {
     $FunctionPrefix = "[New-EnrollOnBehalfOfRequest]"
 
     if (-not $AgentCert.HasPrivateKey) {
-        Write-Warning "$FunctionPrefix Agent certificate has no associated private key - cannot sign the request."
+        Write-adPEASWarning "$FunctionPrefix Agent certificate has no associated private key - cannot sign the request."
         return $null
     }
 
@@ -117800,7 +117867,7 @@ function New-EnrollOnBehalfOfRequest {
         return [Convert]::ToBase64String($p7)
     }
     catch {
-        Write-Warning "$FunctionPrefix Failed to build/sign on-behalf-of request: $_"
+        Write-adPEASWarning "$FunctionPrefix Failed to build/sign on-behalf-of request: $_"
         return $null
     }
 }
@@ -118625,7 +118692,7 @@ function Save-IssuedCertificatePFX {
 
     $exportResult = Export-adPEASFile -Path $OutputPath -Content $pfxBytes -Type Binary -SanitizeFilename -Force:$Force
     if (-not $exportResult.Success) {
-        Write-Warning "[!] Failed to save PFX: $($exportResult.Message)"
+        Write-adPEASWarning "[!] Failed to save PFX: $($exportResult.Message)"
         return $null
     }
     $OutputPath = $exportResult.Path
@@ -118823,7 +118890,7 @@ function Invoke-ADCSRetrieve {
         $restored = Restore-PendingPrivateKey -KeyFile $KeyFile
     }
     catch {
-        Write-Warning "[!] $_"
+        Write-adPEASWarning "[!] $_"
         return $null
     }
     $rsa = $restored.RSA
@@ -118842,7 +118909,7 @@ function Invoke-ADCSRetrieve {
         }
 
         if (-not $issuedCert) {
-            Write-Warning "[!] Failed to retrieve certificate for Request ID $RetrieveID (not yet approved, denied, or wrong CA?)."
+            Write-adPEASWarning "[!] Failed to retrieve certificate for Request ID $RetrieveID (not yet approved, denied, or wrong CA?)."
             return $null
         }
 
@@ -119203,7 +119270,7 @@ function Request-ADCSCertificate {
                 }
             }
             catch {
-                Write-Warning "[!] Failed to read -PFX '$PFX' (not a valid file path or Base64): $_"
+                Write-adPEASWarning "[!] Failed to read -PFX '$PFX' (not a valid file path or Base64): $_"
                 return $null
             }
 
@@ -119213,7 +119280,7 @@ function Request-ADCSCertificate {
                     -ArgumentList ([byte[]]$pfxBytesIn), $pfxPwdIn, ([System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
             }
             catch {
-                Write-Warning "[!] Failed to load agent certificate from -PFX (wrong password?): $_"
+                Write-adPEASWarning "[!] Failed to load agent certificate from -PFX (wrong password?): $_"
                 return $null
             }
 
@@ -119309,7 +119376,7 @@ function Request-ADCSCertificate {
             $matchingCAs = @($allCAs | Where-Object { $_.CertificateTemplates -contains $TemplateName })
 
             if ($matchingCAs.Count -eq 0) {
-                Write-Warning "[!] Template '$TemplateName' is not published on any CA"
+                Write-adPEASWarning "[!] Template '$TemplateName' is not published on any CA"
                 $allTemplates = @($allCAs | ForEach-Object { $_.CertificateTemplates } | Sort-Object -Unique)
                 if ($allTemplates.Count -gt 0) {
                     Show-Line "Available templates across all CAs:"
@@ -119323,7 +119390,7 @@ function Request-ADCSCertificate {
             # Filter CAs with valid DNS hostname
             $candidateCAs = @($matchingCAs | Where-Object { $_.DNSHostName })
             if ($candidateCAs.Count -eq 0) {
-                Write-Warning "[!] CAs publishing '$TemplateName' have no DNS hostname. Specify -CAServer manually."
+                Write-adPEASWarning "[!] CAs publishing '$TemplateName' have no DNS hostname. Specify -CAServer manually."
                 return $null
             }
 
@@ -119465,13 +119532,13 @@ function Request-ADCSCertificate {
 
         if (-not $CAServer) {
             if ($Method -eq 'COM') {
-                Write-Warning "[!] No CA usable via COM/RPC. Ensure the logical CA name is known (use -CAName with -CAServer). Last error: $lastError"
+                Write-adPEASWarning "[!] No CA usable via COM/RPC. Ensure the logical CA name is known (use -CAName with -CAServer). Last error: $lastError"
             }
             elseif ($candidateCAs.Count -eq 1 -and $candidateCAs[0]._Explicit) {
-                Write-Warning "[!] Cannot reach CA server '$($candidateCAs[0].DNSHostName)': $lastError"
+                Write-adPEASWarning "[!] Cannot reach CA server '$($candidateCAs[0].DNSHostName)': $lastError"
             }
             else {
-                Write-Warning "[!] None of the $($candidateCAs.Count) candidate CAs are usable (method '$Method'). Last error: $lastError"
+                Write-adPEASWarning "[!] None of the $($candidateCAs.Count) candidate CAs are usable (method '$Method'). Last error: $lastError"
             }
             return $null
         }
@@ -119503,7 +119570,7 @@ function Request-ADCSCertificate {
                 Set-CertificateTemplate -Identity $TemplateName -Export $templateBackupPath @templateParams
             }
             catch {
-                Write-Warning "[!] Failed to backup template: $_"
+                Write-adPEASWarning "[!] Failed to backup template: $_"
                 return $null
             }
 
@@ -119534,14 +119601,14 @@ function Request-ADCSCertificate {
                 }
 
                 # Other errors: changes may have been partially applied, attempt restore
-                Write-Warning "[!] Failed to modify template: $_"
+                Write-adPEASWarning "[!] Failed to modify template: $_"
                 Show-Line "Attempting to restore original template from backup" -Class Note
                 try {
                     Set-CertificateTemplate -Identity $TemplateName -Import $templateBackupPath @templateParams -Confirm:$false
                     Show-Line "Original template restored successfully" -Class Hint
                 }
                 catch {
-                    Write-Warning "[!] CRITICAL: Failed to restore template! Manual restore required from: $templateBackupPath"
+                    Write-adPEASWarning "[!] CRITICAL: Failed to restore template! Manual restore required from: $templateBackupPath"
                 }
                 return $null
             }
@@ -119658,7 +119725,7 @@ function Request-ADCSCertificate {
                             Write-Log "$FunctionPrefix Auto-appended domain to UPN: $resolvedUPN"
                         }
                         else {
-                            Write-Warning "[!] UPN '$UPN' has no domain suffix and no domain context available. Use full UPN format (user@domain.com)."
+                            Write-adPEASWarning "[!] UPN '$UPN' has no domain suffix and no domain context available. Use full UPN format (user@domain.com)."
                             return $null
                         }
                     }
@@ -119765,7 +119832,7 @@ function Request-ADCSCertificate {
                 $csrResult = New-PKCS10Request @csrParams
             }
             catch {
-                Write-Warning "[!] Failed to generate CSR: $_"
+                Write-adPEASWarning "[!] Failed to generate CSR: $_"
                 return $null
             }
 
@@ -119815,7 +119882,7 @@ function Request-ADCSCertificate {
                         Show-Line "Certificate issued via COM/RPC (Request ID: $($comResult.RequestID))" -Class Hint
                     }
                     else {
-                        Write-Warning "[!] COM/RPC request failed: $($comResult.ErrorMessage)"
+                        Write-adPEASWarning "[!] COM/RPC request failed: $($comResult.ErrorMessage)"
                         return $null
                     }
                 }
@@ -119859,8 +119926,8 @@ function Request-ADCSCertificate {
                         }
                         else {
                             Write-Warning "[!] Both Web Enrollment and COM/RPC failed"
-                            Write-Warning "[!] Web Enrollment: $($submitResult.ErrorMessage)"
-                            Write-Warning "[!] COM/RPC: $($comResult.ErrorMessage)"
+                            Write-adPEASWarning "[!] Web Enrollment: $($submitResult.ErrorMessage)"
+                            Write-adPEASWarning "[!] COM/RPC: $($comResult.ErrorMessage)"
                             return $null
                         }
                     }
@@ -119869,7 +119936,7 @@ function Request-ADCSCertificate {
                         if ($isTransportFailure -and -not $resolvedCAName) {
                             Write-Log "$FunctionPrefix Transport failure but no CA name known for COM/RPC fallback (use -CAName)"
                         }
-                        Write-Warning "[!] $($submitResult.ErrorMessage)"
+                        Write-adPEASWarning "[!] $($submitResult.ErrorMessage)"
                         return $null
                     }
                 }
@@ -119889,7 +119956,7 @@ function Request-ADCSCertificate {
                             -OutputPath "${cnForKey}_req$($submitResult.RequestID).key.json" -Force:$Force
                     }
                     catch {
-                        Write-Warning "[!] Could not save the private key for later retrieval: $_"
+                        Write-adPEASWarning "[!] Could not save the private key for later retrieval: $_"
                     }
 
                     if ($savedKeyPath) {
@@ -119970,8 +120037,8 @@ function Request-ADCSCertificate {
                     Show-Line "Backup file kept for audit: $templateBackupPath" -Class Note
                 }
                 catch {
-                    Write-Warning "[!] CRITICAL: Failed to restore template '$TemplateName'!"
-                    Write-Warning "[!] Manual restore required: Set-CertificateTemplate -Identity '$TemplateName' -Import '$templateBackupPath'"
+                    Write-adPEASWarning "[!] CRITICAL: Failed to restore template '$TemplateName'!"
+                    Write-adPEASWarning "[!] Manual restore required: Set-CertificateTemplate -Identity '$TemplateName' -Import '$templateBackupPath'"
                 }
             }
         }
@@ -120121,10 +120188,10 @@ function Search-Value {
                        elseif ($InputObject.distinguishedName) { $InputObject.distinguishedName }
                        else { "(object)" }
 
-            Write-Host "  $identity" -ForegroundColor Yellow
+            Write-Host "  $(ConvertTo-adPEASVisibleText $identity)" -ForegroundColor Yellow
             foreach ($m in $matchResults) {
-                Write-Host "    $($m.Property): " -ForegroundColor Cyan -NoNewline
-                Write-Host "$($m.Value)" -ForegroundColor White
+                Write-Host "    $(ConvertTo-adPEASVisibleText $m.Property): " -ForegroundColor Cyan -NoNewline
+                Write-Host (ConvertTo-adPEASVisibleText $m.Value) -ForegroundColor White
             }
         }
     }
@@ -168166,7 +168233,7 @@ function Convert-adPEASReport {
             # the export only ever ran at the end, so a missing flag means complete.
             if ($null -ne $cache.Complete -and -not $cache.Complete) {
                 $covered = if ($cache.CompletedModules) { @($cache.CompletedModules) -join ', ' } else { 'unknown' }
-                Write-Warning "[Convert-adPEASReport] This export is from an interrupted scan - it covers only: $covered"
+                Write-adPEASWarning "[Convert-adPEASReport] This export is from an interrupted scan - it covers only: $covered"
                 Show-Line "Source scan was interrupted - covers only these modules: $covered" -Class Finding -NoCollect
             }
 
@@ -168192,7 +168259,7 @@ function Convert-adPEASReport {
                 if (Test-Path $License) {
                     $_licJson = Get-Content -Path $License -Raw -Encoding UTF8
                 } else {
-                    Write-Warning "[Convert-adPEASReport] License file not found: $License"
+                    Write-adPEASWarning "[Convert-adPEASReport] License file not found: $License"
                 }
             } elseif ($Script:RuntimeLicense) {
                 $_licJson = $Script:RuntimeLicense
@@ -168221,7 +168288,7 @@ function Convert-adPEASReport {
             $resolvedInput = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InputJson)
             $outputJsonPath = "$resolvedBase.json"
             if ($Format -in @('All', 'JSON') -and $resolvedInput -eq $outputJsonPath) {
-                Write-Warning "[Convert-adPEASReport] Output path '$outputJsonPath' is the same as input file. JSON will be re-exported in place."
+                Write-adPEASWarning "[Convert-adPEASReport] Output path '$outputJsonPath' is the same as input file. JSON will be re-exported in place."
             }
 
             # Ensure output directory exists
@@ -168242,7 +168309,7 @@ function Convert-adPEASReport {
                     $htmlWritten = $true
                     Show-Line "HTML report saved to: $htmlPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Convert-adPEASReport] Error generating HTML report: $_"
+                    Write-adPEASWarning "[Convert-adPEASReport] Error generating HTML report: $_"
                 }
 
                 Clear-FindingsCollection
@@ -168258,7 +168325,7 @@ function Convert-adPEASReport {
                     Export-FindingsCache -Path $jsonPath
                     Show-Line "JSON export saved to: $jsonPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Convert-adPEASReport] Error saving JSON: $_"
+                    Write-adPEASWarning "[Convert-adPEASReport] Error saving JSON: $_"
                 }
 
                 Clear-FindingsCollection
@@ -168525,7 +168592,7 @@ function Compare-adPEASReport {
             # Cross-domain warning
             if ($baselineMeta.Domain -ne 'Unknown' -and $currentMeta.Domain -ne 'Unknown' -and
                 $baselineMeta.Domain -ne $currentMeta.Domain) {
-                Write-Warning "[Compare-adPEASReport] Domain mismatch: Baseline='$($baselineMeta.Domain)' vs Current='$($currentMeta.Domain)'"
+                Write-adPEASWarning "[Compare-adPEASReport] Domain mismatch: Baseline='$($baselineMeta.Domain)' vs Current='$($currentMeta.Domain)'"
                 Write-Warning "[Compare-adPEASReport] Comparison results may not be meaningful across different domains"
             }
 
@@ -168539,7 +168606,7 @@ function Compare-adPEASReport {
             foreach ($entry in @(@{Name='Baseline'; Cache=$baselineCache}, @{Name='Current'; Cache=$currentCache})) {
                 if ($null -ne $entry.Cache.Complete -and -not $entry.Cache.Complete) {
                     $covered = if ($entry.Cache.CompletedModules) { @($entry.Cache.CompletedModules) -join ', ' } else { 'unknown' }
-                    Write-Warning "[Compare-adPEASReport] $($entry.Name) is from an interrupted scan covering only: $covered"
+                    Write-adPEASWarning "[Compare-adPEASReport] $($entry.Name) is from an interrupted scan covering only: $covered"
                     Write-Warning "[Compare-adPEASReport] Findings from modules it never ran will appear as resolved"
                 }
             }
@@ -168685,7 +168752,7 @@ function Compare-adPEASReport {
                         -ScopeOnlyBaseline $scopeOnlyBaseline -ScopeOnlyCurrent $scopeOnlyCurrent
                     Show-Line "HTML diff report saved to: $htmlPath" -Class Hint -NoCollect
                 } catch {
-                    Write-Warning "[Compare-adPEASReport] Error generating HTML diff report: $_"
+                    Write-adPEASWarning "[Compare-adPEASReport] Error generating HTML diff report: $_"
                 }
             }
 
@@ -170048,7 +170115,7 @@ function Invoke-adPEASCollector {
                     Remove-Item $OutputPath -Force
                 }
                 elseif (Test-Path $OutputPath -PathType Container) {
-                    Write-Warning "OutputPath '$OutputPath' is a directory. Adding default filename."
+                    Write-adPEASWarning "OutputPath '$OutputPath' is a directory. Adding default filename."
                     $OutputPath = Join-Path $OutputPath "$($Script:CollectionTimestamp)_BloodHound.zip"
                 }
 
@@ -170094,13 +170161,13 @@ function Invoke-adPEASCollector {
             if ($Script:WriteCollectionStatus) {
                 & $Script:WriteCollectionStatus -Complete -Step 0 -Total 0
             }
-            Write-Warning "[Invoke-adPEASCollector] BloodHound collection failed: $_"
+            Write-adPEASWarning "[Invoke-adPEASCollector] BloodHound collection failed: $_"
             # Surface the failure origin without requiring -Verbose. The full stack trace above
             # only reaches the verbose stream; a collection failure should always be diagnosable,
             # so show the top frames (function + line) that raised the error.
             if ($collectStack) {
                 $topFrames = (($collectStack -split "`r?`n" | Where-Object { $_ -match '\S' }) | Select-Object -First 3) -join [Environment]::NewLine
-                Write-Warning "[Invoke-adPEASCollector] Failure origin (top of stack):$([Environment]::NewLine)$topFrames"
+                Write-adPEASWarning "[Invoke-adPEASCollector] Failure origin (top of stack):$([Environment]::NewLine)$topFrames"
             }
         }
     }
@@ -172812,7 +172879,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.1"
+$Script:adPEASVersion = "2.16.1+20261224-1254"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set
@@ -173218,9 +173285,9 @@ function Invoke-adPEAS {
         if ($OutputDir -and -not (Test-Path $OutputDir)) {
             try {
                 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-                Write-Warning "[adPEAS] Directory '$OutputDir' did not exist and was created"
+                Write-adPEASWarning "[adPEAS] Directory '$OutputDir' did not exist and was created"
             } catch {
-                Write-Warning "[adPEAS] Could not create directory '$OutputDir': $_"
+                Write-adPEASWarning "[adPEAS] Could not create directory '$OutputDir': $_"
                 return
             }
         }
@@ -173236,7 +173303,7 @@ function Invoke-adPEAS {
                 # Append mode: File will be created or appended to by Write-adPEASOutput
                 $Script:adPEAS_Outputfile = $textPath
             } catch {
-                Write-Warning "[adPEAS] Unable to write text output to '$textPath', please check path and permissions!"
+                Write-adPEASWarning "[adPEAS] Unable to write text output to '$textPath', please check path and permissions!"
             }
         }
 
@@ -173550,7 +173617,7 @@ try {
             Show-Line "Appending to existing report: kept $($keptFindings.Count) of $($previousFindings.Count) previous findings, re-running $($Module -join ', ')" -Class Note
         }
         catch {
-            Write-Warning "[adPEAS] Could not load previous findings from '$appendCachePath': $_"
+            Write-adPEASWarning "[adPEAS] Could not load previous findings from '$appendCachePath': $_"
             Write-Warning "[adPEAS] Continuing without append - creating fresh report"
         }
     } elseif ($OutputAppend) {
@@ -173630,7 +173697,7 @@ try {
         try {
             & $Check
         } catch {
-            Write-Warning "[adPEAS] Check '$CheckName' failed: $_"
+            Write-adPEASWarning "[adPEAS] Check '$CheckName' failed: $_"
             Write-Log "[adPEAS] Check '$CheckName' failed: $_" -Level Error
 
             # The warning above goes to the console only. Without the line below the HTML
@@ -173703,7 +173770,7 @@ try {
             Invoke-CheckWithContext -Category 'Domain' -CheckName 'Get-LDAPConfiguration' -Title 'LDAP Configuration' -Check { Get-LDAPConfiguration }
             Invoke-CheckWithContext -Category 'Domain' -CheckName 'Get-SMBSigningStatus' -Title 'SMB Signing Status' -Check { Get-SMBSigningStatus }
         } catch {
-            Write-Warning "[adPEAS] Error executing Domain Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Domain Module: $_"
         }
         Exit-StatisticsModule 'Domain'
         Save-FindingsCheckpoint -ModuleName 'Domain'
@@ -173725,7 +173792,7 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-UnixPasswordAccounts' -Title 'Unix Password Accounts' -Check { Get-UnixPasswordAccounts }
         } catch {
-            Write-Warning "[adPEAS] Error executing Creds Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Creds Module: $_"
         }
         Exit-StatisticsModule 'Creds'
         Save-FindingsCheckpoint -ModuleName 'Creds'
@@ -173746,7 +173813,7 @@ try {
             Invoke-CheckWithContext -Category 'Rights' -CheckName 'Get-GPOLogonRestrictions' -Title 'GPO Logon Restrictions' -Check { Get-GPOLogonRestrictions }
             Invoke-CheckWithContext -Category 'Rights' -CheckName 'Get-LAPSPermissions' -Title 'LAPS Permissions' -Check { Get-LAPSPermissions -IncludePrivileged:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing Rights Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Rights Module: $_"
         }
         Exit-StatisticsModule 'Rights'
         Save-FindingsCheckpoint -ModuleName 'Rights'
@@ -173762,7 +173829,7 @@ try {
             Invoke-CheckWithContext -Category 'Delegation' -CheckName 'Get-ConstrainedDelegation' -Title 'Constrained Delegation' -Check { Get-ConstrainedDelegation }
             Invoke-CheckWithContext -Category 'Delegation' -CheckName 'Get-ResourceBasedConstrainedDelegation' -Title 'Resource-Based Constrained Delegation' -Check { Get-ResourceBasedConstrainedDelegation }
         } catch {
-            Write-Warning "[adPEAS] Error executing Delegation Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Delegation Module: $_"
         }
         Exit-StatisticsModule 'Delegation'
         Save-FindingsCheckpoint -ModuleName 'Delegation'
@@ -173777,7 +173844,7 @@ try {
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-WeakCertificateMapping' -Title 'Explicit Certificate Mappings' -Check { Get-WeakCertificateMapping -IncludePrivileged:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing ADCS Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing ADCS Module: $_"
         }
         Exit-StatisticsModule 'ADCS'
         Save-FindingsCheckpoint -ModuleName 'ADCS'
@@ -173802,7 +173869,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-LogonScriptPermissions' -Title 'Logon Script Permissions' -Check { Get-LogonScriptPermissions -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Accounts Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Accounts Module: $_"
         }
         Exit-StatisticsModule 'Accounts'
         Save-FindingsCheckpoint -ModuleName 'Accounts'
@@ -173821,7 +173888,7 @@ try {
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPORegistrySettings' -Title 'GPO Registry Settings' -Check { Get-GPORegistrySettings }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPointAndPrint' -Title 'Point and Print Policies' -Check { Get-GPOPointAndPrint -IncludeDefaults:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing GPO Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing GPO Module: $_"
         }
         Exit-StatisticsModule 'GPO'
         Save-FindingsCheckpoint -ModuleName 'GPO'
@@ -173841,7 +173908,7 @@ try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Computer Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Computer Module: $_"
         }
         Exit-StatisticsModule 'Computer'
         Save-FindingsCheckpoint -ModuleName 'Computer'
@@ -173858,7 +173925,7 @@ try {
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCCMInfrastructure' -Title 'SCCM Infrastructure' -Check { Get-SCCMInfrastructure }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCOMInfrastructure' -Title 'SCOM Infrastructure' -Check { Get-SCOMInfrastructure }
         } catch {
-            Write-Warning "[adPEAS] Error executing Application Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Application Module: $_"
         }
         Exit-StatisticsModule 'Application'
         Save-FindingsCheckpoint -ModuleName 'Application'
@@ -173872,7 +173939,7 @@ try {
         try {
             Invoke-CheckWithContext -Category 'Shares' -CheckName 'Invoke-ShareHunt' -Title 'Readable Shares' -Check { Invoke-ShareHunt -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Shares Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Shares Module: $_"
         }
         Exit-StatisticsModule 'Shares'
         Save-FindingsCheckpoint -ModuleName 'Shares'
@@ -173898,7 +173965,7 @@ try {
                 Invoke-CheckWithContext -Category 'Bloodhound' -CheckName 'Invoke-adPEASCollector' -Title 'BloodHound Collector' -Check { Invoke-adPEASCollector }
             }
         } catch {
-            Write-Warning "[adPEAS] Error executing Bloodhound Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Bloodhound Module: $_"
         }
         Exit-StatisticsModule 'Bloodhound'
         Save-FindingsCheckpoint -ModuleName 'Bloodhound'
@@ -173917,7 +173984,7 @@ try {
             Export-HTMLReport -OutputPath $Script:HTMLOutputPath
             Write-Log "[adPEAS] HTML report generated: $($Script:HTMLOutputPath)"
         } catch {
-            Write-Warning "[adPEAS] Error generating HTML report: $_"
+            Write-adPEASWarning "[adPEAS] Error generating HTML report: $_"
             $Script:HTMLOutputPath = $null  # Clear path so we don't show it in summary
         }
     }
@@ -173936,7 +174003,7 @@ try {
             Write-Log "[adPEAS] Findings JSON saved to: $jsonPath"
         }
         catch {
-            Write-Warning "[adPEAS] Could not save JSON export to '$jsonPath': $_"
+            Write-adPEASWarning "[adPEAS] Could not save JSON export to '$jsonPath': $_"
             $Script:JSONOutputPath = $null
         }
     }

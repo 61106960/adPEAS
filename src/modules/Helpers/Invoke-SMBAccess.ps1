@@ -945,7 +945,7 @@ function Invoke-SMBAccess {
                     Write-Log "[Invoke-SMBAccess] Security: $errorMsg"
 
                     switch ($ErrorHandling) {
-                        'Warn' { Write-Warning $errorMsg; return $null }
+                        'Warn' { Write-adPEASWarning $errorMsg; return $null }
                         'Stop' { throw $errorMsg }
                         default { return $null }
                     }
@@ -1009,7 +1009,7 @@ function Invoke-SMBAccess {
                     Write-Log "[Invoke-SMBAccess] $errorMsg"
 
                     switch ($ErrorHandling) {
-                        'Warn' { Write-Warning $errorMsg }
+                        'Warn' { Write-adPEASWarning $errorMsg }
                         'Stop' { throw $errorMsg }
                     }
 
@@ -1075,7 +1075,7 @@ function Invoke-SMBAccess {
                 Write-Log "[Invoke-SMBAccess] SKIPPED (cached failure): $operationDesc - Share '$shareKey' previously failed: $cachedError"
 
                 switch ($ErrorHandling) {
-                    'Warn' { Write-Warning "SMB access skipped (previously failed): $cachedError"; return $null }
+                    'Warn' { Write-adPEASWarning "SMB access skipped (previously failed): $cachedError"; return $null }
                     'Stop' { throw "SMB access skipped (previously failed): $cachedError" }
                     default { return $null }
                 }
@@ -1215,7 +1215,7 @@ try {
                     return $null
                 }
                 'Warn' {
-                    Write-Warning $errorMsg
+                    Write-adPEASWarning $errorMsg
                     return $null
                 }
                 'Stop' {

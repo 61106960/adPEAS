@@ -1332,7 +1332,7 @@ FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22
                 catch { }
             }
             catch {
-                Write-Warning "[!] Failed to decrypt AS-REP enc-part: $_"
+                Write-adPEASWarning "[!] Failed to decrypt AS-REP enc-part: $_"
                 Write-Warning "[!] This may be a key derivation issue. Continuing with ticket..."
             }
 
@@ -1367,7 +1367,7 @@ FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22
                     if ($exportResult.Success) {
                         Write-Log "[Invoke-PKINITAuth-Native] Kirbi (KRB-CRED) saved to: $($exportResult.Path) ($($exportResult.BytesWritten) bytes)"
                     } else {
-                        Write-Warning "[Invoke-PKINITAuth-Native] Failed to save kirbi: $($exportResult.Message)"
+                        Write-adPEASWarning "[Invoke-PKINITAuth-Native] Failed to save kirbi: $($exportResult.Message)"
                     }
                 }
             }

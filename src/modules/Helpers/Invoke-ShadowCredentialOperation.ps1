@@ -510,7 +510,7 @@ function Invoke-ShadowCredentialOperation {
                             ExistingCredentials = $ParsedCredentials
                         }
                     } else {
-                        Write-Warning "[!] No Shadow Credential with DeviceID '$DeviceID' found on: $TargetSAMAccountName"
+                        Write-adPEASWarning "[!] No Shadow Credential with DeviceID '$DeviceID' found on: $TargetSAMAccountName"
                         Show-EmptyLine
                         Show-Line "Existing Shadow Credentials:" -Class Hint
 
@@ -628,7 +628,7 @@ function Invoke-ShadowCredentialOperation {
                         Message = "Multiple credentials found. Use -DeviceID <GUID> or -Force to proceed."
                     }
                 } else {
-                    Write-Warning "[!] Multiple Shadow Credentials ($CredentialCount) found on: $TargetSAMAccountName"
+                    Write-adPEASWarning "[!] Multiple Shadow Credentials ($CredentialCount) found on: $TargetSAMAccountName"
                     Show-EmptyLine
                     Show-Line "To delete a specific credential, use: -DeviceID <GUID>" -Class Note
                     Show-Line "To delete ALL credentials, use: -Force" -Class Note

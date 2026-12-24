@@ -134,7 +134,7 @@ function Show-Progress {
     # Build status message
     $status = if ($Status) { $Status } else { "Testing $Current of $Total" }
     if ($ObjectName) {
-        $status += " - $ObjectName"
+        $status += " - $(ConvertTo-adPEASVisibleText $ObjectName)"
     }
 
     # Display progress

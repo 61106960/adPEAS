@@ -748,7 +748,7 @@ function Request-ServiceTicket {
             $encRepPart = Parse-EncTGSRepPart -Data $tgsRep.EncPart -Key $SessionKey -EType $tgsRep.EType
 
             if (-not $encRepPart.Success) {
-                Write-Warning "[!] Failed to decrypt enc-part: $($encRepPart.Error)"
+                Write-adPEASWarning "[!] Failed to decrypt enc-part: $($encRepPart.Error)"
                 Write-Warning "[!] Continuing with ticket (session key unknown)..."
                 $serviceSessionKey = $null
             } else {

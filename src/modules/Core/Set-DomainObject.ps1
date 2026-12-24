@@ -659,7 +659,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare SET for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare SET for ${AttrName}: $_"
                     }
                 }
             }
@@ -689,7 +689,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare APPEND for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare APPEND for ${AttrName}: $_"
                     }
                 }
             }
@@ -719,7 +719,7 @@ function Set-DomainObject {
                         $ModifyRequest.Modifications.Add($Modification) | Out-Null
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare REMOVE for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare REMOVE for ${AttrName}: $_"
                     }
                 }
             }
@@ -739,7 +739,7 @@ function Set-DomainObject {
                         Write-Log "[Set-DomainObject] Cleared $AttrName"
                         $ModificationsAdded = $true
                     } catch {
-                        Write-Warning "[Set-DomainObject] Failed to prepare CLEAR for ${AttrName}: $_"
+                        Write-adPEASWarning "[Set-DomainObject] Failed to prepare CLEAR for ${AttrName}: $_"
                     }
                 }
             }

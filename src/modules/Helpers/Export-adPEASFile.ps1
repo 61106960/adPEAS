@@ -187,7 +187,7 @@ function Export-adPEASFile {
 
             # Check existing file
             if ((Test-Path -LiteralPath $resolvedPath -ErrorAction SilentlyContinue) -and -not $Force) {
-                Write-Warning "[Export-adPEASFile] File already exists: $resolvedPath (use -Force to overwrite)"
+                Write-adPEASWarning "[Export-adPEASFile] File already exists: $resolvedPath (use -Force to overwrite)"
                 return [PSCustomObject]@{
                     Success = $false
                     Path = $resolvedPath

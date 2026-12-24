@@ -104,6 +104,7 @@ if ($Script:ScriptPath) {
     . "$Script:ScriptPath\modules\Core\adPEAS-RegistryKeys.ps1"
     . "$Script:ScriptPath\modules\Core\adPEAS-ErrorCodes.ps1"
     . "$Script:ScriptPath\modules\Core\adPEAS-InputValidation.ps1"
+    . "$Script:ScriptPath\modules\Helpers\ConvertTo-adPEASVisibleText.ps1"
     . "$Script:ScriptPath\modules\Core\Write-adPEASOutput.ps1"
     . "$Script:ScriptPath\modules\Core\adPEAS-AttributeOrder.ps1"
     . "$Script:ScriptPath\modules\Core\Get-RenderModel.ps1"
@@ -695,9 +696,9 @@ function Invoke-adPEAS {
         if ($OutputDir -and -not (Test-Path $OutputDir)) {
             try {
                 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-                Write-Warning "[adPEAS] Directory '$OutputDir' did not exist and was created"
+                Write-adPEASWarning "[adPEAS] Directory '$OutputDir' did not exist and was created"
             } catch {
-                Write-Warning "[adPEAS] Could not create directory '$OutputDir': $_"
+                Write-adPEASWarning "[adPEAS] Could not create directory '$OutputDir': $_"
                 return
             }
         }
@@ -713,7 +714,7 @@ function Invoke-adPEAS {
                 # Append mode: File will be created or appended to by Write-adPEASOutput
                 $Script:adPEAS_Outputfile = $textPath
             } catch {
-                Write-Warning "[adPEAS] Unable to write text output to '$textPath', please check path and permissions!"
+                Write-adPEASWarning "[adPEAS] Unable to write text output to '$textPath', please check path and permissions!"
             }
         }
 
@@ -1027,7 +1028,7 @@ try {
             Show-Line "Appending to existing report: kept $($keptFindings.Count) of $($previousFindings.Count) previous findings, re-running $($Module -join ', ')" -Class Note
         }
         catch {
-            Write-Warning "[adPEAS] Could not load previous findings from '$appendCachePath': $_"
+            Write-adPEASWarning "[adPEAS] Could not load previous findings from '$appendCachePath': $_"
             Write-Warning "[adPEAS] Continuing without append - creating fresh report"
         }
     } elseif ($OutputAppend) {
@@ -1107,7 +1108,7 @@ try {
         try {
             & $Check
         } catch {
-            Write-Warning "[adPEAS] Check '$CheckName' failed: $_"
+            Write-adPEASWarning "[adPEAS] Check '$CheckName' failed: $_"
             Write-Log "[adPEAS] Check '$CheckName' failed: $_" -Level Error
 
             # The warning above goes to the console only. Without the line below the HTML
@@ -1180,7 +1181,7 @@ try {
             Invoke-CheckWithContext -Category 'Domain' -CheckName 'Get-LDAPConfiguration' -Title 'LDAP Configuration' -Check { Get-LDAPConfiguration }
             Invoke-CheckWithContext -Category 'Domain' -CheckName 'Get-SMBSigningStatus' -Title 'SMB Signing Status' -Check { Get-SMBSigningStatus }
         } catch {
-            Write-Warning "[adPEAS] Error executing Domain Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Domain Module: $_"
         }
         Exit-StatisticsModule 'Domain'
         Save-FindingsCheckpoint -ModuleName 'Domain'
@@ -1202,7 +1203,7 @@ try {
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-ASREPRoastableAccounts' -Title 'ASREProastable Accounts' -Check { Get-ASREPRoastableAccounts -OPSEC:$OPSEC -NoSecrets:$NoSecrets }
             Invoke-CheckWithContext -Category 'Creds' -CheckName 'Get-UnixPasswordAccounts' -Title 'Unix Password Accounts' -Check { Get-UnixPasswordAccounts }
         } catch {
-            Write-Warning "[adPEAS] Error executing Creds Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Creds Module: $_"
         }
         Exit-StatisticsModule 'Creds'
         Save-FindingsCheckpoint -ModuleName 'Creds'
@@ -1223,7 +1224,7 @@ try {
             Invoke-CheckWithContext -Category 'Rights' -CheckName 'Get-GPOLogonRestrictions' -Title 'GPO Logon Restrictions' -Check { Get-GPOLogonRestrictions }
             Invoke-CheckWithContext -Category 'Rights' -CheckName 'Get-LAPSPermissions' -Title 'LAPS Permissions' -Check { Get-LAPSPermissions -IncludePrivileged:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing Rights Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Rights Module: $_"
         }
         Exit-StatisticsModule 'Rights'
         Save-FindingsCheckpoint -ModuleName 'Rights'
@@ -1239,7 +1240,7 @@ try {
             Invoke-CheckWithContext -Category 'Delegation' -CheckName 'Get-ConstrainedDelegation' -Title 'Constrained Delegation' -Check { Get-ConstrainedDelegation }
             Invoke-CheckWithContext -Category 'Delegation' -CheckName 'Get-ResourceBasedConstrainedDelegation' -Title 'Resource-Based Constrained Delegation' -Check { Get-ResourceBasedConstrainedDelegation }
         } catch {
-            Write-Warning "[adPEAS] Error executing Delegation Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Delegation Module: $_"
         }
         Exit-StatisticsModule 'Delegation'
         Save-FindingsCheckpoint -ModuleName 'Delegation'
@@ -1254,7 +1255,7 @@ try {
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-ADCSVulnerabilities' -Title 'ADCS Vulnerabilities' -Check { Get-ADCSVulnerabilities -IncludePrivileged:$IncludePrivileged -OPSEC:$OPSEC }
             Invoke-CheckWithContext -Category 'ADCS' -CheckName 'Get-WeakCertificateMapping' -Title 'Explicit Certificate Mappings' -Check { Get-WeakCertificateMapping -IncludePrivileged:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing ADCS Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing ADCS Module: $_"
         }
         Exit-StatisticsModule 'ADCS'
         Save-FindingsCheckpoint -ModuleName 'ADCS'
@@ -1279,7 +1280,7 @@ try {
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-NonDefaultUserOwners' -Title 'Non-Default User Owners' -Check { Get-NonDefaultUserOwners }
             Invoke-CheckWithContext -Category 'Accounts' -CheckName 'Get-LogonScriptPermissions' -Title 'Logon Script Permissions' -Check { Get-LogonScriptPermissions -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Accounts Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Accounts Module: $_"
         }
         Exit-StatisticsModule 'Accounts'
         Save-FindingsCheckpoint -ModuleName 'Accounts'
@@ -1298,7 +1299,7 @@ try {
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPORegistrySettings' -Title 'GPO Registry Settings' -Check { Get-GPORegistrySettings }
             Invoke-CheckWithContext -Category 'GPO' -CheckName 'Get-GPOPointAndPrint' -Title 'Point and Print Policies' -Check { Get-GPOPointAndPrint -IncludeDefaults:$IncludePrivileged }
         } catch {
-            Write-Warning "[adPEAS] Error executing GPO Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing GPO Module: $_"
         }
         Exit-StatisticsModule 'GPO'
         Save-FindingsCheckpoint -ModuleName 'GPO'
@@ -1318,7 +1319,7 @@ try {
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-ComputerInitialPassword' -Title 'Computer Creation Password' -Check { Get-ComputerInitialPassword }
             Invoke-CheckWithContext -Category 'Computer' -CheckName 'Get-NetworkMap' -Title 'Network Map' -Check { Get-NetworkMap -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Computer Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Computer Module: $_"
         }
         Exit-StatisticsModule 'Computer'
         Save-FindingsCheckpoint -ModuleName 'Computer'
@@ -1335,7 +1336,7 @@ try {
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCCMInfrastructure' -Title 'SCCM Infrastructure' -Check { Get-SCCMInfrastructure }
             Invoke-CheckWithContext -Category 'Application' -CheckName 'Get-SCOMInfrastructure' -Title 'SCOM Infrastructure' -Check { Get-SCOMInfrastructure }
         } catch {
-            Write-Warning "[adPEAS] Error executing Application Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Application Module: $_"
         }
         Exit-StatisticsModule 'Application'
         Save-FindingsCheckpoint -ModuleName 'Application'
@@ -1349,7 +1350,7 @@ try {
         try {
             Invoke-CheckWithContext -Category 'Shares' -CheckName 'Invoke-ShareHunt' -Title 'Readable Shares' -Check { Invoke-ShareHunt -OPSEC:$OPSEC }
         } catch {
-            Write-Warning "[adPEAS] Error executing Shares Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Shares Module: $_"
         }
         Exit-StatisticsModule 'Shares'
         Save-FindingsCheckpoint -ModuleName 'Shares'
@@ -1375,7 +1376,7 @@ try {
                 Invoke-CheckWithContext -Category 'Bloodhound' -CheckName 'Invoke-adPEASCollector' -Title 'BloodHound Collector' -Check { Invoke-adPEASCollector }
             }
         } catch {
-            Write-Warning "[adPEAS] Error executing Bloodhound Module: $_"
+            Write-adPEASWarning "[adPEAS] Error executing Bloodhound Module: $_"
         }
         Exit-StatisticsModule 'Bloodhound'
         Save-FindingsCheckpoint -ModuleName 'Bloodhound'
@@ -1394,7 +1395,7 @@ try {
             Export-HTMLReport -OutputPath $Script:HTMLOutputPath
             Write-Log "[adPEAS] HTML report generated: $($Script:HTMLOutputPath)"
         } catch {
-            Write-Warning "[adPEAS] Error generating HTML report: $_"
+            Write-adPEASWarning "[adPEAS] Error generating HTML report: $_"
             $Script:HTMLOutputPath = $null  # Clear path so we don't show it in summary
         }
     }
@@ -1413,7 +1414,7 @@ try {
             Write-Log "[adPEAS] Findings JSON saved to: $jsonPath"
         }
         catch {
-            Write-Warning "[adPEAS] Could not save JSON export to '$jsonPath': $_"
+            Write-adPEASWarning "[adPEAS] Could not save JSON export to '$jsonPath': $_"
             $Script:JSONOutputPath = $null
         }
     }

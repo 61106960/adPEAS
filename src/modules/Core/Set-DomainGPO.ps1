@@ -1211,7 +1211,7 @@ $taskEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -1391,7 +1391,7 @@ $groupEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -1575,7 +1575,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -1758,7 +1758,7 @@ ${nextIndex}Parameters=$scriptParamsVal
                         # Increment GPO version (User-side)
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementUser -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -1919,7 +1919,7 @@ $serviceEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -2091,7 +2091,7 @@ $fileEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -2258,7 +2258,7 @@ $ruleEntryXml
                         # Increment GPO version
                         $versionResult = Update-GPOVersion -GPODN $GPODN -GPOName $GPOName -Credential $Credential -IncrementMachine -WriteLocation $writeLoc
                         if (-not $versionResult.Success) {
-                            Write-Warning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
+                            Write-adPEASWarning "[Set-DomainGPO] GPO version increment failed: $($versionResult.Message)"
                         }
 
                         if ($PassThru) {
@@ -2322,8 +2322,8 @@ $ruleEntryXml
                     }
                 } else {
                     if (-not $PassThru) {
-                        Write-Warning "[Set-DomainGPO] SYSVOL auto-sync failed: $($syncResult.Message)"
-                        Write-Warning "    Use -NoSYSVOL to skip SYSVOL sync, or fix manually with: Set-DomainGPO -Identity '$GPOName' -SyncSYSVOL"
+                        Write-adPEASWarning "[Set-DomainGPO] SYSVOL auto-sync failed: $($syncResult.Message)"
+                        Write-adPEASWarning "    Use -NoSYSVOL to skip SYSVOL sync, or fix manually with: Set-DomainGPO -Identity '$GPOName' -SyncSYSVOL"
                     }
                 }
             } elseif ($PSCmdlet.ParameterSetName -in @('SetOwner', 'GrantRights') -and $NoSYSVOL) {
@@ -3027,7 +3027,7 @@ function Import-GPOState {
     $backup = Get-Content -Path $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($backup.adPEASBackupType -ne 'GPO') { throw "Not an adPEAS GPO backup file: $Path" }
     if ($backup.gpoGuid -and ($backup.gpoGuid -ne $GPOGUID)) {
-        Write-Warning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
+        Write-adPEASWarning "[Set-DomainGPO] Backup GUID ($($backup.gpoGuid)) differs from target GPO GUID ($GPOGUID) - restoring onto target anyway"
     }
 
     # --- SYSVOL restore ---
@@ -3079,7 +3079,7 @@ function Import-GPOState {
     }.GetNewClosure()
 
     if ($smb.Drift -and @($smb.Drift).Count -gt 0) {
-        Write-Warning "[Set-DomainGPO] $(@($smb.Drift).Count) SYSVOL file(s) had been modified after the backup and were overwritten: $(@($smb.Drift) -join ', ')"
+        Write-adPEASWarning "[Set-DomainGPO] $(@($smb.Drift).Count) SYSVOL file(s) had been modified after the backup and were overwritten: $(@($smb.Drift) -join ', ')"
     }
 
     # --- AD attribute restore ---
@@ -3331,7 +3331,7 @@ function Remove-GPOScriptEntry {
     }.GetNewClosure()
 
     if ($smb.Removed -eq 0) {
-        Write-Warning "[Set-DomainGPO] No scripts.ini entry matched '$ScriptName' in [$section] (script file removed if it existed)"
+        Write-adPEASWarning "[Set-DomainGPO] No scripts.ini entry matched '$ScriptName' in [$section] (script file removed if it existed)"
     }
 
     # Strip CSE if the section is now empty

@@ -1668,7 +1668,7 @@ function Set-DomainComputer {
                     Message    = $ErrorMsg
                 }
             } else {
-                Write-Warning "[!] $ErrorMsg"
+                Write-adPEASWarning "[!] $ErrorMsg"
             }
         } finally {
             # No cleanup needed - ModifyRequest does not create persistent objects

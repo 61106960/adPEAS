@@ -231,7 +231,7 @@ function Invoke-Kerberoast {
                 $effectiveSPN = $SPN
                 $effectiveSAMAccountName = Resolve-SPNOwner -SPN $SPN
                 if (-not $effectiveSAMAccountName) {
-                    Write-Warning "[Invoke-Kerberoast] Could not find account owning SPN: $SPN"
+                    Write-adPEASWarning "[Invoke-Kerberoast] Could not find account owning SPN: $SPN"
                     return [PSCustomObject]@{
                         SAMAccountName = "Unknown"
                         SPN = $SPN
@@ -251,7 +251,7 @@ function Invoke-Kerberoast {
                 $effectiveSAMAccountName = $SAMAccountName
                 $effectiveSPN = Resolve-UserSPN -SAMAccountName $SAMAccountName
                 if (-not $effectiveSPN) {
-                    Write-Warning "[Invoke-Kerberoast] Account '$SAMAccountName' has no SPNs"
+                    Write-adPEASWarning "[Invoke-Kerberoast] Account '$SAMAccountName' has no SPNs"
                     return [PSCustomObject]@{
                         SAMAccountName = $SAMAccountName
                         SPN = "None"

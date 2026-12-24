@@ -1511,7 +1511,7 @@ function Get-HTMLTemplate {
     }
 
     # Fallback: Return error message if templates not found and not embedded
-    Write-Warning "[Get-HTMLTemplate] Template files not found at: $templatesDir"
+    Write-adPEASWarning "[Get-HTMLTemplate] Template files not found at: $templatesDir"
     Write-Warning "[Get-HTMLTemplate] Either run from source directory or build the project first."
     return $null
 }

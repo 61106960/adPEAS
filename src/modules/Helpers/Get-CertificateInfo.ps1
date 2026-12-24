@@ -75,7 +75,7 @@ function Get-CertificateInfo {
             $certResult = ConvertFrom-Base64OrFile -InputValue $Certificate -ExpectedFormat "Certificate" -ParameterName "Certificate"
 
             if (-not $certResult.Success) {
-                Write-Warning "[!] Failed to load certificate: $($certResult.Error)"
+                Write-adPEASWarning "[!] Failed to load certificate: $($certResult.Error)"
                 return $null
             }
 
@@ -140,7 +140,7 @@ function Get-CertificateInfo {
                     } elseif ($errorMsg -match "ASN1 bad tag value") {
                         Write-Warning "[!] Invalid certificate format (not a valid PFX/P12 file)."
                     } else {
-                        Write-Warning "[!] Failed to load certificate: $errorMsg"
+                        Write-adPEASWarning "[!] Failed to load certificate: $errorMsg"
                     }
                 }
             }
