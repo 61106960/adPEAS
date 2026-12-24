@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [2.16.2] - 2026-12-24
+
+### Security
+
+- **Control characters from a target no longer reach the terminal.** Names, descriptions,
+  paths and server answers were printed as they came, so whoever may write a directory
+  attribute or a policy file could put an escape sequence into it and overwrite or hide lines
+  of the output. Console, text report, log and warnings now show such a character as `\x1B`.
+- **`Get-DomainGPO -ShowDangerousSettings` opens a policy folder only where adPEAS may
+  connect.** It opened the path a GPO names on any host, with the credentials of the session.
+  It now follows the rule of the GPO checks: the domain's own name and its enabled computers,
+  under `-OPSEC` SYSVOL and NETLOGON on the domain controllers only. A policy that is not read
+  is named in a warning with the reason.
+- **A manipulated JSON export no longer runs script in the HTML report.** A finding ID, title
+  or object type in a file given to `Convert-adPEASReport` or `Compare-adPEASReport` could
+  reach the page unescaped.
+- **The HTML reports load and send nothing over the network.** Both reports carry a
+  Content-Security-Policy, as a second line behind the escaping. It applies to reports written
+  from this version on; `Convert-adPEASReport` writes a new one from an existing JSON export.
+- **`Set-DomainGPO -Import` writes only inside the folder of its GPO.** A backup file edited by
+  someone else could name a path outside it. Such a backup is now refused as a whole, before
+  anything is written. The content of the files is still restored as the backup holds it.
+- **The suggested commands that read a `ScheduledTasks.xml` resolve no external entity.** On
+  Windows PowerShell 5.1 a prepared file could make them fetch a UNC path or a URL.
+- **Long texts, large files and endless answers no longer stall a scan.** The credential search
+  in free-text attributes has a time limit on texts over 2,000 characters; a text it could not
+  search in full is reported as not checked, and withheld under `-NoSecrets`. An HTTP answer
+  ends at 10 MB or 60 seconds. A policy file over 10 MB is reported as "too large to read".
+
+### Fixed
+
+- **A template name or an SPN with special characters finds the right object.**
+  `Get-CertificateTemplate -Export` and `Invoke-Kerberoast -SPN` put the value into the LDAP
+  filter unescaped: a parenthesis broke the search, an asterisk matched another object.
+  `-SPN` therefore takes no wildcard any more. `Test-IsExchangeServer` escapes a DN or a name
+  the same way.
+- **SCCM management points are looked up by plain host names only.** Any other published name -
+  a wildcard, a DN, `DOMAIN\name` - could have another computer taken for a management point
+  and its rights on the System Management container left out of the report.
+
 ## [2.16.1] - 2026-12-22
 
 ### Removed
