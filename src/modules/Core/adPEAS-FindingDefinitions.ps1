@@ -11654,7 +11654,7 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         RemediationCommands = @(
             @{
                 Description = "List every UNC path a scheduled task in SYSVOL names (replace the domain name)"
-                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.Load(`$file); `$xml.SelectNodes('//Exec/Command | //Exec/Arguments | //Properties/@appName | //Properties/@args') | Where-Object { `$_.InnerText -match '\\\\' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Value = `$_.InnerText } } }"
+                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.XmlResolver = `$null; `$xml.Load(`$file); `$xml.SelectNodes('//Exec/Command | //Exec/Arguments | //Properties/@appName | //Properties/@args') | Where-Object { `$_.InnerText -match '\\\\' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Value = `$_.InnerText } } }"
             }
             @{
                 Description = "Show who besides Administrators and SYSTEM may write the file or folder (NTFS; the share permissions apply on top and are read with Get-SmbShareAccess on the file server)"
@@ -11708,7 +11708,7 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         RemediationCommands = @(
             @{
                 Description = "List every scheduled task program in SYSVOL whose path contains a space and is not quoted (replace the domain name)"
-                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.Load(`$file); `$xml.SelectNodes('//Exec/Command | //Properties/@appName') | Where-Object { `$_.InnerText -match '\s' -and `$_.InnerText -notmatch '^`".*`"`$' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Program = `$_.InnerText } } }"
+                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.XmlResolver = `$null; `$xml.Load(`$file); `$xml.SelectNodes('//Exec/Command | //Properties/@appName') | Where-Object { `$_.InnerText -match '\s' -and `$_.InnerText -notmatch '^`".*`"`$' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Program = `$_.InnerText } } }"
             }
             @{
                 Description = "Show who besides Administrators and SYSTEM may create files in the root of the system drive - what planting C:\Program.exe would need"
@@ -11752,7 +11752,7 @@ foreach ($name in 'unixUserPassword', 'msSFU30Password', 'sambaNTPassword', 'sam
         RemediationCommands = @(
             @{
                 Description = "List every scheduled task in SYSVOL that hands cmd.exe a command line (replace the domain name)"
-                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.Load(`$file); `$xml.SelectNodes('//Exec') | Where-Object { `$_.Command -match 'cmd(\.exe)?`"?`$' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Command = `$_.Command; Arguments = `$_.Arguments } } }"
+                Command = "Get-ChildItem '\\contoso.com\SYSVOL\contoso.com\Policies' -Recurse -Filter ScheduledTasks.xml | ForEach-Object { `$file = `$_.FullName; `$xml = New-Object System.Xml.XmlDocument; `$xml.XmlResolver = `$null; `$xml.Load(`$file); `$xml.SelectNodes('//Exec') | Where-Object { `$_.Command -match 'cmd(\.exe)?`"?`$' } | ForEach-Object { [PSCustomObject]@{ File = `$file; Command = `$_.Command; Arguments = `$_.Arguments } } }"
             }
         )
         References = @(
