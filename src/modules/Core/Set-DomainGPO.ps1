@@ -3011,6 +3011,7 @@ function Export-GPOState {
     to the snapshot (deleting files that were injected after the backup),
     restores the AD extension attributes and versionNumber, and warns on
     nTSecurityDescriptor drift. Server-side restore only (see -Import notes).
+    A backup that names a file outside the GPO's folder is refused as a whole.
 #>
 function Import-GPOState {
     [CmdletBinding()]
@@ -3037,7 +3038,19 @@ function Import-GPOState {
     $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
     $backupFiles = @($backup.sysvol)
     $relLookup = @{}
-    foreach ($f in $backupFiles) { $relLookup[$f.rel.ToLower()] = $true }
+    foreach ($f in $backupFiles) {
+        # The backup is a file anybody may have edited, and its paths decide where the restore
+        # writes with the operator's rights. Checked before the first write: a restore refused
+        # halfway leaves a policy that is neither the old nor the new one. Windows strips
+        # trailing spaces and dots from a name, so '.. ' climbs like '..'; a colon names a
+        # drive or an alternate data stream. An export writes none of these.
+        $rel = [string]$f.rel
+        $climbing = @($rel -split '[\\/]' | Where-Object { $_.Trim(' ', '.') -eq '' })
+        if ($climbing.Count -gt 0 -or $rel.Contains(':')) {
+            throw "The backup names a file outside the GPO's folder: '$rel' - nothing was restored"
+        }
+        $relLookup[$rel.ToLower()] = $true
+    }
 
     $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Restore GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
         param($basePath)

@@ -41780,7 +41780,14 @@ function Import-GPOState {
     $uncRoot = if ($WriteLocation) { $WriteLocation.UNCRoot } else { $null }
     $backupFiles = @($backup.sysvol)
     $relLookup = @{}
-    foreach ($f in $backupFiles) { $relLookup[$f.rel.ToLower()] = $true }
+    foreach ($f in $backupFiles) {
+        $rel = [string]$f.rel
+        $climbing = @($rel -split '[\\/]' | Where-Object { $_.Trim(' ', '.') -eq '' })
+        if ($climbing.Count -gt 0 -or $rel.Contains(':')) {
+            throw "The backup names a file outside the GPO's folder: '$rel' - nothing was restored"
+        }
+        $relLookup[$rel.ToLower()] = $true
+    }
     $smb = Invoke-SMBAccess -UNCPath $uncRoot -Description "Restore GPO SYSVOL tree" -ErrorHandling Stop -ScriptBlock {
         param($basePath)
         $root = Join-Path $basePath $relTail
@@ -110650,7 +110657,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.16.1+20261224-1535"
+$Script:adPEASVersion = "2.16.1+20261224-1555"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
