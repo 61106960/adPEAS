@@ -411,6 +411,53 @@ $Script:ADCSRedirectPatterns = @(
 
 #endregion
 
+#region ===== RESPONSE BODY =====
+
+# What a certificate or Exchange endpoint answers is far smaller and arrives at once. The read
+# timeout of a request counts from one read to the next, so it ends neither an endless body
+# nor one sent byte by byte.
+$Script:HTTPMaxResponseBytes = 10MB
+$Script:HTTPMaxResponseSeconds = 60
+
+<#
+.SYNOPSIS
+    Reads the body of a response as text, up to a size and a time limit.
+.PARAMETER Stream
+    The response stream. The caller disposes it.
+.OUTPUTS
+    [string]. Throws a WebException where a limit is exceeded, which every caller handles as
+    a failed request.
+#>
+function Read-HTTPResponseText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        $Stream
+    )
+
+    $body = New-Object System.IO.MemoryStream
+    try {
+        $buffer = New-Object byte[] 65536
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        while (($read = $Stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            if (($body.Length + $read) -gt $Script:HTTPMaxResponseBytes) {
+                throw (New-Object System.Net.WebException -ArgumentList "the response is larger than $([int]($Script:HTTPMaxResponseBytes / 1MB)) MB and was not read")
+            }
+            if ($clock.Elapsed.TotalSeconds -gt $Script:HTTPMaxResponseSeconds) {
+                throw (New-Object System.Net.WebException -ArgumentList "the response was not complete after $($Script:HTTPMaxResponseSeconds) seconds")
+            }
+            $body.Write($buffer, 0, $read)
+        }
+        $body.Position = 0
+        return (New-Object System.IO.StreamReader -ArgumentList $body).ReadToEnd()
+    } finally {
+        $body.Dispose()
+    }
+}
+
+#endregion
+
 #region ===== STANDARD HTTP REQUEST =====
 
 <#
@@ -453,7 +500,6 @@ function Invoke-StandardHTTPRequest {
     $request = $null
     $response = $null
     $responseStream = $null
-    $reader = $null
     $requestStream = $null
 
     try {
@@ -513,11 +559,15 @@ function Invoke-StandardHTTPRequest {
         if ($Method -ne 'HEAD') {
             try {
                 $responseStream = $response.GetResponseStream()
-                $reader = New-Object System.IO.StreamReader($responseStream)
-                $result.Content = $reader.ReadToEnd()
+                $result.Content = Read-HTTPResponseText -Stream $responseStream
+            }
+            catch {
+                # The status line said success, the answer never arrived.
+                $result.Success = $false
+                $request.Abort()
+                throw
             }
             finally {
-                if ($reader) { try { $reader.Dispose() } catch { } }
                 if ($responseStream) { try { $responseStream.Dispose() } catch { } }
             }
         }
@@ -686,7 +736,6 @@ function Invoke-ExchangeScanInternal {
 
     $response = $null
     $responseStream = $null
-    $reader = $null
 
     try {
         $request = [System.Net.HttpWebRequest]::Create($exportToolUrl)
@@ -709,8 +758,7 @@ function Invoke-ExchangeScanInternal {
 
             try {
                 $responseStream = $response.GetResponseStream()
-                $reader = New-Object System.IO.StreamReader($responseStream)
-                $content = $reader.ReadToEnd()
+                $content = Read-HTTPResponseText -Stream $responseStream
 
                 # Parse XML response
                 try {
@@ -755,7 +803,6 @@ function Invoke-ExchangeScanInternal {
                 }
             }
             finally {
-                if ($reader) { try { $reader.Dispose() } catch { } }
                 if ($responseStream) { try { $responseStream.Dispose() } catch { } }
             }
         }

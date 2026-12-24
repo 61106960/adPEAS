@@ -1081,9 +1081,7 @@ function Submit-CertsrvRequest {
 
             $response = $request.GetResponse()
             $responseStream = $response.GetResponseStream()
-            $reader = New-Object System.IO.StreamReader($responseStream)
-            $responseContent = $reader.ReadToEnd()
-            $reader.Dispose()
+            $responseContent = Read-HTTPResponseText -Stream $responseStream
             $responseStream.Dispose()
         }
         catch [System.Net.WebException] {
@@ -1092,9 +1090,7 @@ function Submit-CertsrvRequest {
                 $statusCode = [int]$webEx.Response.StatusCode
                 try {
                     $errStream = $webEx.Response.GetResponseStream()
-                    $errReader = New-Object System.IO.StreamReader($errStream)
-                    $responseContent = $errReader.ReadToEnd()
-                    $errReader.Dispose()
+                    $responseContent = Read-HTTPResponseText -Stream $errStream
                     $errStream.Dispose()
                 }
                 catch { }
@@ -1259,9 +1255,7 @@ function Get-CertsrvCertificate {
         try {
             $response = $request.GetResponse()
             $responseStream = $response.GetResponseStream()
-            $reader = New-Object System.IO.StreamReader($responseStream)
-            $responseContent = $reader.ReadToEnd()
-            $reader.Dispose()
+            $responseContent = Read-HTTPResponseText -Stream $responseStream
             $responseStream.Dispose()
         }
         catch [System.Net.WebException] {

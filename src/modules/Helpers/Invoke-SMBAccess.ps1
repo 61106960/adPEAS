@@ -288,8 +288,9 @@ function Reset-SYSVOLFileCache {
     their own. One entry per path - a file several checks fail on is one gap.
 
     The reason is told from the exception where there is one: access denied, an I/O error
-    or a path that is gone means the content never arrived, anything else that it arrived
-    and was not understood.
+    or a path that is gone means the content never arrived, an InvalidDataException that the
+    file is larger than adPEAS reads (Read-GPOContentBytes), anything else that it arrived and
+    was not understood.
 .PARAMETER Path
     The file.
 .PARAMETER ErrorRecord
@@ -309,7 +310,7 @@ function Register-SYSVOLFileGap {
         $ErrorRecord,
 
         [Parameter(Mandatory = $false)]
-        [ValidateSet('could not be read', 'could not be parsed')]
+        [ValidateSet('could not be read', 'could not be parsed', 'too large to read')]
         [string]$Reason = 'could not be parsed'
     )
 
@@ -320,6 +321,10 @@ function Register-SYSVOLFileGap {
         if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $exception = $ErrorRecord.Exception }
         $Reason = 'could not be parsed'
         while ($null -ne $exception) {
+            if ($exception -is [System.IO.InvalidDataException]) {
+                $Reason = 'too large to read'
+                break
+            }
             if ($exception -is [System.UnauthorizedAccessException] -or $exception -is [System.IO.IOException] -or
                 $exception -is [System.Management.Automation.ItemNotFoundException]) {
                 $Reason = 'could not be read'

@@ -72,6 +72,7 @@ function Get-PasswordInDescription {
             # HTML report the line above the first object is the headline.
             $rows = @()
             $unreadableDNs = @()
+            $unsearchedTexts = @()
 
             # Every object class, not only users and computers. description and info sit on
             # practically everything in the directory, and a password typed into a group's
@@ -179,6 +180,10 @@ function Get-PasswordInDescription {
                     $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $accountName
                     $bestTier = $credentialMatch.Tier
                     $bestAttrName = $credentialMatch.Attribute
+                    # An assignment found elsewhere on the object shows it anyway.
+                    if ($bestTier -ne 1 -and @($credentialMatch.Unchecked).Count -gt 0) {
+                        $unsearchedTexts += "$accountName ($(@($credentialMatch.Unchecked) -join ', '))"
+                    }
 
                     if ($bestTier -gt 0) {
                         # Phase 2: the full object, for the row itself. Get-DomainObject
@@ -212,6 +217,10 @@ function Get-PasswordInDescription {
             foreach ($unreadableDN in $unreadableDNs) {
                 Show-Line "Matched but could not be read again: $unreadableDN" -Class Note
             }
+            # A hint: a text this long in a free-text field is worth a look by itself.
+            foreach ($unsearchedText in $unsearchedTexts) {
+                Show-Line "Text too long to search in full - not checked: $unsearchedText" -Class Hint
+            }
 
             if (@($rows).Count -gt 0) {
                 # Probable credentials first, then the mentions to review.
@@ -220,7 +229,7 @@ function Get-PasswordInDescription {
                 foreach ($row in $rows) {
                     Show-Object $row.Object -Class $row.Class
                 }
-            } elseif (@($unreadSets).Count -gt 0) {
+            } elseif (@($unreadSets).Count -gt 0 -or @($unsearchedTexts).Count -gt 0) {
                 Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
             } elseif (@($unreadableDNs).Count -gt 0) {
                 # Not green: a candidate matched and could not be read back, so the

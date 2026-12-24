@@ -31,8 +31,9 @@ if (-not $Script:GPOContentRedirect) {
 if (-not $Script:GPOContentOPSEC) {
     $Script:GPOContentOPSEC = $false
 }
-# The largest file read into memory. A policy file is far smaller; a larger one is listed
-# and read by its path when a check opens it.
+# The largest policy file read. A policy file is far smaller; whoever may write to the folder
+# decides how large it is, and the parsers hold it in memory. A larger one is a gap the check
+# reports (Register-SYSVOLFileGap).
 $Script:GPOContentMaxBytes = 10MB
 
 <#
@@ -459,7 +460,8 @@ function Test-GPOContentFile {
     The file.
 
 .OUTPUTS
-    [byte[]]. Throws as [System.IO.File]::ReadAllBytes does.
+    [byte[]]. Throws as [System.IO.File]::ReadAllBytes does, and an InvalidDataException where
+    the file is larger than $Script:GPOContentMaxBytes.
 #>
 function Read-GPOContentBytes {
     [CmdletBinding()]
@@ -475,6 +477,9 @@ function Read-GPOContentBytes {
         }
     }
     $providerPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if ((New-Object System.IO.FileInfo -ArgumentList $providerPath).Length -gt $Script:GPOContentMaxBytes) {
+        throw (New-Object System.IO.InvalidDataException -ArgumentList "$Path is larger than $([int]($Script:GPOContentMaxBytes / 1MB)) MB and was not read")
+    }
     return ,([System.IO.File]::ReadAllBytes($providerPath))
 }
 

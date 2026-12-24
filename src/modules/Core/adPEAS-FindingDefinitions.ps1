@@ -245,6 +245,39 @@ $Script:CredentialTextExclusionPatterns = @(
     ($Script:CredentialTextPasswordToken + '\s+replicat')
 )
 
+# The patterns above search from every position a password word starts at, so their time grows
+# with at least the square of the text length (measured on text of nothing but such words: 0.1
+# seconds on 2,000 characters, more than four on 20,000; ordinary text of 180,000 characters
+# takes 0.03). Attributes without a length limit in the schema hold such a text, and whoever
+# may write one could stall the scan. A longer text is therefore searched under a time limit.
+$Script:BoundedPatternLength  = 2000
+$Script:BoundedPatternTimeout = [TimeSpan]::FromMilliseconds(500)
+
+<#
+.SYNOPSIS
+    -match with a time limit on long texts.
+.PARAMETER Text
+    The text to search.
+.PARAMETER Pattern
+    The regular expression, matched case-insensitively like -match.
+.OUTPUTS
+    [bool], or $null where the time ran out. That is no "does not match": the caller reports
+    the text as not checked, or decides for the safe side.
+#>
+function Test-BoundedPattern {
+    param(
+        [string]$Text,
+        [string]$Pattern
+    )
+
+    if ($Text.Length -le $Script:BoundedPatternLength) { return ($Text -match $Pattern) }
+    try {
+        return [regex]::IsMatch($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase, $Script:BoundedPatternTimeout)
+    } catch [System.Text.RegularExpressions.RegexMatchTimeoutException] {
+        return $null
+    }
+}
+
 # What Invoke-adPEAS -NoSecrets shows in place of a secret (ConvertTo-NoSecretsObject): a
 # value, a free-text attribute that assigns a password, one that mentions a password.
 $Script:NoSecretsWithheldText   = '(withheld by -NoSecrets)'
@@ -18052,9 +18085,11 @@ function Get-TriggerMatch {
                 if (-not $Context -or $Context -notmatch $trigger.Context) { continue }
             }
 
-            # Check ExcludePattern
+            # An exclusion that ran out of time excludes nothing, a pattern that did matches
+            # nothing (Test-BoundedPattern); the check that found the text says it was not
+            # searched in full.
             if ($trigger.ExcludePattern) {
-                if ($strValue -match $trigger.ExcludePattern) { continue }
+                if (Test-BoundedPattern -Text $strValue -Pattern $trigger.ExcludePattern) { continue }
             }
 
             # Determine if trigger matches
@@ -18064,11 +18099,11 @@ function Get-TriggerMatch {
                     -IsComputer $IsComputer -SourceObject $SourceObject
                 if (-not $customResult) { continue }
                 if ($trigger.Pattern) {
-                    if ($strValue -notmatch $trigger.Pattern) { continue }
+                    if (-not (Test-BoundedPattern -Text $strValue -Pattern $trigger.Pattern)) { continue }
                 }
                 $matched = $true
             } elseif ($trigger.Pattern) {
-                if ($strValue -match $trigger.Pattern) { $matched = $true }
+                if (Test-BoundedPattern -Text $strValue -Pattern $trigger.Pattern) { $matched = $true }
             } else {
                 $matched = $true
             }

@@ -736,9 +736,9 @@ function Get-DomainGPO {
 
                         # Check for Scheduled Tasks (GPO Immediate Tasks)
                         $ScheduledTasksPath = Join-Path $GPOPath "Machine\Preferences\ScheduledTasks\ScheduledTasks.xml"
-                        if (Test-Path $ScheduledTasksPath -ErrorAction SilentlyContinue) {
+                        if (Test-Path -LiteralPath $ScheduledTasksPath -ErrorAction SilentlyContinue) {
                             try {
-                                [xml]$TasksXML = Get-Content $ScheduledTasksPath -ErrorAction SilentlyContinue
+                                $TasksXML = Read-GPOContentXml -Path $ScheduledTasksPath
                                 $TaskCount = @($TasksXML.ScheduledTasks.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
                                 if ($TaskCount -gt 0) {
                                     $DangerousSettings += [PSCustomObject]@{
@@ -750,14 +750,16 @@ function Get-DomainGPO {
                                     Write-Log "[Get-DomainGPO] Found $TaskCount scheduled task(s) in GPO '$($GPO.displayName)'"
                                 }
                             } catch {
-                                Write-Log "[Get-DomainGPO] Error parsing ScheduledTasks.xml: $_"
+                                Write-adPEASWarning "[Get-DomainGPO] ScheduledTasks.xml of GPO '$($GPO.displayName)' not checked: $_"
                             }
                         }
 
                         # Check for Logon/Startup Scripts (Computer)
                         $ComputerScriptsIni = Join-Path $GPOPath "Machine\Scripts\scripts.ini"
-                        if (Test-Path $ComputerScriptsIni -ErrorAction SilentlyContinue) {
-                            $ScriptContent = Get-Content $ComputerScriptsIni -Raw -ErrorAction SilentlyContinue
+                        if (Test-Path -LiteralPath $ComputerScriptsIni -ErrorAction SilentlyContinue) {
+                            $ScriptContent = $null
+                            try { $ScriptContent = Read-GPOContentText -Path $ComputerScriptsIni }
+                            catch { Write-adPEASWarning "[Get-DomainGPO] scripts.ini of GPO '$($GPO.displayName)' not checked: $_" }
                             if ($ScriptContent -and $ScriptContent.Trim().Length -gt 0) {
                                 $DangerousSettings += [PSCustomObject]@{
                                     Type = "Computer Startup/Shutdown Scripts"
@@ -771,8 +773,10 @@ function Get-DomainGPO {
 
                         # Check for Logon/Startup Scripts (User)
                         $UserScriptsIni = Join-Path $GPOPath "User\Scripts\scripts.ini"
-                        if (Test-Path $UserScriptsIni -ErrorAction SilentlyContinue) {
-                            $ScriptContent = Get-Content $UserScriptsIni -Raw -ErrorAction SilentlyContinue
+                        if (Test-Path -LiteralPath $UserScriptsIni -ErrorAction SilentlyContinue) {
+                            $ScriptContent = $null
+                            try { $ScriptContent = Read-GPOContentText -Path $UserScriptsIni }
+                            catch { Write-adPEASWarning "[Get-DomainGPO] scripts.ini of GPO '$($GPO.displayName)' not checked: $_" }
                             if ($ScriptContent -and $ScriptContent.Trim().Length -gt 0) {
                                 $DangerousSettings += [PSCustomObject]@{
                                     Type = "User Logon/Logoff Scripts"
@@ -791,9 +795,9 @@ function Get-DomainGPO {
                         )
 
                         foreach ($RegPath in $RegistryXMLPaths) {
-                            if (Test-Path $RegPath -ErrorAction SilentlyContinue) {
+                            if (Test-Path -LiteralPath $RegPath -ErrorAction SilentlyContinue) {
                                 try {
-                                    [xml]$RegXML = Get-Content $RegPath -ErrorAction SilentlyContinue
+                                    $RegXML = Read-GPOContentXml -Path $RegPath
                                     $RegCount = @($RegXML.RegistrySettings.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 
                                     if ($RegCount -gt 0) {
@@ -822,7 +826,7 @@ function Get-DomainGPO {
                                         }
                                     }
                                 } catch {
-                                    Write-Log "[Get-DomainGPO] Error parsing Registry.xml: $_"
+                                    Write-adPEASWarning "[Get-DomainGPO] Registry.xml of GPO '$($GPO.displayName)' not checked: $_"
                                 }
                             }
                         }
@@ -834,9 +838,9 @@ function Get-DomainGPO {
                         )
 
                         foreach ($GroupPath in $GroupsXMLPaths) {
-                            if (Test-Path $GroupPath -ErrorAction SilentlyContinue) {
+                            if (Test-Path -LiteralPath $GroupPath -ErrorAction SilentlyContinue) {
                                 try {
-                                    [xml]$GroupXML = Get-Content $GroupPath -ErrorAction SilentlyContinue
+                                    $GroupXML = Read-GPOContentXml -Path $GroupPath
                                     $GroupCount = @($GroupXML.Groups.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 
                                     if ($GroupCount -gt 0) {
@@ -865,16 +869,16 @@ function Get-DomainGPO {
                                         }
                                     }
                                 } catch {
-                                    Write-Log "[Get-DomainGPO] Error parsing Groups.xml: $_"
+                                    Write-adPEASWarning "[Get-DomainGPO] Groups.xml of GPO '$($GPO.displayName)' not checked: $_"
                                 }
                             }
                         }
 
                         # Check for Services.xml (Service manipulation)
                         $ServicesXMLPath = Join-Path $GPOPath "Machine\Preferences\Services\Services.xml"
-                        if (Test-Path $ServicesXMLPath -ErrorAction SilentlyContinue) {
+                        if (Test-Path -LiteralPath $ServicesXMLPath -ErrorAction SilentlyContinue) {
                             try {
-                                [xml]$ServicesXML = Get-Content $ServicesXMLPath -ErrorAction SilentlyContinue
+                                $ServicesXML = Read-GPOContentXml -Path $ServicesXMLPath
                                 $ServiceCount = @($ServicesXML.Services.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
                                 if ($ServiceCount -gt 0) {
                                     $DangerousSettings += [PSCustomObject]@{
@@ -886,7 +890,7 @@ function Get-DomainGPO {
                                     Write-Log "[Get-DomainGPO] Found $ServiceCount service(s) in GPO '$($GPO.displayName)'"
                                 }
                             } catch {
-                                Write-Log "[Get-DomainGPO] Error parsing Services.xml: $_"
+                                Write-adPEASWarning "[Get-DomainGPO] Services.xml of GPO '$($GPO.displayName)' not checked: $_"
                             }
                         }
 

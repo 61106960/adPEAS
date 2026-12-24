@@ -77,6 +77,8 @@ function ConvertTo-NoSecretsObject {
             $match = Get-CredentialTextMatch -Attributes @(@{ Name = $name; Value = $text }) -Label 'NoSecrets'
             if ($match.Tier -eq 1) { $replacements[$name] = $Script:NoSecretsAssignmentText }
             elseif ($match.Tier -eq 2) { $replacements[$name] = $Script:NoSecretsMentionText }
+            # Not searched in full: it may hold one.
+            elseif (@($match.Unchecked).Count -gt 0) { $replacements[$name] = $Script:NoSecretsWithheldText }
         }
         elseif ($Script:NoSecretsCommandProperties -contains $name) {
             if (($parameterCredential -and $name -in @('Parameters', 'FullCommand')) -or (Test-NoSecretsCommandLine -Text $text)) {

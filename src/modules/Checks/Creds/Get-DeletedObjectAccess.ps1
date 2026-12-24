@@ -157,6 +157,7 @@ function Get-DeletedObjectAccess {
                 $passwordAttributes = @('unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword')
 
                 $rows = @()
+                $unsearchedTexts = @()
                 foreach ($deletedObject in $deletedObjects) {
                     $objectDN = [string]$deletedObject.distinguishedName
 
@@ -169,6 +170,10 @@ function Get-DeletedObjectAccess {
                         }
                     }
                     $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $objectDN
+                    # An assignment found elsewhere on the object shows it anyway.
+                    if ($credentialMatch.Tier -ne 1 -and @($credentialMatch.Unchecked).Count -gt 0) {
+                        $unsearchedTexts += "$(($objectDN -split '\n|\\0A')[0]) ($(@($credentialMatch.Unchecked) -join ', '))"
+                    }
 
                     # A password attribute is worth what its format is worth, as on a live
                     # object: a cleartext value or an NT hash is a finding, a salted {SSHA}
@@ -199,6 +204,10 @@ function Get-DeletedObjectAccess {
                     $rows += [PSCustomObject]@{ Object = $display.Object; Class = $class }
                 }
 
+                foreach ($unsearchedText in $unsearchedTexts) {
+                    Show-Line "Text too long to search in full - not checked: $unsearchedText" -Class Hint
+                }
+
                 if (@($rows).Count -gt 0) {
                     # One headline directly over the objects: in the HTML report the line
                     # above the first object is the headline.
@@ -206,6 +215,8 @@ function Get-DeletedObjectAccess {
                     foreach ($row in $rows) {
                         Show-Object $row.Object -Class $row.Class
                     }
+                } elseif (@($unsearchedTexts).Count -gt 0) {
+                    Show-Line "No credential found in the free-text and password attributes that could be searched" -Class Note
                 } else {
                     Show-Line "None of the $($deletedObjects.Count) deleted object(s) holds a credential in a free-text or password attribute" -Class Secure
                 }

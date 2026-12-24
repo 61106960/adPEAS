@@ -71,6 +71,9 @@ function Get-CredentialTextMatch {
     Every attribute is looked at and the strongest hit wins: a bare mention in description
     does not decide the object when info carries an assignment.
 
+    A long text is searched under a time limit (Test-BoundedPattern). An attribute a pattern
+    could not decide in time is named in Unchecked: without a hit it is not clean.
+
     .PARAMETER Attributes
     The values to examine, in the order they are to be looked at: hashtables with Name and
     Value, Value already joined to one string.
@@ -79,8 +82,9 @@ function Get-CredentialTextMatch {
     Names the object in the log lines.
 
     .OUTPUTS
-    PSCustomObject with Tier (0 nothing, 1 assignment, 2 mention) and Attribute (the name of
-    the attribute that decided it, $null for tier 0).
+    PSCustomObject with Tier (0 nothing, 1 assignment, 2 mention), Attribute (the name of
+    the attribute that decided it, $null for tier 0) and Unchecked (the names of the
+    attributes that were not searched in full).
     #>
     [CmdletBinding()]
     param(
@@ -97,6 +101,7 @@ function Get-CredentialTextMatch {
     # and an actual assignment in info would never be examined.
     $bestTier = 0
     $bestAttrName = $null
+    $unchecked = @()
 
     foreach ($attr in @($Attributes)) {
         if (-not $attr) { continue }
@@ -112,8 +117,12 @@ function Get-CredentialTextMatch {
         # to distrust a bare mention, never a reason to ignore an assignment
         # with a value next to it. So it only downgrades tier 2.
         $isTier1 = $false
+        $undecided = $false
         foreach ($t1 in $Script:CredentialTextTier1Patterns) {
-            if ($attrValue -imatch $t1.Pattern) {
+            $hit = Test-BoundedPattern -Text $attrValue -Pattern $t1.Pattern
+            # The other assignment patterns may still find it.
+            if ($null -eq $hit) { $undecided = $true }
+            if ($hit) {
                 $isTier1 = $true
                 Write-Log "[Get-CredentialTextMatch] TIER1 match on $Label ($($attr.Name)): $($t1.Description)"
                 break
@@ -127,6 +136,12 @@ function Get-CredentialTextMatch {
             break
         }
 
+        if ($undecided) {
+            Write-Log "[Get-CredentialTextMatch] Not searched in full on $Label ($($attr.Name)): $($attrValue.Length) characters"
+            $unchecked += [string]$attr.Name
+            continue
+        }
+
         # A link mentions what it links to; that is not a credential.
         if ($Script:CredentialTextUrlAttributes -contains $attr.Name) { continue }
 
@@ -135,7 +150,9 @@ function Get-CredentialTextMatch {
         # a masked value does not hide a real assignment next to it.
         $isPlaceholder = $false
         foreach ($phPattern in $Script:CredentialTextPlaceholderPatterns) {
-            if ($attrValue -imatch $phPattern) {
+            $hit = Test-BoundedPattern -Text $attrValue -Pattern $phPattern
+            if ($null -eq $hit) { $undecided = $true; break }
+            if ($hit) {
                 $isPlaceholder = $true
                 Write-Log "[Get-CredentialTextMatch] Placeholder value on $Label ($($attr.Name)): '$phPattern'"
                 break
@@ -146,7 +163,10 @@ function Get-CredentialTextMatch {
         # No assignment here, so policy wording is what it looks like.
         $excluded = $false
         foreach ($exPattern in $Script:CredentialTextExclusionPatterns) {
-            if ($attrValue -match $exPattern) {
+            if ($undecided) { break }
+            $hit = Test-BoundedPattern -Text $attrValue -Pattern $exPattern
+            if ($null -eq $hit) { $undecided = $true; break }
+            if ($hit) {
                 $excluded = $true
                 Write-Log "[Get-CredentialTextMatch] Excluded $Label ($($attr.Name)): matches exclusion '$exPattern'"
                 break
@@ -157,11 +177,19 @@ function Get-CredentialTextMatch {
         # Check Tier 2 patterns (Hint)
         $isTier2 = $false
         foreach ($t2 in $Script:CredentialTextTier2Patterns) {
-            if ($attrValue -imatch $t2.Pattern) {
+            if ($undecided) { break }
+            $hit = Test-BoundedPattern -Text $attrValue -Pattern $t2.Pattern
+            if ($null -eq $hit) { $undecided = $true; break }
+            if ($hit) {
                 $isTier2 = $true
                 Write-Log "[Get-CredentialTextMatch] TIER2 match on $Label ($($attr.Name)): $($t2.Description)"
                 break
             }
+        }
+
+        if ($undecided) {
+            Write-Log "[Get-CredentialTextMatch] Not searched in full on $Label ($($attr.Name)): $($attrValue.Length) characters"
+            $unchecked += [string]$attr.Name
         }
 
         # Remember the first tier 2 hit, but keep reading: a later attribute
@@ -175,5 +203,6 @@ function Get-CredentialTextMatch {
     return [PSCustomObject]@{
         Tier      = $bestTier
         Attribute = $bestAttrName
+        Unchecked = @($unchecked)
     }
 }

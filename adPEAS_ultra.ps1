@@ -5075,6 +5075,20 @@ $Script:CredentialTextExclusionPatterns = @(
 	($Script:CredentialTextPasswordToken + '\s+prompt'),
 	($Script:CredentialTextPasswordToken + '\s+replicat')
 )
+$Script:BoundedPatternLength  = 2000
+$Script:BoundedPatternTimeout = [TimeSpan]::FromMilliseconds(500)
+function Test-BoundedPattern {
+	param(
+	    [string]$Text,
+	    [string]$Pattern
+	)
+	if ($Text.Length -le $Script:BoundedPatternLength) { return ($Text -match $Pattern) }
+	try {
+	    return [regex]::IsMatch($Text, $Pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase, $Script:BoundedPatternTimeout)
+	} catch [System.Text.RegularExpressions.RegexMatchTimeoutException] {
+	    return $null
+	}
+}
 $Script:NoSecretsWithheldText   = '(withheld by -NoSecrets)'
 $Script:NoSecretsAssignmentText = '(withheld by -NoSecrets: holds a password)'
 $Script:NoSecretsMentionText    = '(withheld by -NoSecrets: mentions a password)'
@@ -21182,7 +21196,7 @@ function Get-TriggerMatch {
 	            if (-not $Context -or $Context -notmatch $trigger.Context) { continue }
 	        }
 	        if ($trigger.ExcludePattern) {
-	            if ($strValue -match $trigger.ExcludePattern) { continue }
+	            if (Test-BoundedPattern -Text $strValue -Pattern $trigger.ExcludePattern) { continue }
 	        }
 	        $matched = $false
 	        if ($trigger.Custom) {
@@ -21190,11 +21204,11 @@ function Get-TriggerMatch {
 	                -IsComputer $IsComputer -SourceObject $SourceObject
 	            if (-not $customResult) { continue }
 	            if ($trigger.Pattern) {
-	                if ($strValue -notmatch $trigger.Pattern) { continue }
+	                if (-not (Test-BoundedPattern -Text $strValue -Pattern $trigger.Pattern)) { continue }
 	            }
 	            $matched = $true
 	        } elseif ($trigger.Pattern) {
-	            if ($strValue -match $trigger.Pattern) { $matched = $true }
+	            if (Test-BoundedPattern -Text $strValue -Pattern $trigger.Pattern) { $matched = $true }
 	        } else {
 	            $matched = $true
 	        }
@@ -34849,9 +34863,9 @@ function Get-DomainGPO {
 	                }
 	                if ($GPOPath -and (Test-Path -LiteralPath $GPOPath -ErrorAction SilentlyContinue)) {
 	                    $ScheduledTasksPath = Join-Path $GPOPath "Machine\Preferences\ScheduledTasks\ScheduledTasks.xml"
-	                    if (Test-Path $ScheduledTasksPath -ErrorAction SilentlyContinue) {
+	                    if (Test-Path -LiteralPath $ScheduledTasksPath -ErrorAction SilentlyContinue) {
 	                        try {
-	                            [xml]$TasksXML = Get-Content $ScheduledTasksPath -ErrorAction SilentlyContinue
+	                            $TasksXML = Read-GPOContentXml -Path $ScheduledTasksPath
 	                            $TaskCount = @($TasksXML.ScheduledTasks.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 	                            if ($TaskCount -gt 0) {
 	                                $DangerousSettings += [PSCustomObject]@{
@@ -34862,11 +34876,14 @@ function Get-DomainGPO {
 	                                }
 	                            }
 	                        } catch {
+	                            Write-adPEASWarning "[Get-DomainGPO] ScheduledTasks.xml of GPO '$($GPO.displayName)' not checked: $_"
 	                        }
 	                    }
 	                    $ComputerScriptsIni = Join-Path $GPOPath "Machine\Scripts\scripts.ini"
-	                    if (Test-Path $ComputerScriptsIni -ErrorAction SilentlyContinue) {
-	                        $ScriptContent = Get-Content $ComputerScriptsIni -Raw -ErrorAction SilentlyContinue
+	                    if (Test-Path -LiteralPath $ComputerScriptsIni -ErrorAction SilentlyContinue) {
+	                        $ScriptContent = $null
+	                        try { $ScriptContent = Read-GPOContentText -Path $ComputerScriptsIni }
+	                        catch { Write-adPEASWarning "[Get-DomainGPO] scripts.ini of GPO '$($GPO.displayName)' not checked: $_" }
 	                        if ($ScriptContent -and $ScriptContent.Trim().Length -gt 0) {
 	                            $DangerousSettings += [PSCustomObject]@{
 	                                Type = "Computer Startup/Shutdown Scripts"
@@ -34877,8 +34894,10 @@ function Get-DomainGPO {
 	                        }
 	                    }
 	                    $UserScriptsIni = Join-Path $GPOPath "User\Scripts\scripts.ini"
-	                    if (Test-Path $UserScriptsIni -ErrorAction SilentlyContinue) {
-	                        $ScriptContent = Get-Content $UserScriptsIni -Raw -ErrorAction SilentlyContinue
+	                    if (Test-Path -LiteralPath $UserScriptsIni -ErrorAction SilentlyContinue) {
+	                        $ScriptContent = $null
+	                        try { $ScriptContent = Read-GPOContentText -Path $UserScriptsIni }
+	                        catch { Write-adPEASWarning "[Get-DomainGPO] scripts.ini of GPO '$($GPO.displayName)' not checked: $_" }
 	                        if ($ScriptContent -and $ScriptContent.Trim().Length -gt 0) {
 	                            $DangerousSettings += [PSCustomObject]@{
 	                                Type = "User Logon/Logoff Scripts"
@@ -34893,9 +34912,9 @@ function Get-DomainGPO {
 	                        (Join-Path $GPOPath "User\Preferences\Registry\Registry.xml")
 	                    )
 	                    foreach ($RegPath in $RegistryXMLPaths) {
-	                        if (Test-Path $RegPath -ErrorAction SilentlyContinue) {
+	                        if (Test-Path -LiteralPath $RegPath -ErrorAction SilentlyContinue) {
 	                            try {
-	                                [xml]$RegXML = Get-Content $RegPath -ErrorAction SilentlyContinue
+	                                $RegXML = Read-GPOContentXml -Path $RegPath
 	                                $RegCount = @($RegXML.RegistrySettings.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 	                                if ($RegCount -gt 0) {
 	                                    $RunKeys = $RegXML.SelectNodes("//Registry") | Where-Object {
@@ -34919,6 +34938,7 @@ function Get-DomainGPO {
 	                                    }
 	                                }
 	                            } catch {
+	                                Write-adPEASWarning "[Get-DomainGPO] Registry.xml of GPO '$($GPO.displayName)' not checked: $_"
 	                            }
 	                        }
 	                    }
@@ -34927,9 +34947,9 @@ function Get-DomainGPO {
 	                        (Join-Path $GPOPath "User\Preferences\Groups\Groups.xml")
 	                    )
 	                    foreach ($GroupPath in $GroupsXMLPaths) {
-	                        if (Test-Path $GroupPath -ErrorAction SilentlyContinue) {
+	                        if (Test-Path -LiteralPath $GroupPath -ErrorAction SilentlyContinue) {
 	                            try {
-	                                [xml]$GroupXML = Get-Content $GroupPath -ErrorAction SilentlyContinue
+	                                $GroupXML = Read-GPOContentXml -Path $GroupPath
 	                                $GroupCount = @($GroupXML.Groups.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 	                                if ($GroupCount -gt 0) {
 	                                    $AdminGroups = $GroupXML.SelectNodes("//Group") | Where-Object {
@@ -34953,13 +34973,14 @@ function Get-DomainGPO {
 	                                    }
 	                                }
 	                            } catch {
+	                                Write-adPEASWarning "[Get-DomainGPO] Groups.xml of GPO '$($GPO.displayName)' not checked: $_"
 	                            }
 	                        }
 	                    }
 	                    $ServicesXMLPath = Join-Path $GPOPath "Machine\Preferences\Services\Services.xml"
-	                    if (Test-Path $ServicesXMLPath -ErrorAction SilentlyContinue) {
+	                    if (Test-Path -LiteralPath $ServicesXMLPath -ErrorAction SilentlyContinue) {
 	                        try {
-	                            [xml]$ServicesXML = Get-Content $ServicesXMLPath -ErrorAction SilentlyContinue
+	                            $ServicesXML = Read-GPOContentXml -Path $ServicesXMLPath
 	                            $ServiceCount = @($ServicesXML.Services.ChildNodes | Where-Object { $_.name -ne '#comment' }).Count
 	                            if ($ServiceCount -gt 0) {
 	                                $DangerousSettings += [PSCustomObject]@{
@@ -34970,6 +34991,7 @@ function Get-DomainGPO {
 	                                }
 	                            }
 	                        } catch {
+	                            Write-adPEASWarning "[Get-DomainGPO] Services.xml of GPO '$($GPO.displayName)' not checked: $_"
 	                        }
 	                    }
 	                } else {
@@ -47795,7 +47817,7 @@ function Register-SYSVOLFileGap {
 	    [AllowNull()]
 	    $ErrorRecord,
 	    [Parameter(Mandatory = $false)]
-	    [ValidateSet('could not be read', 'could not be parsed')]
+	    [ValidateSet('could not be read', 'could not be parsed', 'too large to read')]
 	    [string]$Reason = 'could not be parsed'
 	)
 	if (-not $Path) { return }
@@ -47804,6 +47826,10 @@ function Register-SYSVOLFileGap {
 	    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $exception = $ErrorRecord.Exception }
 	    $Reason = 'could not be parsed'
 	    while ($null -ne $exception) {
+	        if ($exception -is [System.IO.InvalidDataException]) {
+	            $Reason = 'too large to read'
+	            break
+	        }
 	        if ($exception -is [System.UnauthorizedAccessException] -or $exception -is [System.IO.IOException] -or
 	            $exception -is [System.Management.Automation.ItemNotFoundException]) {
 	            $Reason = 'could not be read'
@@ -48849,6 +48875,9 @@ function Read-GPOContentBytes {
 	    }
 	}
 	$providerPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+	if ((New-Object System.IO.FileInfo -ArgumentList $providerPath).Length -gt $Script:GPOContentMaxBytes) {
+	    throw (New-Object System.IO.InvalidDataException -ArgumentList "$Path is larger than $([int]($Script:GPOContentMaxBytes / 1MB)) MB and was not read")
+	}
 	return ,([System.IO.File]::ReadAllBytes($providerPath))
 }
 function Read-GPOContentText {
@@ -58952,12 +58981,16 @@ function Get-CredentialTextMatch {
 	)
 	$bestTier = 0
 	$bestAttrName = $null
+	$unchecked = @()
 	foreach ($attr in @($Attributes)) {
 	    if (-not $attr) { continue }
 	    $attrValue = [string]$attr.Value
 	    $isTier1 = $false
+	    $undecided = $false
 	    foreach ($t1 in $Script:CredentialTextTier1Patterns) {
-	        if ($attrValue -imatch $t1.Pattern) {
+	        $hit = Test-BoundedPattern -Text $attrValue -Pattern $t1.Pattern
+	        if ($null -eq $hit) { $undecided = $true }
+	        if ($hit) {
 	            $isTier1 = $true
 	            break
 	        }
@@ -58967,10 +59000,16 @@ function Get-CredentialTextMatch {
 	        $bestAttrName = $attr.Name
 	        break
 	    }
+	    if ($undecided) {
+	        $unchecked += [string]$attr.Name
+	        continue
+	    }
 	    if ($Script:CredentialTextUrlAttributes -contains $attr.Name) { continue }
 	    $isPlaceholder = $false
 	    foreach ($phPattern in $Script:CredentialTextPlaceholderPatterns) {
-	        if ($attrValue -imatch $phPattern) {
+	        $hit = Test-BoundedPattern -Text $attrValue -Pattern $phPattern
+	        if ($null -eq $hit) { $undecided = $true; break }
+	        if ($hit) {
 	            $isPlaceholder = $true
 	            break
 	        }
@@ -58978,7 +59017,10 @@ function Get-CredentialTextMatch {
 	    if ($isPlaceholder) { continue }
 	    $excluded = $false
 	    foreach ($exPattern in $Script:CredentialTextExclusionPatterns) {
-	        if ($attrValue -match $exPattern) {
+	        if ($undecided) { break }
+	        $hit = Test-BoundedPattern -Text $attrValue -Pattern $exPattern
+	        if ($null -eq $hit) { $undecided = $true; break }
+	        if ($hit) {
 	            $excluded = $true
 	            break
 	        }
@@ -58986,10 +59028,16 @@ function Get-CredentialTextMatch {
 	    if ($excluded) { continue }
 	    $isTier2 = $false
 	    foreach ($t2 in $Script:CredentialTextTier2Patterns) {
-	        if ($attrValue -imatch $t2.Pattern) {
+	        if ($undecided) { break }
+	        $hit = Test-BoundedPattern -Text $attrValue -Pattern $t2.Pattern
+	        if ($null -eq $hit) { $undecided = $true; break }
+	        if ($hit) {
 	            $isTier2 = $true
 	            break
 	        }
+	    }
+	    if ($undecided) {
+	        $unchecked += [string]$attr.Name
 	    }
 	    if ($isTier2 -and $bestTier -eq 0) {
 	        $bestTier = 2
@@ -58999,6 +59047,7 @@ function Get-CredentialTextMatch {
 	return [PSCustomObject]@{
 	    Tier      = $bestTier
 	    Attribute = $bestAttrName
+	    Unchecked = @($unchecked)
 	}
 }
 $Script:NoSecretsValueProperties = @(
@@ -59035,6 +59084,7 @@ function ConvertTo-NoSecretsObject {
 	        $match = Get-CredentialTextMatch -Attributes @(@{ Name = $name; Value = $text }) -Label 'NoSecrets'
 	        if ($match.Tier -eq 1) { $replacements[$name] = $Script:NoSecretsAssignmentText }
 	        elseif ($match.Tier -eq 2) { $replacements[$name] = $Script:NoSecretsMentionText }
+	        elseif (@($match.Unchecked).Count -gt 0) { $replacements[$name] = $Script:NoSecretsWithheldText }
 	    }
 	    elseif ($Script:NoSecretsCommandProperties -contains $name) {
 	        if (($parameterCredential -and $name -in @('Parameters', 'FullCommand')) -or (Test-NoSecretsCommandLine -Text $text)) {
@@ -63296,12 +63346,19 @@ function Read-EPAProbeResponse {
 	$contentLength = $headers | Where-Object { $_.Name -eq 'Content-Length' } | Select-Object -First 1
 	$transferEncoding = $headers | Where-Object { $_.Name -eq 'Transfer-Encoding' } | Select-Object -First 1
 	$skip = New-Object byte[] 8192
+	$bodyLimit = 10MB
+	$bodyLength = 0
 	if ($transferEncoding -and $transferEncoding.Value -match 'chunked') {
 	    while ($true) {
 	        $sizeLine = Read-EPAProbeLine -Stream $Stream
 	        $size = [Convert]::ToInt32(($sizeLine -split ';')[0].Trim(), 16)
+	        $bodyLength += $sizeLine.Length + $size
+	        if ($size -lt 0 -or $bodyLength -gt $bodyLimit) { throw 'response body larger than 10 MB' }
 	        if ($size -eq 0) {
-	            while ((Read-EPAProbeLine -Stream $Stream).Length -gt 0) { }
+	            while (($trailer = Read-EPAProbeLine -Stream $Stream).Length -gt 0) {
+	                $bodyLength += $trailer.Length
+	                if ($bodyLength -gt $bodyLimit) { throw 'response body larger than 10 MB' }
+	            }
 	            break
 	        }
 	        Skip-EPAProbeBytes -Stream $Stream -Count $size -Buffer $skip
@@ -63309,6 +63366,7 @@ function Read-EPAProbeResponse {
 	    }
 	}
 	elseif ($contentLength) {
+	    if ([long]$contentLength.Value -gt $bodyLimit) { throw 'response body larger than 10 MB' }
 	    Skip-EPAProbeBytes -Stream $Stream -Count ([int]$contentLength.Value) -Buffer $skip
 	}
 	return [PSCustomObject]@{
@@ -63324,6 +63382,7 @@ function Read-EPAProbeLine {
 	    $b = $Stream.ReadByte()
 	    if ($b -lt 0) { throw 'the server closed the connection' }
 	    if ($b -eq 10) { break }
+	    if ($line.Length -ge 8192) { throw 'response line larger than 8 KB' }
 	    if ($b -ne 13) { [void]$line.Append([char]$b) }
 	}
 	return $line.ToString()
@@ -63881,6 +63940,34 @@ $Script:ADCSRedirectPatterns = @(
 	'/_ces_',
 	'/mscep/'
 )
+$Script:HTTPMaxResponseBytes = 10MB
+$Script:HTTPMaxResponseSeconds = 60
+function Read-HTTPResponseText {
+	[CmdletBinding()]
+	[OutputType([string])]
+	param(
+	    [Parameter(Mandatory = $true)]
+	    $Stream
+	)
+	$body = New-Object System.IO.MemoryStream
+	try {
+	    $buffer = New-Object byte[] 65536
+	    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+	    while (($read = $Stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+	        if (($body.Length + $read) -gt $Script:HTTPMaxResponseBytes) {
+	            throw (New-Object System.Net.WebException -ArgumentList "the response is larger than $([int]($Script:HTTPMaxResponseBytes / 1MB)) MB and was not read")
+	        }
+	        if ($clock.Elapsed.TotalSeconds -gt $Script:HTTPMaxResponseSeconds) {
+	            throw (New-Object System.Net.WebException -ArgumentList "the response was not complete after $($Script:HTTPMaxResponseSeconds) seconds")
+	        }
+	        $body.Write($buffer, 0, $read)
+	    }
+	    $body.Position = 0
+	    return (New-Object System.IO.StreamReader -ArgumentList $body).ReadToEnd()
+	} finally {
+	    $body.Dispose()
+	}
+}
 function Invoke-StandardHTTPRequest {
 	[CmdletBinding()]
 	param(
@@ -63910,7 +63997,6 @@ function Invoke-StandardHTTPRequest {
 	$request = $null
 	$response = $null
 	$responseStream = $null
-	$reader = $null
 	$requestStream = $null
 	try {
 	    $request = [System.Net.HttpWebRequest]::Create($targetUri)
@@ -63953,11 +64039,14 @@ function Invoke-StandardHTTPRequest {
 	    if ($Method -ne 'HEAD') {
 	        try {
 	            $responseStream = $response.GetResponseStream()
-	            $reader = New-Object System.IO.StreamReader($responseStream)
-	            $result.Content = $reader.ReadToEnd()
+	            $result.Content = Read-HTTPResponseText -Stream $responseStream
+	        }
+	        catch {
+	            $result.Success = $false
+	            $request.Abort()
+	            throw
 	        }
 	        finally {
-	            if ($reader) { try { $reader.Dispose() } catch { } }
 	            if ($responseStream) { try { $responseStream.Dispose() } catch { } }
 	        }
 	    }
@@ -64047,7 +64136,6 @@ function Invoke-ExchangeScanInternal {
 	$exportToolUrl = "https://$targetHost/ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application"
 	$response = $null
 	$responseStream = $null
-	$reader = $null
 	try {
 	    $request = [System.Net.HttpWebRequest]::Create($exportToolUrl)
 	    $request.Method = 'GET'
@@ -64063,8 +64151,7 @@ function Invoke-ExchangeScanInternal {
 	        }
 	        try {
 	            $responseStream = $response.GetResponseStream()
-	            $reader = New-Object System.IO.StreamReader($responseStream)
-	            $content = $reader.ReadToEnd()
+	            $content = Read-HTTPResponseText -Stream $responseStream
 	            try {
 	                $cleanContent = $content.Trim()
 	                if ($cleanContent.Length -gt 0 -and $cleanContent[0] -eq [char]0xFEFF) {
@@ -64091,7 +64178,6 @@ function Invoke-ExchangeScanInternal {
 	            }
 	        }
 	        finally {
-	            if ($reader) { try { $reader.Dispose() } catch { } }
 	            if ($responseStream) { try { $responseStream.Dispose() } catch { } }
 	        }
 	    }
@@ -73021,9 +73107,7 @@ function Submit-CertsrvRequest {
 	        }
 	        $response = $request.GetResponse()
 	        $responseStream = $response.GetResponseStream()
-	        $reader = New-Object System.IO.StreamReader($responseStream)
-	        $responseContent = $reader.ReadToEnd()
-	        $reader.Dispose()
+	        $responseContent = Read-HTTPResponseText -Stream $responseStream
 	        $responseStream.Dispose()
 	    }
 	    catch [System.Net.WebException] {
@@ -73032,9 +73116,7 @@ function Submit-CertsrvRequest {
 	            $statusCode = [int]$webEx.Response.StatusCode
 	            try {
 	                $errStream = $webEx.Response.GetResponseStream()
-	                $errReader = New-Object System.IO.StreamReader($errStream)
-	                $responseContent = $errReader.ReadToEnd()
-	                $errReader.Dispose()
+	                $responseContent = Read-HTTPResponseText -Stream $errStream
 	                $errStream.Dispose()
 	            }
 	            catch { }
@@ -73163,9 +73245,7 @@ function Get-CertsrvCertificate {
 	    try {
 	        $response = $request.GetResponse()
 	        $responseStream = $response.GetResponseStream()
-	        $reader = New-Object System.IO.StreamReader($responseStream)
-	        $responseContent = $reader.ReadToEnd()
-	        $reader.Dispose()
+	        $responseContent = Read-HTTPResponseText -Stream $responseStream
 	        $responseStream.Dispose()
 	    }
 	    catch [System.Net.WebException] {
@@ -96229,6 +96309,7 @@ function Get-PasswordInDescription {
 	        Show-SubHeader "Searching for credentials in description/info attributes..." -ObjectType "PasswordInDescription"
 	        $rows = @()
 	        $unreadableDNs = @()
+	        $unsearchedTexts = @()
 	        $baseAttributes     = $Script:CredentialTextBaseAttributes
 	        $exchangeAttributes = $Script:CredentialTextExchangeAttributes
 	        $cloudAttributes    = $Script:CredentialTextCloudAttributes
@@ -96290,6 +96371,9 @@ function Get-PasswordInDescription {
 	                $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $accountName
 	                $bestTier = $credentialMatch.Tier
 	                $bestAttrName = $credentialMatch.Attribute
+	                if ($bestTier -ne 1 -and @($credentialMatch.Unchecked).Count -gt 0) {
+	                    $unsearchedTexts += "$accountName ($(@($credentialMatch.Unchecked) -join ', '))"
+	                }
 	                if ($bestTier -gt 0) {
 	                    $fullObj = @(Get-DomainObject -Identity $accountName -ShowOwner @connectionParams)[0]
 	                    if ($fullObj) {
@@ -96310,13 +96394,16 @@ function Get-PasswordInDescription {
 	        foreach ($unreadableDN in $unreadableDNs) {
 	            Show-Line "Matched but could not be read again: $unreadableDN" -Class Note
 	        }
+	        foreach ($unsearchedText in $unsearchedTexts) {
+	            Show-Line "Text too long to search in full - not checked: $unsearchedText" -Class Hint
+	        }
 	        if (@($rows).Count -gt 0) {
 	            $rows = @(@($rows | Where-Object { $_.Class -eq 'Finding' }) + @($rows | Where-Object { $_.Class -ne 'Finding' }))
 	            Show-Line "Found $(@($rows).Count) object(s) with a credential in a free-text attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
 	            foreach ($row in $rows) {
 	                Show-Object $row.Object -Class $row.Class
 	            }
-	        } elseif (@($unreadSets).Count -gt 0) {
+	        } elseif (@($unreadSets).Count -gt 0 -or @($unsearchedTexts).Count -gt 0) {
 	            Show-Line "No credentials found in the free-text attributes that could be read" -Class Note
 	        } elseif (@($unreadableDNs).Count -gt 0) {
 	            Show-Line "Nothing could be reported - every match could not be read again" -Class Note
@@ -96384,6 +96471,7 @@ function Get-DeletedObjectAccess {
 	            $freeTextAttributes = @($Script:CredentialTextBaseAttributes) + @($Script:CredentialTextExchangeAttributes) + @($Script:CredentialTextCloudAttributes)
 	            $passwordAttributes = @('unixUserPassword', 'userPassword', 'msSFU30Password', 'sambaNTPassword', 'sambaLMPassword')
 	            $rows = @()
+	            $unsearchedTexts = @()
 	            foreach ($deletedObject in $deletedObjects) {
 	                $objectDN = [string]$deletedObject.distinguishedName
 	                $attributesToCheck = @()
@@ -96394,6 +96482,9 @@ function Get-DeletedObjectAccess {
 	                    }
 	                }
 	                $credentialMatch = Get-CredentialTextMatch -Attributes $attributesToCheck -Label $objectDN
+	                if ($credentialMatch.Tier -ne 1 -and @($credentialMatch.Unchecked).Count -gt 0) {
+	                    $unsearchedTexts += "$(($objectDN -split '\n|\\0A')[0]) ($(@($credentialMatch.Unchecked) -join ', '))"
+	                }
 	                $formatSet = Get-UnixPasswordFormatSet -Object $deletedObject -Attribute $passwordAttributes
 	                $passwordAttribute = @($passwordAttributes | Where-Object { $null -ne $deletedObject.$_ -and [string]$deletedObject.$_ -ne '' })[0]
 	                if ($credentialMatch.Tier -eq 0 -and $formatSet.Class -notin @('Finding', 'Hint')) { continue }
@@ -96414,11 +96505,16 @@ function Get-DeletedObjectAccess {
 	                $display.Object | Add-Member -NotePropertyName '_adPEASObjectType' -NotePropertyValue 'DeletedObject' -Force
 	                $rows += [PSCustomObject]@{ Object = $display.Object; Class = $class }
 	            }
+	            foreach ($unsearchedText in $unsearchedTexts) {
+	                Show-Line "Text too long to search in full - not checked: $unsearchedText" -Class Hint
+	            }
 	            if (@($rows).Count -gt 0) {
 	                Show-Line "Found $(@($rows).Count) deleted object(s) with a credential in a free-text or password attribute:" -Class (Get-ObjectListClass -Entry $rows -Default 'Hint')
 	                foreach ($row in $rows) {
 	                    Show-Object $row.Object -Class $row.Class
 	                }
+	            } elseif (@($unsearchedTexts).Count -gt 0) {
+	                Show-Line "No credential found in the free-text and password attributes that could be searched" -Class Note
 	            } else {
 	                Show-Line "None of the $($deletedObjects.Count) deleted object(s) holds a credential in a free-text or password attribute" -Class Secure
 	            }
@@ -107329,7 +107425,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1333"
+$Script:adPEASVersion = "2.16.1+20261224-1310"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

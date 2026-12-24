@@ -1445,12 +1445,20 @@ function Read-EPAProbeResponse {
     $contentLength = $headers | Where-Object { $_.Name -eq 'Content-Length' } | Select-Object -First 1
     $transferEncoding = $headers | Where-Object { $_.Name -eq 'Transfer-Encoding' } | Select-Object -First 1
     $skip = New-Object byte[] 8192
+    # Nothing in the body is used. An endless one ends the probe instead of holding it.
+    $bodyLimit = 10MB
+    $bodyLength = 0
     if ($transferEncoding -and $transferEncoding.Value -match 'chunked') {
         while ($true) {
             $sizeLine = Read-EPAProbeLine -Stream $Stream
             $size = [Convert]::ToInt32(($sizeLine -split ';')[0].Trim(), 16)
+            $bodyLength += $sizeLine.Length + $size
+            if ($size -lt 0 -or $bodyLength -gt $bodyLimit) { throw 'response body larger than 10 MB' }
             if ($size -eq 0) {
-                while ((Read-EPAProbeLine -Stream $Stream).Length -gt 0) { }
+                while (($trailer = Read-EPAProbeLine -Stream $Stream).Length -gt 0) {
+                    $bodyLength += $trailer.Length
+                    if ($bodyLength -gt $bodyLimit) { throw 'response body larger than 10 MB' }
+                }
                 break
             }
             Skip-EPAProbeBytes -Stream $Stream -Count $size -Buffer $skip
@@ -1458,6 +1466,7 @@ function Read-EPAProbeResponse {
         }
     }
     elseif ($contentLength) {
+        if ([long]$contentLength.Value -gt $bodyLimit) { throw 'response body larger than 10 MB' }
         Skip-EPAProbeBytes -Stream $Stream -Count ([int]$contentLength.Value) -Buffer $skip
     }
 
@@ -1480,6 +1489,7 @@ function Read-EPAProbeLine {
         $b = $Stream.ReadByte()
         if ($b -lt 0) { throw 'the server closed the connection' }
         if ($b -eq 10) { break }
+        if ($line.Length -ge 8192) { throw 'response line larger than 8 KB' }
         if ($b -ne 13) { [void]$line.Append([char]$b) }
     }
     return $line.ToString()
