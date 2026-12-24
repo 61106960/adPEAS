@@ -521,6 +521,8 @@ When using `-ShowDangerousSettings`, the function reads these SYSVOL preference/
 - **Group Membership** (`Groups.xml`): local group modifications
 - **Service Configuration** (`Services.xml`): service accounts and startup types
 
+A policy's folder is opened only where its path names the domain or an enabled computer of the domain, because opening it sends the session's credentials there. A policy that points to any other host is named in a warning as not checked.
+
 It does not read security options (LAPS, password policy) or software-installation/file deployments here - those are covered by the dedicated checks.
 
 ### Output Properties

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-24 12:54:31
-    Version: 2.16.1+20261224-1254
+    Build: 2026-12-24 13:10:31
+    Version: 2.16.1+20261224-1310
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -49969,6 +49969,8 @@ function Get-DomainGPO {
 .PARAMETER ShowDangerousSettings
     Analyzes GPO settings for dangerous configurations (Scheduled Tasks, Scripts, etc.).
     Adds a DangerousSettings property to each GPO object.
+    A policy's folder is read only on the domain's own name and its enabled computers; a
+    policy that points elsewhere is named in a warning as not checked.
     DEFENSIVE USE ONLY - for identifying attack surface and misconfigurations.
 
 .PARAMETER ShowPermissions
@@ -50603,26 +50605,50 @@ function Get-DomainGPO {
                     Write-Log "[Get-DomainGPO] Using resolved IP for SYSVOL access: $resolvedSmbIP"
                 }
 
+                # gPCFileSysPath is what the directory says, and opening it sends the session's
+                # credentials to the host it names. So the rule of the GPO checks decides
+                # (Resolve-UNCReadRoot): the domain's own name and its enabled computers only.
+                # Asked before the SMB block, which looks nothing up in the directory.
+                $gpoReadRoots = @{}
+                $uncCacheBefore = $Script:_uncWriteAccess
+                try {
+                    foreach ($GPO in $GPOs) {
+                        $contentPath = ([string]$GPO.gPCFileSysPath).Trim()
+                        if (-not $contentPath) { continue }
+                        $readRoot = Resolve-UNCReadRoot -Path $contentPath -OPSEC:([bool]$Script:GPOContentOPSEC) -Runner 'the policy'
+                        if ($readRoot.Reason) {
+                            Write-adPEASWarning "[Get-DomainGPO] Settings of GPO '$($GPO.displayName)' not checked, because $($readRoot.Reason)"
+                            continue
+                        }
+                        $gpoReadRoots[[string]$GPO.distinguishedName] = $readRoot
+                    }
+                } finally {
+                    # The host lookups are cached for the check that runs; one set up here is not
+                    # left behind.
+                    if ($null -eq $uncCacheBefore) { $Script:_uncWriteAccess = $null }
+                }
+
                 # Use Invoke-SMBAccess to handle custom DNS and SimpleBind credentials
                 Invoke-SMBAccess -Description "Analyzing GPO dangerous settings" -ErrorHandling "Warn" -ScriptBlock {
 
                 foreach ($GPO in $GPOs) {
                     $DangerousSettings = @()
 
-                    # Get GPO file system path
-                    $GPOPath = $GPO.gPCFileSysPath
+                    $GPOPath = $null
+                    $readRoot = $gpoReadRoots[[string]$GPO.distinguishedName]
+                    if ($readRoot) {
+                        $GPOPath = [string]$readRoot.Root + [string]$readRoot.Rest
 
-                    # If custom DNS is used, replace hostname with resolved IP in UNC path
-                    if ($resolvedSmbIP -and $GPOPath -match '^\\\\([^\\]+)\\') {
-                        $uncHost = $Matches[1]
-                        $ipTest = $null
-                        if (-not [System.Net.IPAddress]::TryParse($uncHost, [ref]$ipTest)) {
-                            $GPOPath = $GPOPath -replace "^\\\\[^\\]+\\", "\\$resolvedSmbIP\"
+                        # With custom DNS the local resolver does not know the session's domain
+                        # controller. Any other host keeps its name: the address is not its own.
+                        $sessionServer = '\\' + [string]$Script:LDAPContext.Server + '\'
+                        if ($resolvedSmbIP -and $GPOPath.StartsWith($sessionServer, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            $GPOPath = '\\' + $resolvedSmbIP + '\' + $GPOPath.Substring($sessionServer.Length)
                             Write-Log "[Get-DomainGPO] Converted UNC hostname to IP for GPO path"
                         }
                     }
 
-                    if ($GPOPath -and (Test-Path $GPOPath -ErrorAction SilentlyContinue)) {
+                    if ($GPOPath -and (Test-Path -LiteralPath $GPOPath -ErrorAction SilentlyContinue)) {
                         Write-Log "[Get-DomainGPO] Analyzing GPO path: $GPOPath"
 
                         # Check for Scheduled Tasks (GPO Immediate Tasks)
@@ -50783,6 +50809,11 @@ function Get-DomainGPO {
 
                     } else {
                         Write-Log "[Get-DomainGPO] GPO path not accessible or does not exist: $GPOPath"
+                    }
+
+                    # Named by the path the policy carries, not by the host that was read.
+                    foreach ($setting in $DangerousSettings) {
+                        $setting.Path = [string]$readRoot.OriginalRoot + [string]$readRoot.Rest + $setting.Path.Substring($GPOPath.Length)
                     }
 
                     # Add DangerousSettings property
@@ -172879,7 +172910,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.1+20261224-1254"
+$Script:adPEASVersion = "2.16.1+20261224-1310"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

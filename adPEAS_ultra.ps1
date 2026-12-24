@@ -34815,18 +34815,35 @@ function Get-DomainGPO {
 	            if ($Script:LDAPContext -and $Script:LDAPContext['DnsServer'] -and $Script:LDAPContext['ServerIP']) {
 	                $resolvedSmbIP = $Script:LDAPContext['ServerIP']
 	            }
+	            $gpoReadRoots = @{}
+	            $uncCacheBefore = $Script:_uncWriteAccess
+	            try {
+	                foreach ($GPO in $GPOs) {
+	                    $contentPath = ([string]$GPO.gPCFileSysPath).Trim()
+	                    if (-not $contentPath) { continue }
+	                    $readRoot = Resolve-UNCReadRoot -Path $contentPath -OPSEC:([bool]$Script:GPOContentOPSEC) -Runner 'the policy'
+	                    if ($readRoot.Reason) {
+	                        Write-adPEASWarning "[Get-DomainGPO] Settings of GPO '$($GPO.displayName)' not checked, because $($readRoot.Reason)"
+	                        continue
+	                    }
+	                    $gpoReadRoots[[string]$GPO.distinguishedName] = $readRoot
+	                }
+	            } finally {
+	                if ($null -eq $uncCacheBefore) { $Script:_uncWriteAccess = $null }
+	            }
 	            Invoke-SMBAccess -Description "Analyzing GPO dangerous settings" -ErrorHandling "Warn" -ScriptBlock {
 	            foreach ($GPO in $GPOs) {
 	                $DangerousSettings = @()
-	                $GPOPath = $GPO.gPCFileSysPath
-	                if ($resolvedSmbIP -and $GPOPath -match '^\\\\([^\\]+)\\') {
-	                    $uncHost = $Matches[1]
-	                    $ipTest = $null
-	                    if (-not [System.Net.IPAddress]::TryParse($uncHost, [ref]$ipTest)) {
-	                        $GPOPath = $GPOPath -replace "^\\\\[^\\]+\\", "\\$resolvedSmbIP\"
+	                $GPOPath = $null
+	                $readRoot = $gpoReadRoots[[string]$GPO.distinguishedName]
+	                if ($readRoot) {
+	                    $GPOPath = [string]$readRoot.Root + [string]$readRoot.Rest
+	                    $sessionServer = '\\' + [string]$Script:LDAPContext.Server + '\'
+	                    if ($resolvedSmbIP -and $GPOPath.StartsWith($sessionServer, [System.StringComparison]::OrdinalIgnoreCase)) {
+	                        $GPOPath = '\\' + $resolvedSmbIP + '\' + $GPOPath.Substring($sessionServer.Length)
 	                    }
 	                }
-	                if ($GPOPath -and (Test-Path $GPOPath -ErrorAction SilentlyContinue)) {
+	                if ($GPOPath -and (Test-Path -LiteralPath $GPOPath -ErrorAction SilentlyContinue)) {
 	                    $ScheduledTasksPath = Join-Path $GPOPath "Machine\Preferences\ScheduledTasks\ScheduledTasks.xml"
 	                    if (Test-Path $ScheduledTasksPath -ErrorAction SilentlyContinue) {
 	                        try {
@@ -34952,6 +34969,9 @@ function Get-DomainGPO {
 	                        }
 	                    }
 	                } else {
+	                }
+	                foreach ($setting in $DangerousSettings) {
+	                    $setting.Path = [string]$readRoot.OriginalRoot + [string]$readRoot.Rest + $setting.Path.Substring($GPOPath.Length)
 	                }
 	                $GPO | Add-Member -NotePropertyName "DangerousSettings" -NotePropertyValue $DangerousSettings -Force
 	                if ($DangerousSettings.Count -gt 0) {
@@ -107303,7 +107323,7 @@ function Collect-BHIssuancePolicies {
 	}
 	return $bhPolicies
 }
-$Script:adPEASVersion = "2.16.1+20261224-1254"
+$Script:adPEASVersion = "2.16.1+20261224-1310"
 if ($MyInvocation.MyCommand.Path) {
 	$Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {
