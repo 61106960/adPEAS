@@ -1095,7 +1095,7 @@ function Get-ADCSVulnerabilities {
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
                         } else {
-                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
+                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
                         }
                         # An object that exists and brought no descriptor was not read; one the

@@ -3,8 +3,8 @@
     adPEAS v2 - Active Directory Privilege Escalation Awesome Scripts
 
 .DESCRIPTION
-    Build: 2026-12-24 14:43:42
-    Version: 2.16.1+20261224-1443
+    Build: 2026-12-24 15:35:48
+    Version: 2.16.1+20261224-1535
 
     AUTHORIZED SECURITY TESTING ONLY!
 
@@ -66435,13 +66435,11 @@ function Test-IsExchangeServer {
             }
         }
         elseif ($dn) {
-            # For DN, we need to escape special characters
-            $escapedDN = $dn -replace '([\\*\(\)])', '\$1'
-            $ldapFilter = "(distinguishedName=$escapedDN)"
+            $ldapFilter = "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $dn))"
         }
         elseif ($sid) {
             # Assume it's a sAMAccountName
-            $ldapFilter = "(sAMAccountName=$sid)"
+            $ldapFilter = "(sAMAccountName=$(Escape-LDAPFilterValue -Value $sid))"
         }
 
         if (-not $ldapFilter) {
@@ -150405,7 +150403,7 @@ function Get-ADCSVulnerabilities {
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
                         } else {
-                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
+                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
                         }
                         # An object that exists and brought no descriptor was not read; one the
@@ -173070,7 +173068,7 @@ function Collect-BHIssuancePolicies {
 #Requires -Version 5.1
 
 # ===== Script Variables =====
-$Script:adPEASVersion = "2.16.1+20261224-1443"
+$Script:adPEASVersion = "2.16.1+20261224-1535"
 
 # Handle ScriptPath for different execution contexts:
 # - Normal: $MyInvocation.MyCommand.Path is set

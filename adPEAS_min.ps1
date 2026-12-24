@@ -44832,11 +44832,10 @@ function Test-IsExchangeServer {
             }
         }
         elseif ($dn) {
-            $escapedDN = $dn -replace '([\\*\(\)])', '\$1'
-            $ldapFilter = "(distinguishedName=$escapedDN)"
+            $ldapFilter = "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $dn))"
         }
         elseif ($sid) {
-            $ldapFilter = "(sAMAccountName=$sid)"
+            $ldapFilter = "(sAMAccountName=$(Escape-LDAPFilterValue -Value $sid))"
         }
         if (-not $ldapFilter) {
             return [PSCustomObject]@{
@@ -94217,7 +94216,7 @@ function Get-ADCSVulnerabilities {
                         if ($container.Descriptor) {
                             $containerDescriptor = $container.Descriptor
                         } else {
-                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$($container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
+                            $containerObj = @(Get-DomainObject -LDAPFilter "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $container.DN))" -SearchBase $configNC -Properties 'nTSecurityDescriptor' -Raw -Scope Subtree @CredParams)[0]
                             if ($containerObj) { $containerDescriptor = $containerObj.nTSecurityDescriptor }
                         }
                         if (-not $containerDescriptor -and ($container.IssuancePolicy -or $containerObj)) {
@@ -110651,7 +110650,7 @@ function Collect-BHIssuancePolicies {
     return $bhPolicies
 }
 #Requires -Version 5.1
-$Script:adPEASVersion = "2.16.1+20261224-1443"
+$Script:adPEASVersion = "2.16.1+20261224-1535"
 if ($MyInvocation.MyCommand.Path) {
     $Script:ScriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 } else {

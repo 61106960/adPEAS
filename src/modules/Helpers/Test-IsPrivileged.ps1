@@ -476,13 +476,11 @@ function Test-IsExchangeServer {
             }
         }
         elseif ($dn) {
-            # For DN, we need to escape special characters
-            $escapedDN = $dn -replace '([\\*\(\)])', '\$1'
-            $ldapFilter = "(distinguishedName=$escapedDN)"
+            $ldapFilter = "(distinguishedName=$(Escape-LDAPFilterDN -DistinguishedName $dn))"
         }
         elseif ($sid) {
             # Assume it's a sAMAccountName
-            $ldapFilter = "(sAMAccountName=$sid)"
+            $ldapFilter = "(sAMAccountName=$(Escape-LDAPFilterValue -Value $sid))"
         }
 
         if (-not $ldapFilter) {
