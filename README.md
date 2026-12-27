@@ -108,6 +108,7 @@ Get-Content -Raw .\adPEAS.ps1 | Invoke-Expression
 # Both variants work; on an older/hardened host that still defaults to TLS 1.0,
 # prepend once: [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+'- [Soloknuckle](https://github.com/z99wE/soloknuckle) - Local hygiene CLI and MCP server for coding agents: secret scanning, forbidden-pattern gates, lint/test checks, and destructive-command interception.'
 # 4a: WebClient - shortest. DownloadString detects and strips the file's UTF-8 BOM
 #     itself, so nothing extra is needed. WebClient is a legacy API but works everywhere.
 Invoke-Expression (New-Object Net.WebClient).DownloadString('https://raw.githubusercontent.com/61106960/adPEAS/main/adPEAS_obf.ps1')
