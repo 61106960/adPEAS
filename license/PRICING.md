@@ -4,6 +4,8 @@ This software is free for **internal security assessments of your own organizati
 
 If you are a **consultant, MSP, MSSP, or service provider** using this tool in customer environments or paid engagements, a **commercial license is required**.
 
+The same applies to **government bodies and non-profit organizations** that assess other organizations as part of their mandate, even if the assessed organization is not charged. See [LICENSE.md](LICENSE.md) for details.
+
 ---
 ## Commercial License Types
 
@@ -21,7 +23,7 @@ For individual security consultants and freelancers.
 
 ---
 ### MSP / Consulting Company License
-For consulting firms, MSPs, and security service providers.
+For consulting firms, MSPs, and security service providers, as well as government bodies and non-profit organizations that assess other organizations as part of their mandate (for example a central government IT provider).
 
 - Unlimited consultants within the company
 - Unlimited customers

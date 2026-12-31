@@ -2,7 +2,7 @@
 
 ## Overview
 
-This software is **source-available** and may be used free of charge for internal security assessments of your own organization.
+This software is **source-available** and may be used free of charge for internal security assessments of your own organization and for genuinely unpaid volunteer work.
 It is intended for use by IT professionals and security practitioners and is not intended for consumer use.
 
 **Commercial use requires a valid commercial license.**
@@ -13,13 +13,14 @@ By using this software, you agree to the terms described below.
 
 ## Permitted Use (Free)
 
-The following use cases are permitted **without payment** for **non-commercial internal use only**:
+The following use cases are permitted **without payment**. Except for unpaid volunteer work, this covers **non-commercial internal use only**:
 
 - Internal security assessments of your **own Active Directory environment** performed outside of commercial, contractual, or revenue-generating contexts
 - Internal testing, research, or evaluation
 - Educational and academic use
 - Non-commercial research
 - Use by internal IT or security teams for their own organization, provided the software is not used as part of commercial operations, compliance programs, or paid services
+- Genuinely unpaid volunteer work for another organization, where neither you nor your organization receives any compensation or funding for it
 
 ---
 
@@ -27,7 +28,8 @@ The following use cases are permitted **without payment** for **non-commercial i
 
 A **commercial license is required** if this software is used in any commercial or revenue-generating context, including:
 
-- Security assessments, audits, or reviews performed **for third parties**
+- Security assessments, audits, or reviews performed **for third parties**, except unpaid volunteer work as described above
+- Assessments of other organizations as part of your job or mandate, even if the assessed organization is not charged
 - Consulting services
 - Managed Security Services (MSSP / MSP)
 - Penetration tests offered as a paid service
@@ -43,6 +45,8 @@ Commercial use includes **any use where financial compensation is involved**, di
 - Including the tool in assessments, audits, or reports delivered to customers
 - Using the tool as part of managed security services
 - Using the tool to support contractual obligations
+
+When you assess another organization, compensation also includes any funding of that work, for example by budget, cost allocation, or contract. Whether the assessed organization receives an invoice does not matter.
 
 **Rule of thumb:** If you are paid, your company is paid, or the tool supports a paid service — it is commercial use.
 
@@ -94,6 +98,16 @@ Yes. If you are using the tool for customer environments, consulting engagements
 ### What if my company is a consulting firm, but we test our own AD?
 
 That is permitted and does **not** require a commercial license.
+
+### Do government bodies and non-profit organizations need a commercial license?
+
+There is no general exemption by sector. It depends on whose environment is assessed and whether the work is paid for or funded in any way:
+
+- **Assessing your own organization's AD:** free, no commercial license required.
+- **Assessing other organizations as part of your job or mandate:** a commercial license is required, even if the assessed organization is not charged. This includes, for example, a central government IT provider that serves other agencies and is funded by budget, cost allocation, or contract.
+- **Genuinely unpaid volunteer work,** where neither you nor your organization receives any compensation or funding for it: free, no commercial license required.
+
+If you are unsure which case applies, contact license@sekurity.gmbh.
 
 ### What if the customer runs the tool themselves?
 
