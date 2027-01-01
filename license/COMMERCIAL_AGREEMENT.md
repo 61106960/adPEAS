@@ -44,19 +44,31 @@ Renewal is required to continue commercial use beyond the license term.
 
 ---
 
-## 5. Support, Updates, and Warranty
+## 5. Fees and Taxes
 
-### 5.1 Support
+The Licensee pays the license fee stated in the Licensor's quote or invoice for the purchased license type.
+
+All fees are **net amounts** and do not include value added tax (VAT) or any other sales tax. Where VAT is due, it is added to the invoice at the statutory rate and is payable by the Licensee in addition to the license fee.
+
+If the reverse charge procedure applies, the Licensee provides a valid VAT ID and accounts for the VAT in its own country. Any other taxes or duties arising in the Licensee's country are borne by the Licensee.
+
+Commercial licenses are offered to businesses, freelancers, public bodies, and organizations only, not to consumers.
+
+---
+
+## 6. Support, Updates, and Warranty
+
+### 6.1 Support
 
 The Licensor provides **e-mail support** to the Licensee for the duration of the license term. Support covers technical questions, deployment assistance, bug reports, and guidance on interpreting results.
 
 Support is provided on a **best-effort basis** during regular business hours (CET/CEST). There are no guaranteed response times or service level agreements (SLAs).
 
-### 5.2 Updates
+### 6.2 Updates
 
 The Licensee receives software updates released during the license term at no additional cost.
 
-### 5.3 No Warranty
+### 6.3 No Warranty
 
 The software is provided **"as is"**, without warranty of any kind.
 The Licensor disclaims all warranties, express or implied, including but not limited to fitness for a particular purpose.
@@ -64,27 +76,27 @@ The Licensor does not guarantee that the software will detect all security issue
 
 ---
 
-## 6. Limitation of Liability
+## 7. Limitation of Liability
 
 The Licensor shall not be liable for any damages arising from the use or inability to use the software, except in cases of intent or gross negligence.
 Liability for indirect damages, loss of data, loss of profits, or business interruption is excluded to the maximum extent permitted by law.
 
 ---
 
-## 7. Termination
+## 8. Termination
 
 The license is automatically terminated if the Licensee violates the terms of this Agreement.
 Upon termination, all commercial use must cease immediately.
 
 ---
 
-## 8. Governing Law
+## 9. Governing Law
 
 This Agreement shall be governed by the laws of **Germany**.
 
 ---
 
-## 9. Contact
+## 10. Contact
 
 For licensing or legal inquiries, contact:
 

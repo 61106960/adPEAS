@@ -19,7 +19,7 @@ For individual security consultants and freelancers.
 - Includes e-mail support
 
 **Price:**
-**€350 per year**
+**€350 per year** (net, plus VAT where applicable)
 
 ---
 ### MSP / Consulting Company License
@@ -32,7 +32,7 @@ For consulting firms, MSPs, and security service providers, as well as governmen
 - Includes e-mail support
 
 **Price:**
-**€2,500 per year**
+**€2,500 per year** (net, plus VAT where applicable)
 
 ---
 ## What the Commercial License Provides
@@ -65,6 +65,13 @@ Support is provided via e-mail on a best-effort basis during regular business ho
 - Licenses are issued per year
 - No technical activation or online checks
 - Offline and air-gapped environments fully supported
+
+### Prices and VAT
+
+- All prices are net prices in euros. Statutory German VAT (currently 19%) is added where applicable
+- Businesses in other EU countries with a valid VAT ID are invoiced without German VAT (reverse charge)
+- Customers outside the EU are invoiced without German VAT where the applicable tax rules allow it. Any local taxes are borne by the customer
+- Commercial licenses are offered to businesses, freelancers, public bodies, and organizations only, not to consumers
 
 ---
 
